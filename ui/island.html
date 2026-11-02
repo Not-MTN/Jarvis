@@ -404,7 +404,7 @@ function setExpanded(expand) {
   if (window.pybridge && window.pybridge.resize_island) {
     window.pybridge.resize_island(targetHeight);
   } else {
-    fetch('http://127.0.0.1:8000/api/island/resize', {
+    fetch('http://127.0.0.1:17780/api/island/resize', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ expanded: expand, height: targetHeight })
@@ -759,7 +759,7 @@ requestAnimationFrame(drawAvatar);
    ========================================================================= */
 async function pollStatus() {
   try {
-    const res = await fetch('http://127.0.0.1:8000/api/status');
+    const res = await fetch('http://127.0.0.1:17780/api/status');
     if (res.ok) {
       const data = await res.json();
       state.isPlaying = Boolean(data.spotify?.is_playing);
@@ -777,7 +777,7 @@ async function pollStatus() {
 }
 
 function sendCmd(action) {
-  fetch('http://127.0.0.1:8000/api/command', {
+  fetch('http://127.0.0.1:17780/api/command', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action })

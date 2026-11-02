@@ -644,12 +644,12 @@
           • <b>Quick Command:</b> Say <i>"Hey Jarvis, [task], done"</i> for immediate execution.<br/>
           • <b>Conversation Mode:</b> Say <i>"Hey Jarvis, conversation mode"</i> for hands-free back-and-forth with mid-sentence barge-in.
         </p>
-        <button class="cyber-btn" onclick="fetch('http://127.0.0.1:8000/api/command',{method:'POST',body:JSON.stringify({action:'toggle_conversation'})})">Toggle Conversation Mode Now</button>
+        <button class="cyber-btn" onclick="fetch('http://127.0.0.1:17780/api/command',{method:'POST',body:JSON.stringify({action:'toggle_conversation'})})">Toggle Conversation Mode Now</button>
       </div>
       <div class="card">
         <h3>🛡️ YuNet Face & 256-D Voiceprint Security</h3>
         <p class="page-sub" style="margin:8px 0 14px">Biometric verification locks sensitive OS/Telegram actions to Matin's voice and face.</p>
-        <button class="cyber-btn" onclick="fetch('http://127.0.0.1:8000/api/command',{method:'POST',body:JSON.stringify({action:'open_biometrics'})})">Launch Calibration Studio</button>
+        <button class="cyber-btn" onclick="fetch('http://127.0.0.1:17780/api/command',{method:'POST',body:JSON.stringify({action:'open_biometrics'})})">Launch Calibration Studio</button>
       </div>
     </div>
   </section>
@@ -693,7 +693,7 @@ async function sendBotMessage() {
   steps.scrollTop = steps.scrollHeight;
 
   try {
-    const res = await fetch('http://127.0.0.1:8000/api/bot/steer', {
+    const res = await fetch('http://127.0.0.1:17780/api/bot/steer', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ role: currentBotRole, message: text })
@@ -878,7 +878,7 @@ SKIN_CATALOG.forEach(([name, color, badge], idx) => {
   });
   card.addEventListener('click', () => {
     localStorage.setItem('jarvis_skin', idx);
-    fetch('http://127.0.0.1:8000/api/skin', {
+    fetch('http://127.0.0.1:17780/api/skin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ skinIndex: idx })

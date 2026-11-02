@@ -606,7 +606,6 @@
         <div class="glass col" style="min-height:0;">
           <div class="row">
             <div class="sec-title grow">Live Conversation <span class="sub" id="voiceSessionLbl">session: main</span></div>
-            <label class="row tiny muted-txt" title="Speak every Jarvis reply aloud"><span class="switch"><input type="checkbox" id="chatSpeakChk" /><span class="slider"></span></span>Speak replies</label>
             <button class="btn" style="height:28px;" onclick="ccClearChat()">Clear</button>
           </div>
           <div id="ccChatFeed" class="chat-feed" aria-live="polite" aria-label="Conversation with Jarvis"></div>
@@ -677,7 +676,7 @@
         <div class="col" style="gap:12px;overflow-y:auto;min-height:0;">
           <div class="glass col">
             <div class="sec-title">Global Rules</div>
-            <div class="opt-row"><div><div class="o-t">Do Not Disturb</div><div class="o-s">Silence every banner, sound and spoken alert</div></div><span class="switch"><input type="checkbox" id="nsDnd" data-ns="notifications_dnd" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Do Not Disturb</div><div class="o-s">Silence every banner, sound and spoken alert</div></div><span class="switch"><input type="checkbox" id="nsDnd" data-ns="notifications_dnd" onchange="ccToggleDnd()" /><span class="slider"></span></span></div>
             <div class="opt-row"><div><div class="o-t">Respect Telegram mutes</div><div class="o-s">Chats muted in Telegram never alert here</div></div><span class="switch"><input type="checkbox" id="nsRespect" data-ns="tg_respect_muted" /><span class="slider"></span></span></div>
             <div class="opt-row"><div><div class="o-t">Mute all channels</div><div class="o-s">Broadcast channels stay silent</div></div><span class="switch"><input type="checkbox" data-ns="tg_mute_channels" /><span class="slider"></span></span></div>
             <div class="opt-row"><div><div class="o-t">Mute all groups</div><div class="o-s">Only DMs can alert</div></div><span class="switch"><input type="checkbox" data-ns="tg_mute_groups" /><span class="slider"></span></span></div>
@@ -1042,7 +1041,6 @@
               <option value="bottom-center">Bottom Dock</option>
             </select>
           </div>
-          <div><div style="display:flex;justify-content:space-between;"><span>Jarvis &amp; Bot Voice Speed:</span><span id="voiceSpdLbl" class="mono">+8%</span></div><input id="voiceSpdSlider" type="range" min="-20" max="35" value="8" oninput="saveGranularUI()" /></div>
           <div><div style="display:flex;justify-content:space-between;"><span>HUD Glass Opacity:</span><span id="opValLbl" class="mono">95%</span></div><input id="opSlider" type="range" min="65" max="100" value="95" oninput="saveGranularUI()" /></div>
           <div><div style="display:flex;justify-content:space-between;"><span>Aura Neon Glow:</span><span id="glowValLbl" class="mono">38%</span></div><input id="glowSlider" type="range" min="10" max="85" value="38" oninput="saveGranularUI()" /></div>
           <div><div style="display:flex;justify-content:space-between;"><span>Dynamic Island Height:</span><span id="heightLbl" class="mono">52px</span></div><input id="heightSlider" type="range" min="44" max="64" value="52" oninput="saveGranularUI()" /></div>
@@ -1052,6 +1050,16 @@
           <div style="display:flex;justify-content:space-between;align-items:center;"><span>Sync with Wallpaper Engine:</span><input id="chkChameleon" type="checkbox" checked onchange="saveGranularUI()" /></div>
           <div style="display:flex;justify-content:space-between;align-items:center;"><span>Custom Visor Color:</span><input id="colorPicker" type="color" value="#00F0FF" onchange="saveGranularUI()" style="width:44px;height:24px;background:transparent;border:none;" /></div>
           <div style="display:flex;justify-content:space-between;align-items:center;"><span>Floating Music Notes:</span><input id="chkNotes" type="checkbox" checked onchange="saveGranularUI()" /></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+            <span>Empty Island Fill (no song playing):</span>
+            <select id="emptyFillSelect" class="inp" onchange="saveGranularUI()">
+              <option value="status">Jarvis greeting &amp; status</option>
+              <option value="quote">Daily quote</option>
+              <option value="focus">Next focus reminder</option>
+              <option value="agenda">Today's agenda line</option>
+              <option value="none">Minimal — show nothing</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -1337,7 +1345,7 @@ function switchTab(tab) {
   if (typeof ccOnTabShown === 'function') ccOnTabShown(tab);
   if (tab === 'memory') initOrRefresh3DMemory();
   if (tab === 'apps') refreshTelegramInbox();
-  if (tab === 'ui') buildSkinGallery();
+  if (tab === 'ui') { buildSkinGallery(); const _efs = $id('emptyFillSelect'); if (_efs) _efs.value = (CC.ui && CC.ui.emptySongFill) || 'status'; }
   if (tab === 'workflow') renderVisualWfChain();
   if (tab === 'vault') loadVaultConfig();
 }
@@ -2844,11 +2852,11 @@ function saveGranularUI() {
   const fs = Number(document.getElementById('fontSlider').value);
   const bw = Number(document.getElementById('borderSlider').value);
   const vs = Number(document.getElementById('vinylSlider').value);
-  const vSpd = Number(document.getElementById('voiceSpdSlider').value);
   const pos = document.getElementById('posSelect').value;
   const cham = document.getElementById('chkChameleon').checked;
   const col = document.getElementById('colorPicker').value;
   const notes = document.getElementById('chkNotes').checked;
+  const fill = document.getElementById('emptyFillSelect').value;
 
   document.getElementById('opValLbl').textContent = Math.round(op * 100) + '%';
   document.getElementById('glowValLbl').textContent = Math.round(glow * 100) + '%';
@@ -2856,11 +2864,10 @@ function saveGranularUI() {
   document.getElementById('fontLbl').textContent = fs + 'px';
   document.getElementById('borderLbl').textContent = bw + 'px';
   document.getElementById('vinylSpeedLbl').textContent = vs + 's';
-  document.getElementById('voiceSpdLbl').textContent = (vSpd >= 0 ? '+' : '') + vSpd + '%';
 
   ipcRenderer.invoke('save-ui-settings', {
     hudOpacity: op, glowIntensity: glow, pillHeight: ph, lyricFontSize: fs,
-    borderWidth: bw, vinylSpeed: vs, voiceSpeedPct: vSpd, hudPosition: pos,
+    borderWidth: bw, vinylSpeed: vs, emptySongFill: fill, hudPosition: pos,
     chameleonSync: cham, customAccentHex: col, eyeColor: cham ? '' : col, floatingNotes: notes
   });
 }
@@ -3732,7 +3739,7 @@ async function ccSendChat(text) {
   CC.pending = true;
   CC.chat.push({ role: 'user', text: cmd, ts: Date.now() });
   ccRenderChat(true);
-  const speak = Boolean(($id('chatSpeakChk') || {}).checked);
+  const speak = Boolean(CC.options && CC.options.auto_speak_chat);
   try {
     const d = await ccApi('/api/chat_sync', { command: cmd, sessionId: 'main', speak }, { timeout: 90000 });
     const reply = d.reply || '(no reply)';
@@ -3950,7 +3957,6 @@ async function ccLoadVoiceStatus() {
     const set = (id, val) => { const el = $id(id); if (el && document.activeElement !== el) { if (el.type === 'checkbox') el.checked = Boolean(val); else el.value = val; } };
     set('optSpeed', Number(v.voiceSpeedPct) || 0); set('optGain', v.micGain); set('optVad', v.vadThreshold);
     set('optWake', v.wakeEnabled); set('optWakePhrase', v.wakePhrase); set('optBarge', v.bargeInEnabled);
-    set('chatSpeakChk', v.autoSpeakChat);
     ccVoiceSliderLabels();
   } catch {}
 }
