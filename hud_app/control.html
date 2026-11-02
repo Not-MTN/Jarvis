@@ -6,6 +6,18 @@
 <title>J.A.R.V.I.S. // Master Control Center</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <style>
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent-hex, #00F0FF);
+    outline-offset: 2px;
+  }
   :root { --accent-rgb: 0, 240, 255; --accent-hex: #00F0FF; }
   * { user-select: none; box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -432,7 +444,7 @@
           <!-- Left: All Personal & Group Chats -->
           <div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px;overflow:hidden;">
             <img id="appTgQrImg" class="hidden" alt="Telegram QR" style="width:150px;height:150px;border-radius:12px;background:#FFF;align-self:center;" />
-            <input id="appTgSearch" class="inp" placeholder="Search all chats (Enter = search Telegram)..." oninput="renderAppTelegramUI()" onkeydown="if(event.key==='Enter'){event.preventDefault();tgServerSearch();}" />
+            <input id="appTgSearch" aria-label="Search all chats" class="inp" placeholder="Search all chats (Enter = search Telegram)..." oninput="renderAppTelegramUI()" onkeydown="if(event.key==='Enter'){event.preventDefault();tgServerSearch();}" />
             <div id="appTgChatList" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:4px;"></div>
             <div id="appTgEmptyState" class="mono" style="font-size:10.5px;color:#64748B;line-height:1.5;">No chats yet. Use QR Login (fastest) or Send Code, then every DM and group appears here.</div>
           </div>
@@ -457,7 +469,7 @@
               <span style="cursor:pointer;font-weight:900;color:#F87171;" onclick="tgClearReply()">CANCEL</span>
             </div>
             <div style="display:flex;gap:8px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);">
-              <input id="tgMsgInp" class="inp" style="flex:1;" placeholder="Write a message to this chat (or instructions for Jarvis Reply)..." onkeydown="if(event.key==='Enter') queueOrSendTg()" oninput="tgMaybeTyping()" />
+              <input id="tgMsgInp" aria-label="Write a message" class="inp" style="flex:1;" placeholder="Write a message to this chat (or instructions for Jarvis Reply)..." onkeydown="if(event.key==='Enter') queueOrSendTg()" oninput="tgMaybeTyping()" />
               <button class="btn btn-primary" style="height:36px;padding:0 20px;" onclick="queueOrSendTg()">Send Message</button>
             </div>
           </div>
@@ -544,13 +556,25 @@
     </main>
   </div>
 
-<div id="doctorPanel" class="hidden" style="position:fixed;inset:60px 24px 24px 24px;z-index:9999;background:rgba(3,6,14,0.97);border:1px solid rgba(56,189,248,0.35);border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,0.65);">
+<div id="doctorPanel" role="dialog" aria-modal="true" aria-label="Jarvis diagnostics and operations" class="hidden" style="position:fixed;inset:60px 24px 24px 24px;z-index:9999;background:rgba(3,6,14,0.97);border:1px solid rgba(56,189,248,0.35);border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,0.65);">
   <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,0.08);">
-    <span class="mono" style="font-size:12.5px;font-weight:900;color:#38BDF8;letter-spacing:0.12em;">J.A.R.V.I.S. // SELF DIAGNOSTICS</span>
-    <div style="display:flex;gap:8px;">
-      <button class="btn" style="height:26px;padding:0 12px;" onclick="runDoctorPanel()">Re-run</button>
+    <span class="mono" style="font-size:12.5px;font-weight:900;color:#38BDF8;letter-spacing:0.12em;">J.A.R.V.I.S. // OPERATIONS</span>
+    <div style="display:flex;gap:6px;align-items:center;">
+      <button class="btn" id="opsTabDoctor" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('doctor')">Doctor</button>
+      <button class="btn" id="opsTabAI" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('ai')">AI Brain</button>
+      <button class="btn" id="opsTabLogs" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('logs')">Logs</button>
+      <button class="btn" id="opsTabAudit" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('audit')">Audit</button>
+      <button class="btn" id="opsTabBackups" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('backups')">Backups</button>
+      <button class="btn" id="opsTabSchedule" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('schedule')">Schedule</button>
       <button class="btn" style="height:26px;padding:0 12px;border-color:#F43F5E;color:#FDA4AF;" onclick="toggleDoctorPanel()">Close</button>
     </div>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;padding:8px 16px;border-bottom:1px solid rgba(255,255,255,0.06);">
+    <input id="opsSearchInp" class="inp mono" style="height:26px;font-size:10.5px;width:200px;" placeholder="filter log / audit..." oninput="opsFilterChange()" aria-label="Filter log lines" />
+    <label class="mono" style="font-size:10px;color:#94A3B8;display:flex;align-items:center;gap:5px;">
+      <input type="checkbox" id="opsAutoRefresh" checked onchange="opsFilterChange()" /> auto-refresh 5s
+    </label>
+    <span id="opsStatusLbl" class="mono" style="font-size:10px;color:#64748B;"></span>
   </div>
   <div id="doctorPanelBody" class="mono" style="flex:1;overflow-y:auto;padding:14px 16px;font-size:11px;line-height:1.55;color:#CBD5E1;">Running checks...</div>
 </div>
@@ -845,12 +869,292 @@ async function loadFocusStats() {
   } catch {}
 }
 
+const OPS = { tab: 'doctor', filter: '', timer: null, cache: {} };
+
+function opsStatus(text) {
+  const el = document.getElementById('opsStatusLbl');
+  if (el) el.textContent = text || '';
+}
+
+function opsFilterChange() {
+  const inp = document.getElementById('opsSearchInp');
+  OPS.filter = ((inp && inp.value) || '').trim().toLowerCase();
+  opsTab(OPS.tab, true);
+}
+
+function opsHighlightTab() {
+  for (const name of ['doctor', 'ai', 'logs', 'audit', 'backups', 'schedule']) {
+    const btn = document.getElementById('opsTab' + name.charAt(0).toUpperCase() + name.slice(1));
+    if (!btn) continue;
+    const active = name === OPS.tab;
+    btn.style.borderColor = active ? 'rgba(56,189,248,0.85)' : '';
+    btn.style.color = active ? '#7DD3FC' : '';
+  }
+}
+
+function opsTab(tab, silent) {
+  OPS.tab = tab;
+  opsHighlightTab();
+  if (OPS.timer) { clearInterval(OPS.timer); OPS.timer = null; }
+  if (!silent) opsStatus('loading ' + tab + '...');
+  const body = document.getElementById('doctorPanelBody');
+  if (body && !silent) body.innerHTML = '<div style="color:#94A3B8;">Loading ' + esc(tab) + '...</div>';
+  const auto = document.getElementById('opsAutoRefresh');
+  const wantsAuto = auto ? auto.checked : true;
+  if (wantsAuto && (tab === 'logs' || tab === 'audit')) {
+    OPS.timer = setInterval(() => { if (OPS.tab === tab) opsTab(tab, true); }, 5000);
+  }
+  if (tab === 'doctor') return runDoctorPanel();
+  if (tab === 'ai') return opsLoadAI();
+  if (tab === 'logs') return opsLoadLogs();
+  if (tab === 'audit') return opsLoadAudit();
+  if (tab === 'backups') return opsLoadBackups();
+  if (tab === 'schedule') return opsLoadSchedule();
+}
+
+function opsMatches(line) {
+  return !OPS.filter || String(line).toLowerCase().includes(OPS.filter);
+}
+
+async function opsLoadLogs() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/logs?tail=400')).json();
+    const lines = (d.lines || []).filter(opsMatches);
+    OPS.cache.logs = d;
+    body.innerHTML =
+      `<div style="margin-bottom:8px;color:#38BDF8;">server_debug.log \u2022 ${Number(d.sizeBytes || 0).toLocaleString()} bytes \u2022 ${lines.length} of ${(d.lines || []).length} lines shown</div>` +
+      '<pre style="white-space:pre-wrap;word-break:break-word;color:#CBD5E1;font-size:10.5px;line-height:1.45;">' +
+      (lines.length ? esc(lines.join('\n')) : 'No log lines match the filter.') + '</pre>';
+    opsStatus('logs updated');
+  } catch (e) {
+    body.innerHTML = '<div style="color:#F87171;">Could not read logs: ' + esc(String(e)) + '</div>';
+  }
+}
+
+async function opsLoadAudit() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/audit?limit=200')).json();
+    const rows = (d.entries || []).filter(e => opsMatches(JSON.stringify(e)));
+    body.innerHTML =
+      `<div style="margin-bottom:8px;color:#38BDF8;">Sensitive actions \u2022 ${rows.length} entries</div>` +
+      (rows.length ? rows.map(e => {
+        const when = new Date(Number(e.at) || Date.now()).toLocaleTimeString();
+        const color = e.result === 'ok' || e.result === 'requested' ? '#34D399' : '#F87171';
+        return `<div style="margin-bottom:4px;"><span style="color:#64748B;">${esc(when)}</span>
+          <span style="color:${color};font-weight:900;">${esc(String(e.action || '?'))}</span>
+          <span style="color:#E2E8F0;">${esc(String(e.target || ''))}</span>
+          <span style="color:#64748B;">${esc(String(e.result || ''))}</span></div>`;
+      }).join('') : '<div style="color:#64748B;">No audit entries yet. Shell, patch, git, backup and shutdown actions appear here.</div>');
+    opsStatus('audit updated');
+  } catch (e) {
+    body.innerHTML = '<div style="color:#F87171;">Could not read audit log: ' + esc(String(e)) + '</div>';
+  }
+}
+
+async function opsLoadAI() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/ai_health')).json();
+    const providers = d.providers || {};
+    const rows = Object.keys(providers).map(name => {
+      const p = providers[name] || {};
+      const ready = p.ready ? '#34D399' : '#F87171';
+      const cred = (d.credentials || {})[name] ? 'key set' : 'no key';
+      return `<tr>
+        <td style="padding:3px 8px;color:#E2E8F0;font-weight:800;">${esc(name)}</td>
+        <td style="padding:3px 8px;color:${ready};">${p.ready ? 'ready' : 'cooling ' + Number(p.cooldownSec || 0) + 's'}</td>
+        <td style="padding:3px 8px;color:#94A3B8;">${Number(p.calls || 0)} calls \u2022 ${Number(p.successRate || 0)}%</td>
+        <td style="padding:3px 8px;color:#94A3B8;">${Number(p.lastMs || 0)} ms</td>
+        <td style="padding:3px 8px;color:#64748B;">${esc(cred)}</td>
+        <td style="padding:3px 8px;color:#F87171;font-size:9.5px;">${esc(String(p.lastError || '').slice(0, 60))}</td>
+      </tr>`;
+    }).join('');
+    body.innerHTML =
+      `<div style="margin-bottom:8px;color:#38BDF8;">Badge: ${esc(d.badge || '-')} \u2022 last provider: ${esc(d.lastProvider || '-')} \u2022 local-first: ${d.preferLocal ? 'ON' : 'OFF'}</div>
+       <table style="width:100%;border-collapse:collapse;font-size:10.5px;">${rows}</table>
+       <div style="display:flex;gap:8px;margin-top:12px;">
+         <button class="btn" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsToggleLocal()">${d.preferLocal ? 'Disable' : 'Enable'} local-first routing</button>
+         <button class="btn" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsResetBreakers()">Reset cooldowns</button>
+       </div>
+       <div style="margin-top:10px;color:#64748B;font-size:10px;">Order: ${esc(String(d.order || ''))}</div>`;
+    OPS.cache.ai = d;
+    opsStatus('ai health updated');
+  } catch (e) {
+    body.innerHTML = '<div style="color:#F87171;">AI health unavailable: ' + esc(String(e)) + '</div>';
+  }
+}
+
+async function opsToggleLocal() {
+  const current = !!(OPS.cache.ai && OPS.cache.ai.preferLocal);
+  await fetch('http://127.0.0.1:17780/api/ai_route', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ preferLocal: !current })
+  }).catch(() => {});
+  opsLoadAI();
+}
+
+async function opsResetBreakers() {
+  await fetch('http://127.0.0.1:17780/api/ai_route', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ resetCooldowns: true })
+  }).catch(() => {});
+  opsLoadAI();
+}
+
+async function opsLoadBackups() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/backup')).json();
+    const rows = (d.backups || []).map(b => {
+      const when = new Date(Number(b.createdAt) || Date.now()).toLocaleString();
+      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
+        <span><span style="color:#E2E8F0;">${esc(b.name)}</span>
+        <span style="color:#64748B;"> \u2022 ${esc(when)} \u2022 ${Math.round(Number(b.bytes || 0) / 1024)} KB</span></span>
+        <button class="btn" style="height:24px;padding:0 10px;font-size:9.5px;border-color:#F59E0B;color:#FCD34D;" onclick="opsRestoreBackup('${esc(b.name)}')">Restore</button>
+      </div>`;
+    }).join('');
+    body.innerHTML =
+      `<div style="margin-bottom:8px;color:#38BDF8;">Storage backups \u2022 ${(d.backups || []).length}/${Number(d.max || 10)} kept \u2022 ${esc(String(d.dir || ''))}</div>
+       <div style="display:flex;gap:8px;margin-bottom:12px;">
+         <button class="btn btn-primary" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsCreateBackup(false)">Create backup</button>
+         <button class="btn" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsCreateBackup(true)">Include secrets</button>
+         <button class="btn" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsLoadBackups()">Refresh</button>
+       </div>
+       <div style="color:#64748B;font-size:10px;margin-bottom:8px;">Backups cover memory, focus stats, Telegram thread cache, UI settings, bot state and the schedule. Secrets are excluded unless you tick "Include secrets".</div>` +
+      (rows || '<div style="color:#64748B;">No backups yet.</div>');
+    opsStatus('backups updated');
+  } catch (e) {
+    body.innerHTML = '<div style="color:#F87171;">Backups unavailable: ' + esc(String(e)) + '</div>';
+  }
+}
+
+async function opsCreateBackup(includeSecrets) {
+  opsStatus('creating backup...');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/backup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'create', includeSecrets: !!includeSecrets, note: 'control-center' })
+    })).json();
+    opsStatus(d.ok ? ('backup saved: ' + String(d.path || '').split(/[\\/]/).pop()) : 'backup failed');
+  } catch (e) {
+    opsStatus('backup failed: ' + e);
+  }
+  opsLoadBackups();
+}
+
+async function opsRestoreBackup(name) {
+  if (!confirm('Restore ' + name + ' over the current storage cache? Jarvis restarts its caches after this.')) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/backup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'restore', name: name, confirm: 'RESTORE' })
+    })).json();
+    opsStatus(d.ok ? ('restored ' + (d.restored || []).length + ' file(s)') : ('restore failed: ' + (d.error || '')));
+  } catch (e) {
+    opsStatus('restore failed: ' + e);
+  }
+  opsLoadBackups();
+}
+
+async function opsLoadSchedule() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/focus/schedule')).json();
+    const pomo = d.autoPomodoro || {};
+    const blocks = (d.blocks || []).map(b => {
+      const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+        .filter((_, i) => (b.days || []).includes(i)).join(' ');
+      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
+        <span><span style="color:#E2E8F0;font-weight:800;">${esc(b.label)}</span>
+        <span style="color:#64748B;"> \u2022 ${esc(b.start)}-${esc(b.end)} \u2022 ${esc(days)} \u2022 ${Number(b.minutes)}m \u2022 ${esc(b.level)}</span></span>
+        <span style="display:flex;gap:6px;">
+          <button class="btn" style="height:24px;padding:0 9px;font-size:9.5px;" onclick="opsStartBlock('${esc(b.id)}')">Start now</button>
+          <button class="btn" style="height:24px;padding:0 9px;font-size:9.5px;border-color:#F43F5E;color:#FDA4AF;" onclick="opsRemoveBlock('${esc(b.id)}')">Delete</button>
+        </span>
+      </div>`;
+    }).join('');
+    const upcoming = (d.upcoming || []).map(u => `<div style="color:#94A3B8;">- ${esc(u.when)} \u2022 ${esc(u.label)} (${Number(u.minutes)}m)</div>`).join('');
+    body.innerHTML =
+      `<div style="color:#38BDF8;margin-bottom:8px;">Recurring focus blocks \u2022 ${(d.blocks || []).length} configured \u2022 auto-Pomodoro ${pomo.enabled ? 'ON' : 'OFF'}</div>
+       <div style="display:grid;grid-template-columns:130px 150px 130px 90px 96px 90px;gap:6px;margin-bottom:8px;">
+         <input id="schLabel" class="inp mono" style="height:26px;font-size:10px;" placeholder="Label" />
+         <input id="schGoal" class="inp mono" style="height:26px;font-size:10px;" placeholder="Goal" />
+         <input id="schDays" class="inp mono" style="height:26px;font-size:10px;" placeholder="days 0-6" value="0,1,2,3,4" />
+         <input id="schStart" class="inp mono" style="height:26px;font-size:10px;" placeholder="09:00" value="09:00" />
+         <input id="schEnd" class="inp mono" style="height:26px;font-size:10px;" placeholder="11:00" value="11:00" />
+         <input id="schMins" class="inp mono" style="height:26px;font-size:10px;" placeholder="50" value="50" />
+       </div>
+       <div style="display:flex;gap:8px;margin-bottom:12px;">
+         <select id="schLevel" class="inp mono" style="height:26px;font-size:10px;width:120px;">
+           <option value="light">light</option><option value="standard" selected>standard</option><option value="deep">deep</option>
+         </select>
+         <button class="btn btn-primary" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsAddBlock()">Add block</button>
+         <button class="btn" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsTogglePomodoro(${pomo.enabled ? 'false' : 'true'})">${pomo.enabled ? 'Turn auto-Pomodoro off' : 'Turn auto-Pomodoro on'}</button>
+         <span class="mono" style="font-size:10px;color:#64748B;align-self:center;">work ${Number(pomo.workMin || 25)}m / break ${Number(pomo.breakMin || 5)}m / ${Number(pomo.cycles || 4)} cycles</span>
+       </div>` +
+      (blocks || '<div style="color:#64748B;margin-bottom:10px;">No recurring blocks yet.</div>') +
+      `<div style="margin-top:12px;color:#64748B;font-size:10px;">Next:</div>${upcoming || '<div style="color:#64748B;">Nothing scheduled.</div>'}`;
+    opsStatus('schedule updated');
+  } catch (e) {
+    body.innerHTML = '<div style="color:#F87171;">Schedule unavailable: ' + esc(String(e)) + '</div>';
+  }
+}
+
+async function opsAddBlock() {
+  const val = id => (document.getElementById(id)?.value || '').trim();
+  const days = val('schDays').split(',').map(x => Number(x.trim())).filter(n => Number.isInteger(n) && n >= 0 && n <= 6);
+  const body = {
+    action: 'add', label: val('schLabel') || 'Deep Study', goal: val('schGoal'),
+    days: days, start: val('schStart'), end: val('schEnd'),
+    minutes: Number(val('schMins') || 50), level: val('schLevel') || 'standard'
+  };
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/focus/schedule', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    })).json();
+    opsStatus(d.ok ? 'block added' : ('rejected: ' + (d.message || d.error || '')));
+  } catch (e) { opsStatus('add failed: ' + e); }
+  opsLoadSchedule();
+}
+
+async function opsRemoveBlock(id) {
+  await fetch('http://127.0.0.1:17780/api/focus/schedule', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'remove', id: id })
+  }).catch(() => {});
+  opsLoadSchedule();
+}
+
+async function opsStartBlock(id) {
+  await fetch('http://127.0.0.1:17780/api/focus/schedule', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'start_now', id: id })
+  }).catch(() => {});
+  opsStatus('block started');
+}
+
+async function opsTogglePomodoro(enabled) {
+  await fetch('http://127.0.0.1:17780/api/focus/schedule', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'auto', enabled: enabled })
+  }).catch(() => {});
+  opsLoadSchedule();
+}
+
 function toggleDoctorPanel() {
   const panel = document.getElementById('doctorPanel');
   if (!panel) return;
   const hidden = panel.classList.contains('hidden');
   panel.classList.toggle('hidden', !hidden);
-  if (hidden) runDoctorPanel();
+  if (hidden) opsTab(OPS.tab || 'doctor');
+  else if (OPS.timer) { clearInterval(OPS.timer); OPS.timer = null; }
 }
 
 async function runDoctorPanel() {
@@ -1331,6 +1635,19 @@ function connectControlWebSocket() {
 }
 connectControlWebSocket();
 refreshTelegramInbox();
+document.addEventListener('keydown', (ev) => {
+  const panel = document.getElementById('doctorPanel');
+  const tag = (document.activeElement || {}).tagName || '';
+  if (ev.key === 'Escape' && panel && !panel.classList.contains('hidden')) {
+    panel.classList.add('hidden');
+    return;
+  }
+  if (ev.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) {
+    const search = document.getElementById('appTgSearch');
+    if (search) { ev.preventDefault(); search.focus(); }
+  }
+});
+
 setInterval(() => refreshTelegramInbox(), 15000);
 setInterval(() => loadFocusStats(), 60000);
 setTimeout(() => { syncShieldControls(); runDoctorPanel().then(() => {

@@ -1,0 +1,13 @@
+# J.A.R.V.I.S. lint configuration (ruff).
+# Deliberately conservative: this codebase is a working OS shell, not a library,
+# so we only fail CI on real bugs (undefined names, mutable default misuse, etc).
+line-length = 120
+target-version = "py311"
+exclude = ["venv", ".venv", "node_modules", "creations", "storage", "_archived_legacy", "repo"]
+
+[lint]
+select = ["E9", "F63", "F7", "F82"]
+ignore = []
+
+[lint.per-file-ignores]
+"tests/*" = []

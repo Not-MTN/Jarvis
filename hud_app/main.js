@@ -77,6 +77,7 @@ let uiSettings = {
   vinylSpeed: 6.5,
   pillRadius: 999,
   hudPosition: 'top-center',
+  hudDisplay: 0,
   voiceSpeedPct: 8,
   highContrast: false,
   chameleonSync: true,
@@ -96,6 +97,7 @@ function sanitizeSettings(raw) {
   s.vinylSpeed = Math.max(2, Math.min(14, Number(s.vinylSpeed) || 6.5));
   s.pillRadius = Number(s.pillRadius) || 999;
   s.voiceSpeedPct = Math.max(-20, Math.min(40, Number(s.voiceSpeedPct) ?? 8));
+  s.hudDisplay = Math.max(0, Math.floor(Number(s.hudDisplay) || 0));
   return s;
 }
 
@@ -109,16 +111,38 @@ function loadUiSettings() {
   return uiSettings;
 }
 
+function hudDisplay() {
+  const displays = screen.getAllDisplays();
+  if (!displays.length) return screen.getPrimaryDisplay();
+  const index = Math.min(Math.max(0, Number(uiSettings.hudDisplay) || 0), displays.length - 1);
+  return displays[index];
+}
+
 function applyHudPosition(posMode) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  const primaryDisplay = screen.getPrimaryDisplay();
-  const { width: screenW, height: screenH } = primaryDisplay.workAreaSize;
-  let x = Math.round((screenW - WIN_W) / 2);
-  let y = 0;
-  if (posMode === 'top-left') x = 16;
-  else if (posMode === 'top-right') x = Math.max(0, screenW - WIN_W - 16);
-  else if (posMode === 'bottom-center') y = Math.max(0, screenH - 125);
+  const display = hudDisplay();
+  const bounds = display.bounds || display.workArea || { x: 0, y: 0, width: 1920, height: 1080 };
+  const { width: screenW, height: screenH } = display.workAreaSize || { width: bounds.width, height: bounds.height };
+  let x = bounds.x + Math.round((screenW - WIN_W) / 2);
+  let y = bounds.y;
+  if (posMode === 'top-left') x = bounds.x + 16;
+  else if (posMode === 'top-right') x = bounds.x + Math.max(0, screenW - WIN_W - 16);
+  else if (posMode === 'bottom-center') y = bounds.y + Math.max(0, screenH - 125);
   mainWindow.setPosition(x, y);
+}
+
+function moveHudToNextDisplay() {
+  const displays = screen.getAllDisplays();
+  if (displays.length < 2) {
+    applyHudPosition(uiSettings.hudPosition);
+    return;
+  }
+  const next = ((Number(uiSettings.hudDisplay) || 0) + 1) % displays.length;
+  saveUiSettings({ hudDisplay: next });
+  applyHudPosition(uiSettings.hudPosition);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('ui-settings-update', uiSettings);
+  }
 }
 
 function saveUiSettings(patch) {
@@ -509,6 +533,9 @@ app.whenReady().then(async () => {
   try {
     globalShortcut.register('F8', () => {
       if (mainWindow) mainWindow.webContents.send('f8-pressed');
+    });
+    globalShortcut.register('Control+Alt+M', () => {
+      moveHudToNextDisplay();
     });
     globalShortcut.register('Alt+J', () => {
       openControlCenterApp();

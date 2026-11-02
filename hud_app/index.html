@@ -5,6 +5,18 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* https://api.qrserver.com https://t.me https://*.telegram.org https://*.cdn-telegram.org; media-src 'self' data: blob: http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; frame-src 'self' http://127.0.0.1:*;" />
 <title>J.A.R.V.I.S.</title>
 <style>
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent-hex, #00F0FF);
+    outline-offset: 2px;
+  }
   :root {
     --accent-rgb: 0, 240, 255;
     --accent-hex: #00F0FF;
@@ -386,7 +398,7 @@
           </div>
 
           <div style="display:flex;gap:4px;align-items:center;">
-            <input id="hudTgSearch" class="inp-hud" style="flex:1;min-width:0;padding:5px 8px;font-size:10.5px;" placeholder="Search DMs &amp; groups..." oninput="renderHudTelegramUI()" />
+            <input id="hudTgSearch" aria-label="Search Telegram chats" class="inp-hud" style="flex:1;min-width:0;padding:5px 8px;font-size:10.5px;" placeholder="Search DMs &amp; groups..." oninput="renderHudTelegramUI()" />
             <button class="nav-btn" style="height:26px;padding:0 7px;font-size:9.5px;" onclick="hudSyncTg(true)" title="Pull latest chats from Telegram">Sync</button>
           </div>
 
@@ -414,7 +426,7 @@
           <div id="hudTgMessagesBox" style="flex:1;overflow-y:auto;padding:6px 4px;display:flex;flex-direction:column;gap:6px;min-height:0;"></div>
 
           <div style="display:flex;gap:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);">
-            <input id="hudTgMsg" class="inp-hud" style="flex:1;min-width:0;" placeholder="Write a message to this chat..." onkeydown="if(event.key==='Enter') sendTgFromHud(false)" />
+            <input id="hudTgMsg" aria-label="Message the selected chat" class="inp-hud" style="flex:1;min-width:0;" placeholder="Write a message to this chat..." onkeydown="if(event.key==='Enter') sendTgFromHud(false)" />
             <button class="nav-btn active" style="height:32px;" onclick="sendTgFromHud(false)">Send</button>
             <button class="nav-btn" style="height:32px;" onclick="sendTgFromHud(true)" title="Send directly through the Telegram Desktop app">TG App &rarr;</button>
           </div>
@@ -469,10 +481,10 @@
     </div>
 
     <div id="bottomChatShell" class="chat-shell" style="display:flex;align-items:center;gap:12px;padding:9px 14px;">
-      <span id="statusToast" class="mono" style="font-size:11.5px;color:var(--accent-hex);max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+      <span id="statusToast" role="status" aria-live="polite" class="mono" style="font-size:11.5px;color:var(--accent-hex);max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
         At your service, sir.
       </span>
-      <input id="jarvisChatInp" type="text" placeholder="Ask Jarvis or active Bot ('Build a 3D site', 'How much is done?', 'Start focus mode')..." style="flex:1;background:transparent;border:none;font-size:12.5px;color:#FFF;outline:none;" onkeydown="if(event.key==='Enter') sendJarvisChat()" />
+      <input id="jarvisChatInp" type="text" aria-label="Message Jarvis" placeholder="Ask Jarvis or active Bot ('Build a 3D site', 'How much is done?', 'Start focus mode')..." style="flex:1;background:transparent;border:none;font-size:12.5px;color:#FFF;outline:none;" onkeydown="if(event.key==='Enter') sendJarvisChat()" />
       <button id="btnHudStopSpeech" onclick="stopSpeakingNow()" class="nav-btn hidden" style="height:32px;background:rgba(244,63,94,0.28);border-color:#F43F5E;color:#FDA4AF;">Stop Voice (Esc)</button>
       <button id="btnVoiceListen" class="nav-btn" style="height:32px;padding:0 14px;" onclick="toggleConversationMode()">
         <span id="btnListenText">Talk Mode: OFF (F8)</span>
@@ -1524,23 +1536,84 @@ function animateLoop() {
 }
 requestAnimationFrame(animateLoop);
 
+let chatStreamAbort = null;
+
 async function sendJarvisChat() {
   const inp = document.getElementById('jarvisChatInp');
   const prompt = inp.value.trim(); if (!prompt) return; inp.value = '';
-  document.getElementById('statusToast').textContent = `Thinking: "${prompt}"...`;
+  const toast = document.getElementById('statusToast');
+  const startedAt = Date.now();
+  if (toast) toast.textContent = `Thinking: "${prompt}"...`;
+  if (chatStreamAbort) { try { chatStreamAbort.abort(); } catch {} }
+  chatStreamAbort = new AbortController();
+  let typed = '';
+  const render = (text) => {
+    typed = text;
+    if (!toast) return;
+    const elapsed = Math.round((Date.now() - startedAt) / 100) / 10;
+    toast.textContent = elapsed > 1.2 ? `${text}  [${elapsed}s]` : text;
+  };
   try {
-    const r = await fetch('http://127.0.0.1:17780/api/chat_sync', {
+    const res = await fetch('http://127.0.0.1:17780/api/chat_stream', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ command: prompt })
+      body: JSON.stringify({ command: prompt }), signal: chatStreamAbort.signal
     });
-    const d = await r.json();
-    if (d.reply) document.getElementById('statusToast').textContent = d.reply;
-  } catch {
-    await ipcRenderer.invoke('jarvis-chat', prompt);
+    if (!res.ok || !res.body) throw new Error('stream unavailable ' + res.status);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split('\n\n');
+      buffer = blocks.pop() || '';
+      for (const block of blocks) {
+        const line = block.trim();
+        if (!line.startsWith('data:')) continue;
+        let evt;
+        try { evt = JSON.parse(line.slice(5).trim()); } catch { continue; }
+        if (evt.type === 'ack') {
+          render(`Jarvis is on it: "${prompt}"...`);
+        } else if (evt.type === 'heartbeat') {
+          const secs = Math.round((evt.elapsedMs || 0) / 100) / 10;
+          render(`${typed || 'Working'}  [${secs}s]`);
+        } else if (evt.type === 'delta') {
+          render((typed ? typed : '') + (evt.text || ''));
+        } else if (evt.type === 'done') {
+          render(evt.reply || typed || 'Done, sir.');
+        }
+      }
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+    try {
+      const r = await fetch('http://127.0.0.1:17780/api/chat_sync', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command: prompt })
+      });
+      const d = await r.json();
+      if (d.reply) render(d.reply);
+    } catch {
+      await ipcRenderer.invoke('jarvis-chat', prompt);
+    }
+  } finally {
+    chatStreamAbort = null;
   }
 }
 
 function fmtSec(s) { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+
+document.addEventListener('keydown', (ev) => {
+  const tag = (document.activeElement || {}).tagName || '';
+  if (ev.key === 'Escape' && tag === 'INPUT') {
+    document.activeElement.value = '';
+    document.activeElement.blur();
+  } else if (ev.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA') {
+    const inp = document.getElementById('jarvisChatInp');
+    if (inp) { ev.preventDefault(); inp.focus(); }
+  }
+});
 
 ipcRenderer.on('fast-tick', (_ev, data) => {
   lookX = data.lookX; lookY = data.lookY;

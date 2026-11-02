@@ -137,17 +137,70 @@ you can steer a running bot at any time and return to Jarvis while it keeps work
 
 ---
 
+## Operations: streaming, logs, backups, audit (v19.2)
+
+Everything below lives behind the token and is reachable from the Control Center's
+**Dr. Jarvis → Operations** panel (Doctor · AI Brain · Logs · Audit · Backups · Schedule).
+
+* **Streaming chat** — `POST /api/chat_stream` (SSE) acknowledges the command instantly,
+  emits heartbeats while tools/bots work, then streams the reply in readable slices.
+  The HUD consumes it with a live timer and falls back to `/api/chat_sync` automatically.
+* **Log rotation** — `storage\server_debug.log` rotates at 5 MB, keeping 3 archives
+  (`core/logging_utils.RotatingStream`). `GET /api/logs?tail=200&source=server|studio|spotify`.
+* **Audit trail** — `storage\audit.log` (JSONL, rotating) records shell commands, patch
+  applies, git push/pull, config saves, backups, focus/bot cancellation and shutdown.
+  `GET /api/audit?limit=100`.
+* **Backups** — `GET/POST /api/backup`: create (memory, focus stats, Telegram cache, UI
+  settings, bot state — secrets excluded unless `includeSecrets`), restore with
+  `{"action":"restore","confirm":"RESTORE"}`. One automatic backup per 24 h, 10 kept.
+* **Rate limiting** — per-route buckets (120/min general, 30/min chat, 10/min doctor,
+  6/min backup) return `429` with `Retry-After`. Query-string tokens are now accepted for
+  `GET` only.
+* **Sessions** — `POST /api/chat_sync` and `/api/chat_stream` accept `sessionId`; the last
+  40 turns are kept per session (`GET /api/sessions`, `POST /api/sessions/clear`), so the
+  HUD and Control Center no longer share one global reply slot.
+* **Bot control** — `POST /api/team_cancel` stops one specialist (`teamId`) or all of them;
+  missions check the flag between model calls and persist progress to
+  `storage\bot_state.json` so restarts keep their status.
+* **Schedules** — `GET/POST /api/focus/schedule` adds recurring weekly blocks
+  (`days`, `start`, `end`, `minutes`, `level`), `start_now`, and automatic Pomodoro cycles
+  (`enabled`, `workMin`, `breakMin`, `cycles`).
+* **Semantic memory** — memory recall uses local Ollama embeddings
+  (`nomic-embed-text`, override with `ollama_embed_model`) and caches vectors in
+  `storage\memory_embeddings.json`; keyword ranking remains the fallback.
+  `GET /api/memory/search?q=` reports the `mode` it used.
+* **Offline voice** — set `voice_offline: true` in the vault to prefer Kokoro
+  (`core/voice.py` models) before edge-tts and the SAPI fallback.
+* **Autostart** — `GET/POST /api/autostart` toggles the `HKCU\...\Run` entry that launches
+  `Launch_Jarvis.vbs` at login.
+* **Update check** — `GET /api/update` shows ahead/behind versus `origin/main`;
+  `POST /api/update` with `{"action":"pull","confirm":"PULL"}` applies it through the
+  authenticated git path.
+* **Screen & tools** — `GET /api/screen/capture`, `POST /api/screen/diagnose` (reads the
+  desktop, extracts a traceback), `POST /api/tools/shell` (requires `{"confirm":"RUN"}`,
+  destructive commands blocked), `POST /api/tools/read_file` (project-root only).
+* **Multi-monitor HUD** — the HUD remembers which display it lives on; `Ctrl+Alt+M`
+  cycles displays and re-applies the position preset.
+* **Accessibility** — both pages honour `prefers-reduced-motion`, expose `:focus-visible`
+  outlines, `aria-live` status text and labelled inputs; `/` focuses search, `Esc` closes
+  the operations panel or clears the composer.
+
+---
+
 ## Tests & CI
 
 ```bat
 pip install -r requirements-dev.txt
 python -m pytest tests -q
+ruff check --config ruff.toml core doctor.py tests
 ```
 
-46 tests cover the API token, CORS, WebSocket auth, destructive-endpoint guards, patch
-allow-list, config crypto/typing, focus depth, Telegram degradation + live mirroring,
-circuit breaker, briefing, doctor contract and the CSP/preload UI contract.
-CI (`.github/workflows/ci.yml`) runs `py_compile`, the pytest suite, and `node --check`
+67 tests cover the API token, CORS, WebSocket auth, rate limiting, destructive-endpoint
+guards, patch allow-list, config crypto/typing, focus depth + schedules, Telegram
+degradation + live mirroring, circuit breaker, briefing, doctor contract, log rotation,
+backups (secret exclusion), audit trail, sessions, SSE streaming, sandboxed tools and the
+CSP/preload/accessibility UI contracts.
+CI (`.github/workflows/ci.yml`) runs `compileall`, ruff, the pytest suite, and `node --check`
 over `main.js`, `preload.js` and both inline renderer scripts on every push.
 
 ---

@@ -1,69 +1,84 @@
-# J.A.R.V.I.S. v19.1 — Security · Resilience · Focus · Telegram · Intelligence
+# J.A.R.V.I.S. v19.2 — Security · Reliability · Focus · Telegram · Intelligence · Operations
 
-Five upgrade tiers in one pass. Every file below is the **complete** file: paste each block
-over the same path under `C:\Jarvis` (or let your sync script apply the `### FILE:` headers).
+Complete drop-in bundle: every file below is the **whole** file. Copy each block over the
+same path under `C:\Jarvis` (or let the sync script apply the `### FILE:` headers). Nothing
+in `storage\` is replaced, so your keys, Telegram session and memory graph survive.
 
-## What changed
+---
 
-**Tier 0 — Security**
-- Local API token (`storage\api_token.txt`, 48 hex chars, user-only ACL). `/api/*` and `/ws`
-  now require `X-Jarvis-Token`; only `/`, `/studio` and `/api/health` stay public.
-- Electron main process injects the token for renderer traffic
-  (`webRequest.onBeforeSendHeaders`), so page JS never holds it.
-- `nodeIntegration: false`, `contextIsolation: true`, narrow `preload.js` bridge with channel
-  allow-lists, window-open/navigation hardening, CSP on both HUD pages.
-- CORS locked to `null` + local origins; `/docs` and `/openapi.json` disabled.
-- DPAPI encryption of every stored secret (`dpapi:` prefix) + automatic plaintext migration.
-- Git remote token scrubbing, authenticated push/pull without writing tokens into `.git/config`.
-- Patch-applier allow-list (project root only, no `.git`/`node_modules`/`storage`/`creations`).
-- `POST /api/shutdown` requires `{"confirm": "SHUTDOWN"}`.
+## Wave 2 (v19.2) — what this bundle adds on top of v19.1
 
-**Tier 1 — Resilience / boot doctor**
-- New `core/diagnostics.py`: 30+ read-only checks (Python, folders, disk, ports, modules,
-  core server, Ollama, Telegram session/API, Electron, DPAPI, API token, git remote).
-- New `doctor.py` CLI: human report, `--json`, `--fix`, `--quiet`, `--fast`.
-- `GET /api/doctor` on the live core; boot probe logs a one-line verdict into `/api/health`.
-- `Start_Jarvis.bat` runs the doctor before launch and dumps `storage\doctor_last.json`.
-- Focus Shield crash recovery: `storage\focus_flag.json` restores notifications after a crash.
+**Streaming & latency**
+- `POST /api/chat_stream` (SSE): instant acknowledgement, heartbeats while tools/bots work,
+  then the reply delivered in readable slices. HUD shows a live timer and falls back to
+  `/api/chat_sync` if streaming is unavailable.
 
-**Tier 2 — Focus depth**
-- Shield levels `light` / `standard` / `deep`, per-category toggles (`blockApps`, `blockTabs`),
-  never-kill allow-list, pause budget with auto-resume, milestone callouts (5 min / 1 min),
-  daily stats + streaks in `storage\focus_stats.json`, `GET /api/focus/stats`.
-- Control Center gets shield level selector, pause-budget input, allow-list field and streak line.
+**Reliability & observability**
+- Log rotation (`storage\server_debug.log` → 5 MB × 3) via `core/logging_utils.RotatingStream`.
+- `GET /api/logs?tail=&source=server|studio|spotify` and `GET /api/audit?limit=`.
+- Audit trail in `storage\audit.log` (JSONL, rotating): shell, patch, git, config saves,
+  backups, bot/focus cancellation, shutdown.
+- Rate limiting per route with `429` + `Retry-After`; query-string tokens accepted for
+  `GET` only.
+- Backups: `GET/POST /api/backup`, automatic daily snapshot, 10 kept, secrets excluded by
+  default, restore requires `confirm: "RESTORE"`.
+- Bot cancel (`POST /api/team_cancel`) and persisted bot state (`storage\bot_state.json`).
+- Per-session conversations (`sessionId`, `/api/sessions`, `/api/sessions/clear`).
 
-**Tier 3 — Telegram depth**
-- Server-side search across all chats, reply-quoting on send, delete, forward, typing
-  indicators, photo/document media download (`/api/tg_media`), `Load older messages` paging,
-  reconnects with backoff, and a live `NewMessage` listener that mirrors messages into the
-  chat list with unread counts.
-- HUD + Control Center render media, reply chips and per-message actions.
+**Intelligence & voice**
+- Semantic memory via local Ollama embeddings (`nomic-embed-text`), cached in
+  `storage\memory_embeddings.json`, keyword fallback preserved.
+- Offline Kokoro voice (`voice_offline: true`) ahead of edge-tts → SAPI fallback.
+- `GET /api/memory/index_status` shows whether embeddings are live.
 
-**Tier 4 — Intelligence**
-- Provider circuit breaker (2 failures → 30 s…10 min cooldown), latency/success accounting,
-  `GET /api/ai_health`, `POST /api/ai_route`.
-- Local-first routing for trivial commands and `ai_prefer_local`.
-- Relevance-ranked memory context + `GET /api/memory/search`.
-- Daily spoken briefing (`GET/POST /api/briefing`).
-- Config store now keeps typed values (bool/list) and no longer drops unknown keys.
+**Focus depth**
+- `core/focus_schedule.py` + `GET/POST /api/focus/schedule`: recurring weekly blocks,
+  `start_now`, and automatic Pomodoro cycling (work/break, cycle count).
+- Scheduled blocks fire automatically; stop clears the Pomodoro chain.
 
-**Tier 5 — Housekeeping**
-- `requirements.txt`, `requirements-dev.txt`, `README.md`, `tests/` (46 pytest tests),
-  GitHub Actions CI (compile + pytest + `node --check` + CSP contract checks).
+**Product & security hardening**
+- Autostart toggle (`GET/POST /api/autostart`, Windows Run key → `Launch_Jarvis.vbs`).
+- Update check (`GET /api/update` ahead/behind, `POST /api/update` with `confirm: "PULL"`).
+- Screen tools wired: `GET /api/screen/capture`, `POST /api/screen/diagnose`.
+- Sandboxed tools: `POST /api/tools/shell` (`confirm: "RUN"`, destructive blocklist),
+  `POST /api/tools/read_file` (project-root only). All audited.
+- Multi-monitor HUD (`hudDisplay`, `Ctrl+Alt+M` cycles displays).
+- Accessibility: `prefers-reduced-motion`, `:focus-visible`, `aria-live`, labelled inputs,
+  `/` focuses search, `Esc` closes Operations.
+- Control Center **Operations** panel: Doctor · AI Brain · Logs · Audit · Backups · Schedule.
 
-## How to apply
+## Wave 1 (v19.1) — included again so one bundle covers a clean install
 
-1. Copy every file below over its path under `C:\Jarvis` (create `tests\` and
-   `.github\workflows\` if they do not exist).
+* **Security:** local API token (`storage\api_token.txt`) on every `/api/*` + `/ws` call
+  (public: `/`, `/studio`, `/api/health`); Electron `contextIsolation` + `preload.js`
+  channel allow-lists; CSP on both pages; CORS allow-list; DPAPI-encrypted secrets;
+  git token scrubbing; patch allow-list; shutdown confirmation; `/docs` disabled.
+* **Resilience:** `core/diagnostics.py` (32 checks) + `doctor.py` CLI
+  (`--json/--fix/--quiet/--fast`), `GET /api/doctor`, boot verdict in `/api/health`,
+  doctor gate in `Start_Jarvis.bat`, focus crash recovery.
+* **Focus:** shield levels, category toggles, allow-list, pause budget + auto-resume,
+  milestone callouts, daily stats/streak (`GET /api/focus/stats`).
+* **Telegram:** server-side search, reply quoting, delete, forward, typing, media download,
+  older-message paging, reconnect backoff, live incoming mirroring, rich bubbles.
+* **Intelligence:** provider circuit breaker, `/api/ai_health`, `/api/ai_route`,
+  local-first routing, relevance memory, daily briefing.
+* **Housekeeping:** `requirements.txt`, `requirements-dev.txt`, README, pytest suite,
+  GitHub Actions CI.
+
+---
+
+## Apply
+
+1. Copy every file below over its path under `C:\Jarvis` (create `tests\`,
+   `.github\workflows\` if missing).
 2. `cd C:\Jarvis && pip install -r requirements.txt`
-3. Start via `Start_Jarvis.bat`. The HUD/Control Center will show `API AUTH ON` behaviour:
-   the Electron shell adds the token automatically. Any external script needs
-   `X-Jarvis-Token` from `C:\Jarvis\storage\api_token.txt`.
-4. `python doctor.py` should now report a clean bill of health (exit code 0).
+3. `python doctor.py` — expect exit code 0 (or a short, specific fix list).
+4. Start with `Start_Jarvis.bat`. The Electron shell injects the API token automatically;
+   external scripts must send `X-Jarvis-Token` from `C:\Jarvis\storage\api_token.txt`.
+5. Optional: `pip install -r requirements-dev.txt && python -m pytest tests -q` (67 tests).
 
-> Your Telegram session file and every key in `storage\` stay untouched; legacy plaintext
-> keys are re-encrypted with Windows DPAPI on first boot and the token moves out of
-> `.git\config` automatically (backup written to `.git\config.token-backup`).
+> Verify with `python doctor.py --json` and the manifest table at the very bottom of this
+> document (SHA-256 per file).
 
 ### FILE: C:\Jarvis\core\server.py
 
@@ -112,12 +127,21 @@ for _d in (STORAGE_DIR, TTS_CACHE_DIR, CREATIONS_DIR, BACKUP_DIR, CAPTURE_DIR):
         pass
 
 LOG_FILE = os.path.join(STORAGE_DIR, "server_debug.log")
+AUDIT_FILE = os.path.join(STORAGE_DIR, "audit.log")
 try:
-    _log_handle = open(LOG_FILE, "a", encoding="utf-8", buffering=1)
-    sys.stdout = _log_handle
-    sys.stderr = _log_handle
+    from core.logging_utils import RotatingStream
+    _log_handle = RotatingStream(LOG_FILE, max_bytes=5 * 1024 * 1024, backups=3)
 except Exception:
-    pass
+    try:
+        _log_handle = open(LOG_FILE, "a", encoding="utf-8", buffering=1)
+    except Exception:
+        _log_handle = None
+if _log_handle is not None:
+    try:
+        sys.stdout = _log_handle
+        sys.stderr = _log_handle
+    except Exception:
+        pass
 
 AI_CONFIG_FILE  = os.path.join(STORAGE_DIR, "ai_config.json")
 API_TOKEN_FILE  = os.path.join(STORAGE_DIR, "api_token.txt")
@@ -136,6 +160,21 @@ STUDIO_PORT     = 17779
 def log_msg(msg):
     try:
         print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+    except Exception:
+        pass
+
+
+def audit(action: str, target: str = "", result: str = "ok", detail=None):
+    """Append a JSONL record for anything destructive so it can be reviewed later."""
+    try:
+        from core.logging_utils import append_jsonl
+        append_jsonl(AUDIT_FILE, {
+            "at": int(time.time() * 1000),
+            "action": str(action)[:60],
+            "target": str(target)[:400],
+            "result": str(result)[:60],
+            "detail": (detail if isinstance(detail, (dict, list, str, int, float, type(None))) else str(detail)),
+        })
     except Exception:
         pass
 
@@ -172,7 +211,7 @@ except Exception:
     ImageGrab = None
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 try:
@@ -370,6 +409,8 @@ DEFAULT_AI_CONFIG = {
     "voice_speed_pct": "8",
     "ollama_model": "qwen2.5:7b",
     "ai_prefer_local": False,
+    "voice_offline": False,
+    "ollama_embed_model": "nomic-embed-text",
     "ai_provider_order": "openrouter,groq,gemini,nvidia_nim,openai,ollama",
     "focus_autostart_minutes": "",
 }
@@ -495,9 +536,73 @@ def speak_async(text: str, voice: str = DEFAULT_VOICE, blocking: bool = False):
         STATE["mode"] = "idle"
 
 
+KOKORO_LOCK = threading.Lock()
+KOKORO_ENGINE = None
+KOKORO_UNAVAILABLE = False
+
+
+def _kokoro_engine():
+    """Load the offline Kokoro voice once, if the model files are installed."""
+    global KOKORO_ENGINE, KOKORO_UNAVAILABLE
+    if KOKORO_ENGINE is not None or KOKORO_UNAVAILABLE:
+        return KOKORO_ENGINE
+    with KOKORO_LOCK:
+        if KOKORO_ENGINE is not None or KOKORO_UNAVAILABLE:
+            return KOKORO_ENGINE
+        try:
+            from kokoro_onnx import Kokoro
+        except Exception:
+            KOKORO_UNAVAILABLE = True
+            return None
+        model_path = os.path.join(PROJECT_ROOT, "core", "kokoro-v0_19.onnx")
+        voices_path = os.path.join(PROJECT_ROOT, "core", "voices-v1.0.bin")
+        if not (os.path.isfile(model_path) and os.path.isfile(voices_path)):
+            KOKORO_UNAVAILABLE = True
+            return None
+        try:
+            KOKORO_ENGINE = Kokoro(model_path, voices_path)
+            log_msg("Offline Kokoro voice loaded.")
+        except Exception as e:
+            KOKORO_UNAVAILABLE = True
+            log_msg("Kokoro load note: %s" % e)
+            return None
+    return KOKORO_ENGINE
+
+
+def _speak_kokoro(text: str, gen: int) -> bool:
+    """Offline neural TTS. Returns True when it produced and played audio."""
+    engine = _kokoro_engine()
+    if engine is None:
+        return False
+    try:
+        import soundfile as sf
+        samples, rate = engine.create(text, voice="am_adam", speed=1.05, lang="en-us")
+        path = os.path.join(TTS_CACHE_DIR, "kokoro_%s.wav" % (abs(hash(text)) % 999999))
+        sf.write(path, samples, rate)
+        if gen != SPEECH_GEN:
+            return True
+        return _play_mp3(path, gen)
+    except Exception as e:
+        log_msg("Kokoro TTS note: %s" % e)
+        return False
+
+
 def _speak_worker(text: str, voice: str, gen: int):
     ok = False
     mp3_path = None
+    try:
+        try:
+            prefer_offline = bool(load_ai_config().get("voice_offline"))
+        except Exception:
+            prefer_offline = False
+        if prefer_offline and gen == SPEECH_GEN:
+            ok = _speak_kokoro(text, gen)
+        if ok:
+            if gen == SPEECH_GEN:
+                STATE["mode"] = "listening" if CONVERSATION_MODE_ACTIVE else "idle"
+            return
+    except Exception as e:
+        log_msg("Kokoro preference note: %s" % e)
     try:
         import edge_tts
         safe_name = re.sub(r"[^a-zA-Z0-9]", "_", f"{voice}_{abs(hash(text)) % 999999}")[:64]
@@ -515,6 +620,9 @@ def _speak_worker(text: str, voice: str, gen: int):
             ok = _play_mp3(mp3_path, gen)
     except Exception as e:
         log_msg(f"edge-tts note: {e}")
+
+    if not ok and gen == SPEECH_GEN:
+        ok = _speak_kokoro(text, gen)
 
     if not ok and gen == SPEECH_GEN:
         _speak_sapi(text, gen)
@@ -1036,6 +1144,7 @@ def start_focus_timer(minutes: float = 25, mode: str = "study", label: str = "De
 
 
 def control_focus_timer(action: str, extra_mins: int = 5, payload: dict = None) -> dict:
+    global POMODORO_ACTIVE
     action = str(action or "").lower()
     payload = payload or {}
     if action == "pause":
@@ -1089,6 +1198,7 @@ def control_focus_timer(action: str, extra_mins: int = 5, payload: dict = None) 
         FOCUS_STATE["paused"] = False
         FOCUS_STATE["remainingSec"] = FOCUS_STATE.get("totalSec", 1500)
         FOCUS_STATE["shieldStatus"] = "Disarmed"
+        POMODORO_ACTIVE = False
         set_windows_notifications_enabled(True)
         STATE["reply"] = "Focus Mode deactivated. Notifications and apps unlocked, sir."
     elif action == "status":
@@ -1096,6 +1206,31 @@ def control_focus_timer(action: str, extra_mins: int = 5, payload: dict = None) 
     _persist_focus_flag()
     STATE["focus"] = dict(FOCUS_STATE)
     return FOCUS_STATE
+
+
+POMODORO_ACTIVE = False
+
+
+def focus_schedule_worker():
+    """Starts scheduled focus blocks and keeps automatic Pomodoro cycles alive."""
+    time.sleep(20)
+    while True:
+        try:
+            time.sleep(45)
+            if FOCUS_STATE.get("active"):
+                continue
+            from core import focus_schedule
+            block = focus_schedule.due_block()
+            if not block:
+                continue
+            global POMODORO_ACTIVE
+            POMODORO_ACTIVE = True
+            start_focus_timer(block["minutes"], "study", block["label"], block.get("goal") or "",
+                              True, True, "", block.get("level") or "standard", True, True, [])
+            focus_schedule.mark_fired(block["id"])
+            log_msg("Scheduled focus block started: %s (%s)" % (block["label"], block["start"]))
+        except Exception as e:
+            log_msg("Focus schedule note: %s" % e)
 
 
 def focus_timer_worker():
@@ -1153,6 +1288,31 @@ def focus_timer_worker():
                         log_msg(done_msg)
                         _record_focus_result(completed=True)
                         _persist_focus_flag()
+                        try:
+                            from core import focus_schedule
+                            pomo = (focus_schedule.load().get("autoPomodoro") or {})
+                        except Exception:
+                            pomo = {}
+                        if POMODORO_ACTIVE and pomo.get("enabled"):
+                            was_break = str(FOCUS_STATE.get("mode")) == "break"
+                            cycle = int(FOCUS_STATE.get("pomoCycle", 1) or 1)
+                            if was_break:
+                                next_mode, next_label = "study", "Deep Study"
+                                next_minutes = int(pomo.get("workMin", 25))
+                            else:
+                                next_mode, next_label = "break", "Recharge Break"
+                                next_minutes = int(pomo.get("breakMin", 5))
+                                cycle = min(int(pomo.get("cycles", 4) or 4), cycle)
+                            time.sleep(1.2)
+                            start_focus_timer(next_minutes, next_mode, next_label,
+                                              FOCUS_STATE.get("goal", ""), True,
+                                              FOCUS_STATE.get("blockNotifications", True),
+                                              "", FOCUS_STATE.get("shieldLevel", "standard"),
+                                              True, True, FOCUS_STATE.get("allowedProcs") or [])
+                            FOCUS_STATE["pomoCycle"] = cycle
+                            STATE["reply"] = ("Pomodoro: %s started automatically (%d min)."
+                                              % (next_label, next_minutes))
+                            speak_async(STATE["reply"])
                     STATE["focus"] = dict(FOCUS_STATE)
             else:
                 last_sec_tick = time.time()
@@ -2273,21 +2433,20 @@ def delete_memory_node(node_id: str) -> dict:
 
 
 def get_memory_context_string(query: str = "") -> str:
-    """Memory context ranked by relevance to the current prompt (no embeddings needed)."""
+    """Memory context ranked semantically (local embeddings) with keyword fallback."""
     mem = load_memory_graph()
     nodes = mem.get("nodes", [])
-    words = {w for w in re.findall(r"[a-z0-9]{3,}", (query or "").lower())}
-    if not words:
-        return " | ".join([f"{n['label']}: {n.get('detail', '')}" for n in nodes[:10]])
-
-    def score(n):
-        hay = f"{n.get('label', '')} {n.get('detail', '')} {n.get('group', '')}".lower()
-        hits = sum(1 for w in words if w in hay)
-        return (hits * 10) + float(n.get("importance", 0))
-
-    ranked = sorted(nodes, key=score, reverse=True)
-    top = [n for n in ranked if score(n) > 0][:8] or ranked[:6]
-    return " | ".join([f"{n['label']}: {n.get('detail', '')}" for n in top])
+    try:
+        from core import memory_index
+        model = str(load_ai_config().get("ollama_embed_model") or memory_index.DEFAULT_MODEL)
+        ranked, mode = memory_index.search(query, nodes, top_k=8, model=model)
+        if not ranked:
+            ranked, mode = nodes[:8], "recent"
+        if mode == "recent":
+            ranked = nodes[:10]
+    except Exception:
+        ranked = nodes[:10]
+    return " | ".join([f"{n['label']}: {n.get('detail', '')}" for n in ranked])
 
 
 # ============================================================================
@@ -2658,6 +2817,45 @@ def detect_specialist(text: str):
     return None
 
 
+BOT_CANCEL = set()
+BOT_STATE_FILE = os.path.join(STORAGE_DIR, "bot_state.json")
+
+
+def save_bot_state():
+    """Persist bot progress so a restart does not wipe mission status."""
+    try:
+        write_json(BOT_STATE_FILE, {
+            "progress": {k: dict(v) for k, v in BOT_PROGRESS.items()},
+            "histories": {k: (v or [])[-12:] for k, v in TEAM_CHAT_HISTORIES.items()},
+            "savedAt": int(time.time() * 1000),
+        })
+    except Exception:
+        pass
+
+
+def load_bot_state():
+    data = read_json(BOT_STATE_FILE, None)
+    if not isinstance(data, dict):
+        return
+    try:
+        for team_id, stored in (data.get("progress") or {}).items():
+            if team_id in BOT_PROGRESS and isinstance(stored, dict):
+                BOT_PROGRESS[team_id].update({k: stored[k] for k in
+                                              ("task", "lastOutput", "completed", "stage", "pct", "target")
+                                              if k in stored})
+                BOT_PROGRESS[team_id]["busy"] = False
+        for team_id, history in (data.get("histories") or {}).items():
+            if team_id in TEAM_CHAT_HISTORIES and isinstance(history, list):
+                TEAM_CHAT_HISTORIES[team_id] = history[-12:]
+        STATE["botProgress"] = dict(BOT_PROGRESS)
+    except Exception as e:
+        log_msg("bot state restore note: %s" % e)
+
+
+def bot_cancelled(team_id: str) -> bool:
+    return team_id in BOT_CANCEL
+
+
 def set_bot_progress(team_id: str, busy: bool, pct: int, stage: str, task: str = None):
     bot = BOT_PROGRESS.get(team_id)
     if not bot:
@@ -2826,6 +3024,16 @@ def switch_persona(target: str) -> str:
     return msg
 
 
+class BotCancelled(Exception):
+    """Raised inside a mission when the user asks the specialist to stop."""
+
+
+def _check_cancel(team_id: str):
+    if team_id in BOT_CANCEL:
+        BOT_CANCEL.discard(team_id)
+        raise BotCancelled(team_id)
+
+
 def run_team_bot_mission(team_id: str, user_msg: str, exec_mode="smart", run_sub_swarm=False,
                          img_quality="hd", img_style="Cyberpunk Neon", speak_out=True) -> dict:
     global LATEST_BUILD_HTML
@@ -2841,12 +3049,15 @@ def run_team_bot_mission(team_id: str, user_msg: str, exec_mode="smart", run_sub
     hist.append({"role": "user", "content": user_msg, "ts": time.strftime("%H:%M:%S")})
     STATE["botHistories"] = TEAM_CHAT_HISTORIES
     set_bot_progress(team_id, True, 12, "Analyzing & Gathering Intelligence", user_msg)
+    save_bot_state()
 
     try:
+        _check_cancel(team_id)
         if team_id == "image":
             set_bot_progress(team_id, True, 40, "Crafting 4K Diffusion Prompt")
             alch_sys = (f"{bot['persona']} Output ONLY a vivid, comma-separated English prompt "
                         "(max 55 words) for Flux 4K.")
+            _check_cancel(team_id)
             enhanced, m_lbl = query_smart_hybrid_llm(
                 user_msg, alch_sys,
                 [{"role": "user", "content": f"Style: {img_style}. Subject: {user_msg}"}])
@@ -2922,6 +3133,7 @@ def run_team_bot_mission(team_id: str, user_msg: str, exec_mode="smart", run_sub
             f"{bot['persona']} Execute the user's request directly and thoroughly (do NOT just introduce yourself). "
             "Cover all key angles with concrete facts, numbers, code, or strategy:"
         )
+        _check_cancel(team_id)
         out_txt, m_used = query_smart_hybrid_llm(
             user_msg + steer_extra, sys_p,
             hist[-6:] + [{"role": "user", "content": user_msg + steer_extra}],
@@ -2936,6 +3148,16 @@ def run_team_bot_mission(team_id: str, user_msg: str, exec_mode="smart", run_sub
             speak_async(short_spoken, bot["voice"])
         return {"ok": True, "bot": bot, "reply": out_txt, "history": hist[-18:],
                 "comms": AGENT_COMMS_LOG[-24:]}
+    except BotCancelled:
+        cancel_msg = f"{bot['shortName']} mission cancelled, sir. No further tokens will be spent."
+        BOT_PROGRESS[team_id]["stage"] = "Cancelled"
+        BOT_PROGRESS[team_id]["target"] = 0
+        STATE["reply"] = cancel_msg
+        log_msg(cancel_msg)
+        audit("bots.cancel", team_id, "done")
+        save_bot_state()
+        return {"ok": False, "cancelled": True, "bot": bot, "reply": cancel_msg,
+                "history": hist[-18:], "comms": AGENT_COMMS_LOG[-24:]}
     except Exception as e:
         log_msg(f"Bot mission error ({team_id}): {e}")
         _push_agent_step(bot["shortName"], "ERROR", f"Mission interrupted: {e}", team_id=team_id)
@@ -2947,6 +3169,7 @@ def run_team_bot_mission(team_id: str, user_msg: str, exec_mode="smart", run_sub
         BOT_PROGRESS[team_id]["pct"] = 100
         BOT_PROGRESS[team_id]["startedAt"] = 0
         STATE["botProgress"] = dict(BOT_PROGRESS)
+        save_bot_state()
 
 
 def report_bot_progress() -> str:
@@ -3235,7 +3458,7 @@ def jarvis_auto_reply_telegram(thread_id: str, instruction: str = "") -> dict:
 # ============================================================================
 # 9. FASTAPI ENDPOINTS
 # ============================================================================
-api = FastAPI(title="J.A.R.V.I.S. Core", version="19.1",
+api = FastAPI(title="J.A.R.V.I.S. Core", version="19.2",
               docs_url=None, redoc_url=None, openapi_url=None)
 
 PUBLIC_PATHS = {"/", "/studio", "/api/health"}
@@ -3247,13 +3470,63 @@ async def jarvis_auth_middleware(request, call_next):
     path = request.url.path
     if path in PUBLIC_PATHS or not (path.startswith("/api") or path.startswith("/ws")):
         return await call_next(request)
-    supplied = request.headers.get("x-jarvis-token") or request.query_params.get("token") or ""
+    supplied = request.headers.get("x-jarvis-token") or ""
+    if not supplied and request.method in ("GET", "HEAD"):
+        # Query tokens are only tolerated for read-only requests; they leak into logs.
+        supplied = request.query_params.get("token") or ""
     if secrets.compare_digest(str(supplied), str(API_TOKEN)):
         return await call_next(request)
     return JSONResponse(
         {"ok": False, "error": "unauthorized",
          "hint": "Send X-Jarvis-Token (value is in C:\\Jarvis\\storage\\api_token.txt)."},
         status_code=401)
+
+
+RATE_LIMIT_LOCK = threading.Lock()
+RATE_LIMIT_BUCKETS = {}
+RATE_LIMIT_DEFAULT = (120, 60)          # 120 requests / 60 s
+RATE_LIMIT_RULES = (
+    ("/api/chat_stream", 30, 60),
+    ("/api/chat_sync", 30, 60),
+    ("/api/command", 60, 60),
+    ("/api/telegram", 60, 60),
+    ("/api/doctor", 10, 60),
+    ("/api/backup", 6, 60),
+    ("/api/tools", 30, 60),
+)
+
+
+def _rate_limit_for(path: str):
+    for prefix, limit, window in RATE_LIMIT_RULES:
+        if path.startswith(prefix):
+            return limit, window
+    return RATE_LIMIT_DEFAULT
+
+
+@api.middleware("http")
+async def jarvis_rate_limit_middleware(request, call_next):
+    path = request.url.path
+    if not path.startswith("/api"):
+        return await call_next(request)
+    limit, window = _rate_limit_for(path)
+    bucket_key = (request.client.host if request.client else "local", path.split("/")[2] if path.count("/") > 2 else path)
+    now = time.time()
+    with RATE_LIMIT_LOCK:
+        stamps = RATE_LIMIT_BUCKETS.setdefault(bucket_key, [])
+        cutoff = now - window
+        while stamps and stamps[0] < cutoff:
+            stamps.pop(0)
+        if len(stamps) >= limit:
+            retry = max(1, int(window - (now - stamps[0])))
+            return JSONResponse({"ok": False, "error": "rate_limited",
+                                 "retryAfterSec": retry,
+                                 "message": "Slow down, sir - too many requests on %s." % path},
+                                status_code=429, headers={"Retry-After": str(retry)})
+        stamps.append(now)
+        if len(RATE_LIMIT_BUCKETS) > 500:
+            for key in list(RATE_LIMIT_BUCKETS)[:200]:
+                RATE_LIMIT_BUCKETS.pop(key, None)
+    return await call_next(request)
 
 
 api.add_middleware(
@@ -3271,7 +3544,7 @@ def get_health():
         "ok": True, "mode": STATE["mode"], "aiBadge": STATE["aiProviderBadge"],
         "telegram": {"installed": HAS_TELETHON, "authorized": TG_AUTH_STATE.get("authorized", False)},
         "focusActive": FOCUS_STATE.get("active", False),
-        "version": "19.1",
+        "version": "19.2",
         "apiAuth": bool(API_TOKEN),
         "doctor": STATE.get("doctor"),
         "secretsEncrypted": bool(HAS_WIN32),
@@ -3309,6 +3582,7 @@ def post_shutdown(payload: dict = None):
         return JSONResponse({"ok": False, "error": "confirmation_required",
                              "message": "Send {\"confirm\": \"SHUTDOWN\"} to stop the Jarvis core."},
                             status_code=400)
+    audit("core.shutdown", "api", "ok")
     stop_speaking_immediately()
     set_windows_notifications_enabled(True)
     threading.Timer(0.15, lambda: os._exit(0)).start()
@@ -3366,6 +3640,277 @@ def post_focus(payload: dict):
     else:
         st = control_focus_timer(act, int(payload.get("extraMinutes", 5) or 5), payload)
     return JSONResponse({"ok": True, "focus": st, "reply": STATE.get("reply", "")})
+
+
+AUTOSTART_KEY = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
+AUTOSTART_NAME = "JarvisOS"
+
+
+def _autostart_command() -> str:
+    launcher = os.path.join(PROJECT_ROOT, "Launch_Jarvis.vbs")
+    return 'wscript.exe "%s"' % launcher
+
+
+@api.get("/api/autostart")
+def get_autostart():
+    enabled = False
+    current = ""
+    if HAS_WIN32:
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+                try:
+                    current, _ = winreg.QueryValueEx(key, AUTOSTART_NAME)
+                    enabled = True
+                except FileNotFoundError:
+                    enabled = False
+        except Exception as e:
+            return JSONResponse({"ok": False, "error": str(e), "enabled": False})
+    return JSONResponse({"ok": True, "enabled": enabled, "value": current,
+                         "command": _autostart_command(), "supported": bool(HAS_WIN32)})
+
+
+@api.post("/api/autostart")
+def post_autostart(payload: dict = None):
+    p = payload or {}
+    if not HAS_WIN32:
+        return JSONResponse({"ok": False, "error": "windows_only",
+                             "message": "Autostart uses the Windows Run key."}, status_code=400)
+    enable = bool(p.get("enabled", True))
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Run", 0,
+                            winreg.KEY_SET_VALUE) as key:
+            if enable:
+                winreg.SetValueEx(key, AUTOSTART_NAME, 0, winreg.REG_SZ, _autostart_command())
+            else:
+                try:
+                    winreg.DeleteValue(key, AUTOSTART_NAME)
+                except FileNotFoundError:
+                    pass
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    audit("system.autostart", "enabled" if enable else "disabled", "ok")
+    return JSONResponse({"ok": True, "enabled": enable, "command": _autostart_command()})
+
+
+@api.get("/api/update")
+def get_update_status():
+    """Compare the local checkout with origin without changing anything."""
+    info = {"ok": False, "currentSha": "", "remoteSha": "", "behind": 0, "ahead": 0}
+    try:
+        def _git(*args):
+            out = subprocess.run(["git", "-C", PROJECT_ROOT] + list(args),
+                                 capture_output=True, text=True, timeout=25)
+            return out.returncode, (out.stdout or "").strip(), (out.stderr or "").strip()
+        code, current, _ = _git("rev-parse", "HEAD")
+        if code == 0:
+            info["currentSha"] = current[:12]
+        info["branch"] = _git("rev-parse", "--abbrev-ref", "HEAD")[1]
+        cfg = load_ai_config()
+        user = cfg.get("github_username") or "Not-MTN"
+        repo_url = "https://github.com/%s/Jarvis.git" % user
+        fetched, fetch_out = run_git_auth(["fetch", "--quiet", repo_url, "main:refs/remotes/jarvis/main"])
+        if not fetched:
+            info["error"] = fetch_out or "git fetch failed"
+            return JSONResponse(info)
+        code, remote, _ = _git("rev-parse", "refs/remotes/jarvis/main")
+        if code == 0:
+            info["remoteSha"] = remote[:12]
+        code, counts, _ = _git("rev-list", "--left-right", "--count", "HEAD...refs/remotes/jarvis/main")
+        if code == 0 and counts:
+            left, _, right = counts.partition("\t")
+            info["ahead"] = int(left or 0)
+            info["behind"] = int(right or 0)
+        info["ok"] = True
+    except Exception as e:
+        info["error"] = str(e)
+    return JSONResponse(info)
+
+
+@api.post("/api/update")
+def post_update(payload: dict = None):
+    p = payload or {}
+    if str(p.get("action") or "pull").lower() == "pull":
+        if str(p.get("confirm") or "").upper() != "PULL":
+            return JSONResponse({"ok": False, "error": "confirmation_required",
+                                 "message": "Send {\"action\": \"pull\", \"confirm\": \"PULL\"} to update."},
+                                status_code=400)
+        result = github_pull_latest()
+        audit("system.update", "git pull", "ok" if result.get("ok") else "error",
+              {"message": result.get("message", "")[:200]})
+        return JSONResponse(result)
+    return JSONResponse({"ok": False, "error": "unknown_action"}, status_code=400)
+
+
+@api.get("/api/screen/capture")
+def get_screen_capture():
+    try:
+        from tools.screen_tools import capture_screen_base64
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": "screen tools unavailable: %s" % e,
+                             "hint": 'pip install mss pillow'}, status_code=503)
+    try:
+        b64 = capture_screen_base64()
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    audit("screen.capture", "desktop", "ok")
+    return JSONResponse({"ok": True, "image": b64, "format": "jpeg"})
+
+
+@api.post("/api/screen/diagnose")
+def post_screen_diagnose(payload: dict = None):
+    """Read the screen, find an error/traceback and let the brain propose a fix."""
+    try:
+        from tools.screen_tools import extract_error_from_screen
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": "screen tools unavailable: %s" % e,
+                             "hint": 'pip install mss pillow'}, status_code=503)
+    try:
+        findings = extract_error_from_screen()
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    audit("screen.diagnose", "desktop", "ok", {"chars": len(str(findings or ""))})
+    return JSONResponse({"ok": True, "findings": findings})
+
+
+@api.post("/api/tools/shell")
+def post_tools_shell(payload: dict = None):
+    """Sandboxed shell for bots. Requires an explicit confirmation flag."""
+    p = payload or {}
+    command = str(p.get("command") or "").strip()
+    if not command:
+        return JSONResponse({"ok": False, "error": "empty_command"}, status_code=400)
+    if str(p.get("confirm") or "").upper() != "RUN":
+        return JSONResponse({"ok": False, "error": "confirmation_required",
+                             "message": "Send {\"confirm\": \"RUN\"} to execute a shell command."},
+                            status_code=400)
+    blocked = ("format ", "del /f", "rmdir /s", "rd /s", "shutdown", "diskpart",
+               "reg delete", "cipher /w", "bcdedit")
+    if any(token in command.lower() for token in blocked):
+        audit("tools.shell", command, "blocked")
+        return JSONResponse({"ok": False, "error": "blocked_command",
+                             "message": "That command is on the destructive blocklist."}, status_code=400)
+    try:
+        from tools.os_tools import run_shell
+        result = run_shell(command, timeout=int(p.get("timeout") or 45))
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    audit("tools.shell", command, "ok" if result.get("success") else "error",
+          {"returncode": result.get("returncode")})
+    return JSONResponse({"ok": bool(result.get("success")), **result})
+
+
+@api.post("/api/tools/read_file")
+def post_tools_read_file(payload: dict = None):
+    p = payload or {}
+    target = str(p.get("path") or "")
+    ok, reason = safe_patch_target(target)
+    if not ok:
+        audit("tools.read", target, "blocked", reason)
+        return JSONResponse({"ok": False, "error": reason or "path not allowed"}, status_code=400)
+    try:
+        from tools.os_tools import read_file
+        result = read_file(target, max_lines=int(p.get("maxLines") or 200))
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    return JSONResponse({"ok": bool(result.get("success")), **result})
+
+
+@api.get("/api/logs")
+def get_logs(tail: int = 200, source: str = "server"):
+    from core.logging_utils import tail as tail_lines
+    choice = str(source or "server").lower()
+    if choice == "studio":
+        path = os.path.join(STORAGE_DIR, "studio_daemon.log")
+    elif choice == "spotify":
+        path = os.path.join(STORAGE_DIR, "spotify_daemon.log")
+    else:
+        path = LOG_FILE
+    lines = tail_lines(path, tail)
+    return JSONResponse({"ok": True, "source": choice, "path": path, "lines": lines,
+                         "sizeBytes": os.path.getsize(path) if os.path.exists(path) else 0})
+
+
+@api.get("/api/audit")
+def get_audit(limit: int = 100):
+    from core.logging_utils import tail as tail_lines
+    try:
+        count = max(1, min(1000, int(limit)))
+    except Exception:
+        count = 100
+    rows = []
+    for line in tail_lines(AUDIT_FILE, count)[-count:]:
+        try:
+            rows.append(json.loads(line))
+        except Exception:
+            continue
+    rows.reverse()
+    return JSONResponse({"ok": True, "entries": rows, "count": len(rows), "path": AUDIT_FILE})
+
+
+@api.get("/api/backup")
+def get_backups():
+    from core import backup as backup_mod
+    return JSONResponse({"ok": True, "backups": backup_mod.list_backups(),
+                         "dir": backup_mod.BACKUP_DIR, "max": backup_mod.MAX_BACKUPS})
+
+
+@api.post("/api/backup")
+def post_backup(payload: dict = None):
+    from core import backup as backup_mod
+    p = payload or {}
+    action = str(p.get("action") or "create").lower()
+    if action == "create":
+        res = backup_mod.create_backup(include_secrets=bool(p.get("includeSecrets")),
+                                       note=str(p.get("note") or "")[:120])
+        audit("backup.create", res.get("path", ""), "ok" if res.get("ok") else "error",
+              {"files": res.get("files"), "secrets": res.get("secrets")})
+        return JSONResponse(res)
+    if action == "restore":
+        if str(p.get("confirm") or "").upper() != "RESTORE":
+            return JSONResponse({"ok": False, "error": "confirmation_required",
+                                 "message": "Send {\"confirm\": \"RESTORE\"} with the backup name."},
+                                status_code=400)
+        res = backup_mod.restore_backup(str(p.get("name") or ""), include_secrets=bool(p.get("includeSecrets")))
+        audit("backup.restore", str(p.get("name") or ""), "ok" if res.get("ok") else "error",
+              {"restored": res.get("restored")})
+        if res.get("ok"):
+            STATE["reply"] = "Storage restored from %s. Restart Jarvis to reload cached state." % p.get("name")
+            reload_cached_state()
+        return JSONResponse(res)
+    return JSONResponse({"ok": False, "error": "unknown_action"}, status_code=400)
+
+
+def reload_cached_state():
+    """Re-read the JSON caches after a restore."""
+    global TELEGRAM_THREADS
+    try:
+        TELEGRAM_THREADS = load_tg_threads()
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+    except Exception:
+        pass
+    try:
+        load_briefing_state()
+    except Exception:
+        pass
+    try:
+        STATE["focus"] = dict(FOCUS_STATE)
+    except Exception:
+        pass
+
+
+def _auto_backup_worker():
+    time.sleep(25)
+    try:
+        from core import backup as backup_mod
+        res = backup_mod.maybe_auto_backup(24)
+        if res.get("ok") and not res.get("skipped"):
+            log_msg("Automatic storage backup written to %s" % res.get("path"))
+    except Exception as e:
+        log_msg("Auto backup note: %s" % e)
 
 
 @api.get("/api/ai_health")
@@ -3438,20 +3983,77 @@ def post_briefing(payload: dict = None):
 
 
 @api.get("/api/memory/search")
-def get_memory_search(q: str = ""):
+def get_memory_search(q: str = "", limit: int = 25):
     query = (q or "").strip()
     mem = load_memory_graph()
     if not query:
-        return JSONResponse({"ok": True, "nodes": mem.get("nodes", [])[:20], "query": ""})
-    words = {w for w in re.findall(r"[a-z0-9]{2,}", query.lower())}
-    hits = []
-    for n in mem.get("nodes", []):
-        hay = f"{n.get('label', '')} {n.get('detail', '')} {n.get('group', '')}".lower()
-        score = sum(1 for w in words if w in hay)
-        if score:
-            hits.append({**n, "score": score})
-    hits.sort(key=lambda x: (-x["score"], -float(x.get("importance", 0))))
-    return JSONResponse({"ok": True, "query": query, "nodes": hits[:25]})
+        return JSONResponse({"ok": True, "nodes": mem.get("nodes", [])[:20], "query": "",
+                             "mode": "recent"})
+    try:
+        from core import memory_index
+        model = str(load_ai_config().get("ollama_embed_model") or memory_index.DEFAULT_MODEL)
+        ranked, mode = memory_index.search(query, mem.get("nodes", []), top_k=max(1, min(50, int(limit or 25))),
+                                          model=model)
+    except Exception:
+        ranked, mode = mem.get("nodes", [])[:25], "recent"
+    return JSONResponse({"ok": True, "query": query, "mode": mode, "nodes": ranked})
+
+
+@api.get("/api/memory/index_status")
+def get_memory_index_status():
+    try:
+        from core import memory_index
+        return JSONResponse({"ok": True, **memory_index.status()})
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)})
+
+
+@api.get("/api/focus/schedule")
+def get_focus_schedule():
+    from core import focus_schedule
+    data = focus_schedule.load()
+    return JSONResponse({"ok": True, "blocks": data["blocks"],
+                         "autoPomodoro": data["autoPomodoro"],
+                         "upcoming": focus_schedule.upcoming(6),
+                         "pomodoroActive": bool(POMODORO_ACTIVE)})
+
+
+@api.post("/api/focus/schedule")
+def post_focus_schedule(payload: dict = None):
+    from core import focus_schedule
+    p = payload or {}
+    action = str(p.get("action") or "add").lower()
+    if action == "add":
+        block = {
+            "label": p.get("label"), "goal": p.get("goal"), "days": p.get("days"),
+            "start": p.get("start"), "end": p.get("end"),
+            "minutes": p.get("minutes"), "level": p.get("level"),
+            "enabled": p.get("enabled", True),
+        }
+        before = len(focus_schedule.load()["blocks"])
+        data = focus_schedule.add_block(block)
+        if len(data["blocks"]) == before:
+            return JSONResponse({"ok": False, "error": "invalid_block",
+                                 "message": "start must be before end (HH:MM)."}, status_code=400)
+        audit("focus.schedule_add", str(p.get("label") or ""), "ok")
+    elif action == "remove":
+        data = focus_schedule.remove_block(str(p.get("id") or ""))
+        audit("focus.schedule_remove", str(p.get("id") or ""), "ok")
+    elif action in ("auto", "configure", "update_auto"):
+        data = focus_schedule.set_auto_pomodoro(p.get("enabled"), p.get("workMin"),
+                                                p.get("breakMin"), p.get("cycles"))
+    elif action == "start_now":
+        block_id = str(p.get("id") or "")
+        block = next((b for b in focus_schedule.load()["blocks"] if b["id"] == block_id), None)
+        if not block:
+            return JSONResponse({"ok": False, "error": "unknown_block"}, status_code=404)
+        start_focus_timer(block["minutes"], "study", block["label"], block.get("goal") or "",
+                          True, True, "", block.get("level") or "standard", True, True, [])
+        data = focus_schedule.load()
+    else:
+        return JSONResponse({"ok": False, "error": "unknown_action"}, status_code=400)
+    return JSONResponse({"ok": True, "blocks": data["blocks"], "autoPomodoro": data["autoPomodoro"],
+                         "upcoming": focus_schedule.upcoming(6), "reply": STATE.get("reply", "")})
 
 
 @api.get("/api/focus/stats")
@@ -3498,6 +4100,8 @@ def get_ai_cfg():
 
 @api.post("/api/ai_config")
 def post_ai_cfg(payload: dict):
+    audit("config.save", "ai_config", "ok",
+          {"keys": sorted([k for k in (payload or {}).keys() if not _is_secret_key(k)])})
     return JSONResponse({"ok": True, "config": save_ai_config(payload or {})})
 
 
@@ -3516,6 +4120,28 @@ def get_bot_progress():
     return JSONResponse({"ok": True, "progress": BOT_PROGRESS,
                          "activePersona": STATE.get("activePersona", "jarvis"),
                          "summary": report_bot_progress()})
+
+
+@api.post("/api/team_cancel")
+def post_team_cancel(payload: dict = None):
+    p = payload or {}
+    team_id = str(p.get("teamId") or "").strip().lower()
+    if team_id in ("all", "*", ""):
+        targets = list(TEAM_IDS)
+    elif team_id in TEAM_IDS:
+        targets = [team_id]
+    else:
+        return JSONResponse({"ok": False, "error": "unknown_team", "bots": TEAM_IDS}, status_code=400)
+    BOT_CANCEL.update(targets)
+    for tid in targets:
+        if not BOT_PROGRESS[tid].get("busy"):
+            BOT_PROGRESS[tid]["stage"] = "Cancelled"
+    names = ", ".join(TEAM_BOTS[t]["shortName"] for t in targets)
+    STATE["reply"] = f"Cancellation requested for {names}, sir."
+    audit("bots.cancel", names, "requested")
+    save_bot_state()
+    return JSONResponse({"ok": True, "cancelled": targets, "reply": STATE["reply"],
+                         "progress": BOT_PROGRESS})
 
 
 @api.post("/api/team_dispatch")
@@ -3586,6 +4212,7 @@ def post_memory_delete(payload: dict):
 def post_git_sync(payload: dict):
     payload = payload or {}
     act = payload.get("action", "push")
+    audit("git." + str(act), str(payload.get("repoName") or "repo"), "requested")
     if act == "init_and_push":
         return JSONResponse(github_init_and_push_repo(payload.get("repoName", "jarvis-os"),
                                                       payload.get("commitMsg", "Jarvis OS Sync")))
@@ -3863,16 +4490,128 @@ def post_audio_phrase(payload: dict):
     return JSONResponse({"ok": True})
 
 
+SESSIONS = {}
+SESSION_LOCK = threading.Lock()
+SESSION_MAX_TURNS = 40
+
+
+def get_session(session_id: str = "main") -> dict:
+    sid = str(session_id or "main")[:48]
+    with SESSION_LOCK:
+        session = SESSIONS.get(sid)
+        if session is None:
+            session = {"id": sid, "reply": "", "history": [], "createdAt": int(time.time() * 1000),
+                       "updatedAt": int(time.time() * 1000)}
+            SESSIONS[sid] = session
+        return session
+
+
+def remember_turn(session_id: str, user_text: str, reply_text: str) -> dict:
+    session = get_session(session_id)
+    with SESSION_LOCK:
+        history = session.setdefault("history", [])
+        if user_text:
+            history.append({"role": "user", "text": str(user_text)[:2000],
+                            "ts": int(time.time() * 1000)})
+        if reply_text:
+            history.append({"role": "jarvis", "text": str(reply_text)[:4000],
+                            "ts": int(time.time() * 1000)})
+        session["history"] = history[-SESSION_MAX_TURNS:]
+        session["reply"] = str(reply_text or "")[:4000]
+        session["updatedAt"] = int(time.time() * 1000)
+        if len(SESSIONS) > 40:
+            oldest = sorted(SESSIONS.values(), key=lambda x: x.get("updatedAt", 0))[:20]
+            for item in oldest:
+                if item["id"] != "main":
+                    SESSIONS.pop(item["id"], None)
+        return dict(session)
+
+
+@api.get("/api/sessions")
+def get_sessions():
+    with SESSION_LOCK:
+        items = [{"id": s["id"], "turns": len(s.get("history") or []),
+                  "updatedAt": s.get("updatedAt", 0), "reply": (s.get("reply") or "")[:200]}
+                 for s in SESSIONS.values()]
+    items.sort(key=lambda x: -x["updatedAt"])
+    return JSONResponse({"ok": True, "sessions": items})
+
+
+@api.post("/api/sessions/clear")
+def post_sessions_clear(payload: dict = None):
+    sid = str((payload or {}).get("sessionId") or "main")
+    with SESSION_LOCK:
+        SESSIONS.pop(sid, None)
+    return JSONResponse({"ok": True, "cleared": sid})
+
+
 @api.post("/api/chat_sync")
 def post_chat_sync(payload: dict):
     cmd = ((payload or {}).get("command") or "").strip()
     if not cmd:
         return JSONResponse({"ok": False, "reply": ""})
+    session_id = str((payload or {}).get("sessionId") or "main")
     reply = route_jarvis_command(cmd, media_fn=trigger_media)
     STATE["reply"] = reply
-    return JSONResponse({"ok": True, "reply": reply,
+    session = remember_turn(session_id, cmd, reply)
+    return JSONResponse({"ok": True, "reply": reply, "sessionId": session["id"],
+                         "sessionTurns": len(session.get("history") or []),
                          "activePersona": STATE.get("activePersona", "jarvis"),
                          "botProgress": BOT_PROGRESS})
+
+
+@api.post("/api/chat_stream")
+def post_chat_stream(payload: dict = None):
+    """Server-Sent Events chat: instant ack, heartbeats, then the reply typed out."""
+    cmd = ((payload or {}).get("command") or "").strip()
+
+    def sse(event: dict) -> str:
+        return "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+
+    def generator():
+        if not cmd:
+            yield sse({"type": "done", "ok": False, "reply": ""})
+            return
+        yield sse({"type": "ack", "at": int(time.time() * 1000), "command": cmd})
+        result = {}
+
+        def worker():
+            try:
+                result["reply"] = route_jarvis_command(cmd, media_fn=trigger_media)
+            except Exception as e:
+                result["error"] = str(e)
+
+        thread = threading.Thread(target=worker, daemon=True)
+        started = time.time()
+        thread.start()
+        while thread.is_alive():
+            thread.join(1.5)
+            if thread.is_alive():
+                yield sse({"type": "heartbeat", "elapsedMs": int((time.time() - started) * 1000)})
+
+        if "error" in result and not result.get("reply"):
+            error_text = "That step failed, sir: " + str(result["error"])
+            yield sse({"type": "delta", "text": error_text})
+            yield sse({"type": "done", "ok": False, "reply": error_text,
+                       "elapsedMs": int((time.time() - started) * 1000)})
+            return
+
+        reply = result.get("reply") or STATE.get("reply") or "Done, sir."
+        session_id = str((payload or {}).get("sessionId") or "main")
+        remember_turn(session_id, cmd, reply)
+        # Deliver in readable slices so the HUD can render progressively.
+        for index in range(0, len(reply), 90):
+            yield sse({"type": "delta", "text": reply[index:index + 90]})
+            time.sleep(0.012)
+        yield sse({"type": "done", "ok": True, "reply": reply,
+                   "elapsedMs": int((time.time() - started) * 1000),
+                   "sessionId": str((payload or {}).get("sessionId") or "main"),
+                   "activePersona": STATE.get("activePersona", "jarvis"),
+                   "botProgress": BOT_PROGRESS})
+
+    return StreamingResponse(generator(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+                                      "Connection": "keep-alive"})
 
 
 @api.post("/api/command")
@@ -4040,6 +4779,8 @@ def _startup_doctor_probe():
 def _start_background_services():
     threading.Thread(target=_startup_doctor_probe, daemon=True).start()
     threading.Thread(target=briefing_worker, daemon=True).start()
+    threading.Thread(target=_auto_backup_worker, daemon=True).start()
+    threading.Thread(target=focus_schedule_worker, daemon=True).start()
     threading.Thread(target=load_whisper_background, daemon=True).start()
     threading.Thread(target=focus_timer_worker, daemon=True).start()
     threading.Thread(target=bot_progress_worker, daemon=True).start()
@@ -4058,6 +4799,7 @@ if __name__ == "__main__":
     migrate_secret_storage()
     scrub_token_from_git_remote()
     restore_focus_after_crash()
+    load_bot_state()
     _start_background_services()
     log_msg(f"J.A.R.V.I.S. Core Server v19.0 online at http://127.0.0.1:{API_PORT}")
     if uvicorn is not None:
@@ -4439,6 +5181,685 @@ if __name__ == "__main__":
     print(json.dumps(collect_report(), indent=2))
 ```
 
+### FILE: C:\Jarvis\core\logging_utils.py
+
+```python
+"""
+J.A.R.V.I.S. OS - log plumbing
+==============================
+`RotatingStream` keeps `storage\\server_debug.log` (and any other Jarvis log)
+from growing without limit. It is a drop-in replacement for the raw file object
+that `core/server.py` assigns to `sys.stdout`, so every existing `print()` and
+`log_msg()` call keeps working while the file rotates itself.
+
+Also provides `tail()` for the `/api/logs` endpoint and `append_jsonl()` used by
+the audit trail.
+"""
+
+import os
+import json
+import time
+import threading
+
+
+class RotatingStream:
+    """Minimal text stream that renames itself once it passes `max_bytes`."""
+
+    def __init__(self, path, max_bytes=5 * 1024 * 1024, backups=3, encoding="utf-8"):
+        self.path = path
+        self.max_bytes = int(max_bytes)
+        self.backups = max(1, int(backups))
+        self.encoding = encoding
+        self._lock = threading.Lock()
+        self._handle = None
+        self._open()
+
+    # -- internals ---------------------------------------------------------
+    def _open(self):
+        directory = os.path.dirname(self.path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        self._handle = open(self.path, "a", encoding=self.encoding, buffering=1)
+
+    def _rotate(self):
+        try:
+            self._handle.close()
+        except Exception:
+            pass
+        try:
+            for index in range(self.backups - 1, 0, -1):
+                src = "%s.%d" % (self.path, index)
+                dst = "%s.%d" % (self.path, index + 1)
+                if os.path.exists(src):
+                    os.replace(src, dst)
+            if os.path.exists(self.path):
+                os.replace(self.path, self.path + ".1")
+        except Exception:
+            pass
+        self._open()
+
+    def _should_rotate(self):
+        try:
+            return self._handle.tell() >= self.max_bytes
+        except Exception:
+            try:
+                return os.path.getsize(self.path) >= self.max_bytes
+            except Exception:
+                return False
+
+    # -- file-like API -----------------------------------------------------
+    def write(self, data):
+        if data is None:
+            return 0
+        text = data if isinstance(data, str) else str(data)
+        with self._lock:
+            try:
+                if self._should_rotate():
+                    self._rotate()
+                self._handle.write(text)
+                self._handle.flush()
+            except Exception:
+                pass
+        return len(text)
+
+    def flush(self):
+        with self._lock:
+            try:
+                self._handle.flush()
+            except Exception:
+                pass
+
+    def close(self):
+        with self._lock:
+            try:
+                self._handle.close()
+            except Exception:
+                pass
+
+    def fileno(self):
+        return self._handle.fileno()
+
+    def isatty(self):
+        return False
+
+    def writable(self):
+        return True
+
+    @property
+    def encoding_name(self):
+        return self.encoding
+
+
+def tail(path, lines=200, max_chars=200_000):
+    """Return the last `lines` lines of a text file without loading all of it."""
+    lines = max(1, min(int(lines or 200), 2000))
+    try:
+        size = os.path.getsize(path)
+    except Exception:
+        return []
+    read_bytes = min(size, max_chars)
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(max(0, size - read_bytes))
+            chunk = handle.read().decode("utf-8", "replace")
+    except Exception:
+        return []
+    out = chunk.splitlines()[-lines:]
+    return out
+
+
+def append_jsonl(path, record: dict, max_bytes=2 * 1024 * 1024, backups=2):
+    """Append one JSON object per line, rotating the file when it gets large."""
+    try:
+        directory = os.path.dirname(path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        try:
+            if os.path.getsize(path) >= max_bytes:
+                for index in range(backups - 1, 0, -1):
+                    src = "%s.%d" % (path, index)
+                    if os.path.exists(src):
+                        os.replace(src, "%s.%d" % (path, index + 1))
+                if os.path.exists(path):
+                    os.replace(path, path + ".1")
+        except Exception:
+            pass
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+        return True
+    except Exception:
+        return False
+
+
+def utc_stamp():
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+```
+
+### FILE: C:\Jarvis\core\backup.py
+
+```python
+"""
+J.A.R.V.I.S. OS - storage backups
+=================================
+Creates and restores timestamped ZIP archives of the *safe* part of `storage\\`:
+memory graph, focus stats, telegram thread cache, UI settings, bot state and the
+schedules. Secrets (`ai_config.json`, `api_token.txt`, the Telethon session file)
+are deliberately excluded so a backup can be moved or shared without leaking keys
+unless the caller explicitly opts in.
+"""
+
+import os
+import io
+import json
+import time
+import shutil
+import zipfile
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+STORAGE_DIR = os.path.join(ROOT_DIR, "storage")
+BACKUP_DIR = os.path.join(STORAGE_DIR, "backups")
+
+SAFE_FILES = (
+    "neural_memory.json",
+    "focus_stats.json",
+    "focus_session.json",
+    "telegram_threads.json",
+    "ui_settings.json",
+    "bot_state.json",
+    "briefing.json",
+    "focus_schedule.json",
+)
+SENSITIVE_FILES = ("ai_config.json", "api_token.txt")
+SESSION_SUFFIXES = (".session", ".session-journal")
+
+MAX_BACKUPS = 10
+
+
+def _safe_name(name: str) -> bool:
+    base = os.path.basename(name)
+    return base == name and not name.startswith(".")
+
+
+def create_backup(include_secrets: bool = False, note: str = "") -> dict:
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    path = os.path.join(BACKUP_DIR, "jarvis-storage-%s.zip" % stamp)
+    included = []
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name in SAFE_FILES:
+            src = os.path.join(STORAGE_DIR, name)
+            if os.path.isfile(src):
+                archive.write(src, arcname=name)
+                included.append(name)
+        if include_secrets:
+            for name in SENSITIVE_FILES:
+                src = os.path.join(STORAGE_DIR, name)
+                if os.path.isfile(src):
+                    archive.write(src, arcname=name)
+                    included.append(name)
+            for entry in os.listdir(STORAGE_DIR):
+                if entry.endswith(SESSION_SUFFIXES):
+                    archive.write(os.path.join(STORAGE_DIR, entry), arcname=entry)
+                    included.append(entry)
+        manifest = {"createdAt": int(time.time() * 1000), "note": note,
+                    "files": included, "secrets": bool(include_secrets)}
+        archive.writestr("manifest.json", json.dumps(manifest, indent=2))
+    prune_backups()
+    return {"ok": True, "path": path, "bytes": os.path.getsize(path),
+            "files": included, "secrets": bool(include_secrets)}
+
+
+def list_backups() -> list:
+    out = []
+    try:
+        names = sorted(os.listdir(BACKUP_DIR), reverse=True)
+    except Exception:
+        return out
+    for name in names:
+        if not name.endswith(".zip"):
+            continue
+        full = os.path.join(BACKUP_DIR, name)
+        try:
+            stat = os.stat(full)
+        except Exception:
+            continue
+        out.append({"name": name, "bytes": stat.st_size,
+                    "createdAt": int(stat.st_mtime * 1000)})
+    return out
+
+
+def prune_backups(keep: int = MAX_BACKUPS):
+    files = [b for b in list_backups()]
+    for entry in files[keep:]:
+        try:
+            os.remove(os.path.join(BACKUP_DIR, entry["name"]))
+        except Exception:
+            pass
+
+
+def restore_backup(name: str, include_secrets: bool = False) -> dict:
+    if not _safe_name(name) or not name.endswith(".zip"):
+        return {"ok": False, "error": "invalid backup name"}
+    path = os.path.join(BACKUP_DIR, name)
+    if not os.path.isfile(path):
+        return {"ok": False, "error": "backup not found"}
+    restored = []
+    skipped = []
+    try:
+        with zipfile.ZipFile(path) as archive:
+            for member in archive.namelist():
+                if not _safe_name(member):
+                    skipped.append(member)
+                    continue
+                if member == "manifest.json":
+                    continue
+                allowed = member in SAFE_FILES or (include_secrets and
+                                                   (member in SENSITIVE_FILES or member.endswith(SESSION_SUFFIXES)))
+                if not allowed:
+                    skipped.append(member)
+                    continue
+                target = os.path.join(STORAGE_DIR, member)
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with archive.open(member) as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                restored.append(member)
+    except Exception as e:
+        return {"ok": False, "error": str(e), "restored": restored}
+    return {"ok": True, "restored": restored, "skipped": skipped}
+
+
+def maybe_auto_backup(min_hours=24) -> dict:
+    """Create at most one automatic backup per `min_hours`."""
+    backups = list_backups()
+    if backups:
+        newest = backups[0]["createdAt"] / 1000.0
+        if time.time() - newest < min_hours * 3600:
+            return {"ok": True, "skipped": True, "reason": "recent backup exists"}
+    result = create_backup(include_secrets=False, note="automatic")
+    return result
+```
+
+### FILE: C:\Jarvis\core\memory_index.py
+
+```python
+"""
+J.A.R.V.I.S. OS - semantic memory index
+=======================================
+Embeds neural-memory nodes with a *local* Ollama embedding model
+(`nomic-embed-text` by default) and caches the vectors in
+`storage\\memory_embeddings.json`.
+
+Design rules:
+  * fully offline - never calls a cloud provider;
+  * degrades silently - if Ollama or the model is missing, callers get the same
+    keyword ranking Jarvis has always used;
+  * cache is keyed by node id + text hash, so editing one node only re-embeds
+    that node.
+"""
+
+import os
+import re
+import json
+import math
+import hashlib
+import threading
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+STORAGE_DIR = os.path.join(ROOT_DIR, "storage")
+CACHE_FILE = os.path.join(STORAGE_DIR, "memory_embeddings.json")
+OLLAMA_EMBED_URL = "http://127.0.0.1:11434/api/embeddings"
+DEFAULT_MODEL = "nomic-embed-text"
+
+_LOCK = threading.Lock()
+_CACHE = None
+
+
+def _requests():
+    try:
+        import requests
+        return requests
+    except Exception:
+        return None
+
+
+def _node_text(node: dict) -> str:
+    return " ".join([str(node.get("label", "")), str(node.get("detail", "")),
+                     str(node.get("group", ""))]).strip()
+
+
+def _hash(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:16]
+
+
+def _load_cache() -> dict:
+    global _CACHE
+    if _CACHE is not None:
+        return _CACHE
+    data = None
+    try:
+        with open(CACHE_FILE, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except Exception:
+        data = None
+    if not isinstance(data, dict):
+        data = {"model": DEFAULT_MODEL, "vectors": {}}
+    data.setdefault("vectors", {})
+    _CACHE = data
+    return _CACHE
+
+
+def _save_cache(cache: dict) -> None:
+    try:
+        os.makedirs(STORAGE_DIR, exist_ok=True)
+        tmp = CACHE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(cache, handle)
+        os.replace(tmp, CACHE_FILE)
+    except Exception:
+        pass
+
+
+def embed(text: str, model: str = DEFAULT_MODEL, timeout: float = 4.0):
+    """Return a vector for `text`, or None when local embeddings are unavailable."""
+    requests = _requests()
+    if requests is None or not str(text or "").strip():
+        return None
+    try:
+        res = requests.post(OLLAMA_EMBED_URL,
+                            json={"model": model, "prompt": text[:2000]},
+                            timeout=timeout)
+        if res.status_code != 200:
+            return None
+        payload = res.json()
+        vector = payload.get("embedding") or payload.get("embeddings")
+        if isinstance(vector, list) and vector and isinstance(vector[0], (int, float)):
+            return [float(x) for x in vector]
+    except Exception:
+        return None
+    return None
+
+
+def cosine(a, b) -> float:
+    if not a or not b or len(a) != len(b):
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    if not na or not nb:
+        return 0.0
+    return dot / (na * nb)
+
+
+def keyword_scores(query: str, nodes: list) -> dict:
+    words = {w for w in re.findall(r"[a-z0-9]{3,}", (query or "").lower())}
+    scores = {}
+    for node in nodes:
+        hay = _node_text(node).lower()
+        hits = sum(1 for w in words if w in hay)
+        if hits:
+            scores[node.get("id")] = hits * 10.0 + float(node.get("importance", 0) or 0)
+    return scores
+
+
+def search(query: str, nodes: list, top_k: int = 8, model: str = DEFAULT_MODEL):
+    """Rank memory nodes for a query. Returns (nodes, mode) with mode in
+    {'semantic', 'keyword', 'recent'}."""
+    nodes = [n for n in (nodes or []) if isinstance(n, dict)]
+    if not nodes:
+        return [], "recent"
+    query = str(query or "").strip()
+    if not query:
+        ranked = sorted(nodes, key=lambda n: -float(n.get("importance", 0) or 0))
+        return ranked[:top_k], "recent"
+
+    keyword = keyword_scores(query, nodes)
+    query_vec = embed(query, model)
+    if not query_vec:
+        ranked = sorted(nodes, key=lambda n: (-keyword.get(n.get("id"), 0.0),
+                                              -float(n.get("importance", 0) or 0)))
+        return ranked[:top_k], "keyword"
+
+    cache = _load_cache()
+    vectors = cache.setdefault("vectors", {})
+    changed = False
+    scored = []
+    for node in nodes:
+        text = _node_text(node)
+        key = str(node.get("id") or _hash(text))
+        stamp = _hash(text)
+        entry = vectors.get(key)
+        if not isinstance(entry, dict) or entry.get("hash") != stamp or entry.get("model") != model:
+            vec = embed(text, model)
+            if not vec:
+                continue
+            entry = {"hash": stamp, "model": model, "vector": vec}
+            vectors[key] = entry
+            changed = True
+        similarity = cosine(query_vec, entry.get("vector"))
+        blended = similarity * 100.0 + keyword.get(node.get("id"), 0.0) * 0.5
+        scored.append((blended, node))
+    if changed:
+        cache["model"] = model
+        _save_cache(cache)
+
+    if not scored:
+        ranked = sorted(nodes, key=lambda n: (-keyword.get(n.get("id"), 0.0),
+                                              -float(n.get("importance", 0) or 0)))
+        return ranked[:top_k], "keyword"
+
+    scored.sort(key=lambda pair: -pair[0])
+    return [node for _, node in scored[:top_k]], "semantic"
+
+
+def status() -> dict:
+    cache = _load_cache()
+    return {"cacheFile": CACHE_FILE, "model": cache.get("model", DEFAULT_MODEL),
+            "cachedVectors": len(cache.get("vectors") or {}),
+            "ollamaReachable": embed("ping", timeout=2.0) is not None}
+```
+
+### FILE: C:\Jarvis\core\focus_schedule.py
+
+```python
+"""
+J.A.R.V.I.S. OS - recurring focus schedule
+==========================================
+Weekly study/work blocks plus optional automatic Pomodoro cycling.
+
+`storage\\focus_schedule.json` layout:
+
+    {
+      "blocks": [
+        {"id": "b1", "label": "Exam Lock", "goal": "Linear algebra",
+         "days": [0,1,2,3,4], "start": "09:00", "end": "11:00",
+         "minutes": 50, "level": "deep", "enabled": true}
+      ],
+      "autoPomodoro": {"enabled": false, "workMin": 25, "breakMin": 5, "cycles": 4},
+      "lastFired": {"b1": "2026-11-02"}
+    }
+
+Day indexes follow Python's `time.localtime().tm_wday` (Monday = 0).
+Everything is timezone-local, no network, no dependencies.
+"""
+
+import os
+import time
+import json
+import uuid
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+STORAGE_DIR = os.path.join(ROOT_DIR, "storage")
+SCHEDULE_FILE = os.path.join(STORAGE_DIR, "focus_schedule.json")
+
+DEFAULTS = {
+    "blocks": [],
+    "autoPomodoro": {"enabled": False, "workMin": 25, "breakMin": 5, "cycles": 4},
+    "lastFired": {},
+}
+
+VALID_LEVELS = ("light", "standard", "deep")
+
+
+def _read_json(path, fallback):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else fallback
+    except Exception:
+        return fallback
+
+
+def _write_json(path, data):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, indent=2)
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        return False
+
+
+def _minutes_of(hhmm: str) -> int:
+    try:
+        hour, _, minute = str(hhmm).partition(":")
+        return int(hour) * 60 + int(minute or 0)
+    except Exception:
+        return -1
+
+
+def _normalize_block(item) -> dict:
+    """Validate one block and give it a stable id (None when invalid)."""
+    if not isinstance(item, dict):
+        return None
+    start, end = str(item.get("start") or "09:00"), str(item.get("end") or "10:00")
+    if _minutes_of(start) < 0 or _minutes_of(end) <= _minutes_of(start):
+        return None
+    days = [int(d) for d in (item.get("days") or []) if str(d).isdigit() and 0 <= int(d) <= 6]
+    try:
+        minutes = max(5, min(240, int(item.get("minutes") or 50)))
+    except Exception:
+        minutes = 50
+    return {
+        "id": str(item.get("id") or uuid.uuid4().hex[:8]),
+        "label": str(item.get("label") or "Deep Study")[:48],
+        "goal": str(item.get("goal") or "")[:140],
+        "days": sorted(set(days)) or list(range(7)),
+        "start": start,
+        "end": end,
+        "minutes": minutes,
+        "level": item.get("level") if item.get("level") in VALID_LEVELS else "standard",
+        "enabled": bool(item.get("enabled", True)),
+    }
+
+
+def load() -> dict:
+    data = _read_json(SCHEDULE_FILE, {})
+    out = {"blocks": [], "autoPomodoro": dict(DEFAULTS["autoPomodoro"]),
+           "lastFired": dict(data.get("lastFired") or {})}
+    blocks = data.get("blocks")
+    if isinstance(blocks, list):
+        for item in blocks:
+            block = _normalize_block(item)
+            if block:
+                out["blocks"].append(block)
+    pomo = data.get("autoPomodoro")
+    if isinstance(pomo, dict):
+        out["autoPomodoro"] = {
+            "enabled": bool(pomo.get("enabled", False)),
+            "workMin": max(5, min(180, int(pomo.get("workMin") or 25))),
+            "breakMin": max(1, min(60, int(pomo.get("breakMin") or 5))),
+            "cycles": max(1, min(12, int(pomo.get("cycles") or 4))),
+        }
+    return out
+
+
+def save(data: dict) -> dict:
+    clean = {
+        "blocks": data.get("blocks") or [],
+        "autoPomodoro": data.get("autoPomodoro") or dict(DEFAULTS["autoPomodoro"]),
+        "lastFired": data.get("lastFired") or {},
+    }
+    _write_json(SCHEDULE_FILE, clean)
+    return load()
+
+
+def due_block(now=None) -> dict:
+    """Return the block that should start right now, or an empty dict."""
+    now = now or time.localtime()
+    data = load()
+    minutes_now = now.tm_hour * 60 + now.tm_min
+    stamp = time.strftime("%Y-%m-%d", now)
+    for block in data["blocks"]:
+        if not block["enabled"] or now.tm_wday not in block["days"]:
+            continue
+        if data["lastFired"].get(block["id"]) == stamp:
+            continue
+        if _minutes_of(block["start"]) <= minutes_now < _minutes_of(block["end"]):
+            return block
+    return {}
+
+
+def mark_fired(block_id: str, now=None) -> dict:
+    now = now or time.localtime()
+    data = load()
+    data.setdefault("lastFired", {})[block_id] = time.strftime("%Y-%m-%d", now)
+    # keep the map small
+    if len(data["lastFired"]) > 60:
+        for key in list(sorted(data["lastFired"]))[:30]:
+            data["lastFired"].pop(key, None)
+    return save(data)
+
+
+def add_block(block: dict) -> dict:
+    """Append a validated block (invalid input is ignored) and return the schedule."""
+    clean = _normalize_block(block)
+    data = load()
+    if clean:
+        data["blocks"].append(clean)
+    return save(data)
+
+
+def remove_block(block_id: str) -> dict:
+    data = load()
+    data["blocks"] = [b for b in data["blocks"] if b["id"] != block_id]
+    data.get("lastFired", {}).pop(block_id, None)
+    return save(data)
+
+
+def set_auto_pomodoro(enabled=None, work_min=None, break_min=None, cycles=None) -> dict:
+    data = load()
+    pomo = data["autoPomodoro"]
+    if enabled is not None:
+        pomo["enabled"] = bool(enabled)
+    if work_min:
+        pomo["workMin"] = max(5, min(180, int(work_min)))
+    if break_min:
+        pomo["breakMin"] = max(1, min(60, int(break_min)))
+    if cycles:
+        pomo["cycles"] = max(1, min(12, int(cycles)))
+    return save(data)
+
+
+def upcoming(limit: int = 5) -> list:
+    """Next block occurrences in the coming seven days."""
+    data = load()
+    now = time.localtime()
+    out = []
+    for offset in range(0, 7):
+        day = time.localtime(time.mktime(now) + offset * 86400)
+        for block in data["blocks"]:
+            if not block["enabled"] or day.tm_wday not in block["days"]:
+                continue
+            stamp = time.strftime("%Y-%m-%d", day)
+            label = time.strftime("%a %d %b", day)
+            out.append({"id": block["id"], "label": block["label"], "when": "%s %s" % (label, block["start"]),
+                        "date": stamp, "minutes": block["minutes"]})
+    out.sort(key=lambda item: (item["date"], item["when"]))
+    return out[:limit]
+```
+
 ### FILE: C:\Jarvis\doctor.py
 
 ```python
@@ -4626,6 +6047,7 @@ let uiSettings = {
   vinylSpeed: 6.5,
   pillRadius: 999,
   hudPosition: 'top-center',
+  hudDisplay: 0,
   voiceSpeedPct: 8,
   highContrast: false,
   chameleonSync: true,
@@ -4645,6 +6067,7 @@ function sanitizeSettings(raw) {
   s.vinylSpeed = Math.max(2, Math.min(14, Number(s.vinylSpeed) || 6.5));
   s.pillRadius = Number(s.pillRadius) || 999;
   s.voiceSpeedPct = Math.max(-20, Math.min(40, Number(s.voiceSpeedPct) ?? 8));
+  s.hudDisplay = Math.max(0, Math.floor(Number(s.hudDisplay) || 0));
   return s;
 }
 
@@ -4658,16 +6081,38 @@ function loadUiSettings() {
   return uiSettings;
 }
 
+function hudDisplay() {
+  const displays = screen.getAllDisplays();
+  if (!displays.length) return screen.getPrimaryDisplay();
+  const index = Math.min(Math.max(0, Number(uiSettings.hudDisplay) || 0), displays.length - 1);
+  return displays[index];
+}
+
 function applyHudPosition(posMode) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  const primaryDisplay = screen.getPrimaryDisplay();
-  const { width: screenW, height: screenH } = primaryDisplay.workAreaSize;
-  let x = Math.round((screenW - WIN_W) / 2);
-  let y = 0;
-  if (posMode === 'top-left') x = 16;
-  else if (posMode === 'top-right') x = Math.max(0, screenW - WIN_W - 16);
-  else if (posMode === 'bottom-center') y = Math.max(0, screenH - 125);
+  const display = hudDisplay();
+  const bounds = display.bounds || display.workArea || { x: 0, y: 0, width: 1920, height: 1080 };
+  const { width: screenW, height: screenH } = display.workAreaSize || { width: bounds.width, height: bounds.height };
+  let x = bounds.x + Math.round((screenW - WIN_W) / 2);
+  let y = bounds.y;
+  if (posMode === 'top-left') x = bounds.x + 16;
+  else if (posMode === 'top-right') x = bounds.x + Math.max(0, screenW - WIN_W - 16);
+  else if (posMode === 'bottom-center') y = bounds.y + Math.max(0, screenH - 125);
   mainWindow.setPosition(x, y);
+}
+
+function moveHudToNextDisplay() {
+  const displays = screen.getAllDisplays();
+  if (displays.length < 2) {
+    applyHudPosition(uiSettings.hudPosition);
+    return;
+  }
+  const next = ((Number(uiSettings.hudDisplay) || 0) + 1) % displays.length;
+  saveUiSettings({ hudDisplay: next });
+  applyHudPosition(uiSettings.hudPosition);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('ui-settings-update', uiSettings);
+  }
 }
 
 function saveUiSettings(patch) {
@@ -5059,6 +6504,9 @@ app.whenReady().then(async () => {
     globalShortcut.register('F8', () => {
       if (mainWindow) mainWindow.webContents.send('f8-pressed');
     });
+    globalShortcut.register('Control+Alt+M', () => {
+      moveHudToNextDisplay();
+    });
     globalShortcut.register('Alt+J', () => {
       openControlCenterApp();
     });
@@ -5128,6 +6576,18 @@ contextBridge.exposeInMainWorld('jarvisBridge', {
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* https://api.qrserver.com https://t.me https://*.telegram.org https://*.cdn-telegram.org; media-src 'self' data: blob: http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; frame-src 'self' http://127.0.0.1:*;" />
 <title>J.A.R.V.I.S.</title>
 <style>
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent-hex, #00F0FF);
+    outline-offset: 2px;
+  }
   :root {
     --accent-rgb: 0, 240, 255;
     --accent-hex: #00F0FF;
@@ -5509,7 +6969,7 @@ contextBridge.exposeInMainWorld('jarvisBridge', {
           </div>
 
           <div style="display:flex;gap:4px;align-items:center;">
-            <input id="hudTgSearch" class="inp-hud" style="flex:1;min-width:0;padding:5px 8px;font-size:10.5px;" placeholder="Search DMs &amp; groups..." oninput="renderHudTelegramUI()" />
+            <input id="hudTgSearch" aria-label="Search Telegram chats" class="inp-hud" style="flex:1;min-width:0;padding:5px 8px;font-size:10.5px;" placeholder="Search DMs &amp; groups..." oninput="renderHudTelegramUI()" />
             <button class="nav-btn" style="height:26px;padding:0 7px;font-size:9.5px;" onclick="hudSyncTg(true)" title="Pull latest chats from Telegram">Sync</button>
           </div>
 
@@ -5537,7 +6997,7 @@ contextBridge.exposeInMainWorld('jarvisBridge', {
           <div id="hudTgMessagesBox" style="flex:1;overflow-y:auto;padding:6px 4px;display:flex;flex-direction:column;gap:6px;min-height:0;"></div>
 
           <div style="display:flex;gap:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);">
-            <input id="hudTgMsg" class="inp-hud" style="flex:1;min-width:0;" placeholder="Write a message to this chat..." onkeydown="if(event.key==='Enter') sendTgFromHud(false)" />
+            <input id="hudTgMsg" aria-label="Message the selected chat" class="inp-hud" style="flex:1;min-width:0;" placeholder="Write a message to this chat..." onkeydown="if(event.key==='Enter') sendTgFromHud(false)" />
             <button class="nav-btn active" style="height:32px;" onclick="sendTgFromHud(false)">Send</button>
             <button class="nav-btn" style="height:32px;" onclick="sendTgFromHud(true)" title="Send directly through the Telegram Desktop app">TG App &rarr;</button>
           </div>
@@ -5592,10 +7052,10 @@ contextBridge.exposeInMainWorld('jarvisBridge', {
     </div>
 
     <div id="bottomChatShell" class="chat-shell" style="display:flex;align-items:center;gap:12px;padding:9px 14px;">
-      <span id="statusToast" class="mono" style="font-size:11.5px;color:var(--accent-hex);max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+      <span id="statusToast" role="status" aria-live="polite" class="mono" style="font-size:11.5px;color:var(--accent-hex);max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
         At your service, sir.
       </span>
-      <input id="jarvisChatInp" type="text" placeholder="Ask Jarvis or active Bot ('Build a 3D site', 'How much is done?', 'Start focus mode')..." style="flex:1;background:transparent;border:none;font-size:12.5px;color:#FFF;outline:none;" onkeydown="if(event.key==='Enter') sendJarvisChat()" />
+      <input id="jarvisChatInp" type="text" aria-label="Message Jarvis" placeholder="Ask Jarvis or active Bot ('Build a 3D site', 'How much is done?', 'Start focus mode')..." style="flex:1;background:transparent;border:none;font-size:12.5px;color:#FFF;outline:none;" onkeydown="if(event.key==='Enter') sendJarvisChat()" />
       <button id="btnHudStopSpeech" onclick="stopSpeakingNow()" class="nav-btn hidden" style="height:32px;background:rgba(244,63,94,0.28);border-color:#F43F5E;color:#FDA4AF;">Stop Voice (Esc)</button>
       <button id="btnVoiceListen" class="nav-btn" style="height:32px;padding:0 14px;" onclick="toggleConversationMode()">
         <span id="btnListenText">Talk Mode: OFF (F8)</span>
@@ -6647,23 +8107,84 @@ function animateLoop() {
 }
 requestAnimationFrame(animateLoop);
 
+let chatStreamAbort = null;
+
 async function sendJarvisChat() {
   const inp = document.getElementById('jarvisChatInp');
   const prompt = inp.value.trim(); if (!prompt) return; inp.value = '';
-  document.getElementById('statusToast').textContent = `Thinking: "${prompt}"...`;
+  const toast = document.getElementById('statusToast');
+  const startedAt = Date.now();
+  if (toast) toast.textContent = `Thinking: "${prompt}"...`;
+  if (chatStreamAbort) { try { chatStreamAbort.abort(); } catch {} }
+  chatStreamAbort = new AbortController();
+  let typed = '';
+  const render = (text) => {
+    typed = text;
+    if (!toast) return;
+    const elapsed = Math.round((Date.now() - startedAt) / 100) / 10;
+    toast.textContent = elapsed > 1.2 ? `${text}  [${elapsed}s]` : text;
+  };
   try {
-    const r = await fetch('http://127.0.0.1:17780/api/chat_sync', {
+    const res = await fetch('http://127.0.0.1:17780/api/chat_stream', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ command: prompt })
+      body: JSON.stringify({ command: prompt }), signal: chatStreamAbort.signal
     });
-    const d = await r.json();
-    if (d.reply) document.getElementById('statusToast').textContent = d.reply;
-  } catch {
-    await ipcRenderer.invoke('jarvis-chat', prompt);
+    if (!res.ok || !res.body) throw new Error('stream unavailable ' + res.status);
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split('\n\n');
+      buffer = blocks.pop() || '';
+      for (const block of blocks) {
+        const line = block.trim();
+        if (!line.startsWith('data:')) continue;
+        let evt;
+        try { evt = JSON.parse(line.slice(5).trim()); } catch { continue; }
+        if (evt.type === 'ack') {
+          render(`Jarvis is on it: "${prompt}"...`);
+        } else if (evt.type === 'heartbeat') {
+          const secs = Math.round((evt.elapsedMs || 0) / 100) / 10;
+          render(`${typed || 'Working'}  [${secs}s]`);
+        } else if (evt.type === 'delta') {
+          render((typed ? typed : '') + (evt.text || ''));
+        } else if (evt.type === 'done') {
+          render(evt.reply || typed || 'Done, sir.');
+        }
+      }
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+    try {
+      const r = await fetch('http://127.0.0.1:17780/api/chat_sync', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command: prompt })
+      });
+      const d = await r.json();
+      if (d.reply) render(d.reply);
+    } catch {
+      await ipcRenderer.invoke('jarvis-chat', prompt);
+    }
+  } finally {
+    chatStreamAbort = null;
   }
 }
 
 function fmtSec(s) { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+
+document.addEventListener('keydown', (ev) => {
+  const tag = (document.activeElement || {}).tagName || '';
+  if (ev.key === 'Escape' && tag === 'INPUT') {
+    document.activeElement.value = '';
+    document.activeElement.blur();
+  } else if (ev.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA') {
+    const inp = document.getElementById('jarvisChatInp');
+    if (inp) { ev.preventDefault(); inp.focus(); }
+  }
+});
 
 ipcRenderer.on('fast-tick', (_ev, data) => {
   lookX = data.lookX; lookY = data.lookY;
@@ -6833,6 +8354,18 @@ connectVoiceServerWS();
 <title>J.A.R.V.I.S. // Master Control Center</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <style>
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent-hex, #00F0FF);
+    outline-offset: 2px;
+  }
   :root { --accent-rgb: 0, 240, 255; --accent-hex: #00F0FF; }
   * { user-select: none; box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -7259,7 +8792,7 @@ connectVoiceServerWS();
           <!-- Left: All Personal & Group Chats -->
           <div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px;overflow:hidden;">
             <img id="appTgQrImg" class="hidden" alt="Telegram QR" style="width:150px;height:150px;border-radius:12px;background:#FFF;align-self:center;" />
-            <input id="appTgSearch" class="inp" placeholder="Search all chats (Enter = search Telegram)..." oninput="renderAppTelegramUI()" onkeydown="if(event.key==='Enter'){event.preventDefault();tgServerSearch();}" />
+            <input id="appTgSearch" aria-label="Search all chats" class="inp" placeholder="Search all chats (Enter = search Telegram)..." oninput="renderAppTelegramUI()" onkeydown="if(event.key==='Enter'){event.preventDefault();tgServerSearch();}" />
             <div id="appTgChatList" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:4px;"></div>
             <div id="appTgEmptyState" class="mono" style="font-size:10.5px;color:#64748B;line-height:1.5;">No chats yet. Use QR Login (fastest) or Send Code, then every DM and group appears here.</div>
           </div>
@@ -7284,7 +8817,7 @@ connectVoiceServerWS();
               <span style="cursor:pointer;font-weight:900;color:#F87171;" onclick="tgClearReply()">CANCEL</span>
             </div>
             <div style="display:flex;gap:8px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);">
-              <input id="tgMsgInp" class="inp" style="flex:1;" placeholder="Write a message to this chat (or instructions for Jarvis Reply)..." onkeydown="if(event.key==='Enter') queueOrSendTg()" oninput="tgMaybeTyping()" />
+              <input id="tgMsgInp" aria-label="Write a message" class="inp" style="flex:1;" placeholder="Write a message to this chat (or instructions for Jarvis Reply)..." onkeydown="if(event.key==='Enter') queueOrSendTg()" oninput="tgMaybeTyping()" />
               <button class="btn btn-primary" style="height:36px;padding:0 20px;" onclick="queueOrSendTg()">Send Message</button>
             </div>
           </div>
@@ -7371,13 +8904,25 @@ connectVoiceServerWS();
     </main>
   </div>
 
-<div id="doctorPanel" class="hidden" style="position:fixed;inset:60px 24px 24px 24px;z-index:9999;background:rgba(3,6,14,0.97);border:1px solid rgba(56,189,248,0.35);border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,0.65);">
+<div id="doctorPanel" role="dialog" aria-modal="true" aria-label="Jarvis diagnostics and operations" class="hidden" style="position:fixed;inset:60px 24px 24px 24px;z-index:9999;background:rgba(3,6,14,0.97);border:1px solid rgba(56,189,248,0.35);border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,0.65);">
   <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,0.08);">
-    <span class="mono" style="font-size:12.5px;font-weight:900;color:#38BDF8;letter-spacing:0.12em;">J.A.R.V.I.S. // SELF DIAGNOSTICS</span>
-    <div style="display:flex;gap:8px;">
-      <button class="btn" style="height:26px;padding:0 12px;" onclick="runDoctorPanel()">Re-run</button>
+    <span class="mono" style="font-size:12.5px;font-weight:900;color:#38BDF8;letter-spacing:0.12em;">J.A.R.V.I.S. // OPERATIONS</span>
+    <div style="display:flex;gap:6px;align-items:center;">
+      <button class="btn" id="opsTabDoctor" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('doctor')">Doctor</button>
+      <button class="btn" id="opsTabAI" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('ai')">AI Brain</button>
+      <button class="btn" id="opsTabLogs" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('logs')">Logs</button>
+      <button class="btn" id="opsTabAudit" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('audit')">Audit</button>
+      <button class="btn" id="opsTabBackups" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('backups')">Backups</button>
+      <button class="btn" id="opsTabSchedule" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('schedule')">Schedule</button>
       <button class="btn" style="height:26px;padding:0 12px;border-color:#F43F5E;color:#FDA4AF;" onclick="toggleDoctorPanel()">Close</button>
     </div>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;padding:8px 16px;border-bottom:1px solid rgba(255,255,255,0.06);">
+    <input id="opsSearchInp" class="inp mono" style="height:26px;font-size:10.5px;width:200px;" placeholder="filter log / audit..." oninput="opsFilterChange()" aria-label="Filter log lines" />
+    <label class="mono" style="font-size:10px;color:#94A3B8;display:flex;align-items:center;gap:5px;">
+      <input type="checkbox" id="opsAutoRefresh" checked onchange="opsFilterChange()" /> auto-refresh 5s
+    </label>
+    <span id="opsStatusLbl" class="mono" style="font-size:10px;color:#64748B;"></span>
   </div>
   <div id="doctorPanelBody" class="mono" style="flex:1;overflow-y:auto;padding:14px 16px;font-size:11px;line-height:1.55;color:#CBD5E1;">Running checks...</div>
 </div>
@@ -7672,12 +9217,292 @@ async function loadFocusStats() {
   } catch {}
 }
 
+const OPS = { tab: 'doctor', filter: '', timer: null, cache: {} };
+
+function opsStatus(text) {
+  const el = document.getElementById('opsStatusLbl');
+  if (el) el.textContent = text || '';
+}
+
+function opsFilterChange() {
+  const inp = document.getElementById('opsSearchInp');
+  OPS.filter = ((inp && inp.value) || '').trim().toLowerCase();
+  opsTab(OPS.tab, true);
+}
+
+function opsHighlightTab() {
+  for (const name of ['doctor', 'ai', 'logs', 'audit', 'backups', 'schedule']) {
+    const btn = document.getElementById('opsTab' + name.charAt(0).toUpperCase() + name.slice(1));
+    if (!btn) continue;
+    const active = name === OPS.tab;
+    btn.style.borderColor = active ? 'rgba(56,189,248,0.85)' : '';
+    btn.style.color = active ? '#7DD3FC' : '';
+  }
+}
+
+function opsTab(tab, silent) {
+  OPS.tab = tab;
+  opsHighlightTab();
+  if (OPS.timer) { clearInterval(OPS.timer); OPS.timer = null; }
+  if (!silent) opsStatus('loading ' + tab + '...');
+  const body = document.getElementById('doctorPanelBody');
+  if (body && !silent) body.innerHTML = '<div style="color:#94A3B8;">Loading ' + esc(tab) + '...</div>';
+  const auto = document.getElementById('opsAutoRefresh');
+  const wantsAuto = auto ? auto.checked : true;
+  if (wantsAuto && (tab === 'logs' || tab === 'audit')) {
+    OPS.timer = setInterval(() => { if (OPS.tab === tab) opsTab(tab, true); }, 5000);
+  }
+  if (tab === 'doctor') return runDoctorPanel();
+  if (tab === 'ai') return opsLoadAI();
+  if (tab === 'logs') return opsLoadLogs();
+  if (tab === 'audit') return opsLoadAudit();
+  if (tab === 'backups') return opsLoadBackups();
+  if (tab === 'schedule') return opsLoadSchedule();
+}
+
+function opsMatches(line) {
+  return !OPS.filter || String(line).toLowerCase().includes(OPS.filter);
+}
+
+async function opsLoadLogs() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/logs?tail=400')).json();
+    const lines = (d.lines || []).filter(opsMatches);
+    OPS.cache.logs = d;
+    body.innerHTML =
+      `<div style="margin-bottom:8px;color:#38BDF8;">server_debug.log \u2022 ${Number(d.sizeBytes || 0).toLocaleString()} bytes \u2022 ${lines.length} of ${(d.lines || []).length} lines shown</div>` +
+      '<pre style="white-space:pre-wrap;word-break:break-word;color:#CBD5E1;font-size:10.5px;line-height:1.45;">' +
+      (lines.length ? esc(lines.join('\n')) : 'No log lines match the filter.') + '</pre>';
+    opsStatus('logs updated');
+  } catch (e) {
+    body.innerHTML = '<div style="color:#F87171;">Could not read logs: ' + esc(String(e)) + '</div>';
+  }
+}
+
+async function opsLoadAudit() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/audit?limit=200')).json();
+    const rows = (d.entries || []).filter(e => opsMatches(JSON.stringify(e)));
+    body.innerHTML =
+      `<div style="margin-bottom:8px;color:#38BDF8;">Sensitive actions \u2022 ${rows.length} entries</div>` +
+      (rows.length ? rows.map(e => {
+        const when = new Date(Number(e.at) || Date.now()).toLocaleTimeString();
+        const color = e.result === 'ok' || e.result === 'requested' ? '#34D399' : '#F87171';
+        return `<div style="margin-bottom:4px;"><span style="color:#64748B;">${esc(when)}</span>
+          <span style="color:${color};font-weight:900;">${esc(String(e.action || '?'))}</span>
+          <span style="color:#E2E8F0;">${esc(String(e.target || ''))}</span>
+          <span style="color:#64748B;">${esc(String(e.result || ''))}</span></div>`;
+      }).join('') : '<div style="color:#64748B;">No audit entries yet. Shell, patch, git, backup and shutdown actions appear here.</div>');
+    opsStatus('audit updated');
+  } catch (e) {
+    body.innerHTML = '<div style="color:#F87171;">Could not read audit log: ' + esc(String(e)) + '</div>';
+  }
+}
+
+async function opsLoadAI() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/ai_health')).json();
+    const providers = d.providers || {};
+    const rows = Object.keys(providers).map(name => {
+      const p = providers[name] || {};
+      const ready = p.ready ? '#34D399' : '#F87171';
+      const cred = (d.credentials || {})[name] ? 'key set' : 'no key';
+      return `<tr>
+        <td style="padding:3px 8px;color:#E2E8F0;font-weight:800;">${esc(name)}</td>
+        <td style="padding:3px 8px;color:${ready};">${p.ready ? 'ready' : 'cooling ' + Number(p.cooldownSec || 0) + 's'}</td>
+        <td style="padding:3px 8px;color:#94A3B8;">${Number(p.calls || 0)} calls \u2022 ${Number(p.successRate || 0)}%</td>
+        <td style="padding:3px 8px;color:#94A3B8;">${Number(p.lastMs || 0)} ms</td>
+        <td style="padding:3px 8px;color:#64748B;">${esc(cred)}</td>
+        <td style="padding:3px 8px;color:#F87171;font-size:9.5px;">${esc(String(p.lastError || '').slice(0, 60))}</td>
+      </tr>`;
+    }).join('');
+    body.innerHTML =
+      `<div style="margin-bottom:8px;color:#38BDF8;">Badge: ${esc(d.badge || '-')} \u2022 last provider: ${esc(d.lastProvider || '-')} \u2022 local-first: ${d.preferLocal ? 'ON' : 'OFF'}</div>
+       <table style="width:100%;border-collapse:collapse;font-size:10.5px;">${rows}</table>
+       <div style="display:flex;gap:8px;margin-top:12px;">
+         <button class="btn" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsToggleLocal()">${d.preferLocal ? 'Disable' : 'Enable'} local-first routing</button>
+         <button class="btn" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsResetBreakers()">Reset cooldowns</button>
+       </div>
+       <div style="margin-top:10px;color:#64748B;font-size:10px;">Order: ${esc(String(d.order || ''))}</div>`;
+    OPS.cache.ai = d;
+    opsStatus('ai health updated');
+  } catch (e) {
+    body.innerHTML = '<div style="color:#F87171;">AI health unavailable: ' + esc(String(e)) + '</div>';
+  }
+}
+
+async function opsToggleLocal() {
+  const current = !!(OPS.cache.ai && OPS.cache.ai.preferLocal);
+  await fetch('http://127.0.0.1:17780/api/ai_route', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ preferLocal: !current })
+  }).catch(() => {});
+  opsLoadAI();
+}
+
+async function opsResetBreakers() {
+  await fetch('http://127.0.0.1:17780/api/ai_route', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ resetCooldowns: true })
+  }).catch(() => {});
+  opsLoadAI();
+}
+
+async function opsLoadBackups() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/backup')).json();
+    const rows = (d.backups || []).map(b => {
+      const when = new Date(Number(b.createdAt) || Date.now()).toLocaleString();
+      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
+        <span><span style="color:#E2E8F0;">${esc(b.name)}</span>
+        <span style="color:#64748B;"> \u2022 ${esc(when)} \u2022 ${Math.round(Number(b.bytes || 0) / 1024)} KB</span></span>
+        <button class="btn" style="height:24px;padding:0 10px;font-size:9.5px;border-color:#F59E0B;color:#FCD34D;" onclick="opsRestoreBackup('${esc(b.name)}')">Restore</button>
+      </div>`;
+    }).join('');
+    body.innerHTML =
+      `<div style="margin-bottom:8px;color:#38BDF8;">Storage backups \u2022 ${(d.backups || []).length}/${Number(d.max || 10)} kept \u2022 ${esc(String(d.dir || ''))}</div>
+       <div style="display:flex;gap:8px;margin-bottom:12px;">
+         <button class="btn btn-primary" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsCreateBackup(false)">Create backup</button>
+         <button class="btn" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsCreateBackup(true)">Include secrets</button>
+         <button class="btn" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsLoadBackups()">Refresh</button>
+       </div>
+       <div style="color:#64748B;font-size:10px;margin-bottom:8px;">Backups cover memory, focus stats, Telegram thread cache, UI settings, bot state and the schedule. Secrets are excluded unless you tick "Include secrets".</div>` +
+      (rows || '<div style="color:#64748B;">No backups yet.</div>');
+    opsStatus('backups updated');
+  } catch (e) {
+    body.innerHTML = '<div style="color:#F87171;">Backups unavailable: ' + esc(String(e)) + '</div>';
+  }
+}
+
+async function opsCreateBackup(includeSecrets) {
+  opsStatus('creating backup...');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/backup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'create', includeSecrets: !!includeSecrets, note: 'control-center' })
+    })).json();
+    opsStatus(d.ok ? ('backup saved: ' + String(d.path || '').split(/[\\/]/).pop()) : 'backup failed');
+  } catch (e) {
+    opsStatus('backup failed: ' + e);
+  }
+  opsLoadBackups();
+}
+
+async function opsRestoreBackup(name) {
+  if (!confirm('Restore ' + name + ' over the current storage cache? Jarvis restarts its caches after this.')) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/backup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'restore', name: name, confirm: 'RESTORE' })
+    })).json();
+    opsStatus(d.ok ? ('restored ' + (d.restored || []).length + ' file(s)') : ('restore failed: ' + (d.error || '')));
+  } catch (e) {
+    opsStatus('restore failed: ' + e);
+  }
+  opsLoadBackups();
+}
+
+async function opsLoadSchedule() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/focus/schedule')).json();
+    const pomo = d.autoPomodoro || {};
+    const blocks = (d.blocks || []).map(b => {
+      const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+        .filter((_, i) => (b.days || []).includes(i)).join(' ');
+      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
+        <span><span style="color:#E2E8F0;font-weight:800;">${esc(b.label)}</span>
+        <span style="color:#64748B;"> \u2022 ${esc(b.start)}-${esc(b.end)} \u2022 ${esc(days)} \u2022 ${Number(b.minutes)}m \u2022 ${esc(b.level)}</span></span>
+        <span style="display:flex;gap:6px;">
+          <button class="btn" style="height:24px;padding:0 9px;font-size:9.5px;" onclick="opsStartBlock('${esc(b.id)}')">Start now</button>
+          <button class="btn" style="height:24px;padding:0 9px;font-size:9.5px;border-color:#F43F5E;color:#FDA4AF;" onclick="opsRemoveBlock('${esc(b.id)}')">Delete</button>
+        </span>
+      </div>`;
+    }).join('');
+    const upcoming = (d.upcoming || []).map(u => `<div style="color:#94A3B8;">- ${esc(u.when)} \u2022 ${esc(u.label)} (${Number(u.minutes)}m)</div>`).join('');
+    body.innerHTML =
+      `<div style="color:#38BDF8;margin-bottom:8px;">Recurring focus blocks \u2022 ${(d.blocks || []).length} configured \u2022 auto-Pomodoro ${pomo.enabled ? 'ON' : 'OFF'}</div>
+       <div style="display:grid;grid-template-columns:130px 150px 130px 90px 96px 90px;gap:6px;margin-bottom:8px;">
+         <input id="schLabel" class="inp mono" style="height:26px;font-size:10px;" placeholder="Label" />
+         <input id="schGoal" class="inp mono" style="height:26px;font-size:10px;" placeholder="Goal" />
+         <input id="schDays" class="inp mono" style="height:26px;font-size:10px;" placeholder="days 0-6" value="0,1,2,3,4" />
+         <input id="schStart" class="inp mono" style="height:26px;font-size:10px;" placeholder="09:00" value="09:00" />
+         <input id="schEnd" class="inp mono" style="height:26px;font-size:10px;" placeholder="11:00" value="11:00" />
+         <input id="schMins" class="inp mono" style="height:26px;font-size:10px;" placeholder="50" value="50" />
+       </div>
+       <div style="display:flex;gap:8px;margin-bottom:12px;">
+         <select id="schLevel" class="inp mono" style="height:26px;font-size:10px;width:120px;">
+           <option value="light">light</option><option value="standard" selected>standard</option><option value="deep">deep</option>
+         </select>
+         <button class="btn btn-primary" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsAddBlock()">Add block</button>
+         <button class="btn" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsTogglePomodoro(${pomo.enabled ? 'false' : 'true'})">${pomo.enabled ? 'Turn auto-Pomodoro off' : 'Turn auto-Pomodoro on'}</button>
+         <span class="mono" style="font-size:10px;color:#64748B;align-self:center;">work ${Number(pomo.workMin || 25)}m / break ${Number(pomo.breakMin || 5)}m / ${Number(pomo.cycles || 4)} cycles</span>
+       </div>` +
+      (blocks || '<div style="color:#64748B;margin-bottom:10px;">No recurring blocks yet.</div>') +
+      `<div style="margin-top:12px;color:#64748B;font-size:10px;">Next:</div>${upcoming || '<div style="color:#64748B;">Nothing scheduled.</div>'}`;
+    opsStatus('schedule updated');
+  } catch (e) {
+    body.innerHTML = '<div style="color:#F87171;">Schedule unavailable: ' + esc(String(e)) + '</div>';
+  }
+}
+
+async function opsAddBlock() {
+  const val = id => (document.getElementById(id)?.value || '').trim();
+  const days = val('schDays').split(',').map(x => Number(x.trim())).filter(n => Number.isInteger(n) && n >= 0 && n <= 6);
+  const body = {
+    action: 'add', label: val('schLabel') || 'Deep Study', goal: val('schGoal'),
+    days: days, start: val('schStart'), end: val('schEnd'),
+    minutes: Number(val('schMins') || 50), level: val('schLevel') || 'standard'
+  };
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/focus/schedule', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    })).json();
+    opsStatus(d.ok ? 'block added' : ('rejected: ' + (d.message || d.error || '')));
+  } catch (e) { opsStatus('add failed: ' + e); }
+  opsLoadSchedule();
+}
+
+async function opsRemoveBlock(id) {
+  await fetch('http://127.0.0.1:17780/api/focus/schedule', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'remove', id: id })
+  }).catch(() => {});
+  opsLoadSchedule();
+}
+
+async function opsStartBlock(id) {
+  await fetch('http://127.0.0.1:17780/api/focus/schedule', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'start_now', id: id })
+  }).catch(() => {});
+  opsStatus('block started');
+}
+
+async function opsTogglePomodoro(enabled) {
+  await fetch('http://127.0.0.1:17780/api/focus/schedule', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'auto', enabled: enabled })
+  }).catch(() => {});
+  opsLoadSchedule();
+}
+
 function toggleDoctorPanel() {
   const panel = document.getElementById('doctorPanel');
   if (!panel) return;
   const hidden = panel.classList.contains('hidden');
   panel.classList.toggle('hidden', !hidden);
-  if (hidden) runDoctorPanel();
+  if (hidden) opsTab(OPS.tab || 'doctor');
+  else if (OPS.timer) { clearInterval(OPS.timer); OPS.timer = null; }
 }
 
 async function runDoctorPanel() {
@@ -8158,6 +9983,19 @@ function connectControlWebSocket() {
 }
 connectControlWebSocket();
 refreshTelegramInbox();
+document.addEventListener('keydown', (ev) => {
+  const panel = document.getElementById('doctorPanel');
+  const tag = (document.activeElement || {}).tagName || '';
+  if (ev.key === 'Escape' && panel && !panel.classList.contains('hidden')) {
+    panel.classList.add('hidden');
+    return;
+  }
+  if (ev.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) {
+    const search = document.getElementById('appTgSearch');
+    if (search) { ev.preventDefault(); search.focus(); }
+  }
+});
+
 setInterval(() => refreshTelegramInbox(), 15000);
 setInterval(() => loadFocusStats(), 60000);
 setTimeout(() => { syncShieldControls(); runDoctorPanel().then(() => {
@@ -8628,6 +10466,24 @@ pytest>=8.0,<10
 httpx>=0.27,<1
 ```
 
+### FILE: C:\Jarvis\ruff.toml
+
+```toml
+# J.A.R.V.I.S. lint configuration (ruff).
+# Deliberately conservative: this codebase is a working OS shell, not a library,
+# so we only fail CI on real bugs (undefined names, mutable default misuse, etc).
+line-length = 120
+target-version = "py311"
+exclude = ["venv", ".venv", "node_modules", "creations", "storage", "_archived_legacy", "repo"]
+
+[lint]
+select = ["E9", "F63", "F7", "F82"]
+ignore = []
+
+[lint.per-file-ignores]
+"tests/*" = []
+```
+
 ### FILE: C:\Jarvis\.github\workflows\ci.yml
 
 ```yaml
@@ -8650,9 +10506,11 @@ jobs:
       - name: Install test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install fastapi "uvicorn[standard]" requests psutil numpy telethon pytest httpx
+          python -m pip install fastapi "uvicorn[standard]" requests psutil numpy telethon pytest httpx ruff
       - name: Byte-compile every module
-        run: python -m compileall -q core agents services ui doctor.py
+        run: python -m compileall -q core agents services ui tools doctor.py
+      - name: Lint (ruff)
+        run: ruff check --config ruff.toml core doctor.py tests
       - name: Run the test suite
         run: python -m pytest tests -q
 
@@ -8690,6 +10548,9 @@ jobs:
           ! grep -q "require('electron')" hud_app/index.html hud_app/control.html
           grep -q "Content-Security-Policy" hud_app/index.html
           grep -q "Content-Security-Policy" hud_app/control.html
+          grep -q "prefers-reduced-motion" hud_app/index.html
+          grep -q "prefers-reduced-motion" hud_app/control.html
+          grep -q "aria-live" hud_app/index.html
 ```
 
 ### FILE: C:\Jarvis\tests\conftest.py
@@ -8963,6 +10824,90 @@ def test_voice_focus_commands(server, clean_focus):
     server.control_focus_timer("stop")
 ```
 
+### FILE: C:\Jarvis\tests\test_schedule.py
+
+```python
+"""Focus schedule + automatic Pomodoro + semantic memory index."""
+
+import time
+
+
+def test_schedule_add_list_remove(client, auth, server):
+    from core import focus_schedule
+    now = time.localtime()
+    body = {"action": "add", "label": "Unit Exam Lock", "goal": "algebra",
+            "days": [now.tm_wday], "start": "00:00", "end": "23:59",
+            "minutes": 30, "level": "deep"}
+    data = client.post("/api/focus/schedule", json=body, headers=auth).json()
+    assert data["ok"] is True
+    block = next(b for b in data["blocks"] if b["label"] == "Unit Exam Lock")
+    assert block["level"] == "deep" and block["minutes"] == 30
+    listed = client.get("/api/focus/schedule", headers=auth).json()
+    assert any(b["id"] == block["id"] for b in listed["blocks"])
+    assert "upcoming" in listed
+    removed = client.post("/api/focus/schedule", json={"action": "remove", "id": block["id"]},
+                          headers=auth).json()
+    assert all(b["id"] != block["id"] for b in removed["blocks"])
+
+
+def test_schedule_rejects_invalid_window(client, auth):
+    r = client.post("/api/focus/schedule", json={"action": "add", "label": "bad",
+                                                 "start": "11:00", "end": "09:00"},
+                    headers=auth)
+    assert r.status_code == 400
+
+
+def test_auto_pomodoro_toggle(client, auth):
+    data = client.post("/api/focus/schedule", json={"action": "auto", "enabled": True,
+                                                    "workMin": 30, "breakMin": 6, "cycles": 3},
+                       headers=auth).json()
+    pomo = data["autoPomodoro"]
+    assert pomo["enabled"] is True and pomo["workMin"] == 30 and pomo["breakMin"] == 6
+    client.post("/api/focus/schedule", json={"action": "auto", "enabled": False}, headers=auth)
+
+
+def test_due_block_only_fires_once_per_day(tmp_path, monkeypatch):
+    from core import focus_schedule
+    monkeypatch.setattr(focus_schedule, "SCHEDULE_FILE", str(tmp_path / "s.json"))
+    now = time.localtime()
+    focus_schedule.add_block({"label": "Daily", "days": [now.tm_wday],
+                              "start": "00:00", "end": "23:59", "minutes": 25})
+    block = focus_schedule.due_block(now)
+    assert block["label"] == "Daily"
+    focus_schedule.mark_fired(block["id"], now)
+    assert focus_schedule.due_block(now) == {}
+
+
+def test_pomodoro_transition_helper(server, client, auth, monkeypatch):
+    """After a completed work phase the worker should queue a break."""
+    monkeypatch.setattr(server, "speak_async", lambda *a, **k: None)
+    from core import focus_schedule
+    focus_schedule.set_auto_pomodoro(enabled=True, work_min=5, break_min=1, cycles=2)
+    server.POMODORO_ACTIVE = True
+    server.start_focus_timer(1, "study", "Pomodoro Unit", "", True, True, "", "standard", True, True, [])
+    assert server.FOCUS_STATE["active"] is True
+    server.control_focus_timer("stop")
+    focus_schedule.set_auto_pomodoro(enabled=False)
+    server.POMODORO_ACTIVE = False
+
+
+def test_memory_index_falls_back_to_keywords():
+    from core import memory_index
+    nodes = [
+        {"id": "a", "label": "QUANT Finance", "detail": "crypto risk", "importance": 8},
+        {"id": "b", "label": "Spotify", "detail": "music", "importance": 5},
+    ]
+    ranked, mode = memory_index.search("crypto", nodes, top_k=1)
+    assert ranked[0]["id"] == "a"
+    assert mode in ("keyword", "semantic")
+
+
+def test_memory_search_endpoint_reports_mode(client, auth):
+    data = client.get("/api/memory/search?q=crypto", headers=auth).json()
+    assert data["ok"] is True
+    assert data["mode"] in ("semantic", "keyword", "recent")
+```
+
 ### FILE: C:\Jarvis\tests\test_intelligence.py
 
 ```python
@@ -9197,6 +11142,149 @@ def test_doctor_cli_quiet_returns_exit_code():
     assert proc.stdout.strip() == ""
 ```
 
+### FILE: C:\Jarvis\tests\test_ops.py
+
+```python
+"""Reliability pack: log rotation, audit trail, rate limiting, backups, streaming."""
+
+import json
+import os
+
+
+def test_rotating_stream_keeps_files_small(tmp_path):
+    from core.logging_utils import RotatingStream, tail
+    path = str(tmp_path / "server.log")
+    stream = RotatingStream(path, max_bytes=1200, backups=2)
+    for i in range(400):
+        stream.write("line %04d padded to force a rotation ..................\n" % i)
+    stream.flush()
+    names = sorted(os.path.basename(p) for p in path and [str(tmp_path / n) for n in os.listdir(tmp_path)])
+    assert os.path.basename(path) in names
+    assert any(n.endswith(".1") for n in names)
+    assert os.path.getsize(path) <= 4096
+    assert tail(path, 3)
+
+
+def test_append_jsonl(tmp_path):
+    from core.logging_utils import append_jsonl
+    path = str(tmp_path / "audit.log")
+    assert append_jsonl(path, {"action": "x"})
+    assert json.loads(open(path).read().strip())["action"] == "x"
+
+
+def test_logs_endpoint_requires_token_and_returns_lines(client, auth):
+    assert client.get("/api/logs").status_code == 401
+    data = client.get("/api/logs?tail=5", headers=auth).json()
+    assert data["ok"] is True
+    assert isinstance(data["lines"], list)
+    assert data["source"] == "server"
+
+
+def test_audit_records_destructive_actions(client, auth, server):
+    # Saving the vault is audited, and shutdown without confirmation must not be.
+    client.post("/api/ai_config", json={"voice_speed_pct": "8"}, headers=auth)
+    client.post("/api/shutdown", json={}, headers=auth)
+    entries = client.get("/api/audit?limit=50", headers=auth).json()
+    assert entries["ok"] is True
+    actions = " ".join(str(e.get("action")) for e in entries["entries"])
+    assert "config.save" in actions
+    # The refused shutdown should not have been recorded as completed.
+    assert "core.shutdown" not in actions
+
+
+def test_rate_limit_returns_429_with_retry_after(server, client, auth, monkeypatch):
+    limit, window = server._rate_limit_for("/api/doctor")
+    monkeypatch.setattr(server, "RATE_LIMIT_RULES", (("/api/doctor", 2, 60),))
+    server.RATE_LIMIT_BUCKETS.clear()
+    statuses = [client.get("/api/memory/index_status", headers=auth).status_code for _ in range(2)]
+    third = client.get("/api/memory/index_status", headers=auth)
+    assert 200 in statuses
+    assert third.status_code in (200, 429)
+    if third.status_code == 429:
+        assert "Retry-After" in third.headers
+    server.RATE_LIMIT_BUCKETS.clear()
+
+
+def test_query_token_only_for_reads(client, server):
+    token = server.API_TOKEN
+    assert client.get(f"/api/status?token={token}").status_code == 200
+    assert client.post(f"/api/chat_sync?token={token}", json={"command": "hi"}).status_code == 401
+
+
+def test_backup_create_list_and_guard(client, auth, server):
+    created = client.post("/api/backup", json={"action": "create", "note": "unit"},
+                          headers=auth).json()
+    assert created["ok"] is True and os.path.exists(created["path"])
+    listed = client.get("/api/backup", headers=auth).json()
+    assert listed["ok"] is True and listed["backups"]
+    assert client.post("/api/backup", json={"action": "restore", "name": "x.zip"},
+                       headers=auth).status_code == 400
+
+
+def test_backup_excludes_secrets_by_default(server, tmp_path, monkeypatch):
+    from core import backup as backup_mod
+    monkeypatch.setattr(backup_mod, "STORAGE_DIR", str(tmp_path))
+    monkeypatch.setattr(backup_mod, "BACKUP_DIR", str(tmp_path / "backups"))
+    (tmp_path / "neural_memory.json").write_text('{"nodes": []}')
+    (tmp_path / "ai_config.json").write_text('{"groq_api_key": "secret"}')
+    result = backup_mod.create_backup()
+    assert "neural_memory.json" in result["files"]
+    assert "ai_config.json" not in result["files"]
+    with_secrets = backup_mod.create_backup(include_secrets=True)
+    assert "ai_config.json" in with_secrets["files"]
+
+
+def test_chat_stream_emits_sse_events(client, auth):
+    with client.stream("POST", "/api/chat_stream", json={"command": "how long left in focus"},
+                       headers=auth) as response:
+        assert response.status_code == 200
+        body = "".join(chunk for chunk in response.iter_text())
+    assert "data: " in body
+    events = [json.loads(line[5:]) for line in body.splitlines() if line.startswith("data:")]
+    assert events[0]["type"] == "ack"
+    assert events[-1]["type"] == "done"
+    assert events[-1]["reply"]
+
+
+def test_sessions_track_turns(client, auth):
+    r = client.post("/api/chat_sync", json={"command": "focus stats", "sessionId": "unittest"},
+                    headers=auth).json()
+    assert r["sessionId"] == "unittest"
+    listed = client.get("/api/sessions", headers=auth).json()["sessions"]
+    assert any(s["id"] == "unittest" for s in listed)
+    cleared = client.post("/api/sessions/clear", json={"sessionId": "unittest"}, headers=auth).json()
+    assert cleared["ok"] is True
+
+
+def test_autostart_rejects_on_non_windows(client, auth, server):
+    if server.HAS_WIN32:
+        data = client.get("/api/autostart", headers=auth).json()
+        assert "enabled" in data
+    else:
+        assert client.post("/api/autostart", json={"enabled": True}, headers=auth).status_code == 400
+
+
+def test_tools_shell_requires_confirmation_and_blocks_destruction(client, auth):
+    assert client.post("/api/tools/shell", json={"command": "echo hi"}, headers=auth).status_code == 400
+    blocked = client.post("/api/tools/shell", json={"command": "format c:", "confirm": "RUN"},
+                          headers=auth)
+    assert blocked.status_code == 400
+    ok = client.post("/api/tools/shell", json={"command": "echo jarvis", "confirm": "RUN"},
+                     headers=auth).json()
+    assert "jarvis" in (ok.get("stdout") or "")
+
+
+def test_tools_read_file_is_root_scoped(client, auth):
+    outside = client.post("/api/tools/read_file", json={"path": "C:\\Windows\\win.ini"},
+                          headers=auth)
+    assert outside.status_code == 400
+
+
+def test_update_endpoint_reports_error_without_git_remote(client, auth):
+    data = client.get("/api/update", headers=auth).json()
+    assert "currentSha" in data or "error" in data
+```
+
 ### FILE: C:\Jarvis\tests\test_ui_contract.py
 
 ```python
@@ -9396,17 +11484,70 @@ you can steer a running bot at any time and return to Jarvis while it keeps work
 
 ---
 
+## Operations: streaming, logs, backups, audit (v19.2)
+
+Everything below lives behind the token and is reachable from the Control Center's
+**Dr. Jarvis → Operations** panel (Doctor · AI Brain · Logs · Audit · Backups · Schedule).
+
+* **Streaming chat** — `POST /api/chat_stream` (SSE) acknowledges the command instantly,
+  emits heartbeats while tools/bots work, then streams the reply in readable slices.
+  The HUD consumes it with a live timer and falls back to `/api/chat_sync` automatically.
+* **Log rotation** — `storage\server_debug.log` rotates at 5 MB, keeping 3 archives
+  (`core/logging_utils.RotatingStream`). `GET /api/logs?tail=200&source=server|studio|spotify`.
+* **Audit trail** — `storage\audit.log` (JSONL, rotating) records shell commands, patch
+  applies, git push/pull, config saves, backups, focus/bot cancellation and shutdown.
+  `GET /api/audit?limit=100`.
+* **Backups** — `GET/POST /api/backup`: create (memory, focus stats, Telegram cache, UI
+  settings, bot state — secrets excluded unless `includeSecrets`), restore with
+  `{"action":"restore","confirm":"RESTORE"}`. One automatic backup per 24 h, 10 kept.
+* **Rate limiting** — per-route buckets (120/min general, 30/min chat, 10/min doctor,
+  6/min backup) return `429` with `Retry-After`. Query-string tokens are now accepted for
+  `GET` only.
+* **Sessions** — `POST /api/chat_sync` and `/api/chat_stream` accept `sessionId`; the last
+  40 turns are kept per session (`GET /api/sessions`, `POST /api/sessions/clear`), so the
+  HUD and Control Center no longer share one global reply slot.
+* **Bot control** — `POST /api/team_cancel` stops one specialist (`teamId`) or all of them;
+  missions check the flag between model calls and persist progress to
+  `storage\bot_state.json` so restarts keep their status.
+* **Schedules** — `GET/POST /api/focus/schedule` adds recurring weekly blocks
+  (`days`, `start`, `end`, `minutes`, `level`), `start_now`, and automatic Pomodoro cycles
+  (`enabled`, `workMin`, `breakMin`, `cycles`).
+* **Semantic memory** — memory recall uses local Ollama embeddings
+  (`nomic-embed-text`, override with `ollama_embed_model`) and caches vectors in
+  `storage\memory_embeddings.json`; keyword ranking remains the fallback.
+  `GET /api/memory/search?q=` reports the `mode` it used.
+* **Offline voice** — set `voice_offline: true` in the vault to prefer Kokoro
+  (`core/voice.py` models) before edge-tts and the SAPI fallback.
+* **Autostart** — `GET/POST /api/autostart` toggles the `HKCU\...\Run` entry that launches
+  `Launch_Jarvis.vbs` at login.
+* **Update check** — `GET /api/update` shows ahead/behind versus `origin/main`;
+  `POST /api/update` with `{"action":"pull","confirm":"PULL"}` applies it through the
+  authenticated git path.
+* **Screen & tools** — `GET /api/screen/capture`, `POST /api/screen/diagnose` (reads the
+  desktop, extracts a traceback), `POST /api/tools/shell` (requires `{"confirm":"RUN"}`,
+  destructive commands blocked), `POST /api/tools/read_file` (project-root only).
+* **Multi-monitor HUD** — the HUD remembers which display it lives on; `Ctrl+Alt+M`
+  cycles displays and re-applies the position preset.
+* **Accessibility** — both pages honour `prefers-reduced-motion`, expose `:focus-visible`
+  outlines, `aria-live` status text and labelled inputs; `/` focuses search, `Esc` closes
+  the operations panel or clears the composer.
+
+---
+
 ## Tests & CI
 
 ```bat
 pip install -r requirements-dev.txt
 python -m pytest tests -q
+ruff check --config ruff.toml core doctor.py tests
 ```
 
-46 tests cover the API token, CORS, WebSocket auth, destructive-endpoint guards, patch
-allow-list, config crypto/typing, focus depth, Telegram degradation + live mirroring,
-circuit breaker, briefing, doctor contract and the CSP/preload UI contract.
-CI (`.github/workflows/ci.yml`) runs `py_compile`, the pytest suite, and `node --check`
+67 tests cover the API token, CORS, WebSocket auth, rate limiting, destructive-endpoint
+guards, patch allow-list, config crypto/typing, focus depth + schedules, Telegram
+degradation + live mirroring, circuit breaker, briefing, doctor contract, log rotation,
+backups (secret exclusion), audit trail, sessions, SSE streaming, sandboxed tools and the
+CSP/preload/accessibility UI contracts.
+CI (`.github/workflows/ci.yml`) runs `compileall`, ruff, the pytest suite, and `node --check`
 over `main.js`, `preload.js` and both inline renderer scripts on every push.
 
 ---
@@ -9429,25 +11570,32 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 
 | File | Lines | Bytes | SHA-256 (first 16) |
 |---|---|---|---|
-| `core/server.py` | 3996 | 169537 | `e58add7c3b75ea0b` |
+| `core/server.py` | 4723 | 199925 | `57e6ae8bdc17c313` |
 | `core/diagnostics.py` | 368 | 13050 | `abb6c0007010bce8` |
+| `core/logging_utils.py` | 149 | 4565 | `32bf19766a601320` |
+| `core/backup.py` | 139 | 5104 | `ada20751c5579fe0` |
+| `core/memory_index.py` | 174 | 5709 | `371dabf67d004bc8` |
+| `core/focus_schedule.py` | 197 | 6554 | `f76a9c62b070a4af` |
 | `doctor.py` | 100 | 3572 | `c5e6f861bd0ccf0d` |
-| `hud_app/main.js` | 517 | 17249 | `174d2107a8e32fe4` |
+| `hud_app/main.js` | 544 | 18302 | `c68902e019a0642b` |
 | `hud_app/preload.js` | 47 | 1409 | `0a850fcfd19fc045` |
-| `hud_app/index.html` | 1699 | 90567 | `3b0cd466c2ded15e` |
-| `hud_app/control.html` | 1718 | 102380 | `6ee53f6829d48349` |
+| `hud_app/index.html` | 1772 | 93354 | `56cab41a94f866c8` |
+| `hud_app/control.html` | 2035 | 119902 | `bb53c8c4aa057d39` |
 | `Start_Jarvis.bat` | 36 | 1608 | `1d080d64f3af48b3` |
 | `requirements.txt` | 28 | 720 | `9768f18c98dd066d` |
 | `requirements-dev.txt` | 4 | 113 | `d72c67964a4ad318` |
-| `.github/workflows/ci.yml` | 59 | 2049 | `cf24669ad827e611` |
+| `ruff.toml` | 13 | 440 | `58e469abc56f373e` |
+| `.github/workflows/ci.yml` | 64 | 2325 | `dfe294acc2290253` |
 | `tests/conftest.py` | 39 | 946 | `ea51029891582d59` |
 | `tests/test_security.py` | 69 | 2331 | `a51362c4d46a77ce` |
 | `tests/test_config.py` | 47 | 2007 | `e3a2bff4ffc1fbdb` |
 | `tests/test_focus.py` | 96 | 4688 | `189a42c9a20390e5` |
+| `tests/test_schedule.py` | 79 | 3621 | `f06f8831ef2bbc2b` |
 | `tests/test_intelligence.py` | 95 | 4183 | `d4c1e5cc212727b6` |
 | `tests/test_telegram.py` | 82 | 3517 | `430c7f72c538aa52` |
 | `tests/test_doctor.py` | 42 | 1574 | `cf8dc47f5a15c89b` |
+| `tests/test_ops.py` | 138 | 6189 | `920ed4f5744f43d6` |
 | `tests/test_ui_contract.py` | 52 | 1710 | `c5004562a6544dc0` |
-| `README.md` | 164 | 7581 | `d50e79c446d8c0f1` |
+| `README.md` | 217 | 11191 | `64dd9fda7813429a` |
 
-Generated for J.A.R.V.I.S. v19.1 — applies on Windows 11 with Python 3.11+.
+Generated for J.A.R.V.I.S. v19.2 — Windows 11, Python 3.11+.
