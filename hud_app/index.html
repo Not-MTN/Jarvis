@@ -18,11 +18,11 @@
     --ok: #10B981;
     --warn: #F59E0B;
     --danger: #EF4444;
-    --pill-h: 54px;
+    --pill-h: 76px;
     --pill-r: 999px;
     --border-w: 1.5px;
     --glow-alpha: 0.38;
-    --lyric-size: 13.2px;
+    --lyric-size: 15px;
     --vinyl-speed: 6.5s;
     --font-scale: 1;
   }
@@ -70,9 +70,9 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    width: min(920px, calc(100vw - 28px));
-    min-width: min(620px, calc(100vw - 28px));
-    max-width: calc(100vw - 28px);
+    width: fit-content;
+    min-width: min(520px, calc(100vw - 32px));
+    max-width: calc(100vw - 32px);
     background: var(--bg-glass);
     border: var(--border-w) solid var(--border-col);
     border-radius: var(--pill-r);
@@ -101,7 +101,7 @@
   @keyframes islandSheen { 0%, 65% { transform: translateX(-100%); } 90%, 100% { transform: translateX(100%); } }
 
   #islandShell.expanded {
-    width: min(1040px, calc(100vw - 28px));
+    width: min(1080px, calc(100vw - 32px));
     border-radius: 24px;
     box-shadow:
       0 24px 68px rgba(0, 0, 0, 0.88),
@@ -110,14 +110,15 @@
   }
 
   #islandShell.lyrics-active {
-    width: min(1120px, calc(100vw - 28px));
-    --pill-h: 62px;
+    width: fit-content;
+    max-width: min(820px, calc(100vw - 32px));
+    --pill-h: 76px;
     border-color: rgba(var(--accent-rgb), 0.72);
     box-shadow: 0 16px 48px rgba(0, 0, 0, 0.8),
                 0 0 34px rgba(var(--accent-rgb), calc(var(--glow-alpha) * 0.9)),
                 inset 0 1px 0 rgba(255, 255, 255, 0.18);
   }
-  #islandShell.lyrics-active.expanded { width: min(1120px, calc(100vw - 28px)); }
+  #islandShell.lyrics-active.expanded { width: min(1080px, calc(100vw - 32px)); max-width: calc(100vw - 32px); }
 
   #islandShell.listening-glow {
     border-color: rgba(16, 185, 129, 0.85);
@@ -149,24 +150,25 @@
   /* Avatar Orb */
   .avatar-wrap {
     position: relative;
-    width: 40px;
-    height: 40px;
+    width: 60px;
+    height: 60px;
     flex-shrink: 0;
     border-radius: 50%;
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: radial-gradient(circle at 50% 45%, rgba(var(--accent-rgb), 0.2), rgba(3, 7, 18, 0.9));
-    border: 1px solid rgba(var(--accent-rgb), 0.42);
+    background: radial-gradient(circle at 50% 40%, rgba(var(--accent-rgb), 0.34), rgba(3, 7, 18, 0.92));
+    border: 2px solid rgba(var(--accent-rgb), 0.85);
+    box-shadow: 0 0 18px rgba(var(--accent-rgb), 0.55), inset 0 0 14px rgba(var(--accent-rgb), 0.28);
     transition: transform 0.18s ease, border-color 0.2s ease;
   }
-  .avatar-wrap:hover { transform: scale(1.07); border-color: var(--accent); }
+  .avatar-wrap:hover { transform: scale(1.07); border-color: #FFFFFF; }
   .avatar-svg-host {
-    width: 38px; height: 38px; border-radius: 50%; overflow: hidden;
+    width: 56px; height: 56px; border-radius: 50%; overflow: hidden;
     display: flex; align-items: center; justify-content: center;
   }
-  .avatar-svg-host svg { width: 100%; height: 100%; display: block; }
+  .avatar-svg-host svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 0 7px rgba(var(--accent-rgb), 0.9)); }
   .skin-svg-bot[data-expression="listening"] { animation: avatarListen 1.25s ease-in-out infinite; }
   .skin-svg-bot[data-expression="speaking"] { animation: avatarSpeak 0.62s ease-in-out infinite; }
   .skin-svg-bot[data-expression="dizzy"] { animation: avatarDizzy 1.4s linear infinite; }
@@ -178,10 +180,10 @@
 
   .expr-dot {
     position: absolute;
-    right: -2px;
-    bottom: -2px;
-    width: 14px;
-    height: 14px;
+    right: -1px;
+    bottom: -1px;
+    width: 17px;
+    height: 17px;
     border-radius: 50%;
     background: #070D1D;
     border: 1px solid rgba(var(--accent-rgb), 0.6);
@@ -194,21 +196,21 @@
 
   /* Center Teleprompter / Music / Reply */
   .island-center {
-    flex: 1;
+    flex: 0 1 auto;
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 14px;
     cursor: pointer;
-    padding: 4px 6px;
-    border-radius: 12px;
+    padding: 4px 8px;
+    border-radius: 14px;
     transition: background 0.16s ease;
   }
   .island-center:hover { background: rgba(255, 255, 255, 0.04); }
 
   .mini-vinyl {
-    width: 30px;
-    height: 30px;
+    width: 44px;
+    height: 44px;
     border-radius: 50%;
     flex-shrink: 0;
     background: radial-gradient(circle, #0B1224 24%, #1E293B 26%, #0F172A 55%, #020617 100%);
@@ -234,15 +236,15 @@
   .island-flows {
     display: none;
     align-items: center;
-    gap: 3px;
-    height: 22px;
-    padding: 0 6px;
+    gap: 4px;
+    height: 34px;
+    padding: 0 8px;
     flex-shrink: 0;
   }
   .island-flows.on { display: flex; }
   .flow-bar {
-    width: 3px;
-    min-height: 4px;
+    width: 4px;
+    min-height: 6px;
     border-radius: 2px;
     background: var(--accent);
     opacity: 0.75;
@@ -301,12 +303,13 @@
   }
 
   .status-col {
-    flex: 1;
+    flex: 0 1 auto;
     min-width: 0;
+    max-width: 440px;
     display: flex;
     flex-direction: column;
     justify-content: center;
-    gap: 1px;
+    gap: 3px;
   }
   .status-top-row {
     display: flex;
@@ -455,7 +458,7 @@
   }
   #islandShell.expanded #deckDrawer {
     display: grid;
-    grid-template-columns: 220px minmax(0, 1fr);
+    grid-template-columns: 240px minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
     align-items: stretch;
   }
@@ -475,7 +478,7 @@
   }
   #islandShell.expanded #deckAvatarPanel { animation: avatarGrow 0.34s cubic-bezier(0.16, 1, 0.3, 1); }
   @keyframes avatarGrow { from { transform: scale(0.72); opacity: 0; } to { transform: scale(1); opacity: 1; } }
-  #deckAvatarArt { width: min(190px, 92%); height: min(190px, 82%); display: flex; align-items: center; justify-content: center; }
+  #deckAvatarArt { width: min(210px, 92%); height: min(210px, 82%); display: flex; align-items: center; justify-content: center; }
   #deckAvatarArt svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 0 16px rgba(var(--accent-rgb), 0.45)); }
   #deckAvatarName { font-size: 11px; font-weight: 800; color: #FFF; letter-spacing: 0.06em; text-align: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 92%; }
   #deckAvatarHint { font-size: 9.5px; color: var(--text-muted); text-align: center; }
@@ -1606,7 +1609,7 @@
     lastAvatarSig = sig;
     const color = SHARED.skinColor(skin);
     avatarArt.innerHTML = SHARED.avatarSvg(skin, color, 76, { expr, uid: 'island' });
-    if (deckAvatarArt) deckAvatarArt.innerHTML = SHARED.avatarSvg(skin, color, 190, { expr, uid: 'deck' });
+    if (deckAvatarArt) deckAvatarArt.innerHTML = SHARED.avatarSvg(skin, color, 210, { expr, uid: 'deck' });
     if (deckAvatarName) deckAvatarName.textContent = SHARED.SKIN_BY_ID[skin].name;
     const dot = document.getElementById('exprBadgeDot');
     if (dot && exprMeta) dot.textContent = exprMeta.icon;

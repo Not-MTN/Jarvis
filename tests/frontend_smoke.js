@@ -468,7 +468,7 @@ async function testHud() {
   await sleep(20);
   check($('islandShell').classList.contains('expanded'), 'HUD can open its command deck');
   check(window.getComputedStyle($('deckDrawer')).display === 'grid', 'Open HUD uses the two-column avatar/deck layout');
-  includes(window.getComputedStyle($('deckDrawer')).gridTemplateColumns, '220px', 'Large avatar covers a dedicated left column');
+  includes(window.getComputedStyle($('deckDrawer')).gridTemplateColumns, '240px', 'Large avatar covers a dedicated left column');
   check(Boolean($('deckAvatarArt').querySelector('svg')), 'Large left-side avatar is present when the HUD opens');
   window.dispatchIpc('ui-settings-update', { avatarSkin: 'stark_mk85' });
   await sleep(20);
@@ -496,10 +496,9 @@ async function testHud() {
   includes($('miniVinyl').style.backgroundImage, 'data:image', 'Island vinyl uses the live cover art');
   includes($('deckArt').style.backgroundImage, 'data:image', 'Deck art uses the live cover art');
 
-  const shellWidth = window.getComputedStyle($('islandShell')).width;
   const pillHeight = window.getComputedStyle($('islandShell')).getPropertyValue('--pill-h').trim();
-  includes(shellWidth, '1120px', 'Dynamic Island widens when lyrics are active');
-  check(pillHeight === '62px', 'Dynamic Island grows taller when lyrics are active');
+  includes(document.documentElement.innerHTML, 'max-width: min(820px', 'Dynamic Island uses a compact lyrics-active max width');
+  check(pillHeight === '76px', 'Dynamic Island uses a taller readable pill');
 
   const musicTab = document.querySelector('.deck-tab[data-pane="music"]');
   check(Boolean(musicTab), 'Music deck tab exists');

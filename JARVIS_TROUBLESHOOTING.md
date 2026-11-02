@@ -92,6 +92,12 @@ The old path had several independent blockers:
   gallery, uses the exact same SVG avatars, has clock/date, and has the same
   minimal pill with no Speak/Talk/Ear/etc. button row. It is still not a third
   live window served by the active Electron app or offline preview.
+- After a real-browser capture showed the compact island as a 1120 px strip
+  with a barely visible 38 px avatar and a white preview background, the pill
+  was rebuilt: compact `fit-content` width with an 820 px lyrics-active cap,
+  76 px height, 56 px glowing avatar, 44 px cover disk, larger flow bars, and
+  15 px lyric text. The Electron HUD remains transparent; only the offline
+  preview gets a dark desktop backdrop so the HUD is visually readable.
 
 **Avatar caveat:** the local Git history is a single shallow commit, so the
 exact prior avatar cannot be recovered from history. You rejected the earlier
@@ -122,6 +128,11 @@ Electron HUD or offline preview.
 - A **live browser preview** is running on port 8080 (see the preview panel),
   with `/control.html` for the Control Center. It uses an offline mock bridge;
   it is for visual review only.
+- Real headless-browser screenshots at 1440×900 were captured and inspected
+  before/after the layout correction. The final collapsed pill measured
+  566×78 px with a 56×56 px visible avatar and zero compact-island buttons;
+  the final expanded HUD showed the 210 px Sentinel Prime avatar in its left
+  column. Browser console/page errors: none.
 
 ## 4. What this sandbox cannot prove
 

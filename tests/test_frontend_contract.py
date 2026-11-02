@@ -80,14 +80,16 @@ def test_exact_gallery_avatars_and_no_mouse_particles():
     assert "AMBIENT PARTICLE FIELD" not in index
     assert "id=\"avatarArt\"" in index
     assert "id=\"deckAvatarPanel\"" in index
-    assert "grid-template-columns: 220px minmax(0, 1fr)" in index
+    assert "grid-template-columns: 240px minmax(0, 1fr)" in index
     assert "@keyframes avatarGrow" in index
     assert "renderAvatar(true)" in index
-    assert "SHARED.avatarSvg(skin, color, 190" in index
+    assert "SHARED.avatarSvg(skin, color, 210" in index
     preview = read_root("tools/preview_hud.py")
     assert "STORAGE_KEY" in preview
     assert "applySettingsPatch" in preview
     assert "avatarSkin: 'classic'" in preview
+    assert "previewStyle" in preview
+    assert "#020617 !important" in preview
 
 
 def test_compact_island_is_minimal_and_controls_move_to_deck():

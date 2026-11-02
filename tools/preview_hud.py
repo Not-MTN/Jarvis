@@ -26,6 +26,22 @@ MOCK_SCRIPT = r"""
 <script>
 /* Offline preview bridge. In the real app this is provided by preload.js. */
 (function () {
+  // Give the browser preview a dark desktop backdrop. The Electron HUD itself
+  // stays transparent; this style exists only so the preview is visually readable.
+  const previewStyle = document.createElement('style');
+  previewStyle.textContent = `
+    html, body {
+      background:
+        radial-gradient(circle at 50% 0%, rgba(0, 240, 255, 0.10), transparent 38%),
+        linear-gradient(rgba(0, 240, 255, 0.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(0, 240, 255, 0.025) 1px, transparent 1px),
+        #020617 !important;
+      background-size: auto, 44px 44px, 44px 44px, auto !important;
+    }
+    #hudRoot { min-height: 100vh; padding: 24px 16px 16px !important; }
+  `;
+  (document.head || document.documentElement).appendChild(previewStyle);
+
   const STORAGE_KEY = 'jarvis-preview-settings';
   const defaultSettings = {
     avatarSkin: 'classic', skinSchemaVersion: 2, emptySongFill: 'status',
