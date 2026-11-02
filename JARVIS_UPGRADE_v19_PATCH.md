@@ -23297,7 +23297,14 @@ jobs:
       - name: Lint (ruff)
         run: ruff check --config ruff.toml core doctor.py tests
       - name: Run the test suite
-        run: python -m pytest tests -q
+        shell: bash
+        run: |
+          set -o pipefail
+          status=0
+          python -m pytest tests -q -rfE 2>&1 | tee pytest.log || status=$?
+          # Surface failing tests as PR annotations so they are visible without opening the raw log.
+          grep -E "^(FAILED|ERROR) " pytest.log | head -20 | sed 's/^/::error title=pytest::/' || true
+          exit $status
 
   hud:
     name: HUD (syntax + static contracts)
@@ -27747,7 +27754,7 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 | `requirements.txt` | 30 | 832 | `e2da870bd18b8319` |
 | `requirements-dev.txt` | 4 | 113 | `d72c67964a4ad318` |
 | `ruff.toml` | 13 | 440 | `58e469abc56f373e` |
-| `.github/workflows/ci.yml` | 64 | 2325 | `dfe294acc2290253` |
+| `.github/workflows/ci.yml` | 71 | 2669 | `682d29c049fb46db` |
 | `.github/workflows/release.yml` | 78 | 2095 | `7b4293b26fd50a7a` |
 | `tests/conftest.py` | 56 | 1713 | `d292ed7e7a087e7e` |
 | `tests/test_agent.py` | 211 | 8859 | `eaee493595be9616` |
