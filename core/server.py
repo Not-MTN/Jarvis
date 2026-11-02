@@ -3771,6 +3771,65 @@ def _agent_llm_callable():
     return call
 
 
+STATE.setdefault("notifications", [])
+
+
+def _daemon_notify(payload: dict):
+    """Turn a daemon finding into a HUD toast, a log line and an audit row."""
+    try:
+        item = dict(payload or {})
+        item.setdefault("at", int(time.time() * 1000))
+        STATE.setdefault("notifications", [])
+        STATE["notifications"].append(item)
+        STATE["notifications"] = STATE["notifications"][-40:]
+        log_msg("Daemon [%s] %s: %s" % (item.get("job", "?"), item.get("title", ""),
+                                        item.get("message", "")))
+        audit("daemon.notify", item.get("job", ""), "ok",
+              {"title": item.get("title", ""), "level": item.get("level", "")})
+        cfg = load_ai_config()
+        if str(cfg.get("daemons_speak", "")).lower() in ("1", "true", "yes") and item.get("message"):
+            speak_async(item["message"], blocking=False)
+    except Exception as e:
+        log_msg("Daemon notify failed: %s" % e)
+
+
+@api.get("/api/daemons")
+def get_daemons():
+    from core import daemons
+    return JSONResponse({"ok": True, **daemons.status(),
+                         "notifications": STATE.get("notifications", [])[-15:]})
+
+
+@api.post("/api/daemons")
+def post_daemons(payload: dict = None):
+    from core import daemons
+    cfg = daemons.save_config(payload or {})
+    audit("daemons.configure", "config", "ok",
+          {k: cfg[k] for k in ("enabled", "intervalMin", "quietStart", "quietEnd")})
+    return JSONResponse({"ok": True, "config": cfg, "status": daemons.status()})
+
+
+@api.post("/api/daemons/run")
+def post_daemons_run(payload: dict = None):
+    from core import daemons
+    job = str((payload or {}).get("job") or "").strip()
+    if job and job not in daemons.JOBS:
+        return JSONResponse({"ok": False, "error": "unknown_job", "jobs": list(daemons.JOBS)},
+                            status_code=400)
+    if job:
+        result = daemons.run_job(job)
+    else:
+        result = daemons.tick()
+    audit("daemons.run", job or "all", "ok")
+    return JSONResponse({"ok": True, **result, "status": daemons.status()})
+
+
+@api.post("/api/daemons/flush")
+def post_daemons_flush():
+    from core import daemons
+    return JSONResponse({"ok": True, **daemons.flush_deferred()})
+
+
 def _init_vision_bridge():
     """Let core.vision decrypt API keys through the server's own config loader."""
     try:
@@ -4951,6 +5010,12 @@ def _startup_doctor_probe():
 
 def _start_background_services():
     _init_vision_bridge()
+    try:
+        from core import daemons as daemon_core
+        daemon_core.start(notify=_daemon_notify)
+        log_msg("Daemons: proactive checks started.")
+    except Exception as e:
+        log_msg("Daemons failed to start: %s" % e)
     threading.Thread(target=_startup_doctor_probe, daemon=True).start()
     threading.Thread(target=briefing_worker, daemon=True).start()
     threading.Thread(target=_auto_backup_worker, daemon=True).start()

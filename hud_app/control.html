@@ -567,6 +567,7 @@
       <button class="btn" id="opsTabBackups" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('backups')">Backups</button>
       <button class="btn" id="opsTabSchedule" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('schedule')">Schedule</button>
       <button class="btn" id="opsTabAgent" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('agent')">Agent</button>
+      <button class="btn" id="opsTabDaemons" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('daemons')">Daemons</button>
       <button class="btn" style="height:26px;padding:0 12px;border-color:#F43F5E;color:#FDA4AF;" onclick="toggleDoctorPanel()">Close</button>
     </div>
   </div>
@@ -884,7 +885,7 @@ function opsFilterChange() {
 }
 
 function opsHighlightTab() {
-  for (const name of ['doctor', 'ai', 'logs', 'audit', 'backups', 'schedule', 'agent']) {
+  for (const name of ['doctor', 'ai', 'logs', 'audit', 'backups', 'schedule', 'agent', 'daemons']) {
     const btn = document.getElementById('opsTab' + name.charAt(0).toUpperCase() + name.slice(1));
     if (!btn) continue;
     const active = name === OPS.tab;
@@ -912,6 +913,70 @@ function opsTab(tab, silent) {
   if (tab === 'backups') return opsLoadBackups();
   if (tab === 'schedule') return opsLoadSchedule();
   if (tab === 'agent') return opsLoadAgent();
+  if (tab === 'daemons') return opsLoadDaemons();
+}
+
+async function opsLoadDaemons() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  let d = {};
+  try { d = await (await fetch('http://127.0.0.1:17780/api/daemons')).json(); } catch {}
+  OPS.cache.daemons = d;
+  const jobs = d.jobs || [];
+  const rows = jobs.map(j => {
+    const last = j.lastResult || {};
+    const finding = last.finding || null;
+    const stateTxt = !last.at ? 'never run'
+      : (finding ? (finding.level || 'info') + ' @ ' + new Date(last.at).toLocaleTimeString()
+                 : 'clear @ ' + new Date(last.at).toLocaleTimeString());
+    return `<tr>
+      <td style="padding:4px 8px;"><label style="display:flex;gap:6px;align-items:center;">
+        <input type="checkbox" ${j.enabled ? 'checked' : ''} onchange="opsToggleDaemon('${esc(j.id)}', this.checked)" />
+        <span style="color:#E2E8F0;">${esc(j.title)}</span></label></td>
+      <td style="padding:4px 8px;color:#94A3B8;">every ${Number(j.everyMin || 0)} min</td>
+      <td style="padding:4px 8px;color:${finding ? '#FCD34D' : '#64748B'};">${esc(stateTxt)}</td>
+      <td style="padding:4px 8px;text-align:right;">
+        <button class="btn" style="height:22px;padding:0 8px;font-size:10px;" onclick="opsRunDaemon('${esc(j.id)}')">Run</button></td>
+    </tr>`;
+  }).join('');
+  const notes = (d.notifications || []).slice(-8).reverse().map(n =>
+    `<div style="color:#CBD5E1;">\u2022 [${esc(n.job || '')}] ${esc(n.title || '')} \u2014 ${esc(n.message || '')}</div>`
+  ).join('') || '<div style="color:#64748B;">No proactive alerts yet.</div>';
+  body.innerHTML =
+    `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:10px;">
+      <span class="mono" style="font-size:11px;font-weight:900;color:${d.enabled ? '#22C55E' : '#F43F5E'};">
+        PROACTIVE: ${d.enabled ? 'ON' : 'OFF'}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">quiet ${Number(d.quietStart)}:00\u2013${Number(d.quietEnd)}:00 ${d.quietNow ? '(active now)' : ''}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">deferred: ${Number(d.deferred || 0)}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">worker: ${d.running ? 'running' : 'idle'}</span>
+    </div>
+    <table class="mono" style="width:100%;font-size:10.5px;border-collapse:collapse;margin-bottom:12px;">${rows}</table>
+    <div class="mono" style="font-size:10.5px;color:#7DD3FC;margin-bottom:4px;">recent alerts</div>
+    ${notes}`;
+  opsStatus('daemons loaded');
+}
+
+async function opsToggleDaemon(id, enabled) {
+  try {
+    await fetch('http://127.0.0.1:17780/api/daemons', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jobs: { [id]: !!enabled } })
+    });
+    opsStatus(id + (enabled ? ' enabled' : ' disabled'));
+  } catch {}
+}
+
+async function opsRunDaemon(id) {
+  opsStatus('running ' + id + '...');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/daemons/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job: id })
+    })).json();
+    const f = d.finding;
+    opsStatus(id + ': ' + (f ? (f.message || f.title) : 'all clear'));
+    opsLoadDaemons();
+  } catch (e) { opsStatus('daemon error: ' + e); }
 }
 
 async function opsLoadAgent() {
