@@ -24337,8 +24337,13 @@ def test_harness_detects_wrong_sequence(tmp_path, monkeypatch):
     assert res2["passed"] is False
 
 def test_eval_last_stored(tmp_path, monkeypatch):
-    import subprocess, sys, json
-    proc = subprocess.run([sys.executable, "tools/eval_suite.py", "--mode", "rules", "--json"], capture_output=True, text=True, cwd="/home/user/Jarvis", timeout=30)
+    import json
+    import os
+    import subprocess
+    import sys
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    proc = subprocess.run([sys.executable, "tools/eval_suite.py", "--mode", "rules", "--json"],
+                          capture_output=True, text=True, cwd=repo_root, timeout=30)
     assert proc.returncode in (0,1)
     out = proc.stdout
     data = json.loads(out)
@@ -27766,7 +27771,7 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 | `tests/test_daemons.py` | 127 | 5268 | `cd1985e6eedb0d45` |
 | `tests/test_doctor.py` | 42 | 1574 | `cf8dc47f5a15c89b` |
 | `tests/test_doctor_heal.py` | 33 | 1470 | `77bf7798ffc3a911` |
-| `tests/test_eval.py` | 22 | 909 | `142868654138ea40` |
+| `tests/test_eval.py` | 27 | 1038 | `932be19ddbc3e70a` |
 | `tests/test_focus.py` | 108 | 5306 | `26bfe54bf12e74e6` |
 | `tests/test_forge.py` | 163 | 6079 | `c613c85d4913cc9a` |
 | `tests/test_forge_v2.py` | 78 | 3273 | `c8d6d7a120327ec9` |
