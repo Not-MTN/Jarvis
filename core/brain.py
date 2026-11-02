@@ -1,7 +1,23 @@
 import os, sys, json, re, time, base64, difflib, ctypes, urllib.parse, webbrowser, subprocess, shutil
 from datetime import datetime, timedelta
-import requests, edge_tts, asyncio, pygame, pyautogui, psutil
-from PIL import ImageGrab
+import requests, asyncio, psutil
+try:
+    import edge_tts
+except Exception:
+    edge_tts = None
+try:
+    import pygame
+except Exception:
+    pygame = None
+try:
+    import pyautogui
+    pyautogui.FAILSAFE = False
+except Exception:
+    pyautogui = None
+try:
+    from PIL import ImageGrab
+except Exception:
+    ImageGrab = None
 
 sys.path.insert(0, r"C:\Jarvis\core")
 import planner_engine
@@ -9,10 +25,11 @@ import planner_engine
 pyautogui.FAILSAFE = False
 user32 = ctypes.windll.user32
 
-try:
-    pygame.mixer.init()
-except Exception:
-    pass
+if pygame is not None:
+    try:
+        pygame.mixer.init()
+    except Exception:
+        pass
 
 STORAGE_DIR  = r"C:\Jarvis\storage"
 os.makedirs(STORAGE_DIR, exist_ok=True)
@@ -176,9 +193,9 @@ KNOWN_TARGETS = {
     "task manager": {"cmd": "taskmgr.exe"},
     "settings": {"uri": "ms-settings:"},
     "file explorer": {"cmd": "explorer.exe"},
-    "downloads": {"cmd": f'explorer.exe "{os.path.expanduser("~\\Downloads")}"'},
-    "documents": {"cmd": f'explorer.exe "{os.path.expanduser("~\\Documents")}"'},
-    "desktop": {"cmd": f'explorer.exe "{os.path.expanduser("~\\Desktop")}"'},
+    "downloads": {"cmd": 'explorer.exe "%s"' % os.path.join(os.path.expanduser("~"), "Downloads")},
+    "documents": {"cmd": 'explorer.exe "%s"' % os.path.join(os.path.expanduser("~"), "Documents")},
+    "desktop": {"cmd": 'explorer.exe "%s"' % os.path.join(os.path.expanduser("~"), "Desktop")},
     "control panel": {"cmd": "control.exe"},
     "terminal": {"cmd": "wt.exe"},
     "command prompt": {"cmd": "cmd.exe"},
