@@ -20,7 +20,7 @@ import os
 import re
 import time
 
-from core import tool_registry
+from core import plan_memory, tool_registry
 from core.tool_registry import execute, list_tools, openai_tools  # noqa: F401
 import core.tools_pc  # noqa: F401  (registers PC tools)
 import core.tools_web  # noqa: F401  (registers web tools)
@@ -277,7 +277,7 @@ def _observation(result: dict) -> str:
 
 
 def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=None,
-              session_id="main", mode="auto") -> dict:
+              session_id="main", mode="auto", use_memory=True) -> dict:
     """
     Execute a goal with tools.
 
@@ -306,15 +306,22 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
             except Exception:
                 pass
 
-    def finish(answer: str, ok=True) -> dict:
+    def finish(answer: str, ok=True, **extra) -> dict:
         """Return a final payload, but never claim success while approvals are pending."""
         if pending:
             return {"ok": False, "needsConfirmation": pending, "steps": steps,
                     "backend": backend, "mode": backend,
                     "message": "Approve these steps and run the goal again with them confirmed.",
                     "ms": int((time.time() - started) * 1000)}
-        return {"ok": bool(ok), "mode": backend, "backend": backend, "answer": answer,
-                "steps": steps, "ms": int((time.time() - started) * 1000)}
+        if ok and steps and use_memory:
+            try:
+                plan_memory.remember(goal, steps, ok=True)
+            except Exception:
+                pass
+        payload = {"ok": bool(ok), "mode": backend, "backend": backend, "answer": answer,
+                   "steps": steps, "ms": int((time.time() - started) * 1000)}
+        payload.update(extra)
+        return payload
 
     def think() -> str:
         nonlocal backend
@@ -333,6 +340,54 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
                 return text
         backend = "rules"
         return ""
+
+    if use_memory:
+        # Fast path: replay a plan that already worked for a goal like this one.
+        try:
+            replay = plan_memory.recall(goal)
+        except Exception:
+            replay = None
+        if replay:
+            note({"type": "memory_hit", "plan": replay["id"], "score": replay["score"],
+                  "steps": replay["steps"]})
+            backend = "memory"
+            replayed_ok = True
+            for index, item in enumerate(replay["steps"]):
+                tool_name, args = item["tool"], item.get("args") or {}
+                spec = tool_registry.get(tool_name)
+                if spec is None:
+                    replayed_ok = False
+                    break
+                approved = tool_name in confirmed or spec.permission == "safe"
+                result = execute(tool_name, args, ctx=ctx, confirmed=approved)
+                step = {"step": index + 1, "tool": tool_name, "args": args,
+                        "thought": "remembered plan", "ok": _tool_ok(result),
+                        "permission": result.get("permission", spec.permission),
+                        "ms": result.get("ms", 0)}
+                if result.get("needsConfirm"):
+                    step["needsConfirm"] = True
+                    step["message"] = result.get("message")
+                    pending.append({"tool": tool_name, "args": args,
+                                    "permission": result.get("permission"),
+                                    "message": result.get("message")})
+                    steps.append(step)
+                    note({"type": "step", **step})
+                    break
+                step["observation"] = _observation(result)
+                steps.append(step)
+                note({"type": "step", **step})
+                if not step["ok"]:
+                    replayed_ok = False
+                    break
+            if replayed_ok and not pending and steps:
+                answer = _rule_answer(goal, steps)
+                return finish(answer, ok=all(s.get("ok") for s in steps),
+                              reusedPlan=replay["id"], planScore=replay["score"])
+            if pending:
+                return finish("")
+            # Stale plan: forget the steps and reason normally instead.
+            steps.clear()
+            pending.clear()
 
     for step_index in range(max(1, min(12, int(max_steps or 6)))):
         note({"type": "think", "step": step_index + 1, "backend": backend, "goal": goal})

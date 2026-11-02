@@ -4041,6 +4041,32 @@ def get_memory_search(q: str = "", limit: int = 25):
     return JSONResponse({"ok": True, "query": query, "mode": mode, "nodes": ranked})
 
 
+@api.get("/api/memory/plans")
+def get_plan_memory():
+    from core import plan_memory
+    return JSONResponse({"ok": True, "plans": plan_memory.list_plans(),
+                         "stats": plan_memory.stats()})
+
+
+@api.post("/api/memory/plans/forget")
+def post_plan_memory_forget(payload: dict = None):
+    from core import plan_memory
+    p = payload or {}
+    if p.get("all"):
+        if str(p.get("confirm") or "").upper() != "FORGET":
+            return JSONResponse({"ok": False, "error": "confirm_required",
+                                 "hint": "send {all: true, confirm: 'FORGET'}"}, status_code=400)
+        removed = plan_memory.clear()
+        audit("plan_memory.clear", "all", "ok", {"removed": removed})
+        return JSONResponse({"ok": True, "removed": removed})
+    plan_id = str(p.get("id") or "")
+    if not plan_id:
+        return JSONResponse({"ok": False, "error": "id_required"}, status_code=400)
+    removed = plan_memory.forget(plan_id)
+    audit("plan_memory.forget", plan_id, "ok" if removed else "not_found")
+    return JSONResponse({"ok": removed, "id": plan_id})
+
+
 @api.get("/api/memory/index_status")
 def get_memory_index_status():
     try:
