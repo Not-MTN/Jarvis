@@ -1007,7 +1007,23 @@ async function opsLoadAgent() {
       <button class="btn btn-primary" style="height:30px;" onclick="opsRunAgent(false)">Run</button>
       <button class="btn" style="height:30px;border-color:#F59E0B;color:#FCD34D;" onclick="opsRunAgent(true)">Approve all + run</button>
     </div>
-    <div id="agentOut" style="white-space:pre-wrap;word-break:break-word;color:#CBD5E1;font-size:10.5px;line-height:1.5;"></div>`;
+    <div id="agentOut" style="white-space:pre-wrap;word-break:break-word;color:#CBD5E1;font-size:10.5px;line-height:1.5;"></div>
+    <div style="margin-top:16px;border-top:1px solid rgba(255,255,255,0.08);padding-top:12px;">
+      <div class="mono" style="font-size:10.5px;color:#7DD3FC;margin-bottom:6px;">TOOL FORGE \u2014 teach Jarvis a new skill</div>
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
+        <input id="forgeNameInp" class="inp mono" style="width:150px;height:28px;font-size:11px;" placeholder="tool_name" aria-label="Forged tool name" />
+        <input id="forgeDescInp" class="inp mono" style="flex:1;height:28px;font-size:11px;" placeholder="what should it do?" aria-label="Forged tool description" />
+        <button class="btn" style="height:28px;" onclick="opsForgeDraft()">Draft</button>
+      </div>
+      <textarea id="forgeCode" class="inp mono" spellcheck="false" aria-label="Forged tool source"
+        style="width:100%;height:150px;font-size:10.5px;line-height:1.45;resize:vertical;"
+        placeholder="Draft a tool to see its source here. It is audited before it can run."></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px;align-items:center;">
+        <button class="btn" style="height:26px;" onclick="opsForgeTest()">Test in sandbox</button>
+        <button class="btn" style="height:26px;border-color:#22C55E;color:#86EFAC;" onclick="opsForgeInstall()">Install</button>
+        <span id="forgeOut" class="mono" style="font-size:10.5px;color:#94A3B8;"></span>
+      </div>
+    </div>`;
   opsStatus('agent ready \u2022 ' + mode);
   opsLoadWake();
   try {
@@ -1044,6 +1060,60 @@ async function opsToggleWake() {
                    : ('wake unavailable: ' + (d.reason || d.hint || 'unknown')));
     opsLoadWake();
   } catch (e) { opsStatus('wake error: ' + e); }
+}
+
+function opsForgeStatus(text, color) {
+  const el = document.getElementById('forgeOut');
+  if (el) { el.textContent = text || ''; el.style.color = color || '#94A3B8'; }
+}
+
+async function opsForgeDraft() {
+  const name = (document.getElementById('forgeNameInp') || {}).value || '';
+  const desc = (document.getElementById('forgeDescInp') || {}).value || '';
+  if (!name || !desc) { opsForgeStatus('name and description required', '#FCA5A5'); return; }
+  opsForgeStatus('drafting...');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/forge/propose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, description: desc })
+    })).json();
+    if (d.code) document.getElementById('forgeCode').value = d.code;
+    const errors = (d.validation && d.validation.errors) || [];
+    opsForgeStatus(d.ok ? ('draft ready (' + (d.source || 'template') + ')')
+                        : ('draft rejected: ' + errors.slice(0, 2).join('; ')),
+                   d.ok ? '#86EFAC' : '#FCA5A5');
+  } catch (e) { opsForgeStatus('draft failed: ' + e, '#FCA5A5'); }
+}
+
+async function opsForgeTest() {
+  const code = (document.getElementById('forgeCode') || {}).value || '';
+  if (!code.trim()) { opsForgeStatus('nothing to test', '#FCA5A5'); return; }
+  opsForgeStatus('running in sandbox...');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/forge/test', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code })
+    })).json();
+    opsForgeStatus(d.ok ? ('sandbox OK: ' + JSON.stringify(d.result).slice(0, 160))
+                        : ('failed: ' + String(d.error || d.errors || 'unknown').slice(0, 200)),
+                   d.ok ? '#86EFAC' : '#FCA5A5');
+  } catch (e) { opsForgeStatus('test failed: ' + e, '#FCA5A5'); }
+}
+
+async function opsForgeInstall() {
+  const code = (document.getElementById('forgeCode') || {}).value || '';
+  if (!code.trim()) { opsForgeStatus('nothing to install', '#FCA5A5'); return; }
+  if (!confirm('Install this tool into Jarvis? It was audited and sandbox-tested, but it will run with your permissions.')) return;
+  opsForgeStatus('installing...');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/forge/install', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, confirm: 'INSTALL' })
+    })).json();
+    opsForgeStatus(d.ok ? ('installed: ' + d.name + ' (' + d.permission + ')')
+                        : ('install refused: ' + JSON.stringify(d.error || d.errors || d).slice(0, 200)),
+                   d.ok ? '#86EFAC' : '#FCA5A5');
+  } catch (e) { opsForgeStatus('install failed: ' + e, '#FCA5A5'); }
 }
 
 async function opsRunAgent(approveAll) {

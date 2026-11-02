@@ -3978,6 +3978,57 @@ def post_vision_describe(payload: dict = None):
     return JSONResponse(result)
 
 
+@api.get("/api/forge")
+def get_forge():
+    from core import tool_forge
+    return JSONResponse({"ok": True, "installed": tool_forge.list_installed(),
+                         "generatedDir": tool_forge.GENERATED_DIR,
+                         "rules": {"namePattern": tool_forge.NAME_RE.pattern,
+                                   "maxBytes": tool_forge.MAX_CODE_BYTES,
+                                   "confirmInstall": "INSTALL", "confirmRemove": "REMOVE"}})
+
+
+@api.post("/api/forge/propose")
+def post_forge_propose(payload: dict = None):
+    """Draft a new tool with the cloud model (falls back to a safe template)."""
+    from core import tool_forge
+    p = payload or {}
+    result = tool_forge.propose(p.get("name") or p.get("goal") or "", p.get("description") or p.get("goal") or "",
+                                parameters=p.get("parameters"), llm=_agent_llm_callable(),
+                                sample_args=p.get("sampleArgs"))
+    audit("forge.propose", str(result.get("name") or "")[:60], "ok" if result.get("ok") else "attention",
+          {"source": result.get("source")})
+    return JSONResponse(result)
+
+
+@api.post("/api/forge/test")
+def post_forge_test(payload: dict = None):
+    """Run a draft in an isolated process before it is allowed near the registry."""
+    from core import tool_forge
+    p = payload or {}
+    result = tool_forge.test_tool(str(p.get("code") or ""), sample_args=p.get("sampleArgs") or {})
+    audit("forge.test", str(result.get("name") or "draft"), "ok" if result.get("ok") else "failed")
+    return JSONResponse(result)
+
+
+@api.post("/api/forge/install")
+def post_forge_install(payload: dict = None):
+    from core import tool_forge
+    p = payload or {}
+    result = tool_forge.install(str(p.get("code") or ""), confirm=str(p.get("confirm") or ""))
+    audit("forge.install", str(result.get("name") or ""), "ok" if result.get("ok") else "attention")
+    return JSONResponse(result, status_code=200 if result.get("ok") else 400)
+
+
+@api.post("/api/forge/remove")
+def post_forge_remove(payload: dict = None):
+    from core import tool_forge
+    p = payload or {}
+    result = tool_forge.remove(str(p.get("name") or ""), confirm=str(p.get("confirm") or ""))
+    audit("forge.remove", str(p.get("name") or ""), "ok" if result.get("ok") else "attention")
+    return JSONResponse(result)
+
+
 BROWSER_CONFIRM_ACTIONS = {"click", "type", "submit"}
 
 
@@ -5125,6 +5176,14 @@ def _startup_doctor_probe():
 
 def _start_background_services():
     _init_vision_bridge()
+    try:
+        from core import tool_forge
+        loaded = tool_forge.load_installed()
+        if loaded["loaded"] or loaded["failed"]:
+            log_msg("Forge: %d tool(s) loaded, %d missing." %
+                    (len(loaded["loaded"]), len(loaded["failed"])))
+    except Exception as e:
+        log_msg("Forge load failed: %s" % e)
     try:
         from core import wake_word  # noqa: F401
         cfg = load_ai_config()
