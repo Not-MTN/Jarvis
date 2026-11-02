@@ -23,6 +23,7 @@ FILES = [
     ("core/brain.py", "python"),
     ("core/daemons.py", "python"),
     ("core/diagnostics.py", "python"),
+    ("core/expressions.py", "python"),
     ("core/focus_schedule.py", "python"),
     ("core/hybrid_mind.py", "python"),
     ("core/logging_utils.py", "python"),
@@ -30,6 +31,7 @@ FILES = [
     ("core/memory_index.py", "python"),
     ("core/metrics.py", "python"),
     ("core/model_router.py", "python"),
+    ("core/notes_reminders.py", "python"),
     ("core/paths.py", "python"),
     ("core/persons.py", "python"),
     ("core/plan_memory.py", "python"),
@@ -84,6 +86,7 @@ FILES = [
     ("tests/test_security.py", "python"),
     ("tests/test_telegram.py", "python"),
     ("tests/test_ui_contract.py", "python"),
+    ("tests/test_v197_features.py", "python"),
     ("tests/test_vision.py", "python"),
     ("tests/test_wake_word.py", "python"),
     ("package.json", "json"),
@@ -98,13 +101,23 @@ FILES = [
     ("README.md", "markdown"),
 ]
 
-INTRO = """# J.A.R.V.I.S. v19.6 — Intelligence · Operations · Personal · Security · Reliability · Focus · Telegram · Intelligence · Operations
+INTRO = """# J.A.R.V.I.S. v19.7 — Voice · Mute-Proof Notifications · Expressions · Control Center · Intelligence · Operations · Personal · Security
 
 Complete drop-in bundle: every file below is the **whole** file. Copy each block over the
 same path under `C:\\Jarvis` (or let the sync script apply the `### FILE:` headers). Nothing
 in `storage\\` is replaced, so your keys, Telegram session and memory graph survive.
 
 ---
+
+## Wave 6 (v19.7) — talk to Jarvis, silence that stays silent, a new face & a new Control Center
+
+- **Voice that actually works end-to-end** — `core/server.py` 4-tier STT cascade (`faster_whisper` → `groq_whisper` → `openai_whisper` → `windows_sapi`), fixed negative TTS rate strings, `POST /api/audio_phrase {wait:true}` returns `{heard,text,reply,engine,expression}`, plus `GET /api/voice/status`, `POST /api/voice/{speak,transcribe_text,listen_once}`. `core/wake_word.py` ignores Jarvis's own TTS (`should_ignore`) and honours Hands-Free (`is_conversation_mode`). Chat keeps 8 turns of memory.
+- **Renderer capture without Node** — HUD + Control Center encode PCM with `btoa` (no `Buffer` crash), resume suspended `AudioContext`, apply mic gain, and fall back WebAudio → Web Speech → host microphone. `F9` Push-to-Talk / `F8` Hands-Free now reach exactly one window (focused Control Center, else HUD) so F8 no longer toggles twice.
+- **Mute-proof notifications** — `core/persons.py` `muted_ids/is_muted/should_notify` (DND → quiet hours → local mute → silent → Telegram mute → channels/groups → important-only) and `annotate_importance()`; muted chats are excluded from unread counters, banners, briefings and spoken alerts. `POST /api/telegram/mute`, `GET/POST /api/notifications/settings`, `POST /api/notifications/clear`.
+- **17 expressions** — `core/expressions.py` catalog + voice commands ("wink at me", "put on your sunglasses") + reply-sentiment inference; `GET /api/expressions`, `POST /api/expression`.
+- **Quick Notes & Smart Reminders** — `core/notes_reminders.py` + `reminders_worker()`; natural language ("remind me in 10 minutes to…", "take a note…"); `GET/POST /api/notes`, `GET/POST /api/reminders`.
+- **Options & telemetry** — whitelisted `GET/POST /api/options` (never exposes keys), `GET /api/system/telemetry` (CPU/RAM/disk/uptime/muted-vs-unmuted unread).
+- **Master Control Center v19.7** (`hud_app/control.html`) — live status bar (core link, mode, expression, voice engine, Push-to-Talk, Hands-Free, DND, CPU/RAM/disk), sidebar live avatar, `Ctrl+K` command palette, toasts, 9 themes, and new workspaces: Dashboard, Voice & Live Chat, Notifications & Mute Manager (All/Unread/Important/Muted + per-chat 🔔/🔕 + bulk), Expression Studio, Notes & Reminders, Options & Preferences (export/import). Telegram gets the same filters + per-chat mute. Opening the Control Center no longer silently switches Jarvis to the ATLAS persona.
 
 ## Wave 5 (v19.6) — intelligence, operations & personal
 
@@ -276,7 +289,7 @@ tail = ["---\n\n## File manifest (verify after applying)\n\n",
         "| File | Lines | Bytes | SHA-256 (first 16) |\n|---|---|---|---|\n"]
 for rel, lines, size, sha in digest_lines:
     tail.append(f"| `{rel}` | {lines} | {size} | `{sha[:16]}` |\n")
-tail.append("\nGenerated for J.A.R.V.I.S. v19.6 — Windows 11, Python 3.11+.\n")
+tail.append("\nGenerated for J.A.R.V.I.S. v19.7 — Windows 11, Python 3.11+.\n")
 
 open(OUT, "w", encoding="utf-8").write("".join(parts) + "".join(tail))
 print("wrote", OUT, os.path.getsize(OUT), "bytes,", len(FILES), "files")

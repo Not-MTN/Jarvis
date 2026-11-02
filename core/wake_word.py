@@ -112,11 +112,14 @@ class Listener:
     """Ambient microphone listener with an injectable transcriber."""
 
     def __init__(self, transcribe=None, on_wake=None, phrase=DEFAULT_PHRASE,
-                 sensitivity=DEFAULT_SENSITIVITY):
+                 sensitivity=DEFAULT_SENSITIVITY, should_ignore=None,
+                 is_conversation_mode=None):
         self.transcribe = transcribe
         self.on_wake = on_wake
         self.phrase = phrase or DEFAULT_PHRASE
         self.sensitivity = sensitivity
+        self.should_ignore = should_ignore
+        self.is_conversation_mode = is_conversation_mode
         self._lock = threading.Lock()
         self._thread = None
         self._stop = False
@@ -176,7 +179,7 @@ class Listener:
 
     # ------------------------------------------------------------- transcript
     def process_transcript(self, text: str) -> dict:
-        """Handle one transcript: wake when the phrase is present."""
+        """Handle one transcript: wake when the phrase is present (or hands-free mode is active)."""
         text = str(text or "").strip()
         if not text:
             return {"matched": False}
@@ -185,7 +188,14 @@ class Listener:
             self._stats["lastHeard"] = text[:240]
         result = match_transcript(text, self.phrase)
         if not result["matched"]:
-            return result
+            if callable(self.is_conversation_mode):
+                try:
+                    if self.is_conversation_mode():
+                        result = {"matched": True, "phrase": "(hands-free)", "command": text, "distance": 0}
+                except Exception:
+                    pass
+            if not result["matched"]:
+                return result
         now = time.time()
         if (now - self._last_wake) * 1000 < WAKE_COOLDOWN_MS:
             return {**result, "cooldown": True}
@@ -282,6 +292,12 @@ class Listener:
                                 blocksize=block) as stream:
                 while not self._stop:
                     data, _overflow = stream.read(block)
+                    if callable(self.should_ignore):
+                        try:
+                            if self.should_ignore():
+                                continue
+                        except Exception:
+                            pass
                     self.feed_audio([float(x[0]) for x in data])
         except Exception as e:
             self._set(state="error", error="microphone error: %s" % e)
@@ -290,14 +306,17 @@ class Listener:
 _DEFAULT = {"listener": None, "transcribe": None, "on_wake": None}
 
 
-def configure(transcribe=None, on_wake=None, phrase=None, sensitivity=None) -> Listener:
+def configure(transcribe=None, on_wake=None, phrase=None, sensitivity=None,
+              should_ignore=None, is_conversation_mode=None) -> Listener:
     """Create (or reconfigure) the singleton listener."""
     global _DEFAULT
     listener = _DEFAULT.get("listener")
     if listener is None:
         listener = Listener(transcribe=transcribe, on_wake=on_wake,
                             phrase=phrase or DEFAULT_PHRASE,
-                            sensitivity=DEFAULT_SENSITIVITY if sensitivity is None else sensitivity)
+                            sensitivity=DEFAULT_SENSITIVITY if sensitivity is None else sensitivity,
+                            should_ignore=should_ignore,
+                            is_conversation_mode=is_conversation_mode)
         _DEFAULT["listener"] = listener
     else:
         if callable(transcribe):
@@ -308,6 +327,10 @@ def configure(transcribe=None, on_wake=None, phrase=None, sensitivity=None) -> L
             listener.phrase = phrase
         if sensitivity is not None:
             listener.sensitivity = sensitivity
+        if callable(should_ignore):
+            listener.should_ignore = should_ignore
+        if callable(is_conversation_mode):
+            listener.is_conversation_mode = is_conversation_mode
     # Auto-detect missing dependencies and set helpful error
     if not callable(listener.transcribe):
         try:
