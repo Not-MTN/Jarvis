@@ -59,6 +59,19 @@
     align-items: center;
     padding-top: 8px;
     pointer-events: none;
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* Ambient holographic particle field behind the island */
+  .particle-canvas {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: -1;
+    pointer-events: none;
   }
 
   /* ==================== DYNAMIC ISLAND PILL ==================== */
@@ -184,6 +197,65 @@
     border: 1px solid rgba(255, 255, 255, 0.35);
   }
   @keyframes spinVinyl { to { transform: rotate(360deg); } }
+
+  /* Audio Flow Bars (animated when music plays) */
+  .island-flows {
+    display: none;
+    align-items: center;
+    gap: 3px;
+    height: 22px;
+    padding: 0 6px;
+    flex-shrink: 0;
+  }
+  .island-flows.on { display: flex; }
+  .flow-bar {
+    width: 3px;
+    min-height: 4px;
+    border-radius: 2px;
+    background: var(--accent);
+    opacity: 0.75;
+    animation: flowBounce 1.1s ease-in-out infinite;
+    box-shadow: 0 0 6px rgba(var(--accent-rgb), 0.55);
+  }
+  .flow-bar:nth-child(1) { animation-delay: 0.0s;  min-height: 6px;  background: var(--accent); }
+  .flow-bar:nth-child(2) { animation-delay: 0.12s; min-height: 10px; background: var(--accent-2); }
+  .flow-bar:nth-child(3) { animation-delay: 0.24s; min-height: 14px; background: var(--accent); }
+  .flow-bar:nth-child(4) { animation-delay: 0.36s; min-height: 9px;  background: var(--accent-2); }
+  .flow-bar:nth-child(5) { animation-delay: 0.48s; min-height: 13px; background: var(--accent); }
+  .flow-bar:nth-child(6) { animation-delay: 0.60s; min-height: 7px;  background: var(--accent-2); }
+  .flow-bar:nth-child(7) { animation-delay: 0.72s; min-height: 11px; background: var(--accent); }
+  @keyframes flowBounce {
+    0%, 100% { transform: scaleY(1); opacity: 0.6; }
+    50% { transform: scaleY(2.5); opacity: 1; }
+  }
+
+  /* Clock / Date in the island bar */
+  .island-clock {
+    font-size: 10.5px; font-weight: 800; color: var(--text-dim);
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    padding: 1.5px 7px; border-radius: 99px;
+    letter-spacing: 0.4px; flex-shrink: 0;
+  }
+  .island-date {
+    font-size: 9px; color: var(--text-muted); flex-shrink: 0;
+    letter-spacing: 0.3px; padding-top: 2px;
+  }
+
+  /* Island line (lyric / song name / fill) with marquee when needed */
+  .island-line {
+    font-size: var(--lyric-size); font-weight: 600; color: var(--text-main);
+    white-space: nowrap; overflow: hidden; min-width: 0;
+  }
+  .island-line.marquee { overflow: visible; display: inline-block; animation: islandMarquee 12s linear infinite; }
+  @keyframes islandMarquee {
+    0% { transform: translateX(0); }
+    100% { transform: translateX(calc(-100% - 44px)); }
+  }
+
+  /* Island grows when real-time lyrics are active; shrinks back to song-name size otherwise */
+  #islandShell.lyrics-active { max-width: 1190px; }
+  #islandShell.lyrics-active.expanded { max-width: 1190px; width: 980px; }
 
   .status-col {
     flex: 1;
@@ -437,6 +509,7 @@
     transition: all 0.14s ease;
   }
   .chip:hover { border-color: var(--accent); color: #FFF; background: rgba(var(--accent-rgb), 0.14); }
+  .chip.active { border-color: var(--accent); color: #FFF; background: rgba(var(--accent-rgb), 0.16); box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.35); }
 
   .chat-input-row {
     display: flex;
@@ -650,6 +723,7 @@
 </head>
 <body>
 <div id="hudRoot">
+  <canvas id="particleCanvas" class="particle-canvas" width="1920" height="1080"></canvas>
   <div id="islandShell" role="region" aria-label="Jarvis Dynamic Island">
     <!-- Top Compact Island Bar -->
     <div id="islandBar">
@@ -660,11 +734,22 @@
 
       <div class="island-center" id="islandExpandArea" title="Click to toggle Command Deck">
         <div class="mini-vinyl" id="miniVinyl"></div>
+        <div class="island-flows" id="islandFlows">
+          <span class="flow-bar" id="flow0"></span>
+          <span class="flow-bar" id="flow1"></span>
+          <span class="flow-bar" id="flow2"></span>
+          <span class="flow-bar" id="flow3"></span>
+          <span class="flow-bar" id="flow4"></span>
+          <span class="flow-bar" id="flow5"></span>
+          <span class="flow-bar" id="flow6"></span>
+        </div>
         <div class="status-col">
           <div class="status-top-row">
             <span class="persona-tag" id="personaTag">JARVIS</span>
-            <div id="lyricOrTitle">All systems online and standing by, sir.</div>
+            <div id="islandClock" class="island-clock">--:--</div>
+            <div id="islandDate" class="island-date">--</div>
           </div>
+          <div id="lyricOrTitle" class="island-line">All systems online and standing by, sir.</div>
           <div id="statusToast" aria-live="polite">Click 🎤 or press F9 to speak • F8 Hands-Free • Alt+J Studio</div>
         </div>
         <div class="mic-eq" id="micEqBars" title="Live Microphone Input">
@@ -746,6 +831,19 @@
           </div>
           <div class="lyrics-box" id="deckLyricsBox">
             <div class="lyric-line active">Synced LRC lyrics stream automatically when music plays.</div>
+          </div>
+
+          <!-- Empty-song fill: shown only when nothing is playing -->
+          <div id="deckEmptyFill" style="display:none;flex-direction:column;gap:8px;padding:10px 14px;background:rgba(3,7,18,0.45);border-radius:12px;border:1px dashed rgba(255,255,255,0.1);">
+            <div style="font-size:11.5px;color:var(--text-dim);font-weight:700;">Nothing is playing — what would you like here instead?</div>
+            <div class="quick-chips">
+              <span class="chip" data-fill="status">👋 Jarvis greeting &amp; status</span>
+              <span class="chip" data-fill="quote">💬 Daily quote</span>
+              <span class="chip" data-fill="focus">⏱ Next focus reminder</span>
+              <span class="chip" data-fill="agenda">📅 Today's agenda line</span>
+              <span class="chip" data-fill="none">➖ Minimal — nothing</span>
+            </div>
+            <div style="font-size:11px;color:var(--text-muted);">Your choice is saved in Settings → Skins &amp; HUD Studio.</div>
           </div>
         </div>
       </div>
@@ -899,14 +997,20 @@
     stark_mk85: '#00F0FF', iron_patriot: '#3B82F6', stealth_ghost: '#94A3B8',
     gold_emperor: '#FACC15', cyber_samurai: '#F43F5E', emerald_viper: '#10B981',
     crimson_omega: '#EF4444', void_nebula: '#A855F7', frost_guardian: '#7DD3FC',
-    solar_flare: '#FB923C', neon_synth: '#EC4899', quantum_prism: '#2DD4BF'
+    solar_flare: '#FB923C', neon_synth: '#EC4899', quantum_prism: '#2DD4BF',
+    samurai: '#F43F5E', ninja: '#A855F7', crown: '#FACC15', dj: '#22D3EE',
+    wizard: '#C084FC', astronaut: '#38BDF8', demon: '#DC2626', halo: '#FDE047',
+    pirate: '#EF4444', viking: '#F97316', detective: '#D97706', neko: '#EC4899',
+    pharaoh: '#FACC15', tophat: '#38BDF8', santa: '#EF4444', chef: '#FFFFFF',
+    classic: '#00F0FF', nova: '#7C3AED', void: '#334155', chronos: '#D97706',
+    spectre: '#94A3B8', forge: '#DC2626', prism: '#0891B2'
   };
 
   let uiSettings = {
     hudOpacity: 0.95, glowIntensity: 0.38, pillHeight: 54, lyricFontSize: 13.2,
     borderWidth: 1.5, vinylSpeed: 6.5, pillRadius: 999, avatarSkin: 'stark_mk85',
     themePreset: 'stark_cyan', customAccentHex: '#00F0FF', dndMode: false,
-    autoSpeakChat: false, micGain: 1.25, fontScale: 1
+    autoSpeakChat: false, micGain: 1.25, fontScale: 1, emptySongFill: 'status'
   };
 
   let wsState = {
@@ -939,6 +1043,7 @@
   let spData = { is_playing: false, title: '', artist: '', position: 0, duration: 0, cover_url: '' };
   let lrcLines = [];
   let lastLyricsKey = '';
+  let lastLyricIdx = -1;
 
   // Telegram & Notification State
   let wsBootSynced = false;
@@ -1710,7 +1815,7 @@
     const text = inp.value.trim();
     if (!activeTgThreadId || !text) return;
     inp.value = '';
-    const r = await fetch(API + '/api/telegram_send', {
+    const r = await fetch(API + '/api/telegram', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ threadId: activeTgThreadId, text })
     }).then(x => x.json()).catch(() => null);
@@ -1723,7 +1828,7 @@
   document.getElementById('hudTgAiReplyBtn').onclick = async () => {
     if (!activeTgThreadId) return;
     setStatusToast('Drafting & sending AI Telegram reply...');
-    const r = await fetch(API + '/api/telegram_auto_reply', {
+    const r = await fetch(API + '/api/telegram_ai_reply', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ threadId: activeTgThreadId })
     }).then(x => x.json()).catch(() => null);
@@ -1907,7 +2012,7 @@
     const txt = inp.value.trim();
     if (!activeNotifChatId || !txt) return;
     inp.value = '';
-    await fetch(API + '/api/telegram_send', {
+    await fetch(API + '/api/telegram', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ threadId: activeNotifChatId, text: txt })
     }).catch(() => {});
@@ -1916,7 +2021,7 @@
   document.getElementById('notifAiBtn').onclick = async () => {
     if (!activeNotifChatId) return;
     notifBanner.classList.remove('show');
-    await fetch(API + '/api/telegram_auto_reply', {
+    await fetch(API + '/api/telegram_ai_reply', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ threadId: activeNotifChatId })
     }).catch(() => {});
@@ -1930,6 +2035,19 @@
     ipc.send('media-control', { action: 'volume', value: Number(e.target.value) });
   };
   document.getElementById('relinkSpBtn').onclick = () => ipc.invoke('relink-spotify');
+
+  document.querySelectorAll('#deckEmptyFill [data-fill]').forEach(b => {
+    b.onclick = () => {
+      const fill = b.dataset.fill;
+      uiSettings.emptySongFill = fill;
+      ipc.invoke('save-ui-settings', { emptySongFill: fill }).catch(() => {});
+      document.getElementById('deckEmptyFill').querySelectorAll('.chip').forEach(x => {
+        x.classList.toggle('active', x === b);
+      });
+      updateSpotifyUi(spData);
+      setStatusToast('Empty island fill set to: ' + fill);
+    };
+  });
 
   async function fetchSyncedLyrics(title, artist) {
     const key = `${title}__${artist}`;
@@ -1949,12 +2067,48 @@
     } catch {}
   }
 
+  function emptyFillText() {
+    const fill = uiSettings.emptySongFill || 'status';
+    const reply = wsState.reply || 'All systems online and standing by, sir.';
+    if (fill === 'status') return reply;
+    if (fill === 'none') return '';
+    const quotes = [
+      "The only way to do great work is to love what you do.",
+      "Order is the shape of beauty, sir.",
+      "Focus is a matter of deciding what not to do.",
+      "The future is created by what you do today, not tomorrow.",
+      "Calm waters never made a skilled sailor.",
+      "Efficiency is intelligent laziness.",
+      "Speak, sir — I am listening.",
+      "A smooth sea never made a skilled mariner."
+    ];
+    const q = quotes[Math.floor(Date.now() / 86400000) % quotes.length];
+    if (fill === 'quote') return q;
+    if (fill === 'focus') {
+      const fc = wsState.focus || {};
+      if (fc.active) {
+        const rem = Math.max(0, Number(fc.remainingSec || 0));
+        return `Focus Shield: ${Math.floor(rem / 60)}:${String(rem % 60).padStart(2, '0')} left — ${fc.goal || 'Deep Work'}`;
+      }
+      return 'No focus session running — say “start focus for 25 minutes”.';
+    }
+    if (fill === 'agenda') return "No agenda items for today, sir. Everything is clear.";
+    return reply;
+  }
+
   function updateSpotifyUi(sp) {
     spData = sp || {};
     const playing = Boolean(spData.is_playing && spData.title);
+    const hasLyrics = lrcLines.length > 0;
     const vinyl = document.getElementById('miniVinyl');
+    const flows = document.getElementById('islandFlows');
+    const lineEl = document.getElementById('lyricOrTitle');
+
     vinyl.classList.toggle('active', Boolean(spData.title));
     vinyl.classList.toggle('playing', playing);
+    flows.classList.toggle('on', playing);
+    islandShell.classList.toggle('lyrics-active', playing && hasLyrics);
+
     if (spData.cover_url) {
       vinyl.style.backgroundImage = `url("${spData.cover_url}")`;
       document.getElementById('deckArt').style.backgroundImage = `url("${spData.cover_url}")`;
@@ -1971,15 +2125,154 @@
       for (let i = 0; i < lrcLines.length; i++) {
         if (pos >= lrcLines[i].t) { activeLine = '♪ ' + lrcLines[i].text; activeIdx = i; }
       }
-      document.getElementById('lyricOrTitle').textContent = activeLine;
-      if (lrcLines.length && activePane === 'music') {
-        const box = document.getElementById('deckLyricsBox');
-        box.innerHTML = lrcLines.map((l, i) => `<div class="lyric-line ${i === activeIdx ? 'active' : ''}">${escapeHtml(l.text)}</div>`).join('');
+
+      if (hasLyrics) {
+        // LYRICS TRIGGERED: avatar + moving cover + flows + real-time lyrics + clock/date
+        lineEl.textContent = activeLine;
+        lineEl.classList.toggle('marquee', measureMarquee(lineEl));
+        if (activePane === 'music') {
+          const box = document.getElementById('deckLyricsBox');
+          box.innerHTML = lrcLines.map((l, i) => `<div class="lyric-line ${i === activeIdx ? 'active' : ''}">${escapeHtml(l.text)}</div>`).join('');
+          if (activeIdx !== lastLyricIdx) {
+            lastLyricIdx = activeIdx;
+            const cur = box.querySelector('.lyric-line.active');
+            if (cur) cur.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          }
+        }
+      } else {
+        // PLAYING BUT LYRICS NOT TRIGGERED: show song name; island back to normal size
+        lineEl.textContent = activeLine;
+        lineEl.classList.remove('marquee');
+        if (activePane === 'music') {
+          document.getElementById('deckLyricsBox').innerHTML =
+            `<div class="lyric-line" style="color:var(--text-muted);">No synced lyrics for this track — song name shown instead.</div>`;
+        }
       }
     } else {
-      document.getElementById('lyricOrTitle').textContent = wsState.reply || 'All systems online and standing by, sir.';
+      // NO SONG: empty-song fill content instead of silence
+      flows.classList.remove('on');
+      islandShell.classList.remove('lyrics-active');
+      lineEl.classList.remove('marquee');
+      lineEl.textContent = emptyFillText() || '';
+      const box = document.getElementById('deckLyricsBox');
+      const ef = document.getElementById('deckEmptyFill');
+      if (activePane === 'music') {
+        box.style.display = 'none';
+        if (ef) ef.style.display = 'flex';
+      }
+    }
+    const box = document.getElementById('deckLyricsBox');
+    const ef = document.getElementById('deckEmptyFill');
+    if (activePane === 'music') {
+      if (playing) { box.style.display = 'flex'; if (ef) ef.style.display = 'none'; }
+      else { box.style.display = 'none'; if (ef) ef.style.display = 'flex'; }
     }
   }
+
+  function measureMarquee(el) {
+    if (!el) return false;
+    const center = document.getElementById('islandExpandArea');
+    const avail = center ? Math.max(200, center.clientWidth - 150) : 300;
+    return el.scrollWidth > avail;
+  }
+
+  function tickClock() {
+    const now = new Date();
+    const cl = document.getElementById('islandClock');
+    const da = document.getElementById('islandDate');
+    if (cl) cl.textContent = now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    if (da) da.textContent = now.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  }
+  tickClock();
+  setInterval(tickClock, 1000);
+
+  // ==================== AMBIENT PARTICLE FIELD ====================
+  (function () {
+    const canvas = document.getElementById('particleCanvas');
+    const ctx = canvas.getContext('2d');
+    let w, h, particles = [];
+    const accentR = 0, accentG = 240, accentB = 255;
+
+    function resize() {
+      w = canvas.width = window.innerWidth;
+      h = canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize, { passive: true });
+    resize();
+
+    const mouse = { x: -1000, y: -1000 };
+    window.addEventListener('mousemove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; }, { passive: true });
+
+    class Particle {
+      constructor() { this.reset(); }
+      reset() {
+        this.x = Math.random() * w;
+        this.y = Math.random() * h;
+        this.vx = (Math.random() - 0.5) * 0.35;
+        this.vy = (Math.random() - 0.5) * 0.35;
+        this.r = 1 + Math.random() * 1.6;
+        this.alpha = 0.15 + Math.random() * 0.35;
+      }
+      update() {
+        this.x += this.vx;
+        this.y += this.vy;
+        // gentle drift toward mouse
+        const dx = mouse.x - this.x, dy = mouse.y - this.y;
+        const d = Math.hypot(dx, dy);
+        if (d < 300 && d > 0) { this.vx += (dx / d) * 0.015; this.vy += (dy / d) * 0.015; }
+        const speed = Math.hypot(this.vx, this.vy);
+        if (speed > 0.5) { this.vx *= 0.5 / speed; this.vy *= 0.5 / speed; }
+        if (this.x < 0 || this.x > w) this.vx *= -1;
+        if (this.y < 0 || this.y > h) this.vy *= -1;
+        if (this.x < 0) this.x = 0; if (this.x > w) this.x = w;
+        if (this.y < 0) this.y = 0; if (this.y > h) this.y = h;
+      }
+      draw() {
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${accentR}, ${accentG}, ${accentB}, ${this.alpha})`;
+        ctx.fill();
+      }
+    }
+    for (let i = 0; i < 46; i++) particles.push(new Particle());
+
+    function drawParticles() {
+      ctx.clearRect(0, 0, w, h);
+      ctx.lineWidth = 0.5;
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        p.update(); p.draw();
+        for (let j = i + 1; j < particles.length; j++) {
+          const q = particles[j];
+          const dx = p.x - q.x, dy = p.y - q.y;
+          const d = Math.hypot(dx, dy);
+          if (d < 120) {
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(q.x, q.y);
+            ctx.strokeStyle = `rgba(${accentR}, ${accentG}, ${accentB}, ${0.08 * (1 - d / 120)})`;
+            ctx.stroke();
+          }
+        }
+      }
+      requestAnimationFrame(drawParticles);
+    }
+    drawParticles();
+  })();
+
+  // ==================== TIME-OF-DAY GREETING ====================
+  function bootGreeting() {
+    const hour = new Date().getHours();
+    let g;
+    if (hour < 12) g = 'Good morning, sir.';
+    else if (hour < 17) g = 'Good afternoon, sir.';
+    else if (hour < 22) g = 'Good evening, sir.';
+    else g = 'Late night, sir. Still working?';
+    const el = document.getElementById('lyricOrTitle');
+    if (el && !spData.is_playing) el.textContent = g;
+    return g;
+  }
+  bootGreeting();
 
   // ==================== UI SETTINGS & LIVE WEBSOCKET ====================
   function applyUiSettings(s) {
@@ -2046,7 +2339,7 @@
         document.getElementById('personaTag').textContent = pMap[wsState.activePersona] || 'JARVIS';
 
         if (!spData.is_playing && wsState.reply) {
-          document.getElementById('lyricOrTitle').textContent = wsState.reply;
+          document.getElementById('lyricOrTitle').textContent = emptyFillText() || wsState.reply;
         }
         if (wsState.reply && !pttRecording) {
           setStatusToast(wsState.reply);
