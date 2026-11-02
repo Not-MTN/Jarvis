@@ -18,13 +18,18 @@ http://127.0.0.1:17780 . The studio preview of ATLAS builds is served at /studio
 """
 
 import os, sys, io, html, shutil, sqlite3, asyncio, time, json, math, socket, ctypes
-import threading, subprocess, webbrowser, urllib.parse, urllib.request, re, base64, queue, atexit
+import threading, subprocess, webbrowser, urllib.parse, urllib.request, re, base64, queue, atexit, secrets
 import xml.etree.ElementTree as ET
 
 # ============================================================================
 # 0. PATHS, LOGGING & OPTIONAL DEPENDENCY SHIMS
 # ============================================================================
 BASE_DIR      = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+PROJECT_ROOT  = BASE_DIR
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+if os.path.join(PROJECT_ROOT, "core") not in sys.path:
+    sys.path.insert(0, os.path.join(PROJECT_ROOT, "core"))
 STORAGE_DIR   = os.path.join(BASE_DIR, "storage") if not os.path.isdir(r"C:\Jarvis") else r"C:\Jarvis\storage"
 TTS_CACHE_DIR = os.path.join(STORAGE_DIR, "tts_cache")
 CREATIONS_DIR = os.path.join(BASE_DIR, "creations") if not os.path.isdir(r"C:\Jarvis") else r"C:\Jarvis\creations"
@@ -45,6 +50,8 @@ except Exception:
     pass
 
 AI_CONFIG_FILE  = os.path.join(STORAGE_DIR, "ai_config.json")
+API_TOKEN_FILE  = os.path.join(STORAGE_DIR, "api_token.txt")
+FOCUS_FLAG_FILE = os.path.join(STORAGE_DIR, "focus_session.json")
 MEMORY_FILE     = os.path.join(STORAGE_DIR, "neural_memory.json")
 TG_THREADS_FILE = os.path.join(STORAGE_DIR, "telegram_threads.json")
 TG_SESSION_PATH = os.path.join(STORAGE_DIR, "jarvis_tg_user")
@@ -95,7 +102,7 @@ except Exception:
     ImageGrab = None
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 try:
@@ -161,6 +168,115 @@ def send_vk(vk_code: int):
 
 
 # ============================================================================
+# 0a. LOCAL API TOKEN + WINDOWS DPAPI SECRET STORAGE
+# ============================================================================
+def _load_or_create_api_token() -> str:
+    """One random token per install; required by every mutating API call."""
+    token = ""
+    try:
+        with open(API_TOKEN_FILE, "r", encoding="utf-8") as f:
+            token = f.read().strip()
+    except Exception:
+        token = ""
+    if len(token) < 24:
+        token = secrets.token_hex(24)
+        try:
+            os.makedirs(STORAGE_DIR, exist_ok=True)
+            with open(API_TOKEN_FILE, "w", encoding="utf-8") as f:
+                f.write(token)
+            try:
+                os.chmod(API_TOKEN_FILE, 0o600)
+            except Exception:
+                pass
+            log_msg("Generated a new local API token in storage\\api_token.txt")
+        except Exception as e:
+            log_msg(f"Could not persist API token: {e}")
+    return token
+
+
+API_TOKEN = _load_or_create_api_token()
+DPAPI_PREFIX = "dpapi:"
+
+
+def dpapi_protect(plain: str) -> str:
+    """Encrypt a secret with the current Windows user's DPAPI key."""
+    if not plain or plain.startswith(DPAPI_PREFIX) or not HAS_WIN32:
+        return plain
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        def blob_from(data: bytes):
+            buf = ctypes.create_string_buffer(data, len(data))
+            return DATA_BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), buf
+
+        in_blob, _keep = blob_from(plain.encode("utf-8"))
+        out_blob = DATA_BLOB()
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        crypt32.CryptProtectData.argtypes = [
+            ctypes.POINTER(DATA_BLOB), wintypes.LPCWSTR, ctypes.POINTER(DATA_BLOB),
+            ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(DATA_BLOB)]
+        crypt32.CryptProtectData.restype = wintypes.BOOL
+        if not crypt32.CryptProtectData(ctypes.byref(in_blob), "Jarvis OS", None, None, None, 0,
+                                        ctypes.byref(out_blob)):
+            return plain
+        try:
+            raw = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+            return DPAPI_PREFIX + base64.b64encode(raw).decode("ascii")
+        finally:
+            kernel32.LocalFree(out_blob.pbData)
+    except Exception as e:
+        log_msg(f"DPAPI protect failed: {e}")
+        return plain
+
+
+def dpapi_unprotect(stored: str) -> str:
+    """Decrypt a dpapi: value. Returns '' if it belongs to another Windows user."""
+    if not isinstance(stored, str) or not stored.startswith(DPAPI_PREFIX) or not HAS_WIN32:
+        return stored
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        data = base64.b64decode(stored[len(DPAPI_PREFIX):])
+        buf = ctypes.create_string_buffer(data, len(data))
+        in_blob = DATA_BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+        out_blob = DATA_BLOB()
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        crypt32.CryptUnprotectData.argtypes = [
+            ctypes.POINTER(DATA_BLOB), ctypes.c_void_p, ctypes.POINTER(DATA_BLOB),
+            ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(DATA_BLOB)]
+        crypt32.CryptUnprotectData.restype = wintypes.BOOL
+        if not crypt32.CryptUnprotectData(ctypes.byref(in_blob), None, None, None, None, 0,
+                                          ctypes.byref(out_blob)):
+            log_msg("DPAPI unprotect failed - secret belongs to another Windows user?")
+            return ""
+        try:
+            raw = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+            return raw.decode("utf-8", errors="ignore")
+        finally:
+            kernel32.LocalFree(out_blob.pbData)
+    except Exception as e:
+        log_msg(f"DPAPI unprotect error: {e}")
+        return ""
+
+
+SECRET_SUFFIXES = ("_key", "_token")
+
+
+def _is_secret_key(key: str) -> bool:
+    return key.endswith(SECRET_SUFFIXES) or key == "telegram_api_hash"
+
+
+# ============================================================================
 # 0b. AI CONFIG (needed by the Telegram client and the AI cascade)
 # ============================================================================
 DEFAULT_AI_CONFIG = {
@@ -183,6 +299,9 @@ DEFAULT_AI_CONFIG = {
     "vercel_token": "",
     "voice_speed_pct": "8",
     "ollama_model": "qwen2.5:7b",
+    "ai_prefer_local": False,
+    "ai_provider_order": "openrouter,groq,gemini,nvidia_nim,openai,ollama",
+    "focus_autostart_minutes": "",
 }
 
 
@@ -194,25 +313,53 @@ def clean_api_key(raw_key: str) -> str:
 
 
 def load_ai_config() -> dict:
+    """Load config and transparently decrypt every DPAPI-protected secret."""
     cfg = dict(DEFAULT_AI_CONFIG)
     raw = read_json(AI_CONFIG_FILE, {}) or {}
     if isinstance(raw, dict):
         for k, v in raw.items():
-            if k.endswith("_key") or k.endswith("_token"):
-                cfg[k] = clean_api_key(v)
+            if _is_secret_key(k):
+                cfg[k] = clean_api_key(dpapi_unprotect(str(v)) if isinstance(v, str) else v)
             elif v is not None:
                 cfg[k] = v
     return cfg
 
 
 def save_ai_config(new_cfg: dict) -> dict:
+    """Persist config with secrets encrypted by DPAPI; returns the plaintext view."""
     cfg = load_ai_config()
-    for k in DEFAULT_AI_CONFIG:
-        if k in new_cfg and new_cfg[k] is not None:
-            val = str(new_cfg[k]).strip()
-            cfg[k] = clean_api_key(val) if (k.endswith("_key") or k.endswith("_token")) else val
-    write_json(AI_CONFIG_FILE, cfg)
+    for k, v in (new_cfg or {}).items():
+        if v is None:
+            continue
+        if isinstance(v, bool) or isinstance(v, (int, float, list, dict)):
+            cfg[k] = v
+        else:
+            val = str(v).strip()
+            cfg[k] = clean_api_key(val) if _is_secret_key(k) else val
+    stored = {}
+    for k, v in cfg.items():
+        stored[k] = dpapi_protect(str(v)) if (_is_secret_key(k) and str(v).strip()) else v
+    write_json(AI_CONFIG_FILE, stored)
     return cfg
+
+
+def migrate_secret_storage():
+    """Encrypt any plaintext keys left over from older Jarvis builds."""
+    raw = read_json(AI_CONFIG_FILE, None)
+    if not isinstance(raw, dict):
+        return False
+    changed = False
+    out = dict(raw)
+    for k, v in raw.items():
+        if _is_secret_key(k) and isinstance(v, str) and v.strip() and not v.startswith(DPAPI_PREFIX):
+            enc = dpapi_protect(v)
+            if enc != v:
+                out[k] = enc
+                changed = True
+    if changed:
+        write_json(AI_CONFIG_FILE, out)
+        log_msg("Migrated stored API keys to Windows DPAPI encryption.")
+    return changed
 
 
 # ============================================================================
@@ -514,7 +661,17 @@ FOCUS_STATE = {
     "blockedLog": [],
     "tickMs": 400,
     "shieldStatus": "Standby",
+    "shieldLevel": "standard",     # light = notifications only, standard = apps + tabs, deep = instant
+    "blockApps": True,
+    "blockTabs": True,
+    "allowedProcs": [],            # never killed, even if listed as distracting
+    "pauseBudgetSec": 600,         # total pause allowed per session before auto-resume
+    "pausedAt": 0,
+    "pausedTotalSec": 0,
+    "milestones": [],
 }
+
+FOCUS_STATS_FILE = os.path.join(STORAGE_DIR, "focus_stats.json")
 
 DISTRACTING_PROCS = {
     "discord.exe", "steam.exe", "steamwebhelper.exe", "riotclientservices.exe",
@@ -582,13 +739,102 @@ def set_windows_notifications_enabled(enabled: bool):
         FOCUS_STATE["shieldStatus"] = "Notifications + Do Not Disturb silenced"
 
 
+def _persist_focus_flag():
+    """Write a tiny session flag so a crash/power loss can restore notifications."""
+    write_json(FOCUS_FLAG_FILE, {
+        "active": bool(FOCUS_STATE.get("active")),
+        "paused": bool(FOCUS_STATE.get("paused")),
+        "label": FOCUS_STATE.get("label", ""),
+        "goal": FOCUS_STATE.get("goal", ""),
+        "remainingSec": int(FOCUS_STATE.get("remainingSec", 0)),
+        "notificationsMuted": bool(FOCUS_STATE.get("active") and FOCUS_STATE.get("blockNotifications")),
+        "savedAt": int(time.time() * 1000),
+    })
+
+
+def restore_focus_after_crash():
+    """If Jarvis died mid-session, un-mute Windows notifications and report it."""
+    data = read_json(FOCUS_FLAG_FILE, None)
+    if not isinstance(data, dict):
+        return False
+    try:
+        if data.get("notificationsMuted"):
+            set_windows_notifications_enabled(True)
+        if data.get("active"):
+            FOCUS_STATE["active"] = False
+            FOCUS_STATE["paused"] = False
+            FOCUS_STATE["remainingSec"] = int(data.get("remainingSec") or FOCUS_STATE.get("totalSec", 1500))
+            FOCUS_STATE["label"] = data.get("label") or FOCUS_STATE.get("label", "Deep Study")
+            FOCUS_STATE["shieldStatus"] = "Recovered after restart - notifications restored"
+            STATE["reply"] = (f"Sir, your {FOCUS_STATE['label']} session was interrupted by a restart. "
+                              f"Notifications are unlocked again - say 'start focus' to resume.")
+            log_msg("Focus session recovered after an unexpected shutdown.")
+        STATE["focus"] = dict(FOCUS_STATE)
+    finally:
+        try:
+            os.remove(FOCUS_FLAG_FILE)
+        except Exception:
+            pass
+    return True
+
+
 def push_focus_block_event(item_name: str):
     with FOCUS_LOCK:
         FOCUS_STATE["blockedCount"] = int(FOCUS_STATE.get("blockedCount", 0)) + 1
         FOCUS_STATE["lastBlocked"] = item_name
-        entry = {"ts": time.strftime("%H:%M:%S"), "item": item_name}
-        FOCUS_STATE["blockedLog"] = ([entry] + list(FOCUS_STATE.get("blockedLog", [])))[:20]
+        entry = {"ts": time.strftime("%H:%M:%S"), "at": int(time.time() * 1000), "item": item_name}
+        FOCUS_STATE["blockedLog"] = ([entry] + list(FOCUS_STATE.get("blockedLog", [])))[:40]
         STATE["focus"] = dict(FOCUS_STATE)
+
+
+def load_focus_stats() -> dict:
+    data = read_json(FOCUS_STATS_FILE, {})
+    return data if isinstance(data, dict) else {}
+
+
+def focus_streak(stats: dict = None) -> int:
+    """Consecutive days (ending today or yesterday) with at least one finished session."""
+    stats = stats if stats is not None else load_focus_stats()
+    streak = 0
+    day = time.localtime()
+    for _ in range(400):
+        key = time.strftime("%Y-%m-%d", day)
+        entry = stats.get(key) or {}
+        if int(entry.get("sessions", 0)) > 0:
+            streak += 1
+            day = time.localtime(time.mktime(day) - 86400)
+        elif streak == 0 and key == time.strftime("%Y-%m-%d"):
+            day = time.localtime(time.mktime(day) - 86400)   # allow "yesterday" chains
+        else:
+            break
+    return streak
+
+
+def _record_focus_result(completed: bool, minutes=None):
+    """Persist today's study totals so the HUD can show streaks across restarts."""
+    try:
+        today = time.strftime("%Y-%m-%d")
+        stats = load_focus_stats()
+        day = stats.get(today) if isinstance(stats.get(today), dict) else {}
+        day = {
+            "sessions": int(day.get("sessions", 0)) + (1 if completed else 0),
+            "minutes": int(day.get("minutes", 0)) + int(minutes if minutes is not None
+                                                        else max(0, FOCUS_STATE.get("totalSec", 0)) // 60),
+            "blocked": int(day.get("blocked", 0)) + int(FOCUS_STATE.get("blockedCount", 0)),
+            "xp": int(day.get("xp", 0)) + (50 if completed else 0),
+        }
+        stats[today] = day
+        if len(stats) > 400:
+            for key in sorted(stats)[:-400]:
+                stats.pop(key, None)
+        write_json(FOCUS_STATS_FILE, stats)
+        FOCUS_STATE["todayMinutes"] = day["minutes"]
+        FOCUS_STATE["todaySessions"] = day["sessions"]
+        FOCUS_STATE["streakDays"] = focus_streak(stats)
+        return day
+    except Exception as e:
+        log_msg("focus stats error: %s" % e)
+        return {}
 
 
 def _foreground_window_title():
@@ -614,18 +860,24 @@ def enforce_focus_shield():
     if not FOCUS_STATE.get("active") or FOCUS_STATE.get("paused"):
         return
 
+    level = str(FOCUS_STATE.get("shieldLevel") or "standard").lower()
+    if level == "light":
+        return   # notifications already muted; apps and tabs stay untouched
+
+    allowed = {str(x).strip().lower() for x in (FOCUS_STATE.get("allowedProcs") or []) if str(x).strip()}
+
     # 1) Terminate known distracting processes.
-    if FOCUS_STATE.get("blockDistractions") and psutil is not None:
+    if FOCUS_STATE.get("blockDistractions") and FOCUS_STATE.get("blockApps", True) and psutil is not None:
         for proc in psutil.process_iter(["name"]):
             try:
                 pname = (proc.info.get("name") or "").lower()
-                if pname in DISTRACTING_PROCS:
+                if pname in DISTRACTING_PROCS and pname not in allowed:
                     proc.terminate()
                     push_focus_block_event(f"App: {pname}")
             except Exception:
                 pass
 
-    if not FOCUS_STATE.get("blockDistractions"):
+    if not FOCUS_STATE.get("blockDistractions") or not FOCUS_STATE.get("blockTabs", True):
         return
 
     # 2) Block distracting browser tabs / window titles.
@@ -647,7 +899,8 @@ def enforce_focus_shield():
         return
 
     now = time.time()
-    if now - LAST_BLOCK_ACTION_TS < 1.0:
+    cooldown = 0.35 if level == "deep" else 1.0
+    if now - LAST_BLOCK_ACTION_TS < cooldown:
         return
     LAST_BLOCK_ACTION_TS = now
     push_focus_block_event(f"{matched_kw.upper()} ({win_title[:26]})")
@@ -655,7 +908,7 @@ def enforce_focus_shield():
     try:
         is_browser = any(b in title_low for b in ["chrome", "edge", "brave", "firefox", "opera", "vivaldi", "arc"])
         is_site_title = any(s in title_low for s in ["youtube", "instagram", "tiktok", "reddit", "netflix", "twitch", "x.com", "twitter", "facebook"])
-        if pyautogui is not None and (is_browser or is_site_title):
+        if pyautogui is not None and (is_browser or is_site_title or level == "deep"):
             pyautogui.hotkey("ctrl", "w")
             time.sleep(0.06)
         user32.ShowWindow(hwnd, 6)  # minimize
@@ -670,7 +923,9 @@ def enforce_focus_shield():
 
 def start_focus_timer(minutes: float = 25, mode: str = "study", label: str = "Deep Study",
                       goal: str = "", block_distractions: bool = True,
-                      block_notifications: bool = True, custom_keywords: str = "") -> dict:
+                      block_notifications: bool = True, custom_keywords: str = "",
+                      shield_level: str = "standard", block_apps: bool = True,
+                      block_tabs: bool = True, allowed_procs=None) -> dict:
     try:
         minutes = max(1, min(240, float(minutes or 25)))
     except Exception:
@@ -683,12 +938,24 @@ def start_focus_timer(minutes: float = 25, mode: str = "study", label: str = "De
         "totalSec": secs, "remainingSec": secs, "startedAt": time.time(),
         "blockDistractions": bool(block_distractions),
         "blockNotifications": bool(block_notifications),
+        "blockApps": bool(block_apps),
+        "blockTabs": bool(block_tabs),
+        "shieldLevel": str(shield_level or "standard").lower() if str(shield_level or "").lower() in
+                       ("light", "standard", "deep") else "standard",
+        "blockedCount": 0,
+        "blockedLog": [],
+        "milestones": [],
+        "pausedAt": 0,
+        "pausedTotalSec": 0,
         "shieldStatus": "Armed & scanning every 400 ms",
     })
+    if allowed_procs is not None:
+        FOCUS_STATE["allowedProcs"] = [str(x).strip().lower() for x in allowed_procs if str(x).strip()]
     if custom_keywords:
         FOCUS_STATE["customKeywords"] = custom_keywords
     if FOCUS_STATE["blockNotifications"]:
         set_windows_notifications_enabled(False)
+    _persist_focus_flag()
     STATE["focus"] = dict(FOCUS_STATE)
     msg = (f"Focus Shield locked in: {FOCUS_STATE['label']} for {int(minutes)} minutes on "
            f"'{FOCUS_STATE['goal']}'. Distractions and notifications are blocked, sir.")
@@ -698,17 +965,56 @@ def start_focus_timer(minutes: float = 25, mode: str = "study", label: str = "De
     return FOCUS_STATE
 
 
-def control_focus_timer(action: str, extra_mins: int = 5) -> dict:
+def control_focus_timer(action: str, extra_mins: int = 5, payload: dict = None) -> dict:
     action = str(action or "").lower()
+    payload = payload or {}
     if action == "pause":
-        FOCUS_STATE["paused"] = not FOCUS_STATE.get("paused")
-        STATE["reply"] = "Focus timer paused, sir." if FOCUS_STATE["paused"] else "Focus timer resumed, sir."
+        now = time.time()
+        if not FOCUS_STATE.get("paused"):
+            FOCUS_STATE["paused"] = True
+            FOCUS_STATE["pausedAt"] = now
+            budget_left = max(0, int(FOCUS_STATE.get("pauseBudgetSec", 600))
+                              - int(FOCUS_STATE.get("pausedTotalSec", 0)))
+            STATE["reply"] = "Focus timer paused, sir. %d minute(s) of pause budget left." % (budget_left // 60)
+        else:
+            FOCUS_STATE["paused"] = False
+            if FOCUS_STATE.get("pausedAt"):
+                FOCUS_STATE["pausedTotalSec"] = int(FOCUS_STATE.get("pausedTotalSec", 0)
+                                                    + max(0, now - FOCUS_STATE["pausedAt"]))
+            FOCUS_STATE["pausedAt"] = 0
+            STATE["reply"] = "Focus timer resumed, sir."
+    elif action == "configure":
+        if "shieldLevel" in payload:
+            lvl = str(payload.get("shieldLevel") or "standard").lower()
+            if lvl in ("light", "standard", "deep"):
+                FOCUS_STATE["shieldLevel"] = lvl
+        for key, field in (("blockApps", "blockApps"), ("blockTabs", "blockTabs"),
+                           ("blockNotifications", "blockNotifications")):
+            if key in payload:
+                FOCUS_STATE[field] = bool(payload.get(key))
+        if "allowedProcs" in payload and payload.get("allowedProcs") is not None:
+            FOCUS_STATE["allowedProcs"] = [str(x).strip().lower() for x in payload.get("allowedProcs") or []
+                                           if str(x).strip()]
+        if "pauseBudgetMin" in payload:
+            try:
+                FOCUS_STATE["pauseBudgetSec"] = max(0, min(240, int(payload.get("pauseBudgetMin")))) * 60
+            except Exception:
+                pass
+        STATE["reply"] = ("Shield configured: %s mode, apps %s, tabs %s, notifications %s." % (
+            FOCUS_STATE.get("shieldLevel"), "blocked" if FOCUS_STATE.get("blockApps") else "allowed",
+            "blocked" if FOCUS_STATE.get("blockTabs") else "allowed",
+            "muted" if FOCUS_STATE.get("blockNotifications") else "on"))
+        if FOCUS_STATE.get("paused") and action == "configure":
+            pass
     elif action == "add_time":
         add_s = int(extra_mins) * 60
         FOCUS_STATE["totalSec"] = int(FOCUS_STATE.get("totalSec", 0)) + add_s
         FOCUS_STATE["remainingSec"] = int(FOCUS_STATE.get("remainingSec", 0)) + add_s
         STATE["reply"] = f"Added {extra_mins} minutes to your Focus session, sir."
     elif action in ("stop", "reset", "end"):
+        if FOCUS_STATE.get("active"):
+            spent_min = max(0, int(FOCUS_STATE.get("totalSec", 0)) - int(FOCUS_STATE.get("remainingSec", 0))) // 60
+            _record_focus_result(completed=False, minutes=spent_min)
         FOCUS_STATE["active"] = False
         FOCUS_STATE["paused"] = False
         FOCUS_STATE["remainingSec"] = FOCUS_STATE.get("totalSec", 1500)
@@ -717,6 +1023,7 @@ def control_focus_timer(action: str, extra_mins: int = 5) -> dict:
         STATE["reply"] = "Focus Mode deactivated. Notifications and apps unlocked, sir."
     elif action == "status":
         pass
+    _persist_focus_flag()
     STATE["focus"] = dict(FOCUS_STATE)
     return FOCUS_STATE
 
@@ -727,6 +1034,22 @@ def focus_timer_worker():
     while True:
         time.sleep(0.4)
         try:
+            if FOCUS_STATE.get("active") and FOCUS_STATE.get("paused"):
+                started = float(FOCUS_STATE.get("pausedAt") or 0)
+                budget = int(FOCUS_STATE.get("pauseBudgetSec", 600))
+                if started and budget and (time.time() - started) >= budget:
+                    FOCUS_STATE["paused"] = False
+                    FOCUS_STATE["pausedAt"] = 0
+                    FOCUS_STATE["pausedTotalSec"] = int(FOCUS_STATE.get("pausedTotalSec", 0) + budget)
+                    FOCUS_STATE["shieldStatus"] = "Pause budget spent - session auto-resumed"
+                    auto_msg = ("Sir, your %d minute pause budget is spent. The %s session has resumed."
+                                % (budget // 60, FOCUS_STATE.get("label", "focus")))
+                    STATE["reply"] = auto_msg
+                    speak_async(auto_msg)
+                    log_msg(auto_msg)
+                    last_sec_tick = time.time()
+                    STATE["focus"] = dict(FOCUS_STATE)
+                    _persist_focus_flag()
             if FOCUS_STATE.get("active") and not FOCUS_STATE.get("paused"):
                 enforce_focus_shield()
                 now = time.time()
@@ -734,6 +1057,17 @@ def focus_timer_worker():
                     elapsed_s = int(now - last_sec_tick)
                     last_sec_tick += elapsed_s
                     FOCUS_STATE["remainingSec"] = max(0, int(FOCUS_STATE.get("remainingSec", 0)) - elapsed_s)
+
+                    # Milestone callouts (5 minutes and 1 minute left), spoken once each.
+                    marks = FOCUS_STATE.setdefault("milestones", [])
+                    rem = int(FOCUS_STATE["remainingSec"])
+                    for mark, line in ((300, "Five minutes left in your session, sir. Hold the line."),
+                                       (60, "One minute left, sir. Finish strong.")):
+                        if 0 < rem <= mark and mark not in marks:
+                            marks.append(mark)
+                            FOCUS_STATE["shieldStatus"] = "Milestone: %d min remaining" % (mark // 60)
+                            speak_async(line)
+
                     if FOCUS_STATE["remainingSec"] <= 0:
                         FOCUS_STATE["active"] = False
                         FOCUS_STATE["paused"] = False
@@ -747,6 +1081,8 @@ def focus_timer_worker():
                         STATE["reply"] = done_msg
                         speak_async(done_msg)
                         log_msg(done_msg)
+                        _record_focus_result(completed=True)
+                        _persist_focus_flag()
                     STATE["focus"] = dict(FOCUS_STATE)
             else:
                 last_sec_tick = time.time()
@@ -788,6 +1124,40 @@ except Exception as _te:
             self.seconds = seconds
 
 
+TG_MEDIA_DIR = os.path.join(STORAGE_DIR, "tg_media")
+try:
+    os.makedirs(TG_MEDIA_DIR, exist_ok=True)
+except Exception:
+    pass
+TG_EVENTS_BOUND = False
+
+
+def tg_media_kind(m) -> str:
+    """Best-effort label for a Telethon message attachment."""
+    try:
+        if getattr(m, "photo", None):
+            return "photo"
+        if getattr(m, "video", None):
+            return "video"
+        if getattr(m, "voice", None):
+            return "voice"
+        if getattr(m, "video_note", None):
+            return "video_note"
+        if getattr(m, "gif", None):
+            return "gif"
+        if getattr(m, "sticker", None):
+            return "sticker"
+        if getattr(m, "audio", None):
+            return "audio"
+        if getattr(m, "document", None):
+            return "document"
+        if getattr(m, "media", None):
+            return "media"
+    except Exception:
+        pass
+    return ""
+
+
 TG_LOOP = asyncio.new_event_loop()
 TG_LOOP_STARTED = False
 TG_CLIENT = None
@@ -805,6 +1175,7 @@ TG_AUTH_STATE = {
     "user": {},
     "status": "Click 'QR Login' (fastest) or enter your phone number (+country code) and click 'Send Code'.",
     "threadCount": 0,
+    "usingSharedApi": True,
 }
 
 
@@ -856,11 +1227,16 @@ async def _ensure_tg_connected():
     with TG_CLIENT_LOCK:
         if TG_CLIENT is None:
             cfg = load_ai_config()
+            raw_id = str(cfg.get("telegram_api_id") or "").strip()
+            raw_hash = str(cfg.get("telegram_api_hash") or "").strip()
             try:
-                api_id = int(cfg.get("telegram_api_id") or TG_API_ID)
+                api_id = int(raw_id) if raw_id else TG_API_ID
             except Exception:
                 api_id = TG_API_ID
-            api_hash = (cfg.get("telegram_api_hash") or TG_API_HASH).strip()
+            api_hash = raw_hash if re.fullmatch(r"[0-9a-fA-F]{32}", raw_hash or "") else TG_API_HASH
+            TG_AUTH_STATE["usingSharedApi"] = (api_id == TG_API_ID or api_hash == TG_API_HASH)
+            if TG_AUTH_STATE["usingSharedApi"]:
+                log_msg("Telegram: shared fallback api_id in use - set your own (my.telegram.org) in Vault.")
             TG_CLIENT = TelegramClient(
                 TG_SESSION_PATH, api_id, api_hash,
                 device_model="Jarvis Desktop Workstation",
@@ -873,9 +1249,79 @@ async def _ensure_tg_connected():
                 timeout=20,
             )
     if not TG_CLIENT.is_connected():
-        await TG_CLIENT.connect()
+        last_err = None
+        for attempt in range(3):
+            try:
+                await TG_CLIENT.connect()
+                if TG_CLIENT.is_connected():
+                    last_err = None
+                    break
+            except Exception as e:
+                last_err = e
+                TG_LAST_ERROR = str(e)
+                log_msg(f"Telegram reconnect attempt {attempt + 1}/3 failed: {e}")
+            await asyncio.sleep(1.2 * (attempt + 1))
+        if not TG_CLIENT.is_connected() and last_err is not None:
+            raise RuntimeError(f"Telegram is unreachable right now ({last_err}).")
     TG_AUTH_STATE["connected"] = bool(TG_CLIENT.is_connected())
     return TG_CLIENT
+
+
+async def _async_bind_tg_events(client):
+    """Register a live new-message handler exactly once."""
+    global TG_EVENTS_BOUND
+    if TG_EVENTS_BOUND or not HAS_TELETHON or events is None:
+        return
+    try:
+        @client.on(events.NewMessage(incoming=True))
+        async def _on_new_message(event):
+            try:
+                await _async_handle_incoming(event)
+            except Exception as e:
+                log_msg(f"Telegram live message handler error: {e}")
+        TG_EVENTS_BOUND = True
+        log_msg("Telegram live message listener armed.")
+    except Exception as e:
+        log_msg(f"Telegram listener bind failed: {e}")
+
+
+async def _async_handle_incoming(event):
+    """Mirror a live Telegram message into the cached chat list + inbox."""
+    try:
+        msg = event.message
+        cid = str(getattr(event, "chat_id", "") or "")
+        th = None
+        for t in TELEGRAM_THREADS:
+            if str(t.get("chat_id") or t.get("id")) == cid:
+                th = t
+                break
+        text = msg.message or ("[" + (tg_media_kind(msg) or "media") + "]")
+        ts_str = msg.date.astimezone().strftime("%I:%M %p").lstrip("0") if msg.date else ""
+        sender = "Contact"
+        try:
+            s_ent = await msg.get_sender()
+            sender = (getattr(s_ent, "first_name", None) or getattr(s_ent, "title", None)
+                      or getattr(s_ent, "username", None) or "Contact")
+        except Exception:
+            pass
+        entry = {"id": msg.id, "ts": ts_str, "from": sender, "text": text[:500],
+                 "direction": "in", "media": tg_media_kind(msg)}
+        if th is not None:
+            th.setdefault("messages", []).append(entry)
+            th["messages"] = th["messages"][-100:]
+            th["lastText"] = text[:200]
+            th["time"] = ts_str
+            th["unread"] = int(th.get("unread", 0)) + 1
+            try:
+                save_tg_threads(TELEGRAM_THREADS)
+            except Exception:
+                pass
+        TELEGRAM_MESSAGES.append({"threadId": cid, "name": (th or {}).get("name", "Telegram"), **entry})
+        del TELEGRAM_MESSAGES[:-120]
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+        STATE["tgUnread"] = sum(int(t.get("unread", 0) or 0) for t in TELEGRAM_THREADS)
+    except Exception as e:
+        log_msg(f"Telegram incoming handler note: {e}")
 
 
 async def _tg_probe_authorized(client) -> bool:
@@ -909,6 +1355,10 @@ async def _async_sync_dialogs(limit=200):
         return TELEGRAM_THREADS
 
     TG_AUTH_STATE["qr_url"] = ""
+    try:
+        await _async_bind_tg_events(client)
+    except Exception:
+        pass
     me = None
     try:
         me = await client.get_me()
@@ -1028,7 +1478,7 @@ async def _resolve_peer(client, thread_id_or_name: str):
     raise ValueError(f"Telegram chat '{thread_id_or_name}' was not found. Press Sync first.")
 
 
-async def _async_load_chat_history(chat_id_str: str, limit: int = 60):
+async def _async_load_chat_history(chat_id_str: str, limit: int = 60, before_id=None):
     """Load full message history for the selected chat and mark it as read."""
     client = await _ensure_tg_connected()
     if not await _tg_probe_authorized(client):
@@ -1044,7 +1494,10 @@ async def _async_load_chat_history(chat_id_str: str, limit: int = 60):
         return th.get("messages", []) if th else []
 
     try:
-        msgs = await client.get_messages(peer, limit=limit)
+        kwargs = {"limit": limit}
+        if before_id:
+            kwargs["max_id"] = int(before_id)
+        msgs = await client.get_messages(peer, **kwargs)
     except Exception as e:
         log_msg(f"get_messages error: {e}")
         th = _find_thread(chat_id_str)
@@ -1078,15 +1531,38 @@ async def _async_load_chat_history(chat_id_str: str, limit: int = 60):
                     sender_name = "User"
                 sender_cache[sid] = sender_name
         ts_str = m.date.astimezone().strftime("%I:%M %p").lstrip("0") if m.date else ""
-        formatted.append({
+        media_kind = tg_media_kind(m)
+        item = {
             "id": m.id, "ts": ts_str, "from": sender_name, "text": txt,
             "direction": "out" if is_out else "in",
-        })
+        }
+        if media_kind:
+            item["media"] = media_kind
+            try:
+                fname = getattr(getattr(m, "file", None), "name", None)
+                if fname:
+                    item["fileName"] = str(fname)[:120]
+                if getattr(getattr(m, "file", None), "size", None):
+                    item["fileSize"] = int(m.file.size)
+            except Exception:
+                pass
+            if media_kind == "photo":
+                item["thumb"] = f"/api/tg_media?threadId={chat_id_str}&messageId={m.id}"
+        if getattr(m, "reply_to_msg_id", None):
+            item["replyTo"] = int(m.reply_to_msg_id)
+        formatted.append(item)
 
     target = _find_thread(chat_id_str)
     if target:
-        target["messages"] = formatted
-        target["unread"] = 0
+        if before_id:
+            existing = {int(x.get("id") or 0): x for x in (target.get("messages") or [])}
+            for item in formatted:
+                existing[int(item.get("id") or 0)] = item
+            merged = [existing[k] for k in sorted(existing)]
+            target["messages"] = merged[-400:]
+        else:
+            target["messages"] = formatted
+            target["unread"] = 0
         if formatted:
             target["lastText"] = formatted[-1]["text"]
     try:
@@ -1098,7 +1574,7 @@ async def _async_load_chat_history(chat_id_str: str, limit: int = 60):
     return formatted
 
 
-async def _async_send_tg_message(target_id_or_name: str, text: str) -> tuple:
+async def _async_send_tg_message(target_id_or_name: str, text: str, reply_to=None) -> tuple:
     text = (text or "").strip()
     if not text:
         return False, "Empty message."
@@ -1108,17 +1584,23 @@ async def _async_send_tg_message(target_id_or_name: str, text: str) -> tuple:
         th = _find_thread(target_id_or_name)
         try:
             peer = await _resolve_peer(client, target_id_or_name)
-            await client.send_message(peer, text)
+            send_kwargs = {}
+            if reply_to:
+                send_kwargs["reply_to"] = int(reply_to)
+            sent = await client.send_message(peer, text, **send_kwargs)
         except Exception as e:
             log_msg(f"Telegram send error: {e}")
             return False, f"Telegram send failed: {e}"
 
         ts_now = time.strftime("%I:%M %p").lstrip("0")
         if th:
-            th.setdefault("messages", []).append({
-                "id": int(time.time() * 1000), "ts": ts_now, "from": "You",
-                "text": text, "direction": "out",
-            })
+            sent_entry = {
+                "id": int(getattr(sent, "id", 0) or int(time.time() * 1000)), "ts": ts_now,
+                "from": "You", "text": text, "direction": "out",
+            }
+            if reply_to:
+                sent_entry["replyTo"] = int(reply_to)
+            th.setdefault("messages", []).append(sent_entry)
             th["messages"] = th["messages"][-80:]
             th["time"] = ts_now
             th["lastText"] = text
@@ -1139,6 +1621,116 @@ async def _async_send_tg_message(target_id_or_name: str, text: str) -> tuple:
         except Exception as e:
             return False, f"Bot API error: {e}"
     return False, "Link your personal Telegram account (QR Login or Send Code) before sending."
+
+
+TG_MEDIA_CACHE = {}
+
+
+async def _async_tg_search(query: str, limit: int = 25):
+    """Full-text search across every chat, plus matching chat titles."""
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        raise RuntimeError("Link your Telegram account first (QR Login or phone code).")
+    out = []
+    try:
+        async for m in client.iter_messages(None, search=query, limit=limit):
+            try:
+                chat = await m.get_chat()
+                chat_name = getattr(chat, "title", None) or getattr(chat, "first_name", None) or "Telegram"
+                chat_id = str(getattr(chat, "id", "") or "")
+            except Exception:
+                chat_name, chat_id = "Telegram", ""
+            out.append({
+                "threadId": chat_id,
+                "chatName": chat_name,
+                "messageId": getattr(m, "id", 0),
+                "ts": m.date.astimezone().strftime("%d %b %H:%M") if getattr(m, "date", None) else "",
+                "text": (m.message or "[media]")[:400],
+                "direction": "out" if getattr(m, "out", False) else "in",
+            })
+    except Exception as e:
+        log_msg(f"Telegram search error: {e}")
+    q = (query or "").lower()
+    chats = [{"id": t.get("id"), "name": t.get("name"), "type": t.get("type")}
+             for t in TELEGRAM_THREADS if q and q in (t.get("name") or "").lower()][:20]
+    return {"messages": out, "chats": chats}
+
+
+async def _async_tg_mark_read(chat_id_str: str):
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        raise RuntimeError("Telegram is not linked.")
+    peer = await _resolve_peer(client, chat_id_str)
+    await client.send_read_acknowledge(peer)
+    th = _find_thread(chat_id_str)
+    if th:
+        th["unread"] = 0
+        save_tg_threads(TELEGRAM_THREADS)
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+    return True
+
+
+async def _async_tg_delete(chat_id_str: str, message_ids):
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        raise RuntimeError("Telegram is not linked.")
+    peer = await _resolve_peer(client, chat_id_str)
+    ids = [int(x) for x in (message_ids or []) if str(x).strip().lstrip("-").isdigit()]
+    if not ids:
+        raise RuntimeError("No message ids supplied.")
+    await client.delete_messages(peer, ids)
+    th = _find_thread(chat_id_str)
+    if th:
+        th["messages"] = [m for m in (th.get("messages") or []) if int(m.get("id") or 0) not in ids]
+        save_tg_threads(TELEGRAM_THREADS)
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+    return len(ids)
+
+
+async def _async_tg_forward(to_chat: str, from_chat: str, message_ids):
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        raise RuntimeError("Telegram is not linked.")
+    target = await _resolve_peer(client, to_chat)
+    source = await _resolve_peer(client, from_chat)
+    ids = [int(x) for x in (message_ids or []) if str(x).strip().lstrip("-").isdigit()]
+    if not ids:
+        raise RuntimeError("No message ids supplied.")
+    await client.forward_messages(target, ids, source)
+    return len(ids)
+
+
+async def _async_tg_typing(chat_id_str: str):
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        return False
+    peer = await _resolve_peer(client, chat_id_str)
+    await client.action(peer, "typing")
+    return True
+
+
+async def _async_tg_download_media(chat_id_str: str, message_id):
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        raise RuntimeError("Telegram is not linked.")
+    key = f"{chat_id_str}:{message_id}"
+    cached = TG_MEDIA_CACHE.get(key)
+    if cached and os.path.exists(cached):
+        return cached
+    peer = await _resolve_peer(client, chat_id_str)
+    msg = await client.get_messages(peer, ids=int(message_id))
+    if not msg or not getattr(msg, "media", None):
+        raise RuntimeError("That message has no downloadable media.")
+    os.makedirs(TG_MEDIA_DIR, exist_ok=True)
+    stamp = int(time.time())
+    path = await client.download_media(msg, file=os.path.join(TG_MEDIA_DIR, f"{stamp}_{int(message_id)}"))
+    if not path or not os.path.exists(path):
+        raise RuntimeError("Telegram did not return a media file.")
+    TG_MEDIA_CACHE[key] = path
+    if len(TG_MEDIA_CACHE) > 200:
+        for old_key in list(TG_MEDIA_CACHE)[:50]:
+            TG_MEDIA_CACHE.pop(old_key, None)
+    return path
 
 
 async def _async_qr_login():
@@ -1345,8 +1937,6 @@ def start_telethon_background_loop():
 # ============================================================================
 # 4. GITHUB REPO + ARENA AI LIVE AUTO-SYNC ENGINE
 # ============================================================================
-PROJECT_ROOT = BASE_DIR
-
 GITIGNORE_CONTENT = """venv/
 node_modules/
 __pycache__/
@@ -1369,6 +1959,50 @@ def run_git_cmd(args: list) -> tuple:
         return (p.returncode == 0), out.strip()
     except Exception as e:
         return False, str(e)
+
+
+def _git_auth_config(token: str, user: str) -> list:
+    """Credential header for a single git call - the token is never written to .git/config."""
+    raw = f"{user}:{token}".encode("utf-8")
+    return ["-c", "http.extraheader=Authorization: Basic " + base64.b64encode(raw).decode("ascii")]
+
+
+def run_git_auth(args: list) -> tuple:
+    cfg = load_ai_config()
+    token = clean_api_key(cfg.get("github_token", ""))
+    user = (cfg.get("github_username") or "").strip()
+    if token and user:
+        return run_git_cmd(_git_auth_config(token, user) + args)
+    return run_git_cmd(args)
+
+
+def scrub_token_from_git_remote() -> bool:
+    """Move a token embedded in .git/config into DPAPI storage and clean the URL."""
+    cfg_path = os.path.join(PROJECT_ROOT, ".git", "config")
+    if not os.path.exists(cfg_path):
+        return False
+    try:
+        with open(cfg_path, "r", encoding="utf-8", errors="ignore") as f:
+            text = f.read()
+    except Exception:
+        return False
+    match = re.search(r"https://([^:@/\s]+):([^@/\s]+)@github\.com/", text)
+    if not match:
+        return False
+    user, token = match.group(1), match.group(2)
+    cleaned = re.sub(r"https://[^@/\s]+@github\.com/", "https://github.com/", text)
+    try:
+        shutil.copy2(cfg_path, cfg_path + ".token-backup")
+        with open(cfg_path, "w", encoding="utf-8") as f:
+            f.write(cleaned)
+    except Exception as e:
+        log_msg(f"Could not scrub git token: {e}")
+        return False
+    cfg = load_ai_config()
+    if not cfg.get("github_token"):
+        save_ai_config({"github_token": token, "github_username": user})
+    log_msg("Removed the embedded GitHub token from .git/config (moved to DPAPI storage).")
+    return True
 
 
 def github_init_and_push_repo(repo_name="jarvis-os", commit_msg="J.A.R.V.I.S. OS Full Sync") -> dict:
@@ -1394,7 +2028,7 @@ def github_init_and_push_repo(repo_name="jarvis-os", commit_msg="J.A.R.V.I.S. OS
     except Exception:
         pass
 
-    remote_url = f"https://{user}:{token}@github.com/{user}/{repo_name}.git"
+    remote_url = f"https://github.com/{user}/{repo_name}.git"
     run_git_cmd(["init"])
     run_git_cmd(["branch", "-M", "main"])
     run_git_cmd(["config", "user.name", user])
@@ -1403,7 +2037,7 @@ def github_init_and_push_repo(repo_name="jarvis-os", commit_msg="J.A.R.V.I.S. OS
     run_git_cmd(["remote", "add", "origin", remote_url])
     run_git_cmd(["add", "-A"])
     run_git_cmd(["commit", "-m", commit_msg])
-    ok, out = run_git_cmd(["push", "-u", "origin", "main", "--force"])
+    ok, out = run_git_auth(["push", "-u", "origin", "main", "--force"])
     clean_url = f"https://github.com/{user}/{repo_name}"
     if ok:
         return {"ok": True, "message": f"Pushed Jarvis OS to {clean_url}!", "repoUrl": clean_url}
@@ -1411,7 +2045,7 @@ def github_init_and_push_repo(repo_name="jarvis-os", commit_msg="J.A.R.V.I.S. OS
 
 
 def github_pull_latest() -> dict:
-    ok, out = run_git_cmd(["pull", "--rebase", "origin", "main"])
+    ok, out = run_git_auth(["pull", "--rebase", "origin", "main"])
     return {"ok": ok, "message": out or "Already up to date."}
 
 
@@ -1432,6 +2066,31 @@ def build_arena_ai_prompt_bundle(user_task: str = "") -> str:
     return "\n".join(bundle)
 
 
+PATCH_ALLOWED_EXT = {".py", ".js", ".ts", ".html", ".css", ".json", ".md", ".txt",
+                     ".bat", ".vbs", ".sh", ".yml", ".yaml", ".svg", ".ico", ".toml", ".ps1"}
+PATCH_BLOCKED_DIRS = {".git", "node_modules", "__pycache__", "venv", ".venv", "storage", "creations"}
+
+
+def safe_patch_target(raw_path: str):
+    """Only allow writes inside C:\\Jarvis, never into .git, node_modules or secrets."""
+    try:
+        target = os.path.abspath(raw_path.strip())
+        root = os.path.abspath(PROJECT_ROOT)
+        if os.path.commonpath([target, root]) != root:
+            return None, "outside the Jarvis folder"
+        rel = os.path.relpath(target, root).replace("\\", "/")
+        parts = set(rel.split("/"))
+        if parts & PATCH_BLOCKED_DIRS:
+            return None, "protected folder"
+        if os.path.basename(target).lower() in ("ai_config.json", "api_token.txt"):
+            return None, "secret file"
+        if os.path.splitext(target)[1].lower() not in PATCH_ALLOWED_EXT:
+            return None, "file type not allowed"
+        return target, ""
+    except Exception as e:
+        return None, str(e)
+
+
 def apply_arena_ai_response_patch(raw_response: str) -> dict:
     fence = "`" * 3
     pattern = re.compile(
@@ -1444,6 +2103,11 @@ def apply_arena_ai_response_patch(raw_response: str) -> dict:
     errors = []
     for fpath, code_body in matches:
         fpath = fpath.strip()
+        safe_path, reason = safe_patch_target(fpath)
+        if not safe_path:
+            errors.append(f"{fpath}: blocked ({reason})")
+            continue
+        fpath = safe_path
         try:
             if os.path.exists(fpath):
                 bname = os.path.basename(fpath) + f".{int(time.time())}.bak"
@@ -1458,7 +2122,7 @@ def apply_arena_ai_response_patch(raw_response: str) -> dict:
     if updated_files:
         run_git_cmd(["add", "-A"])
         run_git_cmd(["commit", "-m", f"Applied Arena AI patch to {len(updated_files)} files"])
-        run_git_cmd(["push", "origin", "main"])
+        run_git_auth(["push", "origin", "main"])
         msg = f"Applied Arena AI patch to: {', '.join(updated_files)} & pushed to GitHub!"
         if errors:
             msg += f" ({len(errors)} file(s) failed)"
@@ -1538,14 +2202,85 @@ def delete_memory_node(node_id: str) -> dict:
     return mem
 
 
-def get_memory_context_string() -> str:
+def get_memory_context_string(query: str = "") -> str:
+    """Memory context ranked by relevance to the current prompt (no embeddings needed)."""
     mem = load_memory_graph()
-    return " | ".join([f"{n['label']}: {n.get('detail', '')}" for n in mem.get("nodes", [])[:10]])
+    nodes = mem.get("nodes", [])
+    words = {w for w in re.findall(r"[a-z0-9]{3,}", (query or "").lower())}
+    if not words:
+        return " | ".join([f"{n['label']}: {n.get('detail', '')}" for n in nodes[:10]])
+
+    def score(n):
+        hay = f"{n.get('label', '')} {n.get('detail', '')} {n.get('group', '')}".lower()
+        hits = sum(1 for w in words if w in hay)
+        return (hits * 10) + float(n.get("importance", 0))
+
+    ranked = sorted(nodes, key=score, reverse=True)
+    top = [n for n in ranked if score(n) > 0][:8] or ranked[:6]
+    return " | ".join([f"{n['label']}: {n.get('detail', '')}" for n in top])
 
 
 # ============================================================================
-# 6. HYBRID AI CASCADE
+# 6. HYBRID AI CASCADE (circuit breaker + latency + local-first routing)
 # ============================================================================
+AI_PROVIDER_NAMES = ("openrouter", "groq", "gemini", "nvidia_nim", "openai", "ollama")
+AI_STATS_LOCK = threading.Lock()
+AI_PROVIDER_STATS = {
+    p: {"calls": 0, "ok": 0, "fail": 0, "lastMs": 0, "lastError": "",
+        "cooldownUntil": 0.0, "consecutiveFails": 0, "lastOkAt": 0.0}
+    for p in AI_PROVIDER_NAMES
+}
+TRIVIAL_PROMPT_RE = re.compile(
+    r"^(hi|hey|hello|yo|thanks|thank you|good (morning|night|evening)|how are you|what'?s up|"
+    r"what time|what'?s the time|open |launch |close |play |pause|resume|stop|status)\b")
+
+
+def _ai_stats(prov: str) -> dict:
+    with AI_STATS_LOCK:
+        return dict(AI_PROVIDER_STATS.setdefault(prov, {
+            "calls": 0, "ok": 0, "fail": 0, "lastMs": 0, "lastError": "",
+            "cooldownUntil": 0.0, "consecutiveFails": 0, "lastOkAt": 0.0}))
+
+
+def _ai_provider_ready(prov: str) -> bool:
+    return time.time() >= float(_ai_stats(prov).get("cooldownUntil") or 0)
+
+
+def _ai_record_result(prov: str, ok: bool, ms: float, error: str = ""):
+    with AI_STATS_LOCK:
+        st = AI_PROVIDER_STATS.setdefault(prov, {})
+        st["calls"] = int(st.get("calls", 0)) + 1
+        st["lastMs"] = int(ms)
+        if ok:
+            st["ok"] = int(st.get("ok", 0)) + 1
+            st["consecutiveFails"] = 0
+            st["cooldownUntil"] = 0.0
+            st["lastError"] = ""
+            st["lastOkAt"] = time.time()
+        else:
+            st["fail"] = int(st.get("fail", 0)) + 1
+            fails = int(st.get("consecutiveFails", 0)) + 1
+            st["consecutiveFails"] = fails
+            st["lastError"] = str(error or "provider failed")[:200]
+            if fails >= 2:
+                st["cooldownUntil"] = time.time() + min(600, 30 * (2 ** min(5, fails - 2)))
+
+
+def ai_provider_report() -> dict:
+    report = {}
+    for prov in AI_PROVIDER_NAMES:
+        st = _ai_stats(prov)
+        cd = max(0, int(float(st.get("cooldownUntil") or 0) - time.time()))
+        report[prov] = {
+            "calls": st.get("calls", 0), "ok": st.get("ok", 0), "fail": st.get("fail", 0),
+            "lastMs": st.get("lastMs", 0),
+            "successRate": round(100.0 * st.get("ok", 0) / max(1, st.get("calls", 0)), 1),
+            "cooldownSec": cd, "ready": cd == 0,
+            "lastError": st.get("lastError", ""),
+        }
+    return report
+
+
 def is_ollama_port_open() -> bool:
     try:
         with socket.create_connection(("127.0.0.1", 11434), timeout=0.08):
@@ -1683,7 +2418,7 @@ def query_smart_hybrid_llm(user_prompt: str, system_prompt: str, messages: list,
                              for t in TELEGRAM_THREADS[:10] if t.get("messages")])
     full_sys = (
         f"{system_prompt}\n"
-        f"User Memory: {get_memory_context_string()}\n"
+        f"User Memory: {get_memory_context_string(user_prompt)}\n"
         f"Active Telegram Chats: {tg_summary}\n"
         "CRITICAL RULE: Never introduce yourself with a generic greeting when given a task - "
         "immediately execute the task, solve the problem, or answer the question with deep expert intelligence."
@@ -1698,16 +2433,39 @@ def query_smart_hybrid_llm(user_prompt: str, system_prompt: str, messages: list,
             enriched[-1]["content"] = f"{enriched[-1]['content']}\n\n[LIVE WEB DATA]:\n{reach_ctx}"
 
     full_msgs = [{"role": "system", "content": full_sys}] + enriched
-    cascade = ["openrouter", "groq", "gemini", "nvidia_nim", "openai", "ollama"]
-    if mode_override == "ollama":
-        cascade = ["ollama", "openrouter", "groq", "gemini", "openai"]
-    elif mode_override in ("cloud", "smart"):
-        cascade = ["openrouter", "groq", "gemini", "nvidia_nim", "openai"]
+    default_order = ["openrouter", "groq", "gemini", "nvidia_nim", "openai", "ollama"]
+    configured = cfg.get("ai_provider_order")
+    if isinstance(configured, str):
+        configured = [x.strip() for x in configured.split(",") if x.strip()]
+    if isinstance(configured, list) and configured:
+        cascade = [p for p in configured if p in AI_PROVIDER_NAMES]
+        cascade += [p for p in default_order if p not in cascade]
+    else:
+        cascade = list(default_order)
+
+    prefer_local = bool(cfg.get("ai_prefer_local")) or str(mode_override).lower() in ("ollama", "local")
+    trivial = bool(TRIVIAL_PROMPT_RE.match(low.strip()))
+    if (prefer_local or trivial) and is_ollama_port_open():
+        cascade = ["ollama"] + [p for p in cascade if p != "ollama"]
+    if mode_override in ("cloud", "smart"):
+        cascade = [p for p in cascade if p != "ollama"] + ["ollama"]
 
     for prov in cascade:
-        ok, text, label = call_single_provider(prov, cfg, full_msgs, full_sys, enriched, max_tokens=max_tokens)
+        if not _ai_provider_ready(prov):
+            continue
+        started = time.time()
+        try:
+            ok, text, label = call_single_provider(prov, cfg, full_msgs, full_sys, enriched,
+                                                   max_tokens=max_tokens)
+        except Exception as e:
+            ok, text, label = False, "", ""
+            _ai_record_result(prov, False, (time.time() - started) * 1000, str(e))
+            continue
+        _ai_record_result(prov, bool(ok and text), (time.time() - started) * 1000,
+                          "" if (ok and text) else "no response / missing key")
         if ok and text:
             STATE["aiProviderBadge"] = label
+            STATE["aiLastProvider"] = prov
             return text, label
 
     return "At your service, sir. Add an API key in the Vault tab (or start Ollama) and I will answer with full intelligence.", "HYBRID READY"
@@ -2199,6 +2957,22 @@ def _focus_voice_control(low: str):
         return (f"{m} minutes {s} seconds left of your {FOCUS_STATE['label']} session on "
                 f"'{FOCUS_STATE['goal']}'. {FOCUS_STATE.get('blockedCount', 0)} distractions blocked.")
 
+    if re.search(r"\b(shield|focus)\s+(level|mode)\s+(light|standard|deep|maximum)\b", low) or \
+       re.search(r"\b(deep|light|standard)\s+shield\b", low):
+        m = re.search(r"\b(light|standard|deep|maximum)\b", low)
+        level = {"maximum": "deep"}.get(m.group(1), m.group(1)) if m else "standard"
+        control_focus_timer("configure", payload={"shieldLevel": level})
+        return STATE["reply"]
+
+    if re.search(r"\b(focus|study)\s+(stats|statistics|progress|streak)\b", low):
+        stats = load_focus_stats()
+        today = time.strftime("%Y-%m-%d")
+        day = stats.get(today) or {}
+        return ("Today you logged %d focused minutes across %d session(s), sir. "
+                "Streak: %d day(s). Total distractions blocked this session: %d."
+                % (int(day.get("minutes", 0)), int(day.get("sessions", 0)),
+                   focus_streak(stats), int(FOCUS_STATE.get("blockedCount", 0))))
+
     if re.search(r"\b(start|begin|enter|activate|run|give me|engage)\b.{0,28}"
                  r"\b(focus|focus mode|study timer|study session|study mode|pomodoro|deep work|deep study)\b", low) or \
        re.search(r"^(focus|pomodoro)\b", low):
@@ -2391,8 +3165,34 @@ def jarvis_auto_reply_telegram(thread_id: str, instruction: str = "") -> dict:
 # ============================================================================
 # 9. FASTAPI ENDPOINTS
 # ============================================================================
-api = FastAPI(title="J.A.R.V.I.S. Core", version="19.0")
-api.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+api = FastAPI(title="J.A.R.V.I.S. Core", version="19.1",
+              docs_url=None, redoc_url=None, openapi_url=None)
+
+PUBLIC_PATHS = {"/", "/studio", "/api/health"}
+
+
+@api.middleware("http")
+async def jarvis_auth_middleware(request, call_next):
+    """Every API call needs the local token; the HUD gets it through the Electron preload."""
+    path = request.url.path
+    if path in PUBLIC_PATHS or not (path.startswith("/api") or path.startswith("/ws")):
+        return await call_next(request)
+    supplied = request.headers.get("x-jarvis-token") or request.query_params.get("token") or ""
+    if secrets.compare_digest(str(supplied), str(API_TOKEN)):
+        return await call_next(request)
+    return JSONResponse(
+        {"ok": False, "error": "unauthorized",
+         "hint": "Send X-Jarvis-Token (value is in C:\\Jarvis\\storage\\api_token.txt)."},
+        status_code=401)
+
+
+api.add_middleware(
+    CORSMiddleware,
+    allow_origins=["null", f"http://127.0.0.1:{API_PORT}", f"http://localhost:{API_PORT}"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+    allow_credentials=False,
+)
 
 
 @api.get("/api/health")
@@ -2401,8 +3201,23 @@ def get_health():
         "ok": True, "mode": STATE["mode"], "aiBadge": STATE["aiProviderBadge"],
         "telegram": {"installed": HAS_TELETHON, "authorized": TG_AUTH_STATE.get("authorized", False)},
         "focusActive": FOCUS_STATE.get("active", False),
-        "version": "19.0",
+        "version": "19.1",
+        "apiAuth": bool(API_TOKEN),
+        "doctor": STATE.get("doctor"),
+        "secretsEncrypted": bool(HAS_WIN32),
     })
+
+
+@api.get("/api/doctor")
+def get_doctor():
+    try:
+        from core.diagnostics import collect_report
+        report = collect_report(deep=True)
+    except Exception as e:
+        report = {"ok": False, "error": str(e), "checks": []}
+    report["apiTokenFile"] = API_TOKEN_FILE
+    report["dpapi"] = bool(HAS_WIN32)
+    return JSONResponse(report)
 
 
 @api.get("/api/status")
@@ -2419,7 +3234,11 @@ def get_studio_sandbox():
 
 
 @api.post("/api/shutdown")
-def post_shutdown():
+def post_shutdown(payload: dict = None):
+    if str((payload or {}).get("confirm", "")).upper() != "SHUTDOWN":
+        return JSONResponse({"ok": False, "error": "confirmation_required",
+                             "message": "Send {\"confirm\": \"SHUTDOWN\"} to stop the Jarvis core."},
+                            status_code=400)
     stop_speaking_immediately()
     set_windows_notifications_enabled(True)
     threading.Timer(0.15, lambda: os._exit(0)).start()
@@ -2447,6 +3266,12 @@ def get_focus():
     return JSONResponse({"ok": True, "focus": FOCUS_STATE,
                          "shield": {"tickMs": 400, "blockedProcs": sorted(DISTRACTING_PROCS)[:40],
                                     "notificationsSilenced": bool(FOCUS_STATE.get("active") and FOCUS_STATE.get("blockNotifications")),
+                                    "level": FOCUS_STATE.get("shieldLevel", "standard"),
+                                    "blockApps": FOCUS_STATE.get("blockApps", True),
+                                    "blockTabs": FOCUS_STATE.get("blockTabs", True),
+                                    "allowedProcs": FOCUS_STATE.get("allowedProcs", []),
+                                    "pauseBudgetSec": FOCUS_STATE.get("pauseBudgetSec", 600),
+                                    "pausedTotalSec": FOCUS_STATE.get("pausedTotalSec", 0),
                                     "status": FOCUS_STATE.get("shieldStatus", "")}})
 
 
@@ -2463,10 +3288,115 @@ def post_focus(payload: dict):
             payload.get("blockDistractions", True),
             payload.get("blockNotifications", True),
             payload.get("customKeywords", ""),
+            payload.get("shieldLevel", "standard"),
+            payload.get("blockApps", True),
+            payload.get("blockTabs", True),
+            payload.get("allowedProcs") or [],
         )
     else:
-        st = control_focus_timer(act, int(payload.get("extraMinutes", 5) or 5))
+        st = control_focus_timer(act, int(payload.get("extraMinutes", 5) or 5), payload)
     return JSONResponse({"ok": True, "focus": st, "reply": STATE.get("reply", "")})
+
+
+@api.get("/api/ai_health")
+def get_ai_health():
+    cfg = load_ai_config()
+    keys = {prov: bool(clean_api_key(cfg.get(f"{prov}_api_key", "")))
+            for prov in ("openrouter", "groq", "gemini", "nvidia_nim", "openai")}
+    keys["ollama"] = is_ollama_port_open()
+    return JSONResponse({
+        "ok": True,
+        "badge": STATE.get("aiProviderBadge", ""),
+        "lastProvider": STATE.get("aiLastProvider", ""),
+        "providers": ai_provider_report(),
+        "credentials": keys,
+        "preferLocal": bool(cfg.get("ai_prefer_local")),
+        "order": cfg.get("ai_provider_order") or "openrouter,groq,gemini,nvidia_nim,openai,ollama",
+    })
+
+
+@api.post("/api/ai_route")
+def post_ai_route(payload: dict = None):
+    p = payload or {}
+    cfg = load_ai_config()
+    if "preferLocal" in p:
+        cfg["ai_prefer_local"] = bool(p.get("preferLocal"))
+    if "order" in p:
+        order = p.get("order")
+        if isinstance(order, str):
+            order = [x.strip() for x in order.split(",") if x.strip()]
+        valid = [x for x in (order or []) if x in AI_PROVIDER_NAMES]
+        if valid:
+            cfg["ai_provider_order"] = valid
+    if "resetCooldowns" in p and p.get("resetCooldowns"):
+        with AI_STATS_LOCK:
+            for prov in AI_PROVIDER_NAMES:
+                st = AI_PROVIDER_STATS.setdefault(prov, {})
+                st["cooldownUntil"] = 0.0
+                st["consecutiveFails"] = 0
+    save_ai_config(cfg)
+    return JSONResponse({"ok": True, "preferLocal": bool(cfg.get("ai_prefer_local")),
+                         "order": cfg.get("ai_provider_order"), "providers": ai_provider_report()})
+
+
+@api.get("/api/briefing")
+def get_briefing():
+    load_briefing_state()
+    return JSONResponse({"ok": True, "briefing": BRIEFING_STATE,
+                         "preview": compose_briefing(),
+                         "last": STATE.get("briefing")})
+
+
+@api.post("/api/briefing")
+def post_briefing(payload: dict = None):
+    p = payload or {}
+    load_briefing_state()
+    if "enabled" in p:
+        BRIEFING_STATE["enabled"] = bool(p.get("enabled"))
+    if p.get("time"):
+        t = str(p.get("time")).strip()
+        if re.fullmatch(r"\d{1,2}:\d{2}", t):
+            BRIEFING_STATE["time"] = t
+    if p.get("sendNow"):
+        text = compose_briefing()
+        BRIEFING_STATE["lastSentDate"] = time.strftime("%Y-%m-%d")
+        STATE["reply"] = text
+        STATE["briefing"] = {"text": text, "at": int(time.time() * 1000)}
+        speak_async(text)
+    save_briefing_state()
+    return JSONResponse({"ok": True, "briefing": BRIEFING_STATE, "preview": compose_briefing()})
+
+
+@api.get("/api/memory/search")
+def get_memory_search(q: str = ""):
+    query = (q or "").strip()
+    mem = load_memory_graph()
+    if not query:
+        return JSONResponse({"ok": True, "nodes": mem.get("nodes", [])[:20], "query": ""})
+    words = {w for w in re.findall(r"[a-z0-9]{2,}", query.lower())}
+    hits = []
+    for n in mem.get("nodes", []):
+        hay = f"{n.get('label', '')} {n.get('detail', '')} {n.get('group', '')}".lower()
+        score = sum(1 for w in words if w in hay)
+        if score:
+            hits.append({**n, "score": score})
+    hits.sort(key=lambda x: (-x["score"], -float(x.get("importance", 0))))
+    return JSONResponse({"ok": True, "query": query, "nodes": hits[:25]})
+
+
+@api.get("/api/focus/stats")
+def get_focus_stats():
+    stats = load_focus_stats()
+    today = time.strftime("%Y-%m-%d")
+    day = stats.get(today) if isinstance(stats.get(today), dict) else {}
+    week = {}
+    now_t = time.time()
+    for offset in range(6, -1, -1):
+        key = time.strftime("%Y-%m-%d", time.localtime(now_t - offset * 86400))
+        week[key] = int((stats.get(key) or {}).get("minutes", 0))
+    return JSONResponse({"ok": True, "today": day, "streakDays": focus_streak(stats),
+                         "week": week, "sessionsCompleted": FOCUS_STATE.get("sessionsCompleted", 0),
+                         "xp": FOCUS_STATE.get("xp", 0)})
 
 
 @api.post("/api/conversation_mode")
@@ -2709,9 +3639,10 @@ def post_tg_select(payload: dict):
         depth = max(20, min(200, int(payload.get("limit", 60))))
     except Exception:
         depth = 60
+    before_id = payload.get("beforeId") or None
     msgs = []
     try:
-        msgs = run_tg_coro(_async_load_chat_history(tid, limit=depth), timeout=25) or []
+        msgs = run_tg_coro(_async_load_chat_history(tid, limit=depth, before_id=before_id), timeout=25) or []
     except Exception as e:
         log_msg(f"History load error: {e}")
         th = _find_thread(tid)
@@ -2743,8 +3674,9 @@ def post_telegram(payload: dict):
     if not rec or not msg:
         return JSONResponse({"ok": False, "reply": "Select a chat and type a message first, sir.",
                              "threads": TELEGRAM_THREADS})
+    reply_to = payload.get("replyTo") or None
     try:
-        ok, status = run_tg_coro(_async_send_tg_message(rec, msg), timeout=25)
+        ok, status = run_tg_coro(_async_send_tg_message(rec, msg, reply_to=reply_to), timeout=25)
     except Exception as e:
         ok, status = False, str(e)
     return JSONResponse({"ok": ok, "reply": status, "threads": TELEGRAM_THREADS})
@@ -2757,6 +3689,93 @@ def post_tg_ai_reply(payload: dict = None):
         return JSONResponse(jarvis_auto_reply_telegram(str(p.get("threadId", "")), p.get("instruction", "")))
     except Exception as e:
         return JSONResponse({"ok": False, "reply": f"Auto-reply error: {e}", "threads": TELEGRAM_THREADS})
+
+
+@api.post("/api/telegram_search")
+def post_tg_search(payload: dict = None):
+    p = payload or {}
+    q = (p.get("query") or "").strip()
+    if len(q) < 2:
+        return JSONResponse({"ok": False, "reply": "Type at least two characters to search.",
+                             "messages": [], "chats": []})
+    try:
+        limit = max(5, min(60, int(p.get("limit", 25))))
+    except Exception:
+        limit = 25
+    try:
+        res = run_tg_coro(_async_tg_search(q, limit), timeout=30)
+        return JSONResponse({"ok": True, "query": q, **res})
+    except Exception as e:
+        return JSONResponse({"ok": False, "reply": str(e), "messages": [], "chats": []})
+
+
+@api.post("/api/telegram_mark_read")
+def post_tg_mark_read(payload: dict = None):
+    tid = str((payload or {}).get("threadId", ""))
+    try:
+        run_tg_coro(_async_tg_mark_read(tid), timeout=20)
+        return JSONResponse({"ok": True, "threads": TELEGRAM_THREADS})
+    except Exception as e:
+        return JSONResponse({"ok": False, "reply": str(e), "threads": TELEGRAM_THREADS})
+
+
+@api.post("/api/telegram_delete")
+def post_tg_delete(payload: dict = None):
+    p = payload or {}
+    try:
+        n = run_tg_coro(_async_tg_delete(str(p.get("threadId", "")), p.get("messageIds") or []), timeout=25)
+        return JSONResponse({"ok": True, "deleted": n, "threads": TELEGRAM_THREADS})
+    except Exception as e:
+        return JSONResponse({"ok": False, "reply": str(e), "threads": TELEGRAM_THREADS})
+
+
+@api.post("/api/telegram_forward")
+def post_tg_forward(payload: dict = None):
+    p = payload or {}
+    try:
+        n = run_tg_coro(_async_tg_forward(str(p.get("threadId", "")), str(p.get("fromThreadId", "")),
+                                          p.get("messageIds") or []), timeout=30)
+        return JSONResponse({"ok": True, "forwarded": n, "threads": TELEGRAM_THREADS})
+    except Exception as e:
+        return JSONResponse({"ok": False, "reply": str(e), "threads": TELEGRAM_THREADS})
+
+
+@api.post("/api/telegram_typing")
+def post_tg_typing(payload: dict = None):
+    tid = str((payload or {}).get("threadId", ""))
+    if not tid:
+        return JSONResponse({"ok": False, "reply": "No chat selected."})
+    threading.Thread(target=lambda: _safe_tg_coro(_async_tg_typing(tid)), daemon=True).start()
+    return JSONResponse({"ok": True})
+
+
+def _safe_tg_coro(coro_fn):
+    try:
+        run_tg_coro(coro_fn, timeout=15)
+    except Exception:
+        pass
+
+
+@api.get("/api/tg_media")
+def get_tg_media(threadId: str = "", messageId: int = 0):
+    if not str(threadId) or not messageId:
+        return JSONResponse({"ok": False, "error": "threadId and messageId are required"}, status_code=400)
+    try:
+        path = run_tg_coro(_async_tg_download_media(str(threadId), int(messageId)), timeout=40)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=404)
+    if not os.path.exists(path):
+        return JSONResponse({"ok": False, "error": "media not found"}, status_code=404)
+    return FileResponse(path, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@api.get("/api/tg_media/{fname}")
+def get_tg_media_file(fname: str):
+    safe_name = os.path.basename(fname or "")
+    path = os.path.join(TG_MEDIA_DIR, safe_name)
+    if not safe_name or not os.path.exists(path):
+        return JSONResponse({"ok": False, "error": "media not found"}, status_code=404)
+    return FileResponse(path, headers={"Cache-Control": "private, max-age=3600"})
 
 
 # ---------------------------------------------------------------- audio / chat
@@ -2803,6 +3822,10 @@ def post_media(payload: dict):
 
 @api.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
+    supplied = ws.headers.get("x-jarvis-token") or ws.query_params.get("token") or ""
+    if not secrets.compare_digest(str(supplied), str(API_TOKEN)):
+        await ws.close(code=1008)
+        return
     await ws.accept()
     last_sig = None
     last_comms = -1
@@ -2845,7 +3868,108 @@ async def websocket_endpoint(ws: WebSocket):
 # ============================================================================
 # 10. ENTRY POINT
 # ============================================================================
+BRIEFING_FILE = os.path.join(STORAGE_DIR, "briefing.json")
+BRIEFING_STATE = {
+    "enabled": True, "time": "08:00", "lastSentDate": "",
+}
+
+
+def load_briefing_state():
+    data = read_json(BRIEFING_FILE, None)
+    if isinstance(data, dict):
+        BRIEFING_STATE.update({k: data[k] for k in ("enabled", "time", "lastSentDate") if k in data})
+    return BRIEFING_STATE
+
+
+def save_briefing_state():
+    write_json(BRIEFING_FILE, BRIEFING_STATE)
+    return BRIEFING_STATE
+
+
+def compose_briefing() -> str:
+    """Short, genuinely useful morning brief from local state only."""
+    stats = load_focus_stats()
+    today = stats.get(time.strftime("%Y-%m-%d")) or {}
+    unread = sum(int(t.get("unread", 0) or 0) for t in TELEGRAM_THREADS)
+    pending_bots = [k for k in TEAM_IDS if BOT_PROGRESS.get(k, {}).get("busy")]
+    hour = time.localtime().tm_hour
+    part = "morning" if hour < 12 else ("afternoon" if hour < 18 else "evening")
+    lines = ["Good %s, sir. Systems are online and the hybrid brain is ready." % part]
+    if int(today.get("minutes", 0)):
+        lines.append("You have already logged %d focused minutes today." % int(today.get("minutes", 0)))
+    else:
+        lines.append("No focus session logged yet today - say 'start focus for 25 minutes' when ready.")
+    if focus_streak(stats):
+        lines.append("Focus streak: %d day(s)." % focus_streak(stats))
+    if unread:
+        lines.append("%d unread Telegram message(s) waiting in %d chat(s)." % (
+            unread, len([t for t in TELEGRAM_THREADS if int(t.get("unread", 0) or 0)])))
+    if pending_bots:
+        lines.append("Specialist bots still running: %s." % ", ".join(pending_bots))
+    doctor = STATE.get("doctor") or {}
+    if doctor and int(doctor.get("requiredFailed", 0) or 0):
+        lines.append("Doctor reports %d required issue(s) - run python doctor.py." %
+                     int(doctor.get("requiredFailed", 0)))
+    return " ".join(lines)
+
+
+def briefing_worker():
+    load_briefing_state()
+    while True:
+        try:
+            time.sleep(45)
+            if not BRIEFING_STATE.get("enabled"):
+                continue
+            now = time.localtime()
+            stamp = "%04d-%02d-%02d" % (now.tm_year, now.tm_mon, now.tm_mday)
+            if BRIEFING_STATE.get("lastSentDate") == stamp:
+                continue
+            hh, _, mm = str(BRIEFING_STATE.get("time") or "08:00").partition(":")
+            try:
+                due_minutes = int(hh) * 60 + int(mm or 0)
+            except Exception:
+                due_minutes = 8 * 60
+            if now.tm_hour * 60 + now.tm_min < due_minutes:
+                continue
+            text = compose_briefing()
+            BRIEFING_STATE["lastSentDate"] = stamp
+            save_briefing_state()
+            STATE["reply"] = text
+            STATE["briefing"] = {"text": text, "at": int(time.time() * 1000)}
+            speak_async(text)
+            log_msg("Daily briefing delivered.")
+        except Exception:
+            pass
+
+
+def _startup_doctor_probe():
+    """Cheap boot-time self test: log a one-line verdict, expose it on /api/health."""
+    try:
+        from core.diagnostics import collect_report
+        report = collect_report(deep=False)
+        summary = report.get("summary", {})
+        failed = list(report.get("failed") or [])[:8]
+        STATE["doctor"] = {
+            "ok": bool(report.get("ok")),
+            "total": summary.get("total", 0),
+            "requiredFailed": summary.get("requiredFailed", 0),
+            "optionalFailed": summary.get("optionalFailed", 0),
+            "generatedAt": report.get("generatedAt"),
+        }
+        if failed:
+            names = ", ".join(c.get("name") if isinstance(c, dict) else str(c) for c in failed)
+            log_msg("Doctor: %d required / %d optional issue(s): %s" %
+                    (summary.get("requiredFailed", 0), summary.get("optionalFailed", 0), names))
+        else:
+            log_msg("Doctor: all checks passed.")
+    except Exception as e:
+        STATE["doctor"] = {"ok": False, "error": str(e)}
+        log_msg("Doctor probe failed: %s" % e)
+
+
 def _start_background_services():
+    threading.Thread(target=_startup_doctor_probe, daemon=True).start()
+    threading.Thread(target=briefing_worker, daemon=True).start()
     threading.Thread(target=load_whisper_background, daemon=True).start()
     threading.Thread(target=focus_timer_worker, daemon=True).start()
     threading.Thread(target=bot_progress_worker, daemon=True).start()
@@ -2861,6 +3985,9 @@ if __name__ == "__main__":
         sys.exit(0)
 
     STATE["focus"] = dict(FOCUS_STATE)
+    migrate_secret_storage()
+    scrub_token_from_git_remote()
+    restore_focus_after_crash()
     _start_background_services()
     log_msg(f"J.A.R.V.I.S. Core Server v19.0 online at http://127.0.0.1:{API_PORT}")
     if uvicorn is not None:

@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* https://api.qrserver.com https://t.me https://*.telegram.org https://*.cdn-telegram.org; media-src 'self' data: blob: http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; frame-src 'self' http://127.0.0.1:*;" />
 <title>J.A.R.V.I.S.</title>
 <style>
   :root {
@@ -482,7 +483,13 @@
 </div>
 
 <script>
-const { ipcRenderer } = require('electron');
+const ipcRenderer = window.jarvisIpc || {
+  invoke: async () => null,
+  send: () => {},
+  on: () => {},
+  once: () => {},
+  removeListener: () => {}
+};
 
 const BOT_PERSONAS = {
   coding:   { name: 'ATLAS',  skin: 'dj',        col: '#00F0FF', prop: 'laptop' },
@@ -682,12 +689,17 @@ function renderHudTelegramUI() {
     msgBox.innerHTML = '<div class="mono" style="font-size:10.5px;color:#64748B;margin:auto;text-align:center;">No messages loaded yet. Press History to fetch this conversation.</div>';
     return;
   }
-  msgBox.innerHTML = msgs.map(m =>
-    `<div class="${m.direction === 'out' ? 'tg-bubble-out' : 'tg-bubble-in'}" dir="auto">
+  msgBox.innerHTML = msgs.map(m => {
+    const mediaBadge = (m.media === 'photo' && m.thumb)
+      ? `<img src="${escapeHtml(m.thumb)}" loading="lazy" alt="photo" style="max-width:150px;max-height:120px;border-radius:7px;margin-bottom:3px;display:block;object-fit:cover;" onerror="this.style.display='none'" />`
+      : (m.media ? `<div class="mono" style="font-size:8px;font-weight:800;color:#7DD3FC;margin-bottom:2px;">[${escapeHtml(String(m.media).toUpperCase())}]</div>` : '');
+    const replyHint = m.replyTo ? `<div class="mono" style="font-size:7.5px;color:#94A3B8;border-left:2px solid #38BDF8;padding-left:4px;margin-bottom:2px;">replying to #${escapeHtml(String(m.replyTo))}</div>` : '';
+    return `<div class="${m.direction === 'out' ? 'tg-bubble-out' : 'tg-bubble-in'}" dir="auto">
+      ${replyHint}${mediaBadge}
       <div style="white-space:pre-wrap;word-break:break-word;">${escapeHtml(m.text)}</div>
       <div class="mono" style="font-size:8.5px;color:rgba(203,213,225,0.65);text-align:right;margin-top:2px;">${escapeHtml(m.ts || '')} ${m.direction === 'out' ? '\u2713\u2713' : ''}</div>
-    </div>`
-  ).join('');
+    </div>`;
+  }).join('');
   msgBox.scrollTop = msgBox.scrollHeight;
 }
 

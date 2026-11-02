@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* https://api.qrserver.com https://t.me https://*.telegram.org https://*.cdn-telegram.org; media-src 'self' data: blob: http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; frame-src 'self' http://127.0.0.1:*;" />
 <title>J.A.R.V.I.S. // Master Control Center</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <style>
@@ -146,8 +147,10 @@
       <span style="width:10px;height:10px;border-radius:50%;background:var(--accent-hex);box-shadow:0 0 12px var(--accent-hex);"></span>
       <span class="mono" style="font-size:13.5px;font-weight:900;letter-spacing:0.18em;color:#FFF;">J.A.R.V.I.S. // STARK OS COMMAND CENTER</span>
       <span id="appAiBadge" class="mono" style="font-size:10px;padding:3px 10px;border-radius:99px;background:rgba(16,185,129,0.18);color:#34D399;border:1px solid rgba(16,185,129,0.45);">FRONTIER CLOUD CASCADE</span>
+      <span id="appDoctorBadge" class="mono" title="Boot doctor verdict" style="font-size:10px;padding:3px 10px;border-radius:99px;background:rgba(148,163,184,0.14);color:#CBD5E1;border:1px solid rgba(148,163,184,0.35);">DIAGNOSTICS ...</span>
     </div>
     <div class="no-drag" style="display:flex;align-items:center;gap:8px;">
+      <button class="btn" style="height:28px;padding:0 10px;" onclick="toggleDoctorPanel()">Dr. Jarvis</button>
       <button class="btn" style="height:28px;padding:0 10px;border-color:#F43F5E;color:#FDA4AF;" onclick="fetch('http://127.0.0.1:17780/api/stop_speaking',{method:'POST'})">Stop Speech (Esc)</button>
       <button class="btn" style="height:28px;width:32px;padding:0;" onclick="winAct('min')">-</button>
       <button class="btn" style="height:28px;width:32px;padding:0;" onclick="winAct('max')">[]</button>
@@ -294,6 +297,28 @@
             <span>Silence Windows Toast Notifications During Session</span>
           </label>
 
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);">
+            <div>
+              <label style="font-size:10.5px;color:#CBD5E1;display:block;margin-bottom:3px;">Shield Level</label>
+              <select id="focusShieldLevel" class="inp mono" style="font-size:11px;" onchange="configureShieldApp()">
+                <option value="light">Light - notifications only</option>
+                <option value="standard" selected>Standard - apps + tabs</option>
+                <option value="deep">Deep - instant re-block</option>
+              </select>
+            </div>
+            <div>
+              <label style="font-size:10.5px;color:#CBD5E1;display:block;margin-bottom:3px;">Pause budget (min)</label>
+              <input id="focusPauseBudget" type="number" class="inp mono" value="10" min="0" max="240" onchange="configureShieldApp()" />
+            </div>
+          </div>
+
+          <div>
+            <label style="font-size:10.5px;color:#CBD5E1;display:block;margin-bottom:3px;">Never kill these apps (comma-separated):</label>
+            <input id="focusAllowList" class="inp mono" value="" placeholder="zoom.exe, slack.exe" onchange="configureShieldApp()" />
+          </div>
+
+          <div id="appFocusStreak" class="mono" style="font-size:10px;color:#FACC15;">TODAY: 0 MIN &bull; STREAK 0 DAYS</div>
+
           <div style="display:flex;gap:6px;margin-top:auto;">
             <button class="btn btn-primary flex-1" onclick="startCustomFocusApp()">Start Custom Focus</button>
             <button class="btn" onclick="controlFocusApp('pause')">Pause</button>
@@ -407,7 +432,7 @@
           <!-- Left: All Personal & Group Chats -->
           <div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px;overflow:hidden;">
             <img id="appTgQrImg" class="hidden" alt="Telegram QR" style="width:150px;height:150px;border-radius:12px;background:#FFF;align-self:center;" />
-            <input id="appTgSearch" class="inp" placeholder="Search all personal &amp; group chats..." oninput="renderAppTelegramUI()" />
+            <input id="appTgSearch" class="inp" placeholder="Search all chats (Enter = search Telegram)..." oninput="renderAppTelegramUI()" onkeydown="if(event.key==='Enter'){event.preventDefault();tgServerSearch();}" />
             <div id="appTgChatList" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:4px;"></div>
             <div id="appTgEmptyState" class="mono" style="font-size:10.5px;color:#64748B;line-height:1.5;">No chats yet. Use QR Login (fastest) or Send Code, then every DM and group appears here.</div>
           </div>
@@ -422,10 +447,17 @@
               <button class="btn btn-primary" onclick="jarvisAutoReplyApp()">Let Jarvis Read &amp; Reply</button>
             </div>
 
+            <div style="display:flex;justify-content:center;padding-top:6px;">
+              <button id="tgLoadOlderBtn" class="btn" style="height:26px;font-size:10px;padding:0 14px;display:none;" onclick="tgLoadOlder()">Load older messages</button>
+            </div>
             <div id="appTgMessagesBox" style="flex:1;overflow-y:auto;padding:12px 6px;display:flex;flex-direction:column;gap:8px;"></div>
 
+            <div id="tgReplyChip" class="mono" style="display:none;align-items:center;gap:8px;padding:5px 10px;margin-top:6px;border-left:3px solid #38BDF8;background:rgba(56,189,248,0.10);border-radius:8px;font-size:10px;color:#BAE6FD;">
+              <span id="tgReplyChipLbl" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Replying</span>
+              <span style="cursor:pointer;font-weight:900;color:#F87171;" onclick="tgClearReply()">CANCEL</span>
+            </div>
             <div style="display:flex;gap:8px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);">
-              <input id="tgMsgInp" class="inp" style="flex:1;" placeholder="Write a message to this chat (or instructions for Jarvis Reply)..." onkeydown="if(event.key==='Enter') queueOrSendTg()" />
+              <input id="tgMsgInp" class="inp" style="flex:1;" placeholder="Write a message to this chat (or instructions for Jarvis Reply)..." onkeydown="if(event.key==='Enter') queueOrSendTg()" oninput="tgMaybeTyping()" />
               <button class="btn btn-primary" style="height:36px;padding:0 20px;" onclick="queueOrSendTg()">Send Message</button>
             </div>
           </div>
@@ -512,8 +544,25 @@
     </main>
   </div>
 
+<div id="doctorPanel" class="hidden" style="position:fixed;inset:60px 24px 24px 24px;z-index:9999;background:rgba(3,6,14,0.97);border:1px solid rgba(56,189,248,0.35);border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,0.65);">
+  <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,0.08);">
+    <span class="mono" style="font-size:12.5px;font-weight:900;color:#38BDF8;letter-spacing:0.12em;">J.A.R.V.I.S. // SELF DIAGNOSTICS</span>
+    <div style="display:flex;gap:8px;">
+      <button class="btn" style="height:26px;padding:0 12px;" onclick="runDoctorPanel()">Re-run</button>
+      <button class="btn" style="height:26px;padding:0 12px;border-color:#F43F5E;color:#FDA4AF;" onclick="toggleDoctorPanel()">Close</button>
+    </div>
+  </div>
+  <div id="doctorPanelBody" class="mono" style="flex:1;overflow-y:auto;padding:14px 16px;font-size:11px;line-height:1.55;color:#CBD5E1;">Running checks...</div>
+</div>
+
 <script>
-const { ipcRenderer } = require('electron');
+const ipcRenderer = window.jarvisIpc || {
+  invoke: async () => null,
+  send: () => {},
+  on: () => {},
+  once: () => {},
+  removeListener: () => {}
+};
 
 const SENTINEL_SKINS = [
   { id: 'stark_mk85', name: 'Mark LXXXV',     desc: 'Gold/Red Arc Visor',  color: '#00F0FF' },
@@ -749,10 +798,87 @@ async function startFocusApp(minutes, mode, label) {
   const blockNotifs = document.getElementById('chkFocusBlockNotifs').checked;
   const customKeywords = document.getElementById('focusKeywordsInp').value.trim();
   const goal = document.getElementById('customFocusLbl').value.trim() || label;
+  const shieldLevel = document.getElementById('focusShieldLevel')?.value || 'standard';
   await fetch('http://127.0.0.1:17780/api/focus', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'start', minutes, mode, label, goal, blockDistractions: blockApps, blockNotifications: blockNotifs, customKeywords })
-  });
+    body: JSON.stringify({ action: 'start', minutes, mode, label, goal, blockDistractions: blockApps,
+                           blockNotifications: blockNotifs, customKeywords, shieldLevel,
+                           blockApps: blockApps, blockTabs: blockApps })
+  }).catch(() => {});
+  loadFocusStats();
+}
+
+async function configureShieldApp() {
+  const level = document.getElementById('focusShieldLevel')?.value || 'standard';
+  const budget = Number(document.getElementById('focusPauseBudget')?.value || 10);
+  const allow = (document.getElementById('focusAllowList')?.value || '')
+    .split(',').map(x => x.trim()).filter(Boolean);
+  try {
+    await fetch('http://127.0.0.1:17780/api/focus', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'configure', shieldLevel: level, pauseBudgetMin: budget, allowedProcs: allow })
+    });
+  } catch {}
+}
+
+async function syncShieldControls() {
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/focus')).json();
+    const sh = d.shield || {};
+    const level = document.getElementById('focusShieldLevel');
+    if (level && sh.level) level.value = sh.level;
+    const budget = document.getElementById('focusPauseBudget');
+    if (budget && Number(sh.pauseBudgetSec) >= 0) budget.value = String(Math.round(Number(sh.pauseBudgetSec) / 60));
+    const allow = document.getElementById('focusAllowList');
+    if (allow && Array.isArray(sh.allowedProcs)) allow.value = sh.allowedProcs.join(', ');
+  } catch {}
+  loadFocusStats();
+}
+
+async function loadFocusStats() {
+  const el = document.getElementById('appFocusStreak');
+  if (!el) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/focus/stats')).json();
+    const today = d.today || {};
+    el.textContent = `TODAY: ${Number(today.minutes || 0)} MIN \u2022 STREAK ${Number(d.streakDays || 0)} DAYS`;
+  } catch {}
+}
+
+function toggleDoctorPanel() {
+  const panel = document.getElementById('doctorPanel');
+  if (!panel) return;
+  const hidden = panel.classList.contains('hidden');
+  panel.classList.toggle('hidden', !hidden);
+  if (hidden) runDoctorPanel();
+}
+
+async function runDoctorPanel() {
+  const badge = document.getElementById('appDoctorBadge');
+  const body = document.getElementById('doctorPanelBody');
+  if (body) body.innerHTML = '<div style="color:#94A3B8;">Running 30+ checks: ports, modules, Telegram, secrets, Electron...</div>';
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/doctor')).json();
+    const s = d.summary || {};
+    if (badge) {
+      const bad = Number(s.requiredFailed || 0);
+      badge.textContent = bad ? ('DIAGNOSTICS: ' + bad + ' ISSUE' + (bad > 1 ? 'S' : '')) : 'ALL SYSTEMS NOMINAL';
+      badge.style.color = bad ? '#FDA4AF' : '#34D399';
+      badge.style.borderColor = bad ? 'rgba(244,63,94,0.45)' : 'rgba(16,185,129,0.45)';
+      badge.style.background = bad ? 'rgba(244,63,94,0.16)' : 'rgba(16,185,129,0.16)';
+    }
+    if (!body) return;
+    const rows = (d.checks || []).map(c => {
+      const color = c.ok ? '#34D399' : '#F87171';
+      const fix = (!c.ok && c.fix) ? `<div style="color:#94A3B8;margin-left:58px;">fix: ${esc(c.fix)}</div>` : '';
+      return `<div style="margin-bottom:5px;"><span style="color:${color};font-weight:900;">[${c.ok ? ' OK ' : 'FAIL'}]</span>
+        <span style="color:#E2E8F0;">${esc(c.name)}</span>
+        <span style="color:#64748B;"> - ${esc(c.detail || '')}</span>${fix}</div>`;
+    }).join('');
+    body.innerHTML = `<div style="margin-bottom:8px;color:#38BDF8;">${esc(d.verdict || (d.ok ? 'ALL SYSTEMS NOMINAL' : 'ATTENTION REQUIRED'))} \u2022 ${Number(s.total || 0)} checks \u2022 ${Number(s.requiredFailed || 0)} required failed \u2022 ${Number(s.optionalFailed || 0)} optional failed</div>` + rows;
+  } catch (e) {
+    if (body) body.innerHTML = '<div style="color:#F87171;">Doctor unavailable: ' + esc(String(e)) + '</div>';
+  }
 }
 function startCustomFocusApp() {
   const mins = Number(document.getElementById('customFocusMins').value) || 45;
@@ -964,12 +1090,28 @@ function renderAppTelegramUI() {
   document.getElementById('appTgActiveName').textContent = activeT.name;
   document.getElementById('appTgActiveType').textContent = `${activeT.type || 'Personal DM'} \u2022 ${(activeT.messages || []).length} messages loaded`;
   const msgs = activeT.messages || [];
-  msgBox.innerHTML = msgs.length ? msgs.map(m =>
-    `<div class="${m.direction === 'out' ? 'tg-bubble-out' : 'tg-bubble-in'}" dir="auto">
+  const olderBtn = document.getElementById('tgLoadOlderBtn');
+  if (olderBtn) olderBtn.style.display = msgs.length >= 25 ? 'block' : 'none';
+  msgBox.innerHTML = msgs.length ? msgs.map(m => {
+    const mid = Number(m.id) || 0;
+    const mediaHtml = (m.media === 'photo' && m.thumb)
+      ? `<img src="${esc(m.thumb)}" loading="lazy" alt="photo" style="max-width:220px;max-height:220px;border-radius:10px;margin-bottom:4px;display:block;object-fit:cover;" onerror="this.style.display='none'" />`
+      : (m.media ? `<div class="mono" style="font-size:9.5px;font-weight:800;color:#7DD3FC;margin-bottom:3px;">[${esc(String(m.media).toUpperCase())}${m.fileName ? ' - ' + esc(m.fileName) : ''}]</div>` : '');
+    const replyHtml = m.replyTo
+      ? `<div class="mono" style="font-size:9px;color:#94A3B8;border-left:2px solid #38BDF8;padding-left:5px;margin-bottom:3px;">replying to #${esc(String(m.replyTo))}</div>`
+      : '';
+    const actions = mid ? `<div class="mono" style="display:flex;gap:8px;margin-top:3px;font-size:9px;color:#64748B;">
+        <span style="cursor:pointer;" onclick="tgSetReply(${mid})">REPLY</span>
+        <span style="cursor:pointer;color:#F87171;" onclick="tgDeleteMessage(${mid})">DELETE</span>
+      </div>` : '';
+    return `<div class="${m.direction === 'out' ? 'tg-bubble-out' : 'tg-bubble-in'}" dir="auto">
       ${m.direction === 'in' ? `<div style="font-size:10px;font-weight:800;color:#38BDF8;margin-bottom:2px;">${esc(m.from)}</div>` : ''}
+      ${replyHtml}${mediaHtml}
       <div style="white-space:pre-wrap;word-break:break-word;">${esc(m.text)}</div>
       <div class="mono" style="font-size:9px;color:#94A3B8;text-align:right;margin-top:3px;">${esc(m.ts || '')} ${m.direction === 'out' ? '\u2713\u2713' : ''}</div>
-    </div>`).join('')
+      ${actions}
+    </div>`;
+  }).join('')
     : '<div class="mono" style="color:#64748B;margin:auto;text-align:center;">No messages loaded - click this chat again to pull the full history.</div>';
   msgBox.scrollTop = msgBox.scrollHeight;
 }
@@ -987,6 +1129,106 @@ async function selectAppTgThread(tid) {
   } catch {}
 }
 
+let tgReplyTo = null;
+let tgSearchResults = null;
+let tgTypingSentAt = 0;
+
+function tgSetReply(messageId) {
+  tgReplyTo = Number(messageId) || null;
+  const chip = document.getElementById('tgReplyChip');
+  const lbl = document.getElementById('tgReplyChipLbl');
+  if (chip && lbl) {
+    lbl.textContent = 'Replying to message #' + tgReplyTo;
+    chip.style.display = tgReplyTo ? 'flex' : 'none';
+  }
+  const inp = document.getElementById('tgMsgInp');
+  if (inp) inp.focus();
+}
+
+function tgClearReply() {
+  tgReplyTo = null;
+  const chip = document.getElementById('tgReplyChip');
+  if (chip) chip.style.display = 'none';
+}
+
+function tgMaybeTyping() {
+  if (!appSelectedThreadId) return;
+  const now = Date.now();
+  if (now - tgTypingSentAt < 4500) return;
+  tgTypingSentAt = now;
+  fetch('http://127.0.0.1:17780/api/telegram_typing', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ threadId: String(appSelectedThreadId) })
+  }).catch(() => {});
+}
+
+async function tgDeleteMessage(messageId) {
+  if (!appSelectedThreadId) return;
+  if (!confirm('Delete this message for everyone?')) return;
+  const lbl = document.getElementById('tgAuthStatusLbl');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_delete', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: String(appSelectedThreadId), messageIds: [Number(messageId)] })
+    })).json();
+    if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+    if (lbl) lbl.textContent = d.ok ? ('Deleted ' + d.deleted + ' message(s).') : (d.reply || 'Delete failed.');
+  } catch (e) {
+    if (lbl) lbl.textContent = 'Delete failed: ' + e;
+  }
+}
+
+async function tgLoadOlder() {
+  const t = appTgThreads.find(x => String(x.id) === String(appSelectedThreadId));
+  if (!t || !(t.messages || []).length) return;
+  const btn = document.getElementById('tgLoadOlderBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Loading...'; }
+  const beforeId = Math.min.apply(null, t.messages.map(m => Number(m.id) || Number.MAX_SAFE_INTEGER));
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_select', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: String(appSelectedThreadId), limit: 60, beforeId: beforeId })
+    })).json();
+    if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+  } catch {}
+  if (btn) { btn.disabled = false; btn.textContent = 'Load older messages'; }
+}
+
+async function tgServerSearch() {
+  const inp = document.getElementById('appTgSearch');
+  const q = (inp && inp.value || '').trim();
+  const box = document.getElementById('appTgMessagesBox');
+  if (!box) return;
+  if (q.length < 2) return;
+  box.innerHTML = '<div class="mono" style="color:#64748B;margin:auto;">Searching Telegram for "' + esc(q) + '"...</div>';
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_search', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: q, limit: 40 })
+    })).json();
+    if (!d.ok) {
+      box.innerHTML = '<div class="mono" style="color:#F87171;margin:auto;text-align:center;">' + esc(d.reply || 'Search failed.') + '</div>';
+      return;
+    }
+    tgSearchResults = d;
+    const chatHits = (d.chats || []).map(c =>
+      `<div class="tg-row" onclick="selectAppTgThread('${esc(String(c.id))}')">
+         <div style="width:30px;height:30px;border-radius:50%;background:#38BDF8;display:flex;align-items:center;justify-content:center;font-weight:900;color:#020617;">${esc((c.name || 'T').slice(0, 1).toUpperCase())}</div>
+         <div style="flex:1;min-width:0;"><div style="font-size:11.5px;font-weight:800;color:#FFF;">${esc(c.name)}</div>
+         <div class="mono" style="font-size:9px;color:#94A3B8;">${esc(c.type || 'Chat')}</div></div></div>`).join('');
+    const msgHits = (d.messages || []).map(m =>
+      `<div class="tg-bubble-${m.direction === 'out' ? 'out' : 'in'}" style="cursor:pointer;" onclick="selectAppTgThread('${esc(String(m.threadId))}')">
+         <div style="font-size:10px;font-weight:800;color:#38BDF8;">${esc(m.chatName)} \u2022 ${esc(m.ts)}</div>
+         <div style="white-space:pre-wrap;word-break:break-word;">${esc(m.text)}</div></div>`).join('');
+    box.innerHTML = (chatHits ? '<div class="mono" style="font-size:10px;color:#64748B;">CHATS</div>' + chatHits : '')
+      + (msgHits ? '<div class="mono" style="font-size:10px;color:#64748B;margin-top:6px;">MESSAGES (' + (d.messages || []).length + ')</div>' + msgHits : '')
+      || '<div class="mono" style="color:#64748B;margin:auto;">No results for "' + esc(q) + '".</div>';
+    box.scrollTop = 0;
+  } catch (e) {
+    box.innerHTML = '<div class="mono" style="color:#F87171;margin:auto;">Search failed: ' + esc(String(e)) + '</div>';
+  }
+}
+
 async function queueOrSendTg() {
   const inp = document.getElementById('tgMsgInp');
   const msg = inp.value.trim();
@@ -994,10 +1236,13 @@ async function queueOrSendTg() {
   inp.value = '';
   const lbl = document.getElementById('tgAuthStatusLbl');
   try {
+    const payload = { recipient: String(appSelectedThreadId), message: msg };
+    if (tgReplyTo) payload.replyTo = tgReplyTo;
     const d = await (await fetch('http://127.0.0.1:17780/api/telegram', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ recipient: String(appSelectedThreadId), message: msg })
+      body: JSON.stringify(payload)
     })).json();
+    tgClearReply();
     if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
     if (lbl) lbl.textContent = d.reply || (d.ok ? 'Sent.' : 'Send failed.');
   } catch (e) {
@@ -1087,6 +1332,11 @@ function connectControlWebSocket() {
 connectControlWebSocket();
 refreshTelegramInbox();
 setInterval(() => refreshTelegramInbox(), 15000);
+setInterval(() => loadFocusStats(), 60000);
+setTimeout(() => { syncShieldControls(); runDoctorPanel().then(() => {
+  const panel = document.getElementById('doctorPanel');
+  if (panel) panel.classList.add('hidden');
+}); }, 2200);
 
 function addWfStep(stepName) {
   const inp = document.getElementById('wfStepsInp');

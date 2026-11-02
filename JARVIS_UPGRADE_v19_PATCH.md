@@ -1,24 +1,72 @@
-# J.A.R.V.I.S. OS v19.0 - Telegram, Focus Shield, 6-Bot Handoff & HUD Polish
+# J.A.R.V.I.S. v19.1 — Security · Resilience · Focus · Telegram · Intelligence
 
-Drop this whole file into Arena AI / the Jarvis patch box, or run it through the built-in
-**Master App -> Vault -> Apply Arena Patch** importer. Every section below is a complete,
-un-truncated file: Jarvis backs up the old file, writes the new one, then commits + pushes.
+Five upgrade tiers in one pass. Every file below is the **complete** file: paste each block
+over the same path under `C:\Jarvis` (or let your sync script apply the `### FILE:` headers).
 
-What changed:
-1. `core/server.py` - rebuilt the missing engine core (STATE, TTS, mic, media, command router),
-   hardened Telethon QR/phone auth, full DM + group history, real Jarvis auto-reply, 400 ms
-   Focus Shield with notification silencing, live bot progress + automatic specialist handoff.
-2. `core/brain.py` - fixed the syntax error that disabled the entire intent router, guarded
-   optional imports.
-3. `hud_app/index.html` - rebuilt the Telegram split-pane, Dynamic Island overflow clamp,
-   bot badge with live %, skin hover polish, safer rendering.
-4. `hud_app/control.html` - real Telegram auth endpoints + QR login, 18-skin gallery polish,
-   interactive 3D memory graph (drag, saved positions, floating labels, resize-safe).
+## What changed
 
-Restart with `Start_Jarvis.bat` after applying.
+**Tier 0 — Security**
+- Local API token (`storage\api_token.txt`, 48 hex chars, user-only ACL). `/api/*` and `/ws`
+  now require `X-Jarvis-Token`; only `/`, `/studio` and `/api/health` stay public.
+- Electron main process injects the token for renderer traffic
+  (`webRequest.onBeforeSendHeaders`), so page JS never holds it.
+- `nodeIntegration: false`, `contextIsolation: true`, narrow `preload.js` bridge with channel
+  allow-lists, window-open/navigation hardening, CSP on both HUD pages.
+- CORS locked to `null` + local origins; `/docs` and `/openapi.json` disabled.
+- DPAPI encryption of every stored secret (`dpapi:` prefix) + automatic plaintext migration.
+- Git remote token scrubbing, authenticated push/pull without writing tokens into `.git/config`.
+- Patch-applier allow-list (project root only, no `.git`/`node_modules`/`storage`/`creations`).
+- `POST /api/shutdown` requires `{"confirm": "SHUTDOWN"}`.
 
+**Tier 1 — Resilience / boot doctor**
+- New `core/diagnostics.py`: 30+ read-only checks (Python, folders, disk, ports, modules,
+  core server, Ollama, Telegram session/API, Electron, DPAPI, API token, git remote).
+- New `doctor.py` CLI: human report, `--json`, `--fix`, `--quiet`, `--fast`.
+- `GET /api/doctor` on the live core; boot probe logs a one-line verdict into `/api/health`.
+- `Start_Jarvis.bat` runs the doctor before launch and dumps `storage\doctor_last.json`.
+- Focus Shield crash recovery: `storage\focus_flag.json` restores notifications after a crash.
+
+**Tier 2 — Focus depth**
+- Shield levels `light` / `standard` / `deep`, per-category toggles (`blockApps`, `blockTabs`),
+  never-kill allow-list, pause budget with auto-resume, milestone callouts (5 min / 1 min),
+  daily stats + streaks in `storage\focus_stats.json`, `GET /api/focus/stats`.
+- Control Center gets shield level selector, pause-budget input, allow-list field and streak line.
+
+**Tier 3 — Telegram depth**
+- Server-side search across all chats, reply-quoting on send, delete, forward, typing
+  indicators, photo/document media download (`/api/tg_media`), `Load older messages` paging,
+  reconnects with backoff, and a live `NewMessage` listener that mirrors messages into the
+  chat list with unread counts.
+- HUD + Control Center render media, reply chips and per-message actions.
+
+**Tier 4 — Intelligence**
+- Provider circuit breaker (2 failures → 30 s…10 min cooldown), latency/success accounting,
+  `GET /api/ai_health`, `POST /api/ai_route`.
+- Local-first routing for trivial commands and `ai_prefer_local`.
+- Relevance-ranked memory context + `GET /api/memory/search`.
+- Daily spoken briefing (`GET/POST /api/briefing`).
+- Config store now keeps typed values (bool/list) and no longer drops unknown keys.
+
+**Tier 5 — Housekeeping**
+- `requirements.txt`, `requirements-dev.txt`, `README.md`, `tests/` (46 pytest tests),
+  GitHub Actions CI (compile + pytest + `node --check` + CSP contract checks).
+
+## How to apply
+
+1. Copy every file below over its path under `C:\Jarvis` (create `tests\` and
+   `.github\workflows\` if they do not exist).
+2. `cd C:\Jarvis && pip install -r requirements.txt`
+3. Start via `Start_Jarvis.bat`. The HUD/Control Center will show `API AUTH ON` behaviour:
+   the Electron shell adds the token automatically. Any external script needs
+   `X-Jarvis-Token` from `C:\Jarvis\storage\api_token.txt`.
+4. `python doctor.py` should now report a clean bill of health (exit code 0).
+
+> Your Telegram session file and every key in `storage\` stay untouched; legacy plaintext
+> keys are re-encrypted with Windows DPAPI on first boot and the token moves out of
+> `.git\config` automatically (backup written to `.git\config.token-backup`).
 
 ### FILE: C:\Jarvis\core\server.py
+
 ```python
 """
 J.A.R.V.I.S. OS - Core FastAPI Server (v19.0)
@@ -40,13 +88,18 @@ http://127.0.0.1:17780 . The studio preview of ATLAS builds is served at /studio
 """
 
 import os, sys, io, html, shutil, sqlite3, asyncio, time, json, math, socket, ctypes
-import threading, subprocess, webbrowser, urllib.parse, urllib.request, re, base64, queue, atexit
+import threading, subprocess, webbrowser, urllib.parse, urllib.request, re, base64, queue, atexit, secrets
 import xml.etree.ElementTree as ET
 
 # ============================================================================
 # 0. PATHS, LOGGING & OPTIONAL DEPENDENCY SHIMS
 # ============================================================================
 BASE_DIR      = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+PROJECT_ROOT  = BASE_DIR
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+if os.path.join(PROJECT_ROOT, "core") not in sys.path:
+    sys.path.insert(0, os.path.join(PROJECT_ROOT, "core"))
 STORAGE_DIR   = os.path.join(BASE_DIR, "storage") if not os.path.isdir(r"C:\Jarvis") else r"C:\Jarvis\storage"
 TTS_CACHE_DIR = os.path.join(STORAGE_DIR, "tts_cache")
 CREATIONS_DIR = os.path.join(BASE_DIR, "creations") if not os.path.isdir(r"C:\Jarvis") else r"C:\Jarvis\creations"
@@ -67,6 +120,8 @@ except Exception:
     pass
 
 AI_CONFIG_FILE  = os.path.join(STORAGE_DIR, "ai_config.json")
+API_TOKEN_FILE  = os.path.join(STORAGE_DIR, "api_token.txt")
+FOCUS_FLAG_FILE = os.path.join(STORAGE_DIR, "focus_session.json")
 MEMORY_FILE     = os.path.join(STORAGE_DIR, "neural_memory.json")
 TG_THREADS_FILE = os.path.join(STORAGE_DIR, "telegram_threads.json")
 TG_SESSION_PATH = os.path.join(STORAGE_DIR, "jarvis_tg_user")
@@ -117,7 +172,7 @@ except Exception:
     ImageGrab = None
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 try:
@@ -183,6 +238,115 @@ def send_vk(vk_code: int):
 
 
 # ============================================================================
+# 0a. LOCAL API TOKEN + WINDOWS DPAPI SECRET STORAGE
+# ============================================================================
+def _load_or_create_api_token() -> str:
+    """One random token per install; required by every mutating API call."""
+    token = ""
+    try:
+        with open(API_TOKEN_FILE, "r", encoding="utf-8") as f:
+            token = f.read().strip()
+    except Exception:
+        token = ""
+    if len(token) < 24:
+        token = secrets.token_hex(24)
+        try:
+            os.makedirs(STORAGE_DIR, exist_ok=True)
+            with open(API_TOKEN_FILE, "w", encoding="utf-8") as f:
+                f.write(token)
+            try:
+                os.chmod(API_TOKEN_FILE, 0o600)
+            except Exception:
+                pass
+            log_msg("Generated a new local API token in storage\\api_token.txt")
+        except Exception as e:
+            log_msg(f"Could not persist API token: {e}")
+    return token
+
+
+API_TOKEN = _load_or_create_api_token()
+DPAPI_PREFIX = "dpapi:"
+
+
+def dpapi_protect(plain: str) -> str:
+    """Encrypt a secret with the current Windows user's DPAPI key."""
+    if not plain or plain.startswith(DPAPI_PREFIX) or not HAS_WIN32:
+        return plain
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        def blob_from(data: bytes):
+            buf = ctypes.create_string_buffer(data, len(data))
+            return DATA_BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), buf
+
+        in_blob, _keep = blob_from(plain.encode("utf-8"))
+        out_blob = DATA_BLOB()
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        crypt32.CryptProtectData.argtypes = [
+            ctypes.POINTER(DATA_BLOB), wintypes.LPCWSTR, ctypes.POINTER(DATA_BLOB),
+            ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(DATA_BLOB)]
+        crypt32.CryptProtectData.restype = wintypes.BOOL
+        if not crypt32.CryptProtectData(ctypes.byref(in_blob), "Jarvis OS", None, None, None, 0,
+                                        ctypes.byref(out_blob)):
+            return plain
+        try:
+            raw = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+            return DPAPI_PREFIX + base64.b64encode(raw).decode("ascii")
+        finally:
+            kernel32.LocalFree(out_blob.pbData)
+    except Exception as e:
+        log_msg(f"DPAPI protect failed: {e}")
+        return plain
+
+
+def dpapi_unprotect(stored: str) -> str:
+    """Decrypt a dpapi: value. Returns '' if it belongs to another Windows user."""
+    if not isinstance(stored, str) or not stored.startswith(DPAPI_PREFIX) or not HAS_WIN32:
+        return stored
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        data = base64.b64decode(stored[len(DPAPI_PREFIX):])
+        buf = ctypes.create_string_buffer(data, len(data))
+        in_blob = DATA_BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+        out_blob = DATA_BLOB()
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        crypt32.CryptUnprotectData.argtypes = [
+            ctypes.POINTER(DATA_BLOB), ctypes.c_void_p, ctypes.POINTER(DATA_BLOB),
+            ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(DATA_BLOB)]
+        crypt32.CryptUnprotectData.restype = wintypes.BOOL
+        if not crypt32.CryptUnprotectData(ctypes.byref(in_blob), None, None, None, None, 0,
+                                          ctypes.byref(out_blob)):
+            log_msg("DPAPI unprotect failed - secret belongs to another Windows user?")
+            return ""
+        try:
+            raw = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+            return raw.decode("utf-8", errors="ignore")
+        finally:
+            kernel32.LocalFree(out_blob.pbData)
+    except Exception as e:
+        log_msg(f"DPAPI unprotect error: {e}")
+        return ""
+
+
+SECRET_SUFFIXES = ("_key", "_token")
+
+
+def _is_secret_key(key: str) -> bool:
+    return key.endswith(SECRET_SUFFIXES) or key == "telegram_api_hash"
+
+
+# ============================================================================
 # 0b. AI CONFIG (needed by the Telegram client and the AI cascade)
 # ============================================================================
 DEFAULT_AI_CONFIG = {
@@ -205,6 +369,9 @@ DEFAULT_AI_CONFIG = {
     "vercel_token": "",
     "voice_speed_pct": "8",
     "ollama_model": "qwen2.5:7b",
+    "ai_prefer_local": False,
+    "ai_provider_order": "openrouter,groq,gemini,nvidia_nim,openai,ollama",
+    "focus_autostart_minutes": "",
 }
 
 
@@ -216,25 +383,53 @@ def clean_api_key(raw_key: str) -> str:
 
 
 def load_ai_config() -> dict:
+    """Load config and transparently decrypt every DPAPI-protected secret."""
     cfg = dict(DEFAULT_AI_CONFIG)
     raw = read_json(AI_CONFIG_FILE, {}) or {}
     if isinstance(raw, dict):
         for k, v in raw.items():
-            if k.endswith("_key") or k.endswith("_token"):
-                cfg[k] = clean_api_key(v)
+            if _is_secret_key(k):
+                cfg[k] = clean_api_key(dpapi_unprotect(str(v)) if isinstance(v, str) else v)
             elif v is not None:
                 cfg[k] = v
     return cfg
 
 
 def save_ai_config(new_cfg: dict) -> dict:
+    """Persist config with secrets encrypted by DPAPI; returns the plaintext view."""
     cfg = load_ai_config()
-    for k in DEFAULT_AI_CONFIG:
-        if k in new_cfg and new_cfg[k] is not None:
-            val = str(new_cfg[k]).strip()
-            cfg[k] = clean_api_key(val) if (k.endswith("_key") or k.endswith("_token")) else val
-    write_json(AI_CONFIG_FILE, cfg)
+    for k, v in (new_cfg or {}).items():
+        if v is None:
+            continue
+        if isinstance(v, bool) or isinstance(v, (int, float, list, dict)):
+            cfg[k] = v
+        else:
+            val = str(v).strip()
+            cfg[k] = clean_api_key(val) if _is_secret_key(k) else val
+    stored = {}
+    for k, v in cfg.items():
+        stored[k] = dpapi_protect(str(v)) if (_is_secret_key(k) and str(v).strip()) else v
+    write_json(AI_CONFIG_FILE, stored)
     return cfg
+
+
+def migrate_secret_storage():
+    """Encrypt any plaintext keys left over from older Jarvis builds."""
+    raw = read_json(AI_CONFIG_FILE, None)
+    if not isinstance(raw, dict):
+        return False
+    changed = False
+    out = dict(raw)
+    for k, v in raw.items():
+        if _is_secret_key(k) and isinstance(v, str) and v.strip() and not v.startswith(DPAPI_PREFIX):
+            enc = dpapi_protect(v)
+            if enc != v:
+                out[k] = enc
+                changed = True
+    if changed:
+        write_json(AI_CONFIG_FILE, out)
+        log_msg("Migrated stored API keys to Windows DPAPI encryption.")
+    return changed
 
 
 # ============================================================================
@@ -536,7 +731,17 @@ FOCUS_STATE = {
     "blockedLog": [],
     "tickMs": 400,
     "shieldStatus": "Standby",
+    "shieldLevel": "standard",     # light = notifications only, standard = apps + tabs, deep = instant
+    "blockApps": True,
+    "blockTabs": True,
+    "allowedProcs": [],            # never killed, even if listed as distracting
+    "pauseBudgetSec": 600,         # total pause allowed per session before auto-resume
+    "pausedAt": 0,
+    "pausedTotalSec": 0,
+    "milestones": [],
 }
+
+FOCUS_STATS_FILE = os.path.join(STORAGE_DIR, "focus_stats.json")
 
 DISTRACTING_PROCS = {
     "discord.exe", "steam.exe", "steamwebhelper.exe", "riotclientservices.exe",
@@ -604,13 +809,102 @@ def set_windows_notifications_enabled(enabled: bool):
         FOCUS_STATE["shieldStatus"] = "Notifications + Do Not Disturb silenced"
 
 
+def _persist_focus_flag():
+    """Write a tiny session flag so a crash/power loss can restore notifications."""
+    write_json(FOCUS_FLAG_FILE, {
+        "active": bool(FOCUS_STATE.get("active")),
+        "paused": bool(FOCUS_STATE.get("paused")),
+        "label": FOCUS_STATE.get("label", ""),
+        "goal": FOCUS_STATE.get("goal", ""),
+        "remainingSec": int(FOCUS_STATE.get("remainingSec", 0)),
+        "notificationsMuted": bool(FOCUS_STATE.get("active") and FOCUS_STATE.get("blockNotifications")),
+        "savedAt": int(time.time() * 1000),
+    })
+
+
+def restore_focus_after_crash():
+    """If Jarvis died mid-session, un-mute Windows notifications and report it."""
+    data = read_json(FOCUS_FLAG_FILE, None)
+    if not isinstance(data, dict):
+        return False
+    try:
+        if data.get("notificationsMuted"):
+            set_windows_notifications_enabled(True)
+        if data.get("active"):
+            FOCUS_STATE["active"] = False
+            FOCUS_STATE["paused"] = False
+            FOCUS_STATE["remainingSec"] = int(data.get("remainingSec") or FOCUS_STATE.get("totalSec", 1500))
+            FOCUS_STATE["label"] = data.get("label") or FOCUS_STATE.get("label", "Deep Study")
+            FOCUS_STATE["shieldStatus"] = "Recovered after restart - notifications restored"
+            STATE["reply"] = (f"Sir, your {FOCUS_STATE['label']} session was interrupted by a restart. "
+                              f"Notifications are unlocked again - say 'start focus' to resume.")
+            log_msg("Focus session recovered after an unexpected shutdown.")
+        STATE["focus"] = dict(FOCUS_STATE)
+    finally:
+        try:
+            os.remove(FOCUS_FLAG_FILE)
+        except Exception:
+            pass
+    return True
+
+
 def push_focus_block_event(item_name: str):
     with FOCUS_LOCK:
         FOCUS_STATE["blockedCount"] = int(FOCUS_STATE.get("blockedCount", 0)) + 1
         FOCUS_STATE["lastBlocked"] = item_name
-        entry = {"ts": time.strftime("%H:%M:%S"), "item": item_name}
-        FOCUS_STATE["blockedLog"] = ([entry] + list(FOCUS_STATE.get("blockedLog", [])))[:20]
+        entry = {"ts": time.strftime("%H:%M:%S"), "at": int(time.time() * 1000), "item": item_name}
+        FOCUS_STATE["blockedLog"] = ([entry] + list(FOCUS_STATE.get("blockedLog", [])))[:40]
         STATE["focus"] = dict(FOCUS_STATE)
+
+
+def load_focus_stats() -> dict:
+    data = read_json(FOCUS_STATS_FILE, {})
+    return data if isinstance(data, dict) else {}
+
+
+def focus_streak(stats: dict = None) -> int:
+    """Consecutive days (ending today or yesterday) with at least one finished session."""
+    stats = stats if stats is not None else load_focus_stats()
+    streak = 0
+    day = time.localtime()
+    for _ in range(400):
+        key = time.strftime("%Y-%m-%d", day)
+        entry = stats.get(key) or {}
+        if int(entry.get("sessions", 0)) > 0:
+            streak += 1
+            day = time.localtime(time.mktime(day) - 86400)
+        elif streak == 0 and key == time.strftime("%Y-%m-%d"):
+            day = time.localtime(time.mktime(day) - 86400)   # allow "yesterday" chains
+        else:
+            break
+    return streak
+
+
+def _record_focus_result(completed: bool, minutes=None):
+    """Persist today's study totals so the HUD can show streaks across restarts."""
+    try:
+        today = time.strftime("%Y-%m-%d")
+        stats = load_focus_stats()
+        day = stats.get(today) if isinstance(stats.get(today), dict) else {}
+        day = {
+            "sessions": int(day.get("sessions", 0)) + (1 if completed else 0),
+            "minutes": int(day.get("minutes", 0)) + int(minutes if minutes is not None
+                                                        else max(0, FOCUS_STATE.get("totalSec", 0)) // 60),
+            "blocked": int(day.get("blocked", 0)) + int(FOCUS_STATE.get("blockedCount", 0)),
+            "xp": int(day.get("xp", 0)) + (50 if completed else 0),
+        }
+        stats[today] = day
+        if len(stats) > 400:
+            for key in sorted(stats)[:-400]:
+                stats.pop(key, None)
+        write_json(FOCUS_STATS_FILE, stats)
+        FOCUS_STATE["todayMinutes"] = day["minutes"]
+        FOCUS_STATE["todaySessions"] = day["sessions"]
+        FOCUS_STATE["streakDays"] = focus_streak(stats)
+        return day
+    except Exception as e:
+        log_msg("focus stats error: %s" % e)
+        return {}
 
 
 def _foreground_window_title():
@@ -636,18 +930,24 @@ def enforce_focus_shield():
     if not FOCUS_STATE.get("active") or FOCUS_STATE.get("paused"):
         return
 
+    level = str(FOCUS_STATE.get("shieldLevel") or "standard").lower()
+    if level == "light":
+        return   # notifications already muted; apps and tabs stay untouched
+
+    allowed = {str(x).strip().lower() for x in (FOCUS_STATE.get("allowedProcs") or []) if str(x).strip()}
+
     # 1) Terminate known distracting processes.
-    if FOCUS_STATE.get("blockDistractions") and psutil is not None:
+    if FOCUS_STATE.get("blockDistractions") and FOCUS_STATE.get("blockApps", True) and psutil is not None:
         for proc in psutil.process_iter(["name"]):
             try:
                 pname = (proc.info.get("name") or "").lower()
-                if pname in DISTRACTING_PROCS:
+                if pname in DISTRACTING_PROCS and pname not in allowed:
                     proc.terminate()
                     push_focus_block_event(f"App: {pname}")
             except Exception:
                 pass
 
-    if not FOCUS_STATE.get("blockDistractions"):
+    if not FOCUS_STATE.get("blockDistractions") or not FOCUS_STATE.get("blockTabs", True):
         return
 
     # 2) Block distracting browser tabs / window titles.
@@ -669,7 +969,8 @@ def enforce_focus_shield():
         return
 
     now = time.time()
-    if now - LAST_BLOCK_ACTION_TS < 1.0:
+    cooldown = 0.35 if level == "deep" else 1.0
+    if now - LAST_BLOCK_ACTION_TS < cooldown:
         return
     LAST_BLOCK_ACTION_TS = now
     push_focus_block_event(f"{matched_kw.upper()} ({win_title[:26]})")
@@ -677,7 +978,7 @@ def enforce_focus_shield():
     try:
         is_browser = any(b in title_low for b in ["chrome", "edge", "brave", "firefox", "opera", "vivaldi", "arc"])
         is_site_title = any(s in title_low for s in ["youtube", "instagram", "tiktok", "reddit", "netflix", "twitch", "x.com", "twitter", "facebook"])
-        if pyautogui is not None and (is_browser or is_site_title):
+        if pyautogui is not None and (is_browser or is_site_title or level == "deep"):
             pyautogui.hotkey("ctrl", "w")
             time.sleep(0.06)
         user32.ShowWindow(hwnd, 6)  # minimize
@@ -692,7 +993,9 @@ def enforce_focus_shield():
 
 def start_focus_timer(minutes: float = 25, mode: str = "study", label: str = "Deep Study",
                       goal: str = "", block_distractions: bool = True,
-                      block_notifications: bool = True, custom_keywords: str = "") -> dict:
+                      block_notifications: bool = True, custom_keywords: str = "",
+                      shield_level: str = "standard", block_apps: bool = True,
+                      block_tabs: bool = True, allowed_procs=None) -> dict:
     try:
         minutes = max(1, min(240, float(minutes or 25)))
     except Exception:
@@ -705,12 +1008,24 @@ def start_focus_timer(minutes: float = 25, mode: str = "study", label: str = "De
         "totalSec": secs, "remainingSec": secs, "startedAt": time.time(),
         "blockDistractions": bool(block_distractions),
         "blockNotifications": bool(block_notifications),
+        "blockApps": bool(block_apps),
+        "blockTabs": bool(block_tabs),
+        "shieldLevel": str(shield_level or "standard").lower() if str(shield_level or "").lower() in
+                       ("light", "standard", "deep") else "standard",
+        "blockedCount": 0,
+        "blockedLog": [],
+        "milestones": [],
+        "pausedAt": 0,
+        "pausedTotalSec": 0,
         "shieldStatus": "Armed & scanning every 400 ms",
     })
+    if allowed_procs is not None:
+        FOCUS_STATE["allowedProcs"] = [str(x).strip().lower() for x in allowed_procs if str(x).strip()]
     if custom_keywords:
         FOCUS_STATE["customKeywords"] = custom_keywords
     if FOCUS_STATE["blockNotifications"]:
         set_windows_notifications_enabled(False)
+    _persist_focus_flag()
     STATE["focus"] = dict(FOCUS_STATE)
     msg = (f"Focus Shield locked in: {FOCUS_STATE['label']} for {int(minutes)} minutes on "
            f"'{FOCUS_STATE['goal']}'. Distractions and notifications are blocked, sir.")
@@ -720,17 +1035,56 @@ def start_focus_timer(minutes: float = 25, mode: str = "study", label: str = "De
     return FOCUS_STATE
 
 
-def control_focus_timer(action: str, extra_mins: int = 5) -> dict:
+def control_focus_timer(action: str, extra_mins: int = 5, payload: dict = None) -> dict:
     action = str(action or "").lower()
+    payload = payload or {}
     if action == "pause":
-        FOCUS_STATE["paused"] = not FOCUS_STATE.get("paused")
-        STATE["reply"] = "Focus timer paused, sir." if FOCUS_STATE["paused"] else "Focus timer resumed, sir."
+        now = time.time()
+        if not FOCUS_STATE.get("paused"):
+            FOCUS_STATE["paused"] = True
+            FOCUS_STATE["pausedAt"] = now
+            budget_left = max(0, int(FOCUS_STATE.get("pauseBudgetSec", 600))
+                              - int(FOCUS_STATE.get("pausedTotalSec", 0)))
+            STATE["reply"] = "Focus timer paused, sir. %d minute(s) of pause budget left." % (budget_left // 60)
+        else:
+            FOCUS_STATE["paused"] = False
+            if FOCUS_STATE.get("pausedAt"):
+                FOCUS_STATE["pausedTotalSec"] = int(FOCUS_STATE.get("pausedTotalSec", 0)
+                                                    + max(0, now - FOCUS_STATE["pausedAt"]))
+            FOCUS_STATE["pausedAt"] = 0
+            STATE["reply"] = "Focus timer resumed, sir."
+    elif action == "configure":
+        if "shieldLevel" in payload:
+            lvl = str(payload.get("shieldLevel") or "standard").lower()
+            if lvl in ("light", "standard", "deep"):
+                FOCUS_STATE["shieldLevel"] = lvl
+        for key, field in (("blockApps", "blockApps"), ("blockTabs", "blockTabs"),
+                           ("blockNotifications", "blockNotifications")):
+            if key in payload:
+                FOCUS_STATE[field] = bool(payload.get(key))
+        if "allowedProcs" in payload and payload.get("allowedProcs") is not None:
+            FOCUS_STATE["allowedProcs"] = [str(x).strip().lower() for x in payload.get("allowedProcs") or []
+                                           if str(x).strip()]
+        if "pauseBudgetMin" in payload:
+            try:
+                FOCUS_STATE["pauseBudgetSec"] = max(0, min(240, int(payload.get("pauseBudgetMin")))) * 60
+            except Exception:
+                pass
+        STATE["reply"] = ("Shield configured: %s mode, apps %s, tabs %s, notifications %s." % (
+            FOCUS_STATE.get("shieldLevel"), "blocked" if FOCUS_STATE.get("blockApps") else "allowed",
+            "blocked" if FOCUS_STATE.get("blockTabs") else "allowed",
+            "muted" if FOCUS_STATE.get("blockNotifications") else "on"))
+        if FOCUS_STATE.get("paused") and action == "configure":
+            pass
     elif action == "add_time":
         add_s = int(extra_mins) * 60
         FOCUS_STATE["totalSec"] = int(FOCUS_STATE.get("totalSec", 0)) + add_s
         FOCUS_STATE["remainingSec"] = int(FOCUS_STATE.get("remainingSec", 0)) + add_s
         STATE["reply"] = f"Added {extra_mins} minutes to your Focus session, sir."
     elif action in ("stop", "reset", "end"):
+        if FOCUS_STATE.get("active"):
+            spent_min = max(0, int(FOCUS_STATE.get("totalSec", 0)) - int(FOCUS_STATE.get("remainingSec", 0))) // 60
+            _record_focus_result(completed=False, minutes=spent_min)
         FOCUS_STATE["active"] = False
         FOCUS_STATE["paused"] = False
         FOCUS_STATE["remainingSec"] = FOCUS_STATE.get("totalSec", 1500)
@@ -739,6 +1093,7 @@ def control_focus_timer(action: str, extra_mins: int = 5) -> dict:
         STATE["reply"] = "Focus Mode deactivated. Notifications and apps unlocked, sir."
     elif action == "status":
         pass
+    _persist_focus_flag()
     STATE["focus"] = dict(FOCUS_STATE)
     return FOCUS_STATE
 
@@ -749,6 +1104,22 @@ def focus_timer_worker():
     while True:
         time.sleep(0.4)
         try:
+            if FOCUS_STATE.get("active") and FOCUS_STATE.get("paused"):
+                started = float(FOCUS_STATE.get("pausedAt") or 0)
+                budget = int(FOCUS_STATE.get("pauseBudgetSec", 600))
+                if started and budget and (time.time() - started) >= budget:
+                    FOCUS_STATE["paused"] = False
+                    FOCUS_STATE["pausedAt"] = 0
+                    FOCUS_STATE["pausedTotalSec"] = int(FOCUS_STATE.get("pausedTotalSec", 0) + budget)
+                    FOCUS_STATE["shieldStatus"] = "Pause budget spent - session auto-resumed"
+                    auto_msg = ("Sir, your %d minute pause budget is spent. The %s session has resumed."
+                                % (budget // 60, FOCUS_STATE.get("label", "focus")))
+                    STATE["reply"] = auto_msg
+                    speak_async(auto_msg)
+                    log_msg(auto_msg)
+                    last_sec_tick = time.time()
+                    STATE["focus"] = dict(FOCUS_STATE)
+                    _persist_focus_flag()
             if FOCUS_STATE.get("active") and not FOCUS_STATE.get("paused"):
                 enforce_focus_shield()
                 now = time.time()
@@ -756,6 +1127,17 @@ def focus_timer_worker():
                     elapsed_s = int(now - last_sec_tick)
                     last_sec_tick += elapsed_s
                     FOCUS_STATE["remainingSec"] = max(0, int(FOCUS_STATE.get("remainingSec", 0)) - elapsed_s)
+
+                    # Milestone callouts (5 minutes and 1 minute left), spoken once each.
+                    marks = FOCUS_STATE.setdefault("milestones", [])
+                    rem = int(FOCUS_STATE["remainingSec"])
+                    for mark, line in ((300, "Five minutes left in your session, sir. Hold the line."),
+                                       (60, "One minute left, sir. Finish strong.")):
+                        if 0 < rem <= mark and mark not in marks:
+                            marks.append(mark)
+                            FOCUS_STATE["shieldStatus"] = "Milestone: %d min remaining" % (mark // 60)
+                            speak_async(line)
+
                     if FOCUS_STATE["remainingSec"] <= 0:
                         FOCUS_STATE["active"] = False
                         FOCUS_STATE["paused"] = False
@@ -769,6 +1151,8 @@ def focus_timer_worker():
                         STATE["reply"] = done_msg
                         speak_async(done_msg)
                         log_msg(done_msg)
+                        _record_focus_result(completed=True)
+                        _persist_focus_flag()
                     STATE["focus"] = dict(FOCUS_STATE)
             else:
                 last_sec_tick = time.time()
@@ -810,6 +1194,40 @@ except Exception as _te:
             self.seconds = seconds
 
 
+TG_MEDIA_DIR = os.path.join(STORAGE_DIR, "tg_media")
+try:
+    os.makedirs(TG_MEDIA_DIR, exist_ok=True)
+except Exception:
+    pass
+TG_EVENTS_BOUND = False
+
+
+def tg_media_kind(m) -> str:
+    """Best-effort label for a Telethon message attachment."""
+    try:
+        if getattr(m, "photo", None):
+            return "photo"
+        if getattr(m, "video", None):
+            return "video"
+        if getattr(m, "voice", None):
+            return "voice"
+        if getattr(m, "video_note", None):
+            return "video_note"
+        if getattr(m, "gif", None):
+            return "gif"
+        if getattr(m, "sticker", None):
+            return "sticker"
+        if getattr(m, "audio", None):
+            return "audio"
+        if getattr(m, "document", None):
+            return "document"
+        if getattr(m, "media", None):
+            return "media"
+    except Exception:
+        pass
+    return ""
+
+
 TG_LOOP = asyncio.new_event_loop()
 TG_LOOP_STARTED = False
 TG_CLIENT = None
@@ -827,6 +1245,7 @@ TG_AUTH_STATE = {
     "user": {},
     "status": "Click 'QR Login' (fastest) or enter your phone number (+country code) and click 'Send Code'.",
     "threadCount": 0,
+    "usingSharedApi": True,
 }
 
 
@@ -878,11 +1297,16 @@ async def _ensure_tg_connected():
     with TG_CLIENT_LOCK:
         if TG_CLIENT is None:
             cfg = load_ai_config()
+            raw_id = str(cfg.get("telegram_api_id") or "").strip()
+            raw_hash = str(cfg.get("telegram_api_hash") or "").strip()
             try:
-                api_id = int(cfg.get("telegram_api_id") or TG_API_ID)
+                api_id = int(raw_id) if raw_id else TG_API_ID
             except Exception:
                 api_id = TG_API_ID
-            api_hash = (cfg.get("telegram_api_hash") or TG_API_HASH).strip()
+            api_hash = raw_hash if re.fullmatch(r"[0-9a-fA-F]{32}", raw_hash or "") else TG_API_HASH
+            TG_AUTH_STATE["usingSharedApi"] = (api_id == TG_API_ID or api_hash == TG_API_HASH)
+            if TG_AUTH_STATE["usingSharedApi"]:
+                log_msg("Telegram: shared fallback api_id in use - set your own (my.telegram.org) in Vault.")
             TG_CLIENT = TelegramClient(
                 TG_SESSION_PATH, api_id, api_hash,
                 device_model="Jarvis Desktop Workstation",
@@ -895,9 +1319,79 @@ async def _ensure_tg_connected():
                 timeout=20,
             )
     if not TG_CLIENT.is_connected():
-        await TG_CLIENT.connect()
+        last_err = None
+        for attempt in range(3):
+            try:
+                await TG_CLIENT.connect()
+                if TG_CLIENT.is_connected():
+                    last_err = None
+                    break
+            except Exception as e:
+                last_err = e
+                TG_LAST_ERROR = str(e)
+                log_msg(f"Telegram reconnect attempt {attempt + 1}/3 failed: {e}")
+            await asyncio.sleep(1.2 * (attempt + 1))
+        if not TG_CLIENT.is_connected() and last_err is not None:
+            raise RuntimeError(f"Telegram is unreachable right now ({last_err}).")
     TG_AUTH_STATE["connected"] = bool(TG_CLIENT.is_connected())
     return TG_CLIENT
+
+
+async def _async_bind_tg_events(client):
+    """Register a live new-message handler exactly once."""
+    global TG_EVENTS_BOUND
+    if TG_EVENTS_BOUND or not HAS_TELETHON or events is None:
+        return
+    try:
+        @client.on(events.NewMessage(incoming=True))
+        async def _on_new_message(event):
+            try:
+                await _async_handle_incoming(event)
+            except Exception as e:
+                log_msg(f"Telegram live message handler error: {e}")
+        TG_EVENTS_BOUND = True
+        log_msg("Telegram live message listener armed.")
+    except Exception as e:
+        log_msg(f"Telegram listener bind failed: {e}")
+
+
+async def _async_handle_incoming(event):
+    """Mirror a live Telegram message into the cached chat list + inbox."""
+    try:
+        msg = event.message
+        cid = str(getattr(event, "chat_id", "") or "")
+        th = None
+        for t in TELEGRAM_THREADS:
+            if str(t.get("chat_id") or t.get("id")) == cid:
+                th = t
+                break
+        text = msg.message or ("[" + (tg_media_kind(msg) or "media") + "]")
+        ts_str = msg.date.astimezone().strftime("%I:%M %p").lstrip("0") if msg.date else ""
+        sender = "Contact"
+        try:
+            s_ent = await msg.get_sender()
+            sender = (getattr(s_ent, "first_name", None) or getattr(s_ent, "title", None)
+                      or getattr(s_ent, "username", None) or "Contact")
+        except Exception:
+            pass
+        entry = {"id": msg.id, "ts": ts_str, "from": sender, "text": text[:500],
+                 "direction": "in", "media": tg_media_kind(msg)}
+        if th is not None:
+            th.setdefault("messages", []).append(entry)
+            th["messages"] = th["messages"][-100:]
+            th["lastText"] = text[:200]
+            th["time"] = ts_str
+            th["unread"] = int(th.get("unread", 0)) + 1
+            try:
+                save_tg_threads(TELEGRAM_THREADS)
+            except Exception:
+                pass
+        TELEGRAM_MESSAGES.append({"threadId": cid, "name": (th or {}).get("name", "Telegram"), **entry})
+        del TELEGRAM_MESSAGES[:-120]
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+        STATE["tgUnread"] = sum(int(t.get("unread", 0) or 0) for t in TELEGRAM_THREADS)
+    except Exception as e:
+        log_msg(f"Telegram incoming handler note: {e}")
 
 
 async def _tg_probe_authorized(client) -> bool:
@@ -931,6 +1425,10 @@ async def _async_sync_dialogs(limit=200):
         return TELEGRAM_THREADS
 
     TG_AUTH_STATE["qr_url"] = ""
+    try:
+        await _async_bind_tg_events(client)
+    except Exception:
+        pass
     me = None
     try:
         me = await client.get_me()
@@ -1050,7 +1548,7 @@ async def _resolve_peer(client, thread_id_or_name: str):
     raise ValueError(f"Telegram chat '{thread_id_or_name}' was not found. Press Sync first.")
 
 
-async def _async_load_chat_history(chat_id_str: str, limit: int = 60):
+async def _async_load_chat_history(chat_id_str: str, limit: int = 60, before_id=None):
     """Load full message history for the selected chat and mark it as read."""
     client = await _ensure_tg_connected()
     if not await _tg_probe_authorized(client):
@@ -1066,7 +1564,10 @@ async def _async_load_chat_history(chat_id_str: str, limit: int = 60):
         return th.get("messages", []) if th else []
 
     try:
-        msgs = await client.get_messages(peer, limit=limit)
+        kwargs = {"limit": limit}
+        if before_id:
+            kwargs["max_id"] = int(before_id)
+        msgs = await client.get_messages(peer, **kwargs)
     except Exception as e:
         log_msg(f"get_messages error: {e}")
         th = _find_thread(chat_id_str)
@@ -1100,15 +1601,38 @@ async def _async_load_chat_history(chat_id_str: str, limit: int = 60):
                     sender_name = "User"
                 sender_cache[sid] = sender_name
         ts_str = m.date.astimezone().strftime("%I:%M %p").lstrip("0") if m.date else ""
-        formatted.append({
+        media_kind = tg_media_kind(m)
+        item = {
             "id": m.id, "ts": ts_str, "from": sender_name, "text": txt,
             "direction": "out" if is_out else "in",
-        })
+        }
+        if media_kind:
+            item["media"] = media_kind
+            try:
+                fname = getattr(getattr(m, "file", None), "name", None)
+                if fname:
+                    item["fileName"] = str(fname)[:120]
+                if getattr(getattr(m, "file", None), "size", None):
+                    item["fileSize"] = int(m.file.size)
+            except Exception:
+                pass
+            if media_kind == "photo":
+                item["thumb"] = f"/api/tg_media?threadId={chat_id_str}&messageId={m.id}"
+        if getattr(m, "reply_to_msg_id", None):
+            item["replyTo"] = int(m.reply_to_msg_id)
+        formatted.append(item)
 
     target = _find_thread(chat_id_str)
     if target:
-        target["messages"] = formatted
-        target["unread"] = 0
+        if before_id:
+            existing = {int(x.get("id") or 0): x for x in (target.get("messages") or [])}
+            for item in formatted:
+                existing[int(item.get("id") or 0)] = item
+            merged = [existing[k] for k in sorted(existing)]
+            target["messages"] = merged[-400:]
+        else:
+            target["messages"] = formatted
+            target["unread"] = 0
         if formatted:
             target["lastText"] = formatted[-1]["text"]
     try:
@@ -1120,7 +1644,7 @@ async def _async_load_chat_history(chat_id_str: str, limit: int = 60):
     return formatted
 
 
-async def _async_send_tg_message(target_id_or_name: str, text: str) -> tuple:
+async def _async_send_tg_message(target_id_or_name: str, text: str, reply_to=None) -> tuple:
     text = (text or "").strip()
     if not text:
         return False, "Empty message."
@@ -1130,17 +1654,23 @@ async def _async_send_tg_message(target_id_or_name: str, text: str) -> tuple:
         th = _find_thread(target_id_or_name)
         try:
             peer = await _resolve_peer(client, target_id_or_name)
-            await client.send_message(peer, text)
+            send_kwargs = {}
+            if reply_to:
+                send_kwargs["reply_to"] = int(reply_to)
+            sent = await client.send_message(peer, text, **send_kwargs)
         except Exception as e:
             log_msg(f"Telegram send error: {e}")
             return False, f"Telegram send failed: {e}"
 
         ts_now = time.strftime("%I:%M %p").lstrip("0")
         if th:
-            th.setdefault("messages", []).append({
-                "id": int(time.time() * 1000), "ts": ts_now, "from": "You",
-                "text": text, "direction": "out",
-            })
+            sent_entry = {
+                "id": int(getattr(sent, "id", 0) or int(time.time() * 1000)), "ts": ts_now,
+                "from": "You", "text": text, "direction": "out",
+            }
+            if reply_to:
+                sent_entry["replyTo"] = int(reply_to)
+            th.setdefault("messages", []).append(sent_entry)
             th["messages"] = th["messages"][-80:]
             th["time"] = ts_now
             th["lastText"] = text
@@ -1161,6 +1691,116 @@ async def _async_send_tg_message(target_id_or_name: str, text: str) -> tuple:
         except Exception as e:
             return False, f"Bot API error: {e}"
     return False, "Link your personal Telegram account (QR Login or Send Code) before sending."
+
+
+TG_MEDIA_CACHE = {}
+
+
+async def _async_tg_search(query: str, limit: int = 25):
+    """Full-text search across every chat, plus matching chat titles."""
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        raise RuntimeError("Link your Telegram account first (QR Login or phone code).")
+    out = []
+    try:
+        async for m in client.iter_messages(None, search=query, limit=limit):
+            try:
+                chat = await m.get_chat()
+                chat_name = getattr(chat, "title", None) or getattr(chat, "first_name", None) or "Telegram"
+                chat_id = str(getattr(chat, "id", "") or "")
+            except Exception:
+                chat_name, chat_id = "Telegram", ""
+            out.append({
+                "threadId": chat_id,
+                "chatName": chat_name,
+                "messageId": getattr(m, "id", 0),
+                "ts": m.date.astimezone().strftime("%d %b %H:%M") if getattr(m, "date", None) else "",
+                "text": (m.message or "[media]")[:400],
+                "direction": "out" if getattr(m, "out", False) else "in",
+            })
+    except Exception as e:
+        log_msg(f"Telegram search error: {e}")
+    q = (query or "").lower()
+    chats = [{"id": t.get("id"), "name": t.get("name"), "type": t.get("type")}
+             for t in TELEGRAM_THREADS if q and q in (t.get("name") or "").lower()][:20]
+    return {"messages": out, "chats": chats}
+
+
+async def _async_tg_mark_read(chat_id_str: str):
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        raise RuntimeError("Telegram is not linked.")
+    peer = await _resolve_peer(client, chat_id_str)
+    await client.send_read_acknowledge(peer)
+    th = _find_thread(chat_id_str)
+    if th:
+        th["unread"] = 0
+        save_tg_threads(TELEGRAM_THREADS)
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+    return True
+
+
+async def _async_tg_delete(chat_id_str: str, message_ids):
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        raise RuntimeError("Telegram is not linked.")
+    peer = await _resolve_peer(client, chat_id_str)
+    ids = [int(x) for x in (message_ids or []) if str(x).strip().lstrip("-").isdigit()]
+    if not ids:
+        raise RuntimeError("No message ids supplied.")
+    await client.delete_messages(peer, ids)
+    th = _find_thread(chat_id_str)
+    if th:
+        th["messages"] = [m for m in (th.get("messages") or []) if int(m.get("id") or 0) not in ids]
+        save_tg_threads(TELEGRAM_THREADS)
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+    return len(ids)
+
+
+async def _async_tg_forward(to_chat: str, from_chat: str, message_ids):
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        raise RuntimeError("Telegram is not linked.")
+    target = await _resolve_peer(client, to_chat)
+    source = await _resolve_peer(client, from_chat)
+    ids = [int(x) for x in (message_ids or []) if str(x).strip().lstrip("-").isdigit()]
+    if not ids:
+        raise RuntimeError("No message ids supplied.")
+    await client.forward_messages(target, ids, source)
+    return len(ids)
+
+
+async def _async_tg_typing(chat_id_str: str):
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        return False
+    peer = await _resolve_peer(client, chat_id_str)
+    await client.action(peer, "typing")
+    return True
+
+
+async def _async_tg_download_media(chat_id_str: str, message_id):
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        raise RuntimeError("Telegram is not linked.")
+    key = f"{chat_id_str}:{message_id}"
+    cached = TG_MEDIA_CACHE.get(key)
+    if cached and os.path.exists(cached):
+        return cached
+    peer = await _resolve_peer(client, chat_id_str)
+    msg = await client.get_messages(peer, ids=int(message_id))
+    if not msg or not getattr(msg, "media", None):
+        raise RuntimeError("That message has no downloadable media.")
+    os.makedirs(TG_MEDIA_DIR, exist_ok=True)
+    stamp = int(time.time())
+    path = await client.download_media(msg, file=os.path.join(TG_MEDIA_DIR, f"{stamp}_{int(message_id)}"))
+    if not path or not os.path.exists(path):
+        raise RuntimeError("Telegram did not return a media file.")
+    TG_MEDIA_CACHE[key] = path
+    if len(TG_MEDIA_CACHE) > 200:
+        for old_key in list(TG_MEDIA_CACHE)[:50]:
+            TG_MEDIA_CACHE.pop(old_key, None)
+    return path
 
 
 async def _async_qr_login():
@@ -1367,8 +2007,6 @@ def start_telethon_background_loop():
 # ============================================================================
 # 4. GITHUB REPO + ARENA AI LIVE AUTO-SYNC ENGINE
 # ============================================================================
-PROJECT_ROOT = BASE_DIR
-
 GITIGNORE_CONTENT = """venv/
 node_modules/
 __pycache__/
@@ -1391,6 +2029,50 @@ def run_git_cmd(args: list) -> tuple:
         return (p.returncode == 0), out.strip()
     except Exception as e:
         return False, str(e)
+
+
+def _git_auth_config(token: str, user: str) -> list:
+    """Credential header for a single git call - the token is never written to .git/config."""
+    raw = f"{user}:{token}".encode("utf-8")
+    return ["-c", "http.extraheader=Authorization: Basic " + base64.b64encode(raw).decode("ascii")]
+
+
+def run_git_auth(args: list) -> tuple:
+    cfg = load_ai_config()
+    token = clean_api_key(cfg.get("github_token", ""))
+    user = (cfg.get("github_username") or "").strip()
+    if token and user:
+        return run_git_cmd(_git_auth_config(token, user) + args)
+    return run_git_cmd(args)
+
+
+def scrub_token_from_git_remote() -> bool:
+    """Move a token embedded in .git/config into DPAPI storage and clean the URL."""
+    cfg_path = os.path.join(PROJECT_ROOT, ".git", "config")
+    if not os.path.exists(cfg_path):
+        return False
+    try:
+        with open(cfg_path, "r", encoding="utf-8", errors="ignore") as f:
+            text = f.read()
+    except Exception:
+        return False
+    match = re.search(r"https://([^:@/\s]+):([^@/\s]+)@github\.com/", text)
+    if not match:
+        return False
+    user, token = match.group(1), match.group(2)
+    cleaned = re.sub(r"https://[^@/\s]+@github\.com/", "https://github.com/", text)
+    try:
+        shutil.copy2(cfg_path, cfg_path + ".token-backup")
+        with open(cfg_path, "w", encoding="utf-8") as f:
+            f.write(cleaned)
+    except Exception as e:
+        log_msg(f"Could not scrub git token: {e}")
+        return False
+    cfg = load_ai_config()
+    if not cfg.get("github_token"):
+        save_ai_config({"github_token": token, "github_username": user})
+    log_msg("Removed the embedded GitHub token from .git/config (moved to DPAPI storage).")
+    return True
 
 
 def github_init_and_push_repo(repo_name="jarvis-os", commit_msg="J.A.R.V.I.S. OS Full Sync") -> dict:
@@ -1416,7 +2098,7 @@ def github_init_and_push_repo(repo_name="jarvis-os", commit_msg="J.A.R.V.I.S. OS
     except Exception:
         pass
 
-    remote_url = f"https://{user}:{token}@github.com/{user}/{repo_name}.git"
+    remote_url = f"https://github.com/{user}/{repo_name}.git"
     run_git_cmd(["init"])
     run_git_cmd(["branch", "-M", "main"])
     run_git_cmd(["config", "user.name", user])
@@ -1425,7 +2107,7 @@ def github_init_and_push_repo(repo_name="jarvis-os", commit_msg="J.A.R.V.I.S. OS
     run_git_cmd(["remote", "add", "origin", remote_url])
     run_git_cmd(["add", "-A"])
     run_git_cmd(["commit", "-m", commit_msg])
-    ok, out = run_git_cmd(["push", "-u", "origin", "main", "--force"])
+    ok, out = run_git_auth(["push", "-u", "origin", "main", "--force"])
     clean_url = f"https://github.com/{user}/{repo_name}"
     if ok:
         return {"ok": True, "message": f"Pushed Jarvis OS to {clean_url}!", "repoUrl": clean_url}
@@ -1433,7 +2115,7 @@ def github_init_and_push_repo(repo_name="jarvis-os", commit_msg="J.A.R.V.I.S. OS
 
 
 def github_pull_latest() -> dict:
-    ok, out = run_git_cmd(["pull", "--rebase", "origin", "main"])
+    ok, out = run_git_auth(["pull", "--rebase", "origin", "main"])
     return {"ok": ok, "message": out or "Already up to date."}
 
 
@@ -1454,6 +2136,31 @@ def build_arena_ai_prompt_bundle(user_task: str = "") -> str:
     return "\n".join(bundle)
 
 
+PATCH_ALLOWED_EXT = {".py", ".js", ".ts", ".html", ".css", ".json", ".md", ".txt",
+                     ".bat", ".vbs", ".sh", ".yml", ".yaml", ".svg", ".ico", ".toml", ".ps1"}
+PATCH_BLOCKED_DIRS = {".git", "node_modules", "__pycache__", "venv", ".venv", "storage", "creations"}
+
+
+def safe_patch_target(raw_path: str):
+    """Only allow writes inside C:\\Jarvis, never into .git, node_modules or secrets."""
+    try:
+        target = os.path.abspath(raw_path.strip())
+        root = os.path.abspath(PROJECT_ROOT)
+        if os.path.commonpath([target, root]) != root:
+            return None, "outside the Jarvis folder"
+        rel = os.path.relpath(target, root).replace("\\", "/")
+        parts = set(rel.split("/"))
+        if parts & PATCH_BLOCKED_DIRS:
+            return None, "protected folder"
+        if os.path.basename(target).lower() in ("ai_config.json", "api_token.txt"):
+            return None, "secret file"
+        if os.path.splitext(target)[1].lower() not in PATCH_ALLOWED_EXT:
+            return None, "file type not allowed"
+        return target, ""
+    except Exception as e:
+        return None, str(e)
+
+
 def apply_arena_ai_response_patch(raw_response: str) -> dict:
     fence = "`" * 3
     pattern = re.compile(
@@ -1466,6 +2173,11 @@ def apply_arena_ai_response_patch(raw_response: str) -> dict:
     errors = []
     for fpath, code_body in matches:
         fpath = fpath.strip()
+        safe_path, reason = safe_patch_target(fpath)
+        if not safe_path:
+            errors.append(f"{fpath}: blocked ({reason})")
+            continue
+        fpath = safe_path
         try:
             if os.path.exists(fpath):
                 bname = os.path.basename(fpath) + f".{int(time.time())}.bak"
@@ -1480,7 +2192,7 @@ def apply_arena_ai_response_patch(raw_response: str) -> dict:
     if updated_files:
         run_git_cmd(["add", "-A"])
         run_git_cmd(["commit", "-m", f"Applied Arena AI patch to {len(updated_files)} files"])
-        run_git_cmd(["push", "origin", "main"])
+        run_git_auth(["push", "origin", "main"])
         msg = f"Applied Arena AI patch to: {', '.join(updated_files)} & pushed to GitHub!"
         if errors:
             msg += f" ({len(errors)} file(s) failed)"
@@ -1560,14 +2272,85 @@ def delete_memory_node(node_id: str) -> dict:
     return mem
 
 
-def get_memory_context_string() -> str:
+def get_memory_context_string(query: str = "") -> str:
+    """Memory context ranked by relevance to the current prompt (no embeddings needed)."""
     mem = load_memory_graph()
-    return " | ".join([f"{n['label']}: {n.get('detail', '')}" for n in mem.get("nodes", [])[:10]])
+    nodes = mem.get("nodes", [])
+    words = {w for w in re.findall(r"[a-z0-9]{3,}", (query or "").lower())}
+    if not words:
+        return " | ".join([f"{n['label']}: {n.get('detail', '')}" for n in nodes[:10]])
+
+    def score(n):
+        hay = f"{n.get('label', '')} {n.get('detail', '')} {n.get('group', '')}".lower()
+        hits = sum(1 for w in words if w in hay)
+        return (hits * 10) + float(n.get("importance", 0))
+
+    ranked = sorted(nodes, key=score, reverse=True)
+    top = [n for n in ranked if score(n) > 0][:8] or ranked[:6]
+    return " | ".join([f"{n['label']}: {n.get('detail', '')}" for n in top])
 
 
 # ============================================================================
-# 6. HYBRID AI CASCADE
+# 6. HYBRID AI CASCADE (circuit breaker + latency + local-first routing)
 # ============================================================================
+AI_PROVIDER_NAMES = ("openrouter", "groq", "gemini", "nvidia_nim", "openai", "ollama")
+AI_STATS_LOCK = threading.Lock()
+AI_PROVIDER_STATS = {
+    p: {"calls": 0, "ok": 0, "fail": 0, "lastMs": 0, "lastError": "",
+        "cooldownUntil": 0.0, "consecutiveFails": 0, "lastOkAt": 0.0}
+    for p in AI_PROVIDER_NAMES
+}
+TRIVIAL_PROMPT_RE = re.compile(
+    r"^(hi|hey|hello|yo|thanks|thank you|good (morning|night|evening)|how are you|what'?s up|"
+    r"what time|what'?s the time|open |launch |close |play |pause|resume|stop|status)\b")
+
+
+def _ai_stats(prov: str) -> dict:
+    with AI_STATS_LOCK:
+        return dict(AI_PROVIDER_STATS.setdefault(prov, {
+            "calls": 0, "ok": 0, "fail": 0, "lastMs": 0, "lastError": "",
+            "cooldownUntil": 0.0, "consecutiveFails": 0, "lastOkAt": 0.0}))
+
+
+def _ai_provider_ready(prov: str) -> bool:
+    return time.time() >= float(_ai_stats(prov).get("cooldownUntil") or 0)
+
+
+def _ai_record_result(prov: str, ok: bool, ms: float, error: str = ""):
+    with AI_STATS_LOCK:
+        st = AI_PROVIDER_STATS.setdefault(prov, {})
+        st["calls"] = int(st.get("calls", 0)) + 1
+        st["lastMs"] = int(ms)
+        if ok:
+            st["ok"] = int(st.get("ok", 0)) + 1
+            st["consecutiveFails"] = 0
+            st["cooldownUntil"] = 0.0
+            st["lastError"] = ""
+            st["lastOkAt"] = time.time()
+        else:
+            st["fail"] = int(st.get("fail", 0)) + 1
+            fails = int(st.get("consecutiveFails", 0)) + 1
+            st["consecutiveFails"] = fails
+            st["lastError"] = str(error or "provider failed")[:200]
+            if fails >= 2:
+                st["cooldownUntil"] = time.time() + min(600, 30 * (2 ** min(5, fails - 2)))
+
+
+def ai_provider_report() -> dict:
+    report = {}
+    for prov in AI_PROVIDER_NAMES:
+        st = _ai_stats(prov)
+        cd = max(0, int(float(st.get("cooldownUntil") or 0) - time.time()))
+        report[prov] = {
+            "calls": st.get("calls", 0), "ok": st.get("ok", 0), "fail": st.get("fail", 0),
+            "lastMs": st.get("lastMs", 0),
+            "successRate": round(100.0 * st.get("ok", 0) / max(1, st.get("calls", 0)), 1),
+            "cooldownSec": cd, "ready": cd == 0,
+            "lastError": st.get("lastError", ""),
+        }
+    return report
+
+
 def is_ollama_port_open() -> bool:
     try:
         with socket.create_connection(("127.0.0.1", 11434), timeout=0.08):
@@ -1705,7 +2488,7 @@ def query_smart_hybrid_llm(user_prompt: str, system_prompt: str, messages: list,
                              for t in TELEGRAM_THREADS[:10] if t.get("messages")])
     full_sys = (
         f"{system_prompt}\n"
-        f"User Memory: {get_memory_context_string()}\n"
+        f"User Memory: {get_memory_context_string(user_prompt)}\n"
         f"Active Telegram Chats: {tg_summary}\n"
         "CRITICAL RULE: Never introduce yourself with a generic greeting when given a task - "
         "immediately execute the task, solve the problem, or answer the question with deep expert intelligence."
@@ -1720,16 +2503,39 @@ def query_smart_hybrid_llm(user_prompt: str, system_prompt: str, messages: list,
             enriched[-1]["content"] = f"{enriched[-1]['content']}\n\n[LIVE WEB DATA]:\n{reach_ctx}"
 
     full_msgs = [{"role": "system", "content": full_sys}] + enriched
-    cascade = ["openrouter", "groq", "gemini", "nvidia_nim", "openai", "ollama"]
-    if mode_override == "ollama":
-        cascade = ["ollama", "openrouter", "groq", "gemini", "openai"]
-    elif mode_override in ("cloud", "smart"):
-        cascade = ["openrouter", "groq", "gemini", "nvidia_nim", "openai"]
+    default_order = ["openrouter", "groq", "gemini", "nvidia_nim", "openai", "ollama"]
+    configured = cfg.get("ai_provider_order")
+    if isinstance(configured, str):
+        configured = [x.strip() for x in configured.split(",") if x.strip()]
+    if isinstance(configured, list) and configured:
+        cascade = [p for p in configured if p in AI_PROVIDER_NAMES]
+        cascade += [p for p in default_order if p not in cascade]
+    else:
+        cascade = list(default_order)
+
+    prefer_local = bool(cfg.get("ai_prefer_local")) or str(mode_override).lower() in ("ollama", "local")
+    trivial = bool(TRIVIAL_PROMPT_RE.match(low.strip()))
+    if (prefer_local or trivial) and is_ollama_port_open():
+        cascade = ["ollama"] + [p for p in cascade if p != "ollama"]
+    if mode_override in ("cloud", "smart"):
+        cascade = [p for p in cascade if p != "ollama"] + ["ollama"]
 
     for prov in cascade:
-        ok, text, label = call_single_provider(prov, cfg, full_msgs, full_sys, enriched, max_tokens=max_tokens)
+        if not _ai_provider_ready(prov):
+            continue
+        started = time.time()
+        try:
+            ok, text, label = call_single_provider(prov, cfg, full_msgs, full_sys, enriched,
+                                                   max_tokens=max_tokens)
+        except Exception as e:
+            ok, text, label = False, "", ""
+            _ai_record_result(prov, False, (time.time() - started) * 1000, str(e))
+            continue
+        _ai_record_result(prov, bool(ok and text), (time.time() - started) * 1000,
+                          "" if (ok and text) else "no response / missing key")
         if ok and text:
             STATE["aiProviderBadge"] = label
+            STATE["aiLastProvider"] = prov
             return text, label
 
     return "At your service, sir. Add an API key in the Vault tab (or start Ollama) and I will answer with full intelligence.", "HYBRID READY"
@@ -2221,6 +3027,22 @@ def _focus_voice_control(low: str):
         return (f"{m} minutes {s} seconds left of your {FOCUS_STATE['label']} session on "
                 f"'{FOCUS_STATE['goal']}'. {FOCUS_STATE.get('blockedCount', 0)} distractions blocked.")
 
+    if re.search(r"\b(shield|focus)\s+(level|mode)\s+(light|standard|deep|maximum)\b", low) or \
+       re.search(r"\b(deep|light|standard)\s+shield\b", low):
+        m = re.search(r"\b(light|standard|deep|maximum)\b", low)
+        level = {"maximum": "deep"}.get(m.group(1), m.group(1)) if m else "standard"
+        control_focus_timer("configure", payload={"shieldLevel": level})
+        return STATE["reply"]
+
+    if re.search(r"\b(focus|study)\s+(stats|statistics|progress|streak)\b", low):
+        stats = load_focus_stats()
+        today = time.strftime("%Y-%m-%d")
+        day = stats.get(today) or {}
+        return ("Today you logged %d focused minutes across %d session(s), sir. "
+                "Streak: %d day(s). Total distractions blocked this session: %d."
+                % (int(day.get("minutes", 0)), int(day.get("sessions", 0)),
+                   focus_streak(stats), int(FOCUS_STATE.get("blockedCount", 0))))
+
     if re.search(r"\b(start|begin|enter|activate|run|give me|engage)\b.{0,28}"
                  r"\b(focus|focus mode|study timer|study session|study mode|pomodoro|deep work|deep study)\b", low) or \
        re.search(r"^(focus|pomodoro)\b", low):
@@ -2413,8 +3235,34 @@ def jarvis_auto_reply_telegram(thread_id: str, instruction: str = "") -> dict:
 # ============================================================================
 # 9. FASTAPI ENDPOINTS
 # ============================================================================
-api = FastAPI(title="J.A.R.V.I.S. Core", version="19.0")
-api.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+api = FastAPI(title="J.A.R.V.I.S. Core", version="19.1",
+              docs_url=None, redoc_url=None, openapi_url=None)
+
+PUBLIC_PATHS = {"/", "/studio", "/api/health"}
+
+
+@api.middleware("http")
+async def jarvis_auth_middleware(request, call_next):
+    """Every API call needs the local token; the HUD gets it through the Electron preload."""
+    path = request.url.path
+    if path in PUBLIC_PATHS or not (path.startswith("/api") or path.startswith("/ws")):
+        return await call_next(request)
+    supplied = request.headers.get("x-jarvis-token") or request.query_params.get("token") or ""
+    if secrets.compare_digest(str(supplied), str(API_TOKEN)):
+        return await call_next(request)
+    return JSONResponse(
+        {"ok": False, "error": "unauthorized",
+         "hint": "Send X-Jarvis-Token (value is in C:\\Jarvis\\storage\\api_token.txt)."},
+        status_code=401)
+
+
+api.add_middleware(
+    CORSMiddleware,
+    allow_origins=["null", f"http://127.0.0.1:{API_PORT}", f"http://localhost:{API_PORT}"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+    allow_credentials=False,
+)
 
 
 @api.get("/api/health")
@@ -2423,8 +3271,23 @@ def get_health():
         "ok": True, "mode": STATE["mode"], "aiBadge": STATE["aiProviderBadge"],
         "telegram": {"installed": HAS_TELETHON, "authorized": TG_AUTH_STATE.get("authorized", False)},
         "focusActive": FOCUS_STATE.get("active", False),
-        "version": "19.0",
+        "version": "19.1",
+        "apiAuth": bool(API_TOKEN),
+        "doctor": STATE.get("doctor"),
+        "secretsEncrypted": bool(HAS_WIN32),
     })
+
+
+@api.get("/api/doctor")
+def get_doctor():
+    try:
+        from core.diagnostics import collect_report
+        report = collect_report(deep=True)
+    except Exception as e:
+        report = {"ok": False, "error": str(e), "checks": []}
+    report["apiTokenFile"] = API_TOKEN_FILE
+    report["dpapi"] = bool(HAS_WIN32)
+    return JSONResponse(report)
 
 
 @api.get("/api/status")
@@ -2441,7 +3304,11 @@ def get_studio_sandbox():
 
 
 @api.post("/api/shutdown")
-def post_shutdown():
+def post_shutdown(payload: dict = None):
+    if str((payload or {}).get("confirm", "")).upper() != "SHUTDOWN":
+        return JSONResponse({"ok": False, "error": "confirmation_required",
+                             "message": "Send {\"confirm\": \"SHUTDOWN\"} to stop the Jarvis core."},
+                            status_code=400)
     stop_speaking_immediately()
     set_windows_notifications_enabled(True)
     threading.Timer(0.15, lambda: os._exit(0)).start()
@@ -2469,6 +3336,12 @@ def get_focus():
     return JSONResponse({"ok": True, "focus": FOCUS_STATE,
                          "shield": {"tickMs": 400, "blockedProcs": sorted(DISTRACTING_PROCS)[:40],
                                     "notificationsSilenced": bool(FOCUS_STATE.get("active") and FOCUS_STATE.get("blockNotifications")),
+                                    "level": FOCUS_STATE.get("shieldLevel", "standard"),
+                                    "blockApps": FOCUS_STATE.get("blockApps", True),
+                                    "blockTabs": FOCUS_STATE.get("blockTabs", True),
+                                    "allowedProcs": FOCUS_STATE.get("allowedProcs", []),
+                                    "pauseBudgetSec": FOCUS_STATE.get("pauseBudgetSec", 600),
+                                    "pausedTotalSec": FOCUS_STATE.get("pausedTotalSec", 0),
                                     "status": FOCUS_STATE.get("shieldStatus", "")}})
 
 
@@ -2485,10 +3358,115 @@ def post_focus(payload: dict):
             payload.get("blockDistractions", True),
             payload.get("blockNotifications", True),
             payload.get("customKeywords", ""),
+            payload.get("shieldLevel", "standard"),
+            payload.get("blockApps", True),
+            payload.get("blockTabs", True),
+            payload.get("allowedProcs") or [],
         )
     else:
-        st = control_focus_timer(act, int(payload.get("extraMinutes", 5) or 5))
+        st = control_focus_timer(act, int(payload.get("extraMinutes", 5) or 5), payload)
     return JSONResponse({"ok": True, "focus": st, "reply": STATE.get("reply", "")})
+
+
+@api.get("/api/ai_health")
+def get_ai_health():
+    cfg = load_ai_config()
+    keys = {prov: bool(clean_api_key(cfg.get(f"{prov}_api_key", "")))
+            for prov in ("openrouter", "groq", "gemini", "nvidia_nim", "openai")}
+    keys["ollama"] = is_ollama_port_open()
+    return JSONResponse({
+        "ok": True,
+        "badge": STATE.get("aiProviderBadge", ""),
+        "lastProvider": STATE.get("aiLastProvider", ""),
+        "providers": ai_provider_report(),
+        "credentials": keys,
+        "preferLocal": bool(cfg.get("ai_prefer_local")),
+        "order": cfg.get("ai_provider_order") or "openrouter,groq,gemini,nvidia_nim,openai,ollama",
+    })
+
+
+@api.post("/api/ai_route")
+def post_ai_route(payload: dict = None):
+    p = payload or {}
+    cfg = load_ai_config()
+    if "preferLocal" in p:
+        cfg["ai_prefer_local"] = bool(p.get("preferLocal"))
+    if "order" in p:
+        order = p.get("order")
+        if isinstance(order, str):
+            order = [x.strip() for x in order.split(",") if x.strip()]
+        valid = [x for x in (order or []) if x in AI_PROVIDER_NAMES]
+        if valid:
+            cfg["ai_provider_order"] = valid
+    if "resetCooldowns" in p and p.get("resetCooldowns"):
+        with AI_STATS_LOCK:
+            for prov in AI_PROVIDER_NAMES:
+                st = AI_PROVIDER_STATS.setdefault(prov, {})
+                st["cooldownUntil"] = 0.0
+                st["consecutiveFails"] = 0
+    save_ai_config(cfg)
+    return JSONResponse({"ok": True, "preferLocal": bool(cfg.get("ai_prefer_local")),
+                         "order": cfg.get("ai_provider_order"), "providers": ai_provider_report()})
+
+
+@api.get("/api/briefing")
+def get_briefing():
+    load_briefing_state()
+    return JSONResponse({"ok": True, "briefing": BRIEFING_STATE,
+                         "preview": compose_briefing(),
+                         "last": STATE.get("briefing")})
+
+
+@api.post("/api/briefing")
+def post_briefing(payload: dict = None):
+    p = payload or {}
+    load_briefing_state()
+    if "enabled" in p:
+        BRIEFING_STATE["enabled"] = bool(p.get("enabled"))
+    if p.get("time"):
+        t = str(p.get("time")).strip()
+        if re.fullmatch(r"\d{1,2}:\d{2}", t):
+            BRIEFING_STATE["time"] = t
+    if p.get("sendNow"):
+        text = compose_briefing()
+        BRIEFING_STATE["lastSentDate"] = time.strftime("%Y-%m-%d")
+        STATE["reply"] = text
+        STATE["briefing"] = {"text": text, "at": int(time.time() * 1000)}
+        speak_async(text)
+    save_briefing_state()
+    return JSONResponse({"ok": True, "briefing": BRIEFING_STATE, "preview": compose_briefing()})
+
+
+@api.get("/api/memory/search")
+def get_memory_search(q: str = ""):
+    query = (q or "").strip()
+    mem = load_memory_graph()
+    if not query:
+        return JSONResponse({"ok": True, "nodes": mem.get("nodes", [])[:20], "query": ""})
+    words = {w for w in re.findall(r"[a-z0-9]{2,}", query.lower())}
+    hits = []
+    for n in mem.get("nodes", []):
+        hay = f"{n.get('label', '')} {n.get('detail', '')} {n.get('group', '')}".lower()
+        score = sum(1 for w in words if w in hay)
+        if score:
+            hits.append({**n, "score": score})
+    hits.sort(key=lambda x: (-x["score"], -float(x.get("importance", 0))))
+    return JSONResponse({"ok": True, "query": query, "nodes": hits[:25]})
+
+
+@api.get("/api/focus/stats")
+def get_focus_stats():
+    stats = load_focus_stats()
+    today = time.strftime("%Y-%m-%d")
+    day = stats.get(today) if isinstance(stats.get(today), dict) else {}
+    week = {}
+    now_t = time.time()
+    for offset in range(6, -1, -1):
+        key = time.strftime("%Y-%m-%d", time.localtime(now_t - offset * 86400))
+        week[key] = int((stats.get(key) or {}).get("minutes", 0))
+    return JSONResponse({"ok": True, "today": day, "streakDays": focus_streak(stats),
+                         "week": week, "sessionsCompleted": FOCUS_STATE.get("sessionsCompleted", 0),
+                         "xp": FOCUS_STATE.get("xp", 0)})
 
 
 @api.post("/api/conversation_mode")
@@ -2731,9 +3709,10 @@ def post_tg_select(payload: dict):
         depth = max(20, min(200, int(payload.get("limit", 60))))
     except Exception:
         depth = 60
+    before_id = payload.get("beforeId") or None
     msgs = []
     try:
-        msgs = run_tg_coro(_async_load_chat_history(tid, limit=depth), timeout=25) or []
+        msgs = run_tg_coro(_async_load_chat_history(tid, limit=depth, before_id=before_id), timeout=25) or []
     except Exception as e:
         log_msg(f"History load error: {e}")
         th = _find_thread(tid)
@@ -2765,8 +3744,9 @@ def post_telegram(payload: dict):
     if not rec or not msg:
         return JSONResponse({"ok": False, "reply": "Select a chat and type a message first, sir.",
                              "threads": TELEGRAM_THREADS})
+    reply_to = payload.get("replyTo") or None
     try:
-        ok, status = run_tg_coro(_async_send_tg_message(rec, msg), timeout=25)
+        ok, status = run_tg_coro(_async_send_tg_message(rec, msg, reply_to=reply_to), timeout=25)
     except Exception as e:
         ok, status = False, str(e)
     return JSONResponse({"ok": ok, "reply": status, "threads": TELEGRAM_THREADS})
@@ -2779,6 +3759,93 @@ def post_tg_ai_reply(payload: dict = None):
         return JSONResponse(jarvis_auto_reply_telegram(str(p.get("threadId", "")), p.get("instruction", "")))
     except Exception as e:
         return JSONResponse({"ok": False, "reply": f"Auto-reply error: {e}", "threads": TELEGRAM_THREADS})
+
+
+@api.post("/api/telegram_search")
+def post_tg_search(payload: dict = None):
+    p = payload or {}
+    q = (p.get("query") or "").strip()
+    if len(q) < 2:
+        return JSONResponse({"ok": False, "reply": "Type at least two characters to search.",
+                             "messages": [], "chats": []})
+    try:
+        limit = max(5, min(60, int(p.get("limit", 25))))
+    except Exception:
+        limit = 25
+    try:
+        res = run_tg_coro(_async_tg_search(q, limit), timeout=30)
+        return JSONResponse({"ok": True, "query": q, **res})
+    except Exception as e:
+        return JSONResponse({"ok": False, "reply": str(e), "messages": [], "chats": []})
+
+
+@api.post("/api/telegram_mark_read")
+def post_tg_mark_read(payload: dict = None):
+    tid = str((payload or {}).get("threadId", ""))
+    try:
+        run_tg_coro(_async_tg_mark_read(tid), timeout=20)
+        return JSONResponse({"ok": True, "threads": TELEGRAM_THREADS})
+    except Exception as e:
+        return JSONResponse({"ok": False, "reply": str(e), "threads": TELEGRAM_THREADS})
+
+
+@api.post("/api/telegram_delete")
+def post_tg_delete(payload: dict = None):
+    p = payload or {}
+    try:
+        n = run_tg_coro(_async_tg_delete(str(p.get("threadId", "")), p.get("messageIds") or []), timeout=25)
+        return JSONResponse({"ok": True, "deleted": n, "threads": TELEGRAM_THREADS})
+    except Exception as e:
+        return JSONResponse({"ok": False, "reply": str(e), "threads": TELEGRAM_THREADS})
+
+
+@api.post("/api/telegram_forward")
+def post_tg_forward(payload: dict = None):
+    p = payload or {}
+    try:
+        n = run_tg_coro(_async_tg_forward(str(p.get("threadId", "")), str(p.get("fromThreadId", "")),
+                                          p.get("messageIds") or []), timeout=30)
+        return JSONResponse({"ok": True, "forwarded": n, "threads": TELEGRAM_THREADS})
+    except Exception as e:
+        return JSONResponse({"ok": False, "reply": str(e), "threads": TELEGRAM_THREADS})
+
+
+@api.post("/api/telegram_typing")
+def post_tg_typing(payload: dict = None):
+    tid = str((payload or {}).get("threadId", ""))
+    if not tid:
+        return JSONResponse({"ok": False, "reply": "No chat selected."})
+    threading.Thread(target=lambda: _safe_tg_coro(_async_tg_typing(tid)), daemon=True).start()
+    return JSONResponse({"ok": True})
+
+
+def _safe_tg_coro(coro_fn):
+    try:
+        run_tg_coro(coro_fn, timeout=15)
+    except Exception:
+        pass
+
+
+@api.get("/api/tg_media")
+def get_tg_media(threadId: str = "", messageId: int = 0):
+    if not str(threadId) or not messageId:
+        return JSONResponse({"ok": False, "error": "threadId and messageId are required"}, status_code=400)
+    try:
+        path = run_tg_coro(_async_tg_download_media(str(threadId), int(messageId)), timeout=40)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=404)
+    if not os.path.exists(path):
+        return JSONResponse({"ok": False, "error": "media not found"}, status_code=404)
+    return FileResponse(path, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@api.get("/api/tg_media/{fname}")
+def get_tg_media_file(fname: str):
+    safe_name = os.path.basename(fname or "")
+    path = os.path.join(TG_MEDIA_DIR, safe_name)
+    if not safe_name or not os.path.exists(path):
+        return JSONResponse({"ok": False, "error": "media not found"}, status_code=404)
+    return FileResponse(path, headers={"Cache-Control": "private, max-age=3600"})
 
 
 # ---------------------------------------------------------------- audio / chat
@@ -2825,6 +3892,10 @@ def post_media(payload: dict):
 
 @api.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
+    supplied = ws.headers.get("x-jarvis-token") or ws.query_params.get("token") or ""
+    if not secrets.compare_digest(str(supplied), str(API_TOKEN)):
+        await ws.close(code=1008)
+        return
     await ws.accept()
     last_sig = None
     last_comms = -1
@@ -2867,7 +3938,108 @@ async def websocket_endpoint(ws: WebSocket):
 # ============================================================================
 # 10. ENTRY POINT
 # ============================================================================
+BRIEFING_FILE = os.path.join(STORAGE_DIR, "briefing.json")
+BRIEFING_STATE = {
+    "enabled": True, "time": "08:00", "lastSentDate": "",
+}
+
+
+def load_briefing_state():
+    data = read_json(BRIEFING_FILE, None)
+    if isinstance(data, dict):
+        BRIEFING_STATE.update({k: data[k] for k in ("enabled", "time", "lastSentDate") if k in data})
+    return BRIEFING_STATE
+
+
+def save_briefing_state():
+    write_json(BRIEFING_FILE, BRIEFING_STATE)
+    return BRIEFING_STATE
+
+
+def compose_briefing() -> str:
+    """Short, genuinely useful morning brief from local state only."""
+    stats = load_focus_stats()
+    today = stats.get(time.strftime("%Y-%m-%d")) or {}
+    unread = sum(int(t.get("unread", 0) or 0) for t in TELEGRAM_THREADS)
+    pending_bots = [k for k in TEAM_IDS if BOT_PROGRESS.get(k, {}).get("busy")]
+    hour = time.localtime().tm_hour
+    part = "morning" if hour < 12 else ("afternoon" if hour < 18 else "evening")
+    lines = ["Good %s, sir. Systems are online and the hybrid brain is ready." % part]
+    if int(today.get("minutes", 0)):
+        lines.append("You have already logged %d focused minutes today." % int(today.get("minutes", 0)))
+    else:
+        lines.append("No focus session logged yet today - say 'start focus for 25 minutes' when ready.")
+    if focus_streak(stats):
+        lines.append("Focus streak: %d day(s)." % focus_streak(stats))
+    if unread:
+        lines.append("%d unread Telegram message(s) waiting in %d chat(s)." % (
+            unread, len([t for t in TELEGRAM_THREADS if int(t.get("unread", 0) or 0)])))
+    if pending_bots:
+        lines.append("Specialist bots still running: %s." % ", ".join(pending_bots))
+    doctor = STATE.get("doctor") or {}
+    if doctor and int(doctor.get("requiredFailed", 0) or 0):
+        lines.append("Doctor reports %d required issue(s) - run python doctor.py." %
+                     int(doctor.get("requiredFailed", 0)))
+    return " ".join(lines)
+
+
+def briefing_worker():
+    load_briefing_state()
+    while True:
+        try:
+            time.sleep(45)
+            if not BRIEFING_STATE.get("enabled"):
+                continue
+            now = time.localtime()
+            stamp = "%04d-%02d-%02d" % (now.tm_year, now.tm_mon, now.tm_mday)
+            if BRIEFING_STATE.get("lastSentDate") == stamp:
+                continue
+            hh, _, mm = str(BRIEFING_STATE.get("time") or "08:00").partition(":")
+            try:
+                due_minutes = int(hh) * 60 + int(mm or 0)
+            except Exception:
+                due_minutes = 8 * 60
+            if now.tm_hour * 60 + now.tm_min < due_minutes:
+                continue
+            text = compose_briefing()
+            BRIEFING_STATE["lastSentDate"] = stamp
+            save_briefing_state()
+            STATE["reply"] = text
+            STATE["briefing"] = {"text": text, "at": int(time.time() * 1000)}
+            speak_async(text)
+            log_msg("Daily briefing delivered.")
+        except Exception:
+            pass
+
+
+def _startup_doctor_probe():
+    """Cheap boot-time self test: log a one-line verdict, expose it on /api/health."""
+    try:
+        from core.diagnostics import collect_report
+        report = collect_report(deep=False)
+        summary = report.get("summary", {})
+        failed = list(report.get("failed") or [])[:8]
+        STATE["doctor"] = {
+            "ok": bool(report.get("ok")),
+            "total": summary.get("total", 0),
+            "requiredFailed": summary.get("requiredFailed", 0),
+            "optionalFailed": summary.get("optionalFailed", 0),
+            "generatedAt": report.get("generatedAt"),
+        }
+        if failed:
+            names = ", ".join(c.get("name") if isinstance(c, dict) else str(c) for c in failed)
+            log_msg("Doctor: %d required / %d optional issue(s): %s" %
+                    (summary.get("requiredFailed", 0), summary.get("optionalFailed", 0), names))
+        else:
+            log_msg("Doctor: all checks passed.")
+    except Exception as e:
+        STATE["doctor"] = {"ok": False, "error": str(e)}
+        log_msg("Doctor probe failed: %s" % e)
+
+
 def _start_background_services():
+    threading.Thread(target=_startup_doctor_probe, daemon=True).start()
+    threading.Thread(target=briefing_worker, daemon=True).start()
     threading.Thread(target=load_whisper_background, daemon=True).start()
     threading.Thread(target=focus_timer_worker, daemon=True).start()
     threading.Thread(target=bot_progress_worker, daemon=True).start()
@@ -2883,6 +4055,9 @@ if __name__ == "__main__":
         sys.exit(0)
 
     STATE["focus"] = dict(FOCUS_STATE)
+    migrate_secret_storage()
+    scrub_token_from_git_remote()
+    restore_focus_after_crash()
     _start_background_services()
     log_msg(f"J.A.R.V.I.S. Core Server v19.0 online at http://127.0.0.1:{API_PORT}")
     if uvicorn is not None:
@@ -2891,601 +4066,1066 @@ if __name__ == "__main__":
         log_msg("uvicorn is missing - run: pip install uvicorn fastapi")
 ```
 
-### FILE: C:\Jarvis\core\brain.py
+### FILE: C:\Jarvis\core\diagnostics.py
+
 ```python
-import os, sys, json, re, time, base64, difflib, ctypes, urllib.parse, webbrowser, subprocess, shutil
-from datetime import datetime, timedelta
-import requests, asyncio, psutil
-try:
-    import edge_tts
-except Exception:
-    edge_tts = None
-try:
-    import pygame
-except Exception:
-    pygame = None
-try:
-    import pyautogui
-    pyautogui.FAILSAFE = False
-except Exception:
-    pyautogui = None
-try:
-    from PIL import ImageGrab
-except Exception:
-    ImageGrab = None
+"""
+J.A.R.V.I.S. OS - Self diagnostics
+==================================
+Shared by `doctor.py` (CLI) and the `/api/doctor` endpoint in `core/server.py`.
 
-sys.path.insert(0, r"C:\Jarvis\core")
-import planner_engine
+Everything here is read-only and side-effect free: it inspects packages, ports,
+paths, the local server, Ollama, Telegram, Electron and secret storage, then
+returns a structured report so a failing subsystem is easy to spot.
+"""
 
-pyautogui.FAILSAFE = False
-user32 = ctypes.windll.user32
+import os
+import sys
+import json
+import time
+import socket
+import shutil
+import platform
+import subprocess
+import urllib.request
 
-if pygame is not None:
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if not os.path.isdir(ROOT_DIR):
+    ROOT_DIR = r"C:\Jarvis"
+STORAGE_DIR = os.path.join(ROOT_DIR, "storage")
+API_PORT = 17780
+
+REQUIRED_MODULES = [
+    ("fastapi", "web API"),
+    ("uvicorn", "async server"),
+    ("requests", "cloud AI + GitHub"),
+    ("psutil", "process / focus shield"),
+    ("numpy", "audio pipeline"),
+    ("pyautogui", "keyboard & mouse control"),
+    ("PIL", "screen vision"),
+    ("pyperclip", "clipboard tools"),
+    ("telethon", "personal Telegram MTProto"),
+    ("edge_tts", "neural Jarvis voice"),
+    ("cryptography", "planner vault crypto"),
+]
+
+OPTIONAL_MODULES = [
+    ("faster_whisper", "speech-to-text"),
+    ("sounddevice", "microphone capture"),
+    ("soundfile", "audio io"),
+    ("pygame", "audio playback"),
+    ("kokoro_onnx", "offline TTS"),
+    ("winsdk", "Spotify media sessions"),
+]
+
+
+def _import_version(name):
     try:
-        pygame.mixer.init()
-    except Exception:
-        pass
-
-STORAGE_DIR  = r"C:\Jarvis\storage"
-os.makedirs(STORAGE_DIR, exist_ok=True)
-MEMORY_FILE  = os.path.join(STORAGE_DIR, "memory.json")
-VISION_PATH  = os.path.join(STORAGE_DIR, "vision_frame.jpg")
-AUDIO_TMP    = os.path.join(STORAGE_DIR, "jarvis_speech.mp3")
-
-OLLAMA_URL   = "http://127.0.0.1:11434/api/chat"
-CONVERSATION_HISTORY = []
-LAST_OPENED_TARGET   = None
-
-def get_best_model(role="fast"):
-    try:
-        r = requests.get("http://127.0.0.1:11434/api/tags", timeout=2).json()
-        installed = [m["name"] for m in r.get("models", [])]
-    except Exception:
-        return "qwen2.5:7b"
-
-    prefs = {
-        "reasoning": ["deepseek-r1", "qwen3", "qwen2.5-coder", "qwen2.5"],
-        "coding":    ["qwen2.5-coder", "deepseek-r1", "qwen2.5"],
-        "vision":    ["minicpm-v", "llava"],
-        "fast":      ["qwen2.5:7b", "qwen2.5", "jarvis"]
-    }.get(role, ["qwen2.5:7b"])
-
-    for p in prefs:
-        for inst in installed:
-            if p in inst:
-                return inst
-    return installed[0] if installed else "qwen2.5:7b"
-
-def load_memory():
-    if os.path.exists(MEMORY_FILE):
+        mod = __import__(name)
+    except Exception as e:
+        return None, str(e).splitlines()[0][:120]
+    version = getattr(mod, "__version__", None)
+    if version is None:
         try:
-            with open(MEMORY_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
+            from importlib.metadata import version as pkg_version
+            version = pkg_version(name.replace("_", "-"))
         except Exception:
-            pass
-    return {"facts": ["User is Matin Kazemi (addressed as 'sir')."], "preferences": {}}
+            version = "?"
+    return version, ""
 
-def is_persian(text: str) -> bool:
-    return bool(re.search(r"[\u0600-\u06FF]", str(text)))
 
-async def synthesize_voice(text, output_path=AUDIO_TMP):
-    if not text:
-        return False
-    try:
-        clean_speech = re.sub(r"[*`#_~]", "", str(text)).strip()
-        voice = "fa-IR-DilaraNeural" if is_persian(clean_speech) else "en-GB-RyanNeural"
-        rate = "+0%" if is_persian(clean_speech) else "+6%"
-        comm = edge_tts.Communicate(clean_speech, voice, rate=rate)
-        await comm.save(output_path)
-        return True
-    except Exception:
-        return False
+def check_python():
+    ok = sys.version_info >= (3, 10)
+    return {
+        "name": "Python runtime",
+        "ok": ok,
+        "detail": f"{platform.python_version()} on {platform.platform()}",
+        "fix": "" if ok else "Install Python 3.11+ (64-bit) and recreate the venv.",
+    }
 
-def play_audio_file(file_path=AUDIO_TMP):
-    if not os.path.exists(file_path):
-        return
-    try:
-        pygame.mixer.music.load(file_path)
-        pygame.mixer.music.play()
-        while pygame.mixer.music.get_busy():
-            # Allow F8 press to interrupt speech immediately
-            if (user32.GetAsyncKeyState(0x77) & 0x8000) != 0:
-                pygame.mixer.music.stop()
-                break
-            pygame.time.Clock().tick(20)
-        pygame.mixer.music.unload()
-    except Exception:
-        pass
 
-def speak_blocking(text):
-    if not text:
-        return
-    try:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        ok = loop.run_until_complete(synthesize_voice(text, AUDIO_TMP))
-        loop.close()
-        if ok:
-            play_audio_file(AUDIO_TMP)
-    except Exception:
-        pass
-
-# --- System Hardware Telemetry & Controls ---
-def get_hardware_summary():
-    cpu = psutil.cpu_percent(interval=0.2)
-    mem = psutil.virtual_memory()
-    ram_used = round(mem.used / (1024**3), 1)
-    ram_tot = round(mem.total / (1024**3), 1)
-    disk = shutil.disk_usage("C:\\")
-    disk_free = round(disk.free / (1024**3), 1)
-    gpu_str = "RTX 4060"
-    try:
-        q = subprocess.check_output(
-            ["nvidia-smi", "--query-gpu=name,temperature.gpu,utilization.gpu,memory.used,memory.total", "--format=csv,noheader,nounits"],
-            encoding="utf-8", creationflags=0x08000000
-        ).strip()
-        name, temp, util, v_used, v_tot = [x.strip() for x in q.split(",")]
-        gpu_str = f"{name} at {temp}°C ({util}% load, {v_used}/{v_tot} MB VRAM)"
-    except Exception:
-        pass
-    return f"CPU is at {cpu}%, RAM is {ram_used} of {ram_tot} GB ({mem.percent}%), {gpu_str}, with {disk_free} GB free on C drive, sir."
-
-def set_system_volume_pct(val=None, delta=None, mute=None):
-    try:
-        from pycaw.pycaw import AudioUtilities
-        from comtypes import CLSCTX_ALL
-        from pycaw.pycaw import IAudioEndpointVolume
-        speakers = AudioUtilities.GetSpeakers()
-        if hasattr(speakers, "EndpointVolume"):
-            vc = speakers.EndpointVolume
-        else:
-            ep = getattr(speakers, "endpoint", None) or getattr(speakers, "Endpoint", None) or speakers
-            iface = ep.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-            vc = ctypes.cast(iface, ctypes.POINTER(IAudioEndpointVolume))
-        if mute is not None:
-            vc.SetMute(1 if mute else 0, None)
-            return "Audio muted, sir." if mute else "Audio unmuted, sir."
-        cur = int(round(vc.GetMasterVolumeLevelScalar() * 100))
-        target = max(0, min(100, int(val) if val is not None else cur + int(delta or 0)))
-        vc.SetMasterVolumeLevelScalar(target / 100.0, None)
-        return f"Master volume set to {target} percent, sir."
-    except Exception:
-        return "Adjusted system audio, sir."
-
-def set_screen_brightness(level: int):
-    level = max(0, min(100, int(level)))
-    try:
-        cmd = f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,{level})"
-        subprocess.Popen(["powershell", "-NoProfile", "-Command", cmd], creationflags=0x08000000)
-        return f"Display brightness set to {level} percent, sir."
-    except Exception:
-        return "Could not adjust display brightness, sir."
-
-# --- App, Website, YouTube & Start Menu Catalog ---
-KNOWN_TARGETS = {
-    "youtube": {"web": "https://www.youtube.com"},
-    "instagram": {"web": "https://www.instagram.com"},
-    "fotmob": {"web": "https://www.fotmob.com"},
-    "github": {"web": "https://www.github.com"},
-    "google": {"web": "https://www.google.com"},
-    "gmail": {"web": "https://mail.google.com"},
-    "reddit": {"web": "https://www.reddit.com"},
-    "x": {"web": "https://x.com"},
-    "twitter": {"web": "https://x.com"},
-    "netflix": {"web": "https://www.netflix.com"},
-    "twitch": {"web": "https://www.twitch.tv"},
-    "chatgpt": {"web": "https://chatgpt.com"},
-    "vercel": {"web": "https://vercel.com"},
-    "planner": {"web": "https://matin-habit-tracker.vercel.app"},
-    "whatsapp": {"uri": "whatsapp:", "web": "https://web.whatsapp.com"},
-    "telegram": {"uri": "tg:", "web": "https://web.telegram.org"},
-    "discord": {"uri": "discord:", "web": "https://discord.com/app"},
-    "spotify": {"uri": "spotify:", "web": "https://open.spotify.com"},
-    "steam": {"uri": "steam://open/main"},
-    "calculator": {"cmd": "calc.exe"},
-    "notepad": {"cmd": "notepad.exe"},
-    "paint": {"cmd": "mspaint.exe"},
-    "task manager": {"cmd": "taskmgr.exe"},
-    "settings": {"uri": "ms-settings:"},
-    "file explorer": {"cmd": "explorer.exe"},
-    "downloads": {"cmd": 'explorer.exe "%s"' % os.path.join(os.path.expanduser("~"), "Downloads")},
-    "documents": {"cmd": 'explorer.exe "%s"' % os.path.join(os.path.expanduser("~"), "Documents")},
-    "desktop": {"cmd": 'explorer.exe "%s"' % os.path.join(os.path.expanduser("~"), "Desktop")},
-    "control panel": {"cmd": "control.exe"},
-    "terminal": {"cmd": "wt.exe"},
-    "command prompt": {"cmd": "cmd.exe"},
-    "chrome": {"cmd": "chrome.exe"},
-    "edge": {"cmd": "msedge.exe"},
-    "vscode": {"cmd": "code"},
-    "agent studio": {"web": "http://127.0.0.1:17779"}
+PIP_NAMES = {
+    "PIL": "pillow",
+    "edge_tts": "edge-tts",
+    "faster_whisper": "faster-whisper",
+    "kokoro_onnx": "kokoro-onnx",
+    "winsdk": "winsdk",
 }
 
-TARGET_ALIASES = {
-    "inistagram": "instagram", "instgram": "instagram", "insta": "instagram", "ig": "instagram",
-    "footmark": "fotmob", "foot mob": "fotmob", "footmob": "fotmob",
-    "habit tracker": "planner", "my planner": "planner", "my habits": "planner",
-    "yt": "youtube", "you tube": "youtube", "dc": "discord", "calc": "calculator",
-    "explorer": "file explorer", "files": "file explorer", "vs code": "vscode",
-    "visual studio code": "vscode", "studio": "agent studio"
-}
 
-def find_start_menu_shortcut(query):
-    folders = [
-        os.path.expandvars(r"%APPDATA%\Microsoft\Windows\Start Menu\Programs"),
-        os.path.expandvars(r"%PROGRAMDATA%\Microsoft\Windows\Start Menu\Programs"),
-        os.path.expanduser(r"~\Desktop")
-    ]
-    shortcuts = {}
-    for folder in folders:
-        if os.path.exists(folder):
-            for root, _, files in os.walk(folder):
-                for file in files:
-                    if file.lower().endswith((".lnk", ".url")):
-                        name = os.path.splitext(file)[0].lower()
-                        shortcuts[name] = os.path.join(root, file)
-    if not shortcuts:
-        return None, None
-    if query in shortcuts:
-        return query, shortcuts[query]
-    for name, path in shortcuts.items():
-        if query in name:
-            return name, path
-    matches = difflib.get_close_matches(query, list(shortcuts.keys()), n=1, cutoff=0.65)
-    if matches:
-        return matches[0], shortcuts[matches[0]]
-    return None, None
+def pip_name(module_name: str) -> str:
+    return PIP_NAMES.get(module_name, module_name.replace("_", "-"))
 
-def play_on_youtube(query: str):
-    clean_q = re.sub(r"\b(on youtube|in youtube|youtube|please|sir)\b", "", query, flags=re.I).strip()
-    if not clean_q:
-        webbrowser.open("https://www.youtube.com")
-        return "Opening YouTube, sir."
-    try:
-        from yt_dlp import YoutubeDL
-        opts = {'quiet': True, 'default_search': 'ytsearch1', 'skip_download': True, 'extract_flat': 'in_playlist'}
-        with YoutubeDL(opts) as ydl:
-            res = ydl.extract_info(clean_q, download=False)
-            if 'entries' in res and len(res['entries']) > 0:
-                vid = res['entries'][0]
-                url = vid.get('url') or f"https://www.youtube.com/watch?v={vid['id']}"
-                webbrowser.open(url)
-                return f"Playing {vid.get('title', clean_q)} on YouTube, sir."
-    except Exception:
-        pass
-    webbrowser.open(f"https://www.youtube.com/results?search_query={urllib.parse.quote(clean_q)}")
-    return f"Searching YouTube for {clean_q}, sir."
 
-def open_system_target(raw_target):
-    global LAST_OPENED_TARGET
-    clean = re.sub(r"[^\w\s\.\-]", "", (raw_target or "").lower()).strip()
-    clean = re.sub(r"\b(please|now|for me|the|app|application|website|site|sir|folder)\b", "", clean).strip()
-    if clean in ["it", "that", "this", ""]:
-        clean = LAST_OPENED_TARGET or "planner"
-    clean = TARGET_ALIASES.get(clean, clean)
+def check_modules(include_optional=True):
+    checks = []
+    for name, purpose in REQUIRED_MODULES:
+        version, err = _import_version(name)
+        checks.append({
+            "name": f"module:{name}",
+            "ok": version is not None,
+            "detail": f"{version} ({purpose})" if version else f"missing - {purpose}: {err}",
+            "fix": "" if version else f'pip install "{pip_name(name)}"',
+        })
+    if include_optional:
+        for name, purpose in OPTIONAL_MODULES:
+            version, err = _import_version(name)
+            checks.append({
+                "name": f"optional:{name}",
+                "ok": version is not None,
+                "detail": f"{version} ({purpose})" if version else f"missing ({purpose}) - {err}",
+                "optional": True,
+                "fix": "" if version else f'pip install "{pip_name(name)}"',
+            })
+    return checks
 
-    if clean not in KNOWN_TARGETS:
-        close = difflib.get_close_matches(clean, list(KNOWN_TARGETS.keys()) + list(TARGET_ALIASES.keys()), n=1, cutoff=0.68)
-        if close:
-            clean = TARGET_ALIASES.get(close[0], close[0])
 
-    if clean in KNOWN_TARGETS:
-        LAST_OPENED_TARGET = clean
-        entry = KNOWN_TARGETS[clean]
-        if "cmd" in entry:
-            subprocess.Popen(entry["cmd"], shell=True)
-            return f"Opening {clean.title()}, sir."
-        if "uri" in entry:
+def check_paths():
+    checks = []
+    for label, path in [
+        ("project root", ROOT_DIR),
+        ("storage", STORAGE_DIR),
+        ("tts cache", os.path.join(STORAGE_DIR, "tts_cache")),
+        ("creations", os.path.join(ROOT_DIR, "creations")),
+    ]:
+        exists = os.path.isdir(path)
+        writable = False
+        if exists:
+            probe = os.path.join(path, ".write_probe")
             try:
-                os.startfile(entry["uri"])
-                return f"Launching {clean.title()}, sir."
+                with open(probe, "w", encoding="utf-8") as f:
+                    f.write("ok")
+                os.remove(probe)
+                writable = True
             except Exception:
-                pass
-        if "web" in entry:
-            webbrowser.open(entry["web"])
-            return f"Opening {clean.title()}, sir."
+                writable = False
+        checks.append({
+            "name": f"path:{label}",
+            "ok": exists and writable,
+            "detail": f"{path} ({'writable' if writable else 'NOT writable' if exists else 'missing'})",
+            "fix": "" if exists and writable else "Re-run Start_Jarvis.bat as the same Windows user and check folder permissions.",
+        })
 
-    app_name, lnk_path = find_start_menu_shortcut(clean)
-    if lnk_path:
-        try:
-            LAST_OPENED_TARGET = app_name
-            os.startfile(lnk_path)
-            return f"Launching {app_name.title()}, sir."
-        except Exception:
-            pass
+    try:
+        usage = shutil.disk_usage(ROOT_DIR)
+        free_gb = usage.free / (1024 ** 3)
+        checks.append({
+            "name": "disk space",
+            "ok": free_gb > 2,
+            "detail": f"{free_gb:.1f} GB free",
+            "fix": "" if free_gb > 2 else "Free up disk space; Whisper models and TTS cache need room.",
+        })
+    except Exception as e:
+        checks.append({"name": "disk space", "ok": False, "detail": str(e), "fix": "Check the drive letter."})
+    return checks
 
-    LAST_OPENED_TARGET = clean
-    if "." in clean and " " not in clean:
-        webbrowser.open(clean if clean.startswith("http") else f"https://{clean}")
-        return f"Opening {clean}, sir."
-    if " " not in clean and len(clean) >= 3:
-        webbrowser.open(f"https://www.{clean}.com")
-        return f"Opening {clean.title()}, sir."
-    webbrowser.open(f"https://www.google.com/search?q={urllib.parse.quote(clean)}")
-    return f"Searching Google for {clean}, sir."
 
-ORDINAL_MAP = {
-    "first": 1, "1st": 1, "one": 1, "1": 1, "second": 2, "2nd": 2, "two": 2, "2": 2,
-    "third": 3, "3rd": 3, "three": 3, "3": 3, "fourth": 4, "4th": 4, "four": 4, "4": 4,
-    "fifth": 5, "5th": 5, "five": 5, "5": 5, "sixth": 6, "seventh": 7, "eighth": 8, "last": 9
+def _port_state(port):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.25)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def check_ports():
+    expect = [
+        (API_PORT, "Jarvis core API", True),
+        (17779, "Agent Studio", False),
+        (17782, "Biometric Lab", False),
+        (11434, "Ollama", False),
+    ]
+    checks = []
+    for port, label, required in expect:
+        open_now = _port_state(port)
+        checks.append({
+            "name": f"port:{port}",
+            "ok": open_now if required else True,
+            "detail": f"{label} is {'listening' if open_now else 'not running'}",
+            "optional": not required,
+            "fix": "" if open_now or not required else "Start Jarvis (Start_Jarvis.bat) or check server_debug.log.",
+        })
+    return checks
+
+
+def read_api_token():
+    try:
+        with open(os.path.join(STORAGE_DIR, "api_token.txt"), "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except Exception:
+        return ""
+
+
+def check_server(timeout=3.0):
+    token = read_api_token()
+    url = f"http://127.0.0.1:{API_PORT}/api/health"
+    try:
+        req = urllib.request.Request(url, headers={"X-Jarvis-Token": token} if token else {})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        return [{
+            "name": "core server",
+            "ok": bool(data.get("ok")),
+            "detail": (f"v{data.get('version', '?')} | mode={data.get('mode')} | "
+                       f"ai={data.get('aiBadge')} | telegram={'linked' if data.get('telegram', {}).get('authorized') else 'not linked'}"),
+            "fix": "",
+        }]
+    except Exception as e:
+        return [{
+            "name": "core server",
+            "ok": False,
+            "detail": f"no response on 127.0.0.1:{API_PORT} ({e})",
+            "fix": "Run Start_Jarvis.bat, then check storage\\server_debug.log.",
+        }]
+
+
+def check_ollama():
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=1.5) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+        models = [m.get("name") for m in data.get("models", []) if m.get("name")]
+        return [{
+            "name": "ollama (local AI)",
+            "ok": True,
+            "detail": f"{len(models)} model(s): " + (", ".join(models[:6]) or "none pulled"),
+            "optional": True,
+            "fix": "" if models else "ollama pull qwen2.5:7b",
+        }]
+    except Exception:
+        return [{
+            "name": "ollama (local AI)",
+            "ok": False,
+            "detail": "not running - cloud API keys will be used instead",
+            "optional": True,
+            "fix": "Install/start Ollama if you want offline intelligence.",
+        }]
+
+
+def check_telegram():
+    checks = []
+    session = None
+    for ext in (".session", ".session-journal"):
+        candidate = os.path.join(STORAGE_DIR, "jarvis_tg_user" + ext)
+        if os.path.exists(candidate):
+            session = candidate
+            break
+    checks.append({
+        "name": "telegram session",
+        "ok": bool(session),
+        "detail": "session file present" if session else "no session yet - link with QR Login in the HUD",
+        "optional": True,
+        "fix": "" if session else "Open Telegram panel -> QR Login.",
+    })
+
+    api_cfg_ok = False
+    try:
+        with open(os.path.join(STORAGE_DIR, "ai_config.json"), "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+        api_cfg_ok = bool(str(cfg.get("telegram_api_id", "")).strip() and str(cfg.get("telegram_api_hash", "")).strip())
+    except Exception:
+        pass
+    checks.append({
+        "name": "telegram api_id",
+        "ok": api_cfg_ok,
+        "detail": "using your own my.telegram.org api_id/api_hash" if api_cfg_ok
+                  else "using the shared Telegram Desktop fallback credentials",
+        "optional": True,
+        "fix": "" if api_cfg_ok else "Get api_id/api_hash from my.telegram.org and paste them in Vault -> Telegram API.",
+    })
+    return checks
+
+
+def check_electron():
+    exe = os.path.join(ROOT_DIR, "hud_app", "node_modules", "electron", "dist", "electron.exe")
+    found = os.path.exists(exe)
+    node = shutil.which("node")
+    return [{
+        "name": "electron HUD",
+        "ok": found or bool(node),
+        "detail": ("electron.exe bundled" if found else
+                   ("node found, run npm install in hud_app" if node else "neither electron.exe nor node found")),
+        "fix": "" if found or node else "cd C:\\Jarvis\\hud_app && npm install",
+    }]
+
+
+def check_secrets():
+    checks = []
+    encrypted = 0
+    plaintext = 0
+    try:
+        with open(os.path.join(STORAGE_DIR, "ai_config.json"), "r", encoding="utf-8") as f:
+            cfg = json.load(f)
+        for k, v in cfg.items():
+            if (k.endswith("_key") or k.endswith("_token")) and str(v).strip():
+                if str(v).startswith("dpapi:"):
+                    encrypted += 1
+                else:
+                    plaintext += 1
+    except Exception:
+        pass
+    secure_os = sys.platform.startswith("win")
+    checks.append({
+        "name": "secret encryption (DPAPI)",
+        "ok": (plaintext == 0) if secure_os else True,
+        "detail": (f"{encrypted} encrypted, {plaintext} plaintext" if secure_os else
+                   "non-Windows host - DPAPI unavailable, secrets stay plaintext"),
+        "fix": "" if plaintext == 0 or not secure_os else "Save the Vault once to re-encrypt every stored key.",
+    })
+
+    token_file = os.path.join(STORAGE_DIR, "api_token.txt")
+    checks.append({
+        "name": "api token",
+        "ok": os.path.exists(token_file),
+        "detail": "local API token present" if os.path.exists(token_file) else "no token yet (created on next boot)",
+        "fix": "" if os.path.exists(token_file) else "Start the server once.",
+    })
+
+    git_cfg = os.path.join(ROOT_DIR, ".git", "config")
+    token_in_remote = False
+    try:
+        with open(git_cfg, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                if "url = https://" in line and "@github.com" in line:
+                    token_in_remote = True
+    except Exception:
+        pass
+    checks.append({
+        "name": "git remote token",
+        "ok": not token_in_remote,
+        "detail": "remote URL contains an embedded token" if token_in_remote else "no token embedded in .git/config",
+        "fix": "" if not token_in_remote else "Jarvis scrubs it automatically on next boot (token moves to DPAPI storage).",
+    })
+    return checks
+
+
+def collect_report(deep=True):
+    checks = []
+    checks.append(check_python())
+    checks.extend(check_paths())
+    checks.extend(check_ports())
+    if deep:
+        checks.extend(check_modules(include_optional=True))
+        checks.extend(check_server())
+        checks.extend(check_ollama())
+        checks.extend(check_telegram())
+        checks.extend(check_electron())
+    else:
+        checks.extend(check_modules(include_optional=False))
+        checks.extend(check_secrets())
+
+    required = [c for c in checks if not c.get("optional")]
+    failed_required = [c for c in required if not c["ok"]]
+    failed_optional = [c for c in checks if c.get("optional") and not c["ok"]]
+    return {
+        "ok": len(failed_required) == 0,
+        "generatedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "root": ROOT_DIR,
+        "summary": {
+            "total": len(checks),
+            "requiredFailed": len(failed_required),
+            "optionalFailed": len(failed_optional),
+        },
+        "checks": checks,
+        # Rich entries (name + detail + fix) for required failures, so the CLI and the
+        # HUD can show a next step without re-scanning the checks list.
+        "failed": [
+            {"name": c["name"], "detail": c.get("detail", ""), "fix": c.get("fix", "")}
+            for c in failed_required
+        ],
+        "failedNames": [c["name"] for c in failed_required],
+        "warnings": [c["name"] for c in failed_optional],
+    }
+
+
+if __name__ == "__main__":
+    print(json.dumps(collect_report(), indent=2))
+```
+
+### FILE: C:\Jarvis\doctor.py
+
+```python
+"""
+J.A.R.V.I.S. OS - Boot Doctor
+=============================
+One command to answer "why is Jarvis not working?".
+
+    python doctor.py            human readable report
+    python doctor.py --json     machine readable (same shape as /api/doctor)
+    python doctor.py --fix      create missing folders, then re-check
+    python doctor.py --quiet    exit code only (used by launchers/CI)
+
+Exit codes: 0 = all required checks pass, 1 = a required check failed.
+"""
+
+import sys
+import os
+import json
+import argparse
+
+ROOT_DIR = os.path.abspath(os.path.dirname(__file__))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+from core.diagnostics import collect_report, ROOT_DIR as DIAG_ROOT  # noqa: E402
+
+
+def _ensure_dirs():
+    created = []
+    for label, path in [
+        ("storage", os.path.join(DIAG_ROOT, "storage")),
+        ("tts cache", os.path.join(DIAG_ROOT, "storage", "tts_cache")),
+        ("creations", os.path.join(DIAG_ROOT, "creations")),
+        ("logs", os.path.join(DIAG_ROOT, "storage", "logs")),
+    ]:
+        if not os.path.isdir(path):
+            try:
+                os.makedirs(path, exist_ok=True)
+                created.append(label)
+            except Exception as e:
+                print(f"  ! could not create {label} ({path}): {e}")
+    return created
+
+
+def render(report):
+    ok_all = report.get("ok")
+    summary = report.get("summary", {})
+    print("")
+    print("  J.A.R.V.I.S. // BOOT DOCTOR")
+    print("  " + "-" * 58)
+    print(f"  root      : {report.get('root')}")
+    print(f"  generated : {report.get('generatedAt')}")
+    print(f"  verdict   : {'ALL SYSTEMS NOMINAL' if ok_all else 'ATTENTION REQUIRED'} "
+          f"({summary.get('total', 0)} checks, {summary.get('requiredFailed', 0)} required failed, "
+          f"{summary.get('optionalFailed', 0)} optional failed)")
+    print("  " + "-" * 58)
+    for check in report.get("checks", []):
+        flag = "[ OK ]" if check.get("ok") else "[FAIL]"
+        print(f"  {flag} {check.get('name', '?')}")
+        detail = check.get("detail") or ""
+        if detail:
+            print(f"         {detail}")
+        if not check.get("ok") and check.get("fix"):
+            print(f"         fix: {check.get('fix')}")
+    failed = report.get("failed") or []
+    if failed:
+        print("  " + "-" * 58)
+        print("  NEXT STEPS")
+        for item in failed:
+            if isinstance(item, dict):
+                hint = item.get("fix") or "Inspect the entry above."
+                print(f"   * {item.get('name')}: {hint}")
+            else:
+                print(f"   * {item}: Inspect the entry above.")
+    print("")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Jarvis self diagnostics")
+    parser.add_argument("--json", action="store_true", help="print raw JSON report")
+    parser.add_argument("--fix", action="store_true", help="create missing folders before checking")
+    parser.add_argument("--quiet", action="store_true", help="no output, exit code only")
+    parser.add_argument("--fast", action="store_true", help="skip the slower network/deep probes")
+    args = parser.parse_args(argv)
+
+    if args.fix:
+        created = _ensure_dirs()
+        if created and not args.quiet and not args.json:
+            print("  created: " + ", ".join(created))
+
+    report = collect_report(deep=not args.fast)
+
+    if args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    elif not args.quiet:
+        render(report)
+
+    return 0 if report.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+```
+
+### FILE: C:\Jarvis\hud_app\main.js
+
+```javascript
+const { app, BrowserWindow, ipcMain, screen, shell, globalShortcut, Tray, Menu, session, systemPreferences } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const { exec, execSync, spawn } = require('node:child_process');
+const http = require('node:http');
+
+process.on('uncaughtException', () => {});
+process.on('unhandledRejection', () => {});
+
+// ---------- local API token (created by core/server.py on first boot) ----------
+const API_TOKEN_FILE = 'C:\\Jarvis\\storage\\api_token.txt';
+let API_TOKEN = '';
+function refreshApiToken() {
+  try { API_TOKEN = fs.readFileSync(API_TOKEN_FILE, 'utf8').trim(); } catch { API_TOKEN = ''; }
+  return API_TOKEN;
+}
+function apiHeaders(extra) {
+  if (!API_TOKEN) refreshApiToken();
+  const headers = Object.assign({}, extra || {});
+  if (API_TOKEN) headers['X-Jarvis-Token'] = API_TOKEN;
+  return headers;
+}
+refreshApiToken();
+
+function hardenWindow(win) {
+  if (!win || !win.webContents) return;
+  try {
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\/(127\.0\.0\.1|localhost)/.test(url) || url.startsWith('file:')) return { action: 'allow' };
+      try { shell.openExternal(url); } catch {}
+      return { action: 'deny' };
+    });
+    win.webContents.on('will-navigate', (event, url) => {
+      const isLocal = url.startsWith('file:') || /^https?:\/\/(127\.0\.0\.1|localhost)([:/]|$)/.test(url);
+      if (!isLocal) {
+        event.preventDefault();
+        try { shell.openExternal(url); } catch {}
+      }
+    });
+  } catch {}
 }
 
-def control_browser_tabs(action, tab_num=None):
-    if action == "close":
-        if tab_num and 1 <= int(tab_num) <= 9:
-            pyautogui.hotkey("ctrl", str(int(tab_num)))
-            time.sleep(0.08)
-            pyautogui.hotkey("ctrl", "w")
-            return f"Closed tab {tab_num}, sir."
-        pyautogui.hotkey("ctrl", "w")
-        return "Closed the active tab, sir."
-    elif action == "switch" and tab_num and 1 <= int(tab_num) <= 9:
-        pyautogui.hotkey("ctrl", str(int(tab_num)))
-        return f"Switched to tab {tab_num}, sir."
-    elif action == "reopen":
-        pyautogui.hotkey("ctrl", "shift", "t")
-        return "Restored your last closed tab, sir."
-    elif action == "new":
-        pyautogui.hotkey("ctrl", "t")
-        return "Opened a fresh tab, sir."
-    return "Tab command executed, sir."
+function installApiTokenInjector() {
+  // Every renderer request to the local API gets the token, without exposing it to page JS.
+  try {
+    const filter = { urls: ['http://127.0.0.1:17780/*', 'http://localhost:17780/*', 'ws://127.0.0.1:17780/*'] };
+    session.defaultSession.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
+      callback({ requestHeaders: apiHeaders(details.requestHeaders) });
+    });
+  } catch {}
+}
 
-def parse_natural_datetime(text):
-    now = datetime.now()
-    date_str = now.strftime("%Y-%m-%d")
-    time_str = None
-    cleaned = text
+let isQuittingApp = false;
 
-    if "tomorrow" in cleaned.lower():
-        date_str = (now + timedelta(days=1)).strftime("%Y-%m-%d")
-        cleaned = re.sub(r"\btomorrow\b", "", cleaned, flags=re.IGNORECASE)
-    elif "today" in cleaned.lower():
-        cleaned = re.sub(r"\btoday\b", "", cleaned, flags=re.IGNORECASE)
+const gotTheLock = app.requestSingleInstanceLock();
+if (!gotTheLock) {
+  app.quit();
+  process.exit(0);
+}
 
-    tm = re.search(r"\b(?:at|by|for)?\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|\b(?:at|by)\s+(\d{1,2}):(\d{2})\b", cleaned, re.IGNORECASE)
-    if tm:
-        if tm.group(1):
-            hh = int(tm.group(1))
-            mm = int(tm.group(2) or 0)
-            ampm = tm.group(3).lower()
-            if ampm == "pm" and hh < 12: hh += 12
-            if ampm == "am" and hh == 12: hh = 0
-            time_str = f"{hh:02d}:{mm:02d}"
-        elif tm.group(4):
-            time_str = f"{int(tm.group(4)):02d}:{int(tm.group(5)):02d}"
-        cleaned = cleaned[:tm.start()] + " " + cleaned[tm.end():]
+app.on('second-instance', (_event, commandLine) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.showInactive();
+  }
+  if (commandLine.some(arg => arg.includes('--control-center'))) {
+    openControlCenterApp();
+  }
+});
 
-    prio = "high" if re.search(r"\b(urgent|important|high priority)\b", cleaned, re.I) else "medium"
-    cleaned = re.sub(r"\b(urgent|important|high priority|low priority|due|on|at|by|for|to my planner|in my planner|to planner|sir|please)\b", "", cleaned, flags=re.I)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .,;-")
-    return cleaned, date_str, time_str, prio
+const UI_SETTINGS_FILE = 'C:\\Jarvis\\storage\\ui_settings.json';
+let uiSettings = {
+  hudOpacity: 0.95,
+  glowIntensity: 0.35,
+  pillHeight: 52,
+  lyricFontSize: 13.5,
+  borderWidth: 1.5,
+  vinylSpeed: 6.5,
+  pillRadius: 999,
+  hudPosition: 'top-center',
+  voiceSpeedPct: 8,
+  highContrast: false,
+  chameleonSync: true,
+  customAccentHex: '#00F0FF',
+  avatarSkin: 'stark_mk85',
+  floatingNotes: true,
+  hudVisible: true
+};
 
-def analyze_screen(question):
-    try:
-        img = ImageGrab.grab()
-        img.thumbnail((1280, 1280))
-        img.save(VISION_PATH, "JPEG", quality=85)
-        with open(VISION_PATH, "rb") as f:
-            b64 = base64.b64encode(f.read()).decode("utf-8")
-        v_model = get_best_model("vision")
-        res = requests.post(OLLAMA_URL, json={
-            "model": v_model,
-            "messages": [{"role": "user", "content": f"You are J.A.R.V.I.S. Inspect this screen and answer concisely in 2 sentences: {question}", "images": [b64]}],
-            "stream": False
-        }, timeout=35)
-        if res.status_code == 200:
-            return res.json().get("message", {}).get("content", "").strip()
-    except Exception:
-        pass
-    return call_jarvis_llm(f"User asked about their screen: {question}")
+function sanitizeSettings(raw) {
+  const s = { ...uiSettings, ...(raw || {}) };
+  s.hudOpacity = Math.max(0.65, Math.min(1.0, Number(s.hudOpacity) || 0.95));
+  s.glowIntensity = Math.max(0.1, Math.min(0.85, Number(s.glowIntensity) || 0.35));
+  s.pillHeight = Math.max(44, Math.min(64, Number(s.pillHeight) || 52));
+  s.lyricFontSize = Math.max(11, Math.min(17, Number(s.lyricFontSize) || 13.5));
+  s.borderWidth = Math.max(1, Math.min(3.5, Number(s.borderWidth) || 1.5));
+  s.vinylSpeed = Math.max(2, Math.min(14, Number(s.vinylSpeed) || 6.5));
+  s.pillRadius = Number(s.pillRadius) || 999;
+  s.voiceSpeedPct = Math.max(-20, Math.min(40, Number(s.voiceSpeedPct) ?? 8));
+  return s;
+}
 
-def call_jarvis_llm(user_prompt, use_deep_reasoning=False):
-    mem = load_memory()
-    pl = planner_engine.CACHED_VIEW
-    tasks = [f"{t['title']} ({t.get('dueDate')})" for t in pl.get("tasks", [])[:6]]
-    fa = is_persian(user_prompt)
+function loadUiSettings() {
+  try {
+    if (fs.existsSync(UI_SETTINGS_FILE)) {
+      uiSettings = sanitizeSettings(JSON.parse(fs.readFileSync(UI_SETTINGS_FILE, 'utf-8')));
+    }
+  } catch {}
+  uiSettings.hudVisible = true;
+  return uiSettings;
+}
 
-    if use_deep_reasoning or any(w in user_prompt.lower() for w in ["explain", "solve", "calculate", "why", "how does", "compare", "analyze"]):
-        model_name = get_best_model("reasoning")
-    else:
-        model_name = get_best_model("fast")
+function applyHudPosition(posMode) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const { width: screenW, height: screenH } = primaryDisplay.workAreaSize;
+  let x = Math.round((screenW - WIN_W) / 2);
+  let y = 0;
+  if (posMode === 'top-left') x = 16;
+  else if (posMode === 'top-right') x = Math.max(0, screenW - WIN_W - 16);
+  else if (posMode === 'bottom-center') y = Math.max(0, screenH - 125);
+  mainWindow.setPosition(x, y);
+}
 
-    if fa:
-        sys_msg = (
-            "تو جارویس (J.A.R.V.I.S.) هستی، دستیار هوشمند، فوق‌پیشرفته و وفادار متین کاظمی. "
-            f"کارهای باز در پلنر: {', '.join(tasks) if tasks else 'هیچ کار بازی نیست'}. "
-            "به زبان فارسی روان، محترمانه، باهوش و کوتاه (حداکثر ۲ جمله) پاسخ بده."
-        )
-    else:
-        sys_msg = (
-            "You are J.A.R.V.I.S., Matin Kazemi's ultra-intelligent British AI system. "
-            "Address him respectfully as 'sir', with dry British wit, composure, and sharp precision. "
-            f"Current Planner Tasks ({len(pl.get('tasks', []))}): {', '.join(tasks) if tasks else 'All clear'}. "
-            f"Memory: {'; '.join(mem.get('facts', []))}. "
-            "Keep spoken answers concise (1 to 2 sentences) and directly insightful."
-        )
-    msgs = [{"role": "system", "content": sys_msg}] + CONVERSATION_HISTORY[-6:] + [{"role": "user", "content": user_prompt}]
-    try:
-        res = requests.post(OLLAMA_URL, json={"model": model_name, "messages": msgs, "stream": False}, timeout=40)
-        if res.status_code == 200:
-            raw_reply = res.json().get("message", {}).get("content", "").strip()
-            reply = re.sub(r"<think>.*?</think>", "", raw_reply, flags=re.DOTALL).strip()
-            CONVERSATION_HISTORY.append({"role": "user", "content": user_prompt})
-            CONVERSATION_HISTORY.append({"role": "assistant", "content": reply})
-            return reply
-    except Exception:
-        pass
-    return "At your service, sir. All local systems are operational."
+function saveUiSettings(patch) {
+  uiSettings = sanitizeSettings({ ...uiSettings, ...patch });
+  try {
+    fs.mkdirSync('C:\\Jarvis\\storage', { recursive: true });
+    fs.writeFileSync(UI_SETTINGS_FILE, JSON.stringify(uiSettings, null, 2), 'utf-8');
+  } catch {}
+  if (patch && patch.hudPosition) {
+    applyHudPosition(uiSettings.hudPosition);
+  }
+  if (patch && patch.voiceSpeedPct !== undefined) {
+    safePostRequest('/api/ai_config', { voice_speed_pct: uiSettings.voiceSpeedPct });
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('ui-settings-update', uiSettings);
+    if (patch && patch.hudVisible !== undefined) {
+      if (uiSettings.hudVisible) mainWindow.showInactive();
+      else mainWindow.hide();
+    }
+  }
+  if (controlWindow && !controlWindow.isDestroyed()) {
+    controlWindow.webContents.send('ui-settings-update', uiSettings);
+  }
+  return uiSettings;
+}
 
-def route_intent(user_input, media_fn=None):
-    raw = user_input.strip()
-    if not raw:
-        return "At your service, sir."
+loadUiSettings();
 
-    clean = re.sub(r"[^\w\s:\-\u0600-\u06FF]", "", raw.lower()).strip()
-    clean = re.sub(r"^(hey jarvis|hi jarvis|jarvis|jar is|ok jarvis|yo jarvis|سلام جارویس|هی جارویس|جارویس)\s+", "", clean).strip()
-    words = clean.split()
+let lastSpotifySpawnTs = 0;
+let cachedAccent = { r: 0, g: 240, b: 255, hex: '#00f0ff' };
 
-    # 1. MULTI-MODEL CODING & GAME STUDIO
-    if any(k in clean for k in ["build me", "make a game", "build a game", "create a game", "snake game", "space shooter", "coding team", "agent team", "build an app", "build a website", "open agent studio", "launch agent studio"]):
-        q = urllib.parse.quote(raw)
-        webbrowser.open(f"http://127.0.0.1:17779/?q={q}")
-        return "Right away, sir. I have engaged DeepSeek-R1 and Qwen-Coder in the Agent Engineering Studio."
+function getPythonwPath() {
+  const venvPyw = 'C:\\Jarvis\\venv\\Scripts\\pythonw.exe';
+  const venvPy = 'C:\\Jarvis\\venv\\Scripts\\python.exe';
+  if (fs.existsSync(venvPyw)) return venvPyw;
+  if (fs.existsSync(venvPy)) return venvPy;
+  return 'pythonw';
+}
 
-    # 2. BIOMETRIC LAB
-    if any(k in clean for k in ["biometric", "calibrate face", "scan my face", "enroll voice", "voice id", "face id"]):
-        subprocess.Popen([r"C:\Jarvis\venv\Scripts\pythonw.exe", r"C:\Jarvis\services\biometrics\biometric_studio.py"])
-        return "Opening the Biometric Security Lab, sir."
+function spawnSpotifyDaemonNow() {
+  if (isQuittingApp) return;
+  lastSpotifySpawnTs = Date.now();
+  try {
+    spawn(getPythonwPath(), ['C:\\Jarvis\\services\\spotify\\spotify_daemon.py'], { detached: true, stdio: 'ignore', windowsHide: true });
+  } catch {}
+}
 
-    # 3. SYSTEM TELEMETRY / HARDWARE DIAGNOSTICS
-    if any(k in clean for k in ["system status", "hardware status", "gpu temp", "gpu status", "cpu usage", "ram usage", "diagnostic", "system report", "وضعیت سیستم", "دمای گرافیک", "مشخصات سیستم"]):
-        return get_hardware_summary()
+async function pollSpotifyFileAsync() {
+  if (isQuittingApp) return;
+  try {
+    const spFile = 'C:\\Jarvis\\storage\\spotify_status.json';
+    const raw = await fs.promises.readFile(spFile, 'utf-8');
+    if (raw && raw.trim().startsWith('{')) {
+      const parsed = JSON.parse(raw);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('spotify-tick', parsed);
+      }
+      if (controlWindow && !controlWindow.isDestroyed()) {
+        controlWindow.webContents.send('spotify-tick', parsed);
+      }
+    }
+  } catch {}
+}
 
-    # 4. VOLUME, BRIGHTNESS & WINDOW MANAGEMENT
-    if any(k in clean for k in ["mute audio", "mute volume", "silence audio", "mute sound"]):
-        return set_system_volume_pct(mute=True)
-    if any(k in clean for k in ["unmute", "restore audio", "restore sound"]):
-        return set_system_volume_pct(mute=False)
-    vol_m = re.search(r"\bvolume\s+(?:to\s+)?(\d{1,3})\b", clean)
-    if vol_m:
-        return set_system_volume_pct(val=int(vol_m.group(1)))
-    if any(k in clean for k in ["volume up", "increase volume", "turn it up", "louder"]):
-        return set_system_volume_pct(delta=15)
-    if any(k in clean for k in ["volume down", "decrease volume", "turn it down", "quieter", "lower volume"]):
-        return set_system_volume_pct(delta=-15)
+function ensureBackendDaemons() {
+  if (isQuittingApp) return;
+  try {
+    const spFile = 'C:\\Jarvis\\storage\\spotify_status.json';
+    let needsSpotifyRestart = !fs.existsSync(spFile);
+    if (!needsSpotifyRestart) {
+      const stat = fs.statSync(spFile);
+      if (Date.now() - stat.mtimeMs > 5000) needsSpotifyRestart = true;
+    }
+    if (needsSpotifyRestart && Date.now() - lastSpotifySpawnTs > 6000) {
+      spawnSpotifyDaemonNow();
+    }
+  } catch {}
 
-    br_m = re.search(r"\bbrightness\s+(?:to\s+)?(\d{1,3})\b", clean)
-    if br_m:
-        return set_screen_brightness(int(br_m.group(1)))
+  const req = http.get('http://127.0.0.1:17780/api/health', { headers: apiHeaders() }, (res) => { res.resume(); });
+  req.on('error', () => {
+    if (isQuittingApp) return;
+    try {
+      spawn(getPythonwPath(), ['C:\\Jarvis\\core\\server.py'], { detached: true, stdio: 'ignore', windowsHide: true });
+    } catch {}
+  });
+}
 
-    if any(k in clean for k in ["minimize all", "show desktop", "hide windows", "clear desktop"]):
-        pyautogui.hotkey("win", "d")
-        return "Showing desktop, sir."
-    if any(k in clean for k in ["close window", "close this app", "close active window", "exit window"]):
-        hwnd = user32.GetForegroundWindow()
-        user32.PostMessageA(hwnd, 0x0010, 0, 0)
-        return "Closed the active window, sir."
-    if any(k in clean for k in ["maximize window", "fullscreen window"]):
-        pyautogui.hotkey("win", "up")
-        return "Maximized window, sir."
-    if any(k in clean for k in ["lock pc", "lock computer", "lock workstation", "lock my pc", "lock screen"]):
-        user32.LockWorkStation()
-        return "Locking workstation, sir."
-    if any(k in clean for k in ["take a screenshot", "capture screen", "screenshot"]):
-        img = ImageGrab.grab()
-        os.makedirs(r"C:\Jarvis\storage\captures", exist_ok=True)
-        p = os.path.join(r"C:\Jarvis\storage\captures", f"cap_{int(time.time())}.png")
-        img.save(p)
-        return "Screen captured and saved to your vault, sir."
+function hexToRgbObj(hexStr) {
+  const h = (hexStr || '#00F0FF').replace('#', '');
+  const r = parseInt(h.slice(0, 2), 16) || 0;
+  const g = parseInt(h.slice(2, 4), 16) || 240;
+  const b = parseInt(h.slice(4, 6), 16) || 255;
+  return { r, g, b, hex: '#' + h.slice(0, 6) };
+}
 
-    # 5. SCROLLING & TYPING
-    if "scroll down" in clean:
-        pyautogui.scroll(-750)
-        return "Scrolling down, sir."
-    if "scroll up" in clean:
-        pyautogui.scroll(750)
-        return "Scrolling up, sir."
-    type_m = re.match(r"^(?:type|write|dictate)\s+(.+)$", raw, re.I)
-    if type_m:
-        txt_to_type = type_m.group(1).strip()
-        pyautogui.write(txt_to_type, interval=0.02)
-        return f"Typed {txt_to_type}, sir."
+function updateEffectiveThemeAccent() {
+  if (!uiSettings.chameleonSync && uiSettings.customAccentHex) {
+    cachedAccent = hexToRgbObj(uiSettings.customAccentHex);
+    return;
+  }
+  try {
+    const rawHex = systemPreferences.getAccentColor() || '00f0ffff';
+    let r = parseInt(rawHex.slice(0, 2), 16);
+    let g = parseInt(rawHex.slice(2, 4), 16);
+    let b = parseInt(rawHex.slice(4, 6), 16);
+    const maxC = Math.max(r, g, b, 1);
+    if (maxC < 145) {
+      const scale = 215 / maxC;
+      r = Math.min(255, Math.round(r * scale));
+      g = Math.min(255, Math.round(g * scale));
+      b = Math.min(255, Math.round(b * scale));
+    }
+    const hex = '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
+    cachedAccent = { r, g, b, hex };
+  } catch {}
+}
 
-    # 6. YOUTUBE DIRECT PLAYBACK
-    yt_m = re.search(r"^(?:play|search|watch)\s+(.+?)\s+on\s+youtube$", clean)
-    if yt_m:
-        return play_on_youtube(yt_m.group(1))
+let mainWindow = null;
+let controlWindow = null;
+let tray = null;
+const WIN_W = 1440;
+const WIN_H = 580;
 
-    # 7. PLANNER COMMANDS
-    add_m = re.search(r"^(?:please\s+|can you\s+)?(?:add\s+(?:a\s+)?task|create\s+(?:a\s+)?task|new\s+task|remind\s+me\s+to|add\s+to\s+(?:my\s+)?planner)\s+(.+)$", clean)
-    if not add_m and ("planner" in clean) and clean.startswith("add "):
-        add_m = re.search(r"^add\s+(.+)$", clean)
-    if add_m:
-        title, d_str, t_str, prio = parse_natural_datetime(add_m.group(1))
-        ok, msg, _ = planner_engine.mutate_vault({
-            "type": "add_task",
-            "title": title[:1].upper() + title[1:],
-            "dueDate": d_str,
-            "dueTime": t_str,
-            "priority": prio
-        })
-        return msg
+// COMPLETE TREE-KILL SHUTDOWN (Guarantees 0 Zombie Processes in Task Manager!)
+function fullShutdownAndQuit() {
+  isQuittingApp = true;
+  try {
+    safePostRequest('/api/shutdown', { confirm: 'SHUTDOWN' });
+  } catch {}
+  try {
+    if (tray) {
+      tray.destroy();
+      tray = null;
+    }
+  } catch {}
+  try {
+    execSync('taskkill /F /T /IM pythonw.exe /IM python.exe >nul 2>&1');
+  } catch {}
+  try {
+    if (controlWindow && !controlWindow.isDestroyed()) controlWindow.destroy();
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
+  } catch {}
+  app.quit();
+  process.exit(0);
+}
 
-    comp_m = re.search(r"^(?:complete\s+task|finish\s+task|check\s+off|mark\s+done|complete)\s+(.+)$", clean)
-    if comp_m and "tab" not in clean:
-        target = re.sub(r"\b(as done|in my planner|task|sir)\b", "", comp_m.group(1)).strip()
-        ok, msg, _ = planner_engine.mutate_vault({"type": "complete_task", "title": target})
-        return msg
+app.on('before-quit', () => {
+  isQuittingApp = true;
+  try { execSync('taskkill /F /T /IM pythonw.exe /IM python.exe >nul 2>&1'); } catch {}
+});
 
-    rem_m = re.search(r"^(?:delete|remove)\s+task\s+(.+)$", clean)
-    if rem_m:
-        ok, msg, _ = planner_engine.mutate_vault({"type": "remove_task", "title": rem_m.group(1).strip()})
-        return msg
+function openControlCenterApp() {
+  if (controlWindow && !controlWindow.isDestroyed()) {
+    if (controlWindow.isMinimized()) controlWindow.restore();
+    controlWindow.show();
+    controlWindow.focus();
+    return;
+  }
 
-    ev_m = re.search(r"^(?:add\s+event|schedule\s+event|create\s+event)\s+(.+)$", clean)
-    if ev_m:
-        title, d_str, t_str, prio = parse_natural_datetime(ev_m.group(1))
-        t_str = t_str or "09:00"
-        hh = min(23, int(t_str.split(":")[0]) + 1)
-        end_t = f"{hh:02d}:{t_str.split(':')[1]}"
-        ok, msg, _ = planner_engine.mutate_vault({
-            "type": "add_event",
-            "title": title[:1].upper() + title[1:],
-            "date": d_str,
-            "startTime": t_str,
-            "endTime": end_t,
-            "important": (prio == "high")
-        })
-        return msg
+  const icoPath = 'C:\\Jarvis\\jarvis.ico';
+  controlWindow = new BrowserWindow({
+    width: 1260,
+    height: 780,
+    y: 78,
+    minWidth: 1020,
+    minHeight: 650,
+    frame: false,
+    transparent: false,
+    backgroundColor: '#03060E',
+    icon: fs.existsSync(icoPath) ? icoPath : undefined,
+    title: 'J.A.R.V.I.S. // Master Control Center',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: false,
+      webSecurity: true,
+      backgroundThrottling: false
+    }
+  });
 
-    if any(q in clean for q in ["my tasks", "what are my tasks", "my schedule", "my agenda", "my planner", "what do i have today", "my homework", "student panel"]):
-        pl = planner_engine.sync_vault()
-        tasks = pl.get("tasks", [])
-        events = pl.get("eventsToday", [])
-        if not tasks and not events:
-            return "Your planner vault is completely clear today, sir. Zero open tasks or events."
-        t_list = ", ".join([t["title"] for t in tasks[:4]])
-        return f"Sir, you have {len(tasks)} open task{'s' if len(tasks)!=1 else ''} in your vault: {t_list}."
+  hardenWindow(controlWindow);
+  controlWindow.loadFile(path.join(__dirname, 'control.html'));
+  controlWindow.on('closed', () => {
+    controlWindow = null;
+  });
+}
 
-    # 8. TABS, VISION, MEDIA & APPS
-    if len(words) <= 10:
-        if "tab" in words and any(w in words for w in ["close", "kill", "reopen", "new", "switch", "go"]):
-            if "reopen" in words: return control_browser_tabs("reopen")
-            if "new" in words: return control_browser_tabs("new")
-            num = next((ORDINAL_MAP[w] for w in words if w in ORDINAL_MAP), None)
-            if any(w in words for w in ["switch", "go"]) and num:
-                return control_browser_tabs("switch", num)
-            return control_browser_tabs("close", num)
+function createHudWindow() {
+  const primaryDisplay = screen.getPrimaryDisplay();
+  const { width: screenW } = primaryDisplay.workAreaSize;
+  const winX = Math.round((screenW - WIN_W) / 2);
+  const icoPath = 'C:\\Jarvis\\jarvis.ico';
 
-        if any(p in clean for p in ["on my screen", "look at my screen", "see my screen", "read my screen", "fix this error", "what is this"]):
-            return analyze_screen(raw)
+  mainWindow = new BrowserWindow({
+    x: winX,
+    y: 0,
+    width: WIN_W,
+    height: WIN_H,
+    show: true,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    resizable: false,
+    skipTaskbar: true,
+    icon: fs.existsSync(icoPath) ? icoPath : undefined,
+    hasShadow: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: false,
+      webSecurity: true,
+      backgroundThrottling: false
+    }
+  });
 
-        if media_fn:
-            if clean in ["skip", "skip song", "next", "next song", "next track"]:
-                media_fn("next"); return "Skipping to the next track, sir."
-            if clean in ["previous", "previous song", "last song", "go back"]:
-                media_fn("prev"); return "Returning to the previous track, sir."
-            if clean in ["pause", "resume", "play", "pause music", "resume music", "play music", "toggle music", "stop music"]:
-                media_fn("toggle"); return "Toggled media playback, sir."
-            if clean in ["shuffle", "toggle shuffle"]:
-                media_fn("shuffle"); return "Toggled Spotify shuffle, sir."
-            if clean in ["repeat", "loop", "toggle repeat"]:
-                media_fn("repeat"); return "Toggled repeat mode, sir."
-            if clean in ["like", "like song", "like this song"]:
-                media_fn("like"); return "Saved track to your liked songs, sir."
+  hardenWindow(mainWindow);
+  mainWindow.setAlwaysOnTop(true, 'screen-saver');
+  mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  mainWindow.setIgnoreMouseEvents(true, { forward: true });
+  mainWindow.loadFile(path.join(__dirname, 'index.html'));
 
-        open_m = re.match(r"^(?:can you\s+|please\s+)?(?:open|launch|start|go to|run)\s+(.+)$", clean)
-        if open_m:
-            return open_system_target(open_m.group(1).strip())
+  mainWindow.webContents.once('did-finish-load', () => {
+    applyHudPosition(uiSettings.hudPosition);
+    mainWindow.showInactive();
+    mainWindow.webContents.send('ui-settings-update', uiSettings);
+  });
 
-    return call_jarvis_llm(raw)
+  if (fs.existsSync(icoPath)) {
+    try {
+      tray = new Tray(icoPath);
+      tray.setToolTip('J.A.R.V.I.S. // Click to Open Control Center');
+      tray.on('click', () => openControlCenterApp());
+      tray.setContextMenu(Menu.buildFromTemplate([
+        { label: 'Open J.A.R.V.I.S. Control Center (Alt+J)', click: () => openControlCenterApp() },
+        { label: 'Stop Speaking Immediately (Esc)', click: () => safePostRequest('/api/stop_speaking', {}) },
+        { label: 'Show Dynamic Island HUD', click: () => saveUiSettings({ hudVisible: true }) },
+        { label: 'Relink Spotify Daemon', click: () => spawnSpotifyDaemonNow() },
+        { type: 'separator' },
+        { label: 'Quit J.A.R.V.I.S. Completely', click: () => fullShutdownAndQuit() }
+      ]));
+    } catch {}
+  }
+
+  let lastCx = 0, lastCy = 0;
+  setInterval(() => {
+    if (isQuittingApp || !mainWindow || mainWindow.isDestroyed()) return;
+    const cursor = screen.getCursorScreenPoint();
+    if (Math.abs(cursor.x - lastCx) < 2 && Math.abs(cursor.y - lastCy) < 2) return;
+    lastCx = cursor.x; lastCy = cursor.y;
+    const bounds = mainWindow.getBounds();
+    const centerX = bounds.x + bounds.width / 2;
+    const centerY = bounds.y + 38;
+    const lookX = Math.max(-1, Math.min(1, (cursor.x - centerX) / 450));
+    const lookY = Math.max(-1, Math.min(1, (cursor.y - centerY) / 350));
+    mainWindow.webContents.send('fast-tick', { lookX, lookY, cursorX: cursor.x, cursorY: cursor.y, winX: bounds.x, winY: bounds.y, accent: cachedAccent });
+  }, 33);
+
+  setInterval(() => {
+    if (isQuittingApp) return;
+    pollSpotifyFileAsync();
+    updateEffectiveThemeAccent();
+  }, 240);
+}
+
+ipcMain.on('set-ignore-mouse', (_event, ignore) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (ignore) {
+    mainWindow.setIgnoreMouseEvents(true, { forward: true });
+  } else {
+    mainWindow.setIgnoreMouseEvents(false);
+  }
+});
+
+ipcMain.on('open-control-app', () => openControlCenterApp());
+ipcMain.on('control-window-act', (_event, act) => {
+  if (!controlWindow || controlWindow.isDestroyed()) return;
+  if (act === 'min') controlWindow.minimize();
+  else if (act === 'max') {
+    if (controlWindow.isMaximized()) controlWindow.unmaximize();
+    else controlWindow.maximize();
+  } else if (act === 'close') controlWindow.close();
+});
+
+ipcMain.handle('get-ui-settings', async () => uiSettings);
+ipcMain.handle('save-ui-settings', async (_event, patch) => saveUiSettings(patch));
+
+ipcMain.handle('relink-spotify', async () => {
+  spawnSpotifyDaemonNow();
+  try { exec('start spotify:'); } catch {}
+  return { ok: true, message: 'Spotify Daemon restarted and linked!' };
+});
+
+function safePostRequest(pathStr, payload, callback) {
+  try {
+    const dataToSend = JSON.stringify(payload || {});
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port: 17780,
+      path: pathStr,
+      method: 'POST',
+      headers: apiHeaders({
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(dataToSend)
+      }),
+      timeout: 5000
+    }, (res) => {
+      let body = '';
+      res.on('data', chunk => { body += chunk; });
+      res.on('end', () => {
+        try { if (callback) callback(JSON.parse(body || '{}')); }
+        catch { if (callback) callback({ ok: true }); }
+      });
+    });
+    req.on('error', (err) => {
+      if (!isQuittingApp) ensureBackendDaemons();
+      if (callback) callback({ ok: false, error: err.message });
+    });
+    req.write(dataToSend);
+    req.end();
+  } catch (err) {
+    if (callback) callback({ ok: false, error: err.message });
+  }
+}
+
+ipcMain.handle('jarvis-chat', async (_event, userPrompt) => {
+  const clean = (userPrompt || '').trim();
+  return new Promise((resolve) => {
+    safePostRequest('/api/command', { command: clean }, (res) => {
+      resolve({ ok: true, reply: (res && res.reply) ? res.reply : 'Processing command, sir...' });
+    });
+  });
+});
+
+ipcMain.on('media-control', (_event, payload) => {
+  const act = payload.action;
+  if (act === 'volume' || act === 'seek' || act === 'shuffle' || act === 'repeat' || act === 'like') {
+    try {
+      fs.writeFileSync('C:\\Jarvis\\storage\\spotify_action.json', JSON.stringify({
+        type: act,
+        value: payload.value ?? 75,
+        position: payload.position ?? 0
+      }), 'utf-8');
+    } catch {}
+  } else if (act === 'next') {
+    exec(`powershell -Command "(New-Object -ComObject WScript.Shell).SendKeys([char]176)"`);
+  } else if (act === 'prev') {
+    exec(`powershell -Command "$w = New-Object -ComObject WScript.Shell; $w.SendKeys([char]177); Start-Sleep -Milliseconds 60; $w.SendKeys([char]177)"`);
+  } else if (act === 'toggle') {
+    exec(`powershell -Command "(New-Object -ComObject WScript.Shell).SendKeys([char]179)"`);
+  } else if (act === 'mute') {
+    exec(`powershell -Command "(New-Object -ComObject WScript.Shell).SendKeys([char]173)"`);
+  }
+});
+
+ipcMain.on('system-action', (_event, act) => {
+  if (act === 'lock') {
+    exec('rundll32.exe user32.dll,LockWorkStation');
+  } else if (act === 'control-app') {
+    openControlCenterApp();
+  } else if (act === 'stop-speaking') {
+    safePostRequest('/api/stop_speaking', {});
+  } else if (act === 'relink-spotify') {
+    spawnSpotifyDaemonNow();
+  } else if (act === 'biometrics') {
+    shell.openExternal('http://127.0.0.1:17782');
+  } else if (act === 'studio') {
+    shell.openExternal('http://127.0.0.1:17779');
+  } else if (act === 'quit') {
+    fullShutdownAndQuit();
+  }
+});
+
+app.whenReady().then(async () => {
+  installApiTokenInjector();
+  refreshApiToken();
+  createHudWindow();
+  if (process.argv.includes('--control-center')) {
+    setTimeout(() => openControlCenterApp(), 400);
+  }
+  setTimeout(() => {
+    ensureBackendDaemons();
+    setInterval(ensureBackendDaemons, 5000);
+  }, 3000);
+
+  try {
+    globalShortcut.register('F8', () => {
+      if (mainWindow) mainWindow.webContents.send('f8-pressed');
+    });
+    globalShortcut.register('Alt+J', () => {
+      openControlCenterApp();
+    });
+  } catch {}
+});
+```
+
+### FILE: C:\Jarvis\hud_app\preload.js
+
+```javascript
+// J.A.R.V.I.S. HUD preload bridge.
+// Runs in an isolated world: renderer pages get a narrow, explicit IPC surface
+// instead of full Node access. No filesystem or child_process is exposed.
+const { contextBridge, ipcRenderer } = require('electron');
+
+const ALLOWED_INVOKE = new Set([
+  'get-ui-settings', 'save-ui-settings', 'jarvis-chat', 'relink-spotify'
+]);
+
+const ALLOWED_SEND = new Set([
+  'media-control', 'set-ignore-mouse', 'control-window-act', 'system-action'
+]);
+
+function invoke(channel, ...args) {
+  if (!ALLOWED_INVOKE.has(channel)) {
+    return Promise.reject(new Error('Blocked IPC channel: ' + channel));
+  }
+  return ipcRenderer.invoke(channel, ...args);
+}
+
+function send(channel, ...args) {
+  if (ALLOWED_SEND.has(channel)) ipcRenderer.send(channel, ...args);
+}
+
+function on(channel, listener) {
+  const wrapped = (_event, ...args) => listener(_event, ...args);
+  ipcRenderer.on(channel, wrapped);
+  return () => ipcRenderer.removeListener(channel, wrapped);
+}
+
+function once(channel, listener) {
+  ipcRenderer.once(channel, (_event, ...args) => listener(_event, ...args));
+}
+
+contextBridge.exposeInMainWorld('jarvisIpc', {
+  invoke,
+  send,
+  on,
+  once,
+  removeListener: (channel, listener) => ipcRenderer.removeListener(channel, listener)
+});
+
+contextBridge.exposeInMainWorld('jarvisBridge', {
+  isElectron: true,
+  platform: process.platform,
+  version: process.versions.electron
+});
 ```
 
 ### FILE: C:\Jarvis\hud_app\index.html
+
 ```html
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* https://api.qrserver.com https://t.me https://*.telegram.org https://*.cdn-telegram.org; media-src 'self' data: blob: http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; frame-src 'self' http://127.0.0.1:*;" />
 <title>J.A.R.V.I.S.</title>
 <style>
   :root {
@@ -3966,7 +5606,13 @@ def route_intent(user_input, media_fn=None):
 </div>
 
 <script>
-const { ipcRenderer } = require('electron');
+const ipcRenderer = window.jarvisIpc || {
+  invoke: async () => null,
+  send: () => {},
+  on: () => {},
+  once: () => {},
+  removeListener: () => {}
+};
 
 const BOT_PERSONAS = {
   coding:   { name: 'ATLAS',  skin: 'dj',        col: '#00F0FF', prop: 'laptop' },
@@ -4166,12 +5812,17 @@ function renderHudTelegramUI() {
     msgBox.innerHTML = '<div class="mono" style="font-size:10.5px;color:#64748B;margin:auto;text-align:center;">No messages loaded yet. Press History to fetch this conversation.</div>';
     return;
   }
-  msgBox.innerHTML = msgs.map(m =>
-    `<div class="${m.direction === 'out' ? 'tg-bubble-out' : 'tg-bubble-in'}" dir="auto">
+  msgBox.innerHTML = msgs.map(m => {
+    const mediaBadge = (m.media === 'photo' && m.thumb)
+      ? `<img src="${escapeHtml(m.thumb)}" loading="lazy" alt="photo" style="max-width:150px;max-height:120px;border-radius:7px;margin-bottom:3px;display:block;object-fit:cover;" onerror="this.style.display='none'" />`
+      : (m.media ? `<div class="mono" style="font-size:8px;font-weight:800;color:#7DD3FC;margin-bottom:2px;">[${escapeHtml(String(m.media).toUpperCase())}]</div>` : '');
+    const replyHint = m.replyTo ? `<div class="mono" style="font-size:7.5px;color:#94A3B8;border-left:2px solid #38BDF8;padding-left:4px;margin-bottom:2px;">replying to #${escapeHtml(String(m.replyTo))}</div>` : '';
+    return `<div class="${m.direction === 'out' ? 'tg-bubble-out' : 'tg-bubble-in'}" dir="auto">
+      ${replyHint}${mediaBadge}
       <div style="white-space:pre-wrap;word-break:break-word;">${escapeHtml(m.text)}</div>
       <div class="mono" style="font-size:8.5px;color:rgba(203,213,225,0.65);text-align:right;margin-top:2px;">${escapeHtml(m.ts || '')} ${m.direction === 'out' ? '\u2713\u2713' : ''}</div>
-    </div>`
-  ).join('');
+    </div>`;
+  }).join('');
   msgBox.scrollTop = msgBox.scrollHeight;
 }
 
@@ -5172,11 +6823,13 @@ connectVoiceServerWS();
 ```
 
 ### FILE: C:\Jarvis\hud_app\control.html
+
 ```html
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* https://api.qrserver.com https://t.me https://*.telegram.org https://*.cdn-telegram.org; media-src 'self' data: blob: http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; frame-src 'self' http://127.0.0.1:*;" />
 <title>J.A.R.V.I.S. // Master Control Center</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <style>
@@ -5321,8 +6974,10 @@ connectVoiceServerWS();
       <span style="width:10px;height:10px;border-radius:50%;background:var(--accent-hex);box-shadow:0 0 12px var(--accent-hex);"></span>
       <span class="mono" style="font-size:13.5px;font-weight:900;letter-spacing:0.18em;color:#FFF;">J.A.R.V.I.S. // STARK OS COMMAND CENTER</span>
       <span id="appAiBadge" class="mono" style="font-size:10px;padding:3px 10px;border-radius:99px;background:rgba(16,185,129,0.18);color:#34D399;border:1px solid rgba(16,185,129,0.45);">FRONTIER CLOUD CASCADE</span>
+      <span id="appDoctorBadge" class="mono" title="Boot doctor verdict" style="font-size:10px;padding:3px 10px;border-radius:99px;background:rgba(148,163,184,0.14);color:#CBD5E1;border:1px solid rgba(148,163,184,0.35);">DIAGNOSTICS ...</span>
     </div>
     <div class="no-drag" style="display:flex;align-items:center;gap:8px;">
+      <button class="btn" style="height:28px;padding:0 10px;" onclick="toggleDoctorPanel()">Dr. Jarvis</button>
       <button class="btn" style="height:28px;padding:0 10px;border-color:#F43F5E;color:#FDA4AF;" onclick="fetch('http://127.0.0.1:17780/api/stop_speaking',{method:'POST'})">Stop Speech (Esc)</button>
       <button class="btn" style="height:28px;width:32px;padding:0;" onclick="winAct('min')">-</button>
       <button class="btn" style="height:28px;width:32px;padding:0;" onclick="winAct('max')">[]</button>
@@ -5469,6 +7124,28 @@ connectVoiceServerWS();
             <span>Silence Windows Toast Notifications During Session</span>
           </label>
 
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);">
+            <div>
+              <label style="font-size:10.5px;color:#CBD5E1;display:block;margin-bottom:3px;">Shield Level</label>
+              <select id="focusShieldLevel" class="inp mono" style="font-size:11px;" onchange="configureShieldApp()">
+                <option value="light">Light - notifications only</option>
+                <option value="standard" selected>Standard - apps + tabs</option>
+                <option value="deep">Deep - instant re-block</option>
+              </select>
+            </div>
+            <div>
+              <label style="font-size:10.5px;color:#CBD5E1;display:block;margin-bottom:3px;">Pause budget (min)</label>
+              <input id="focusPauseBudget" type="number" class="inp mono" value="10" min="0" max="240" onchange="configureShieldApp()" />
+            </div>
+          </div>
+
+          <div>
+            <label style="font-size:10.5px;color:#CBD5E1;display:block;margin-bottom:3px;">Never kill these apps (comma-separated):</label>
+            <input id="focusAllowList" class="inp mono" value="" placeholder="zoom.exe, slack.exe" onchange="configureShieldApp()" />
+          </div>
+
+          <div id="appFocusStreak" class="mono" style="font-size:10px;color:#FACC15;">TODAY: 0 MIN &bull; STREAK 0 DAYS</div>
+
           <div style="display:flex;gap:6px;margin-top:auto;">
             <button class="btn btn-primary flex-1" onclick="startCustomFocusApp()">Start Custom Focus</button>
             <button class="btn" onclick="controlFocusApp('pause')">Pause</button>
@@ -5582,7 +7259,7 @@ connectVoiceServerWS();
           <!-- Left: All Personal & Group Chats -->
           <div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px;overflow:hidden;">
             <img id="appTgQrImg" class="hidden" alt="Telegram QR" style="width:150px;height:150px;border-radius:12px;background:#FFF;align-self:center;" />
-            <input id="appTgSearch" class="inp" placeholder="Search all personal &amp; group chats..." oninput="renderAppTelegramUI()" />
+            <input id="appTgSearch" class="inp" placeholder="Search all chats (Enter = search Telegram)..." oninput="renderAppTelegramUI()" onkeydown="if(event.key==='Enter'){event.preventDefault();tgServerSearch();}" />
             <div id="appTgChatList" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:4px;"></div>
             <div id="appTgEmptyState" class="mono" style="font-size:10.5px;color:#64748B;line-height:1.5;">No chats yet. Use QR Login (fastest) or Send Code, then every DM and group appears here.</div>
           </div>
@@ -5597,10 +7274,17 @@ connectVoiceServerWS();
               <button class="btn btn-primary" onclick="jarvisAutoReplyApp()">Let Jarvis Read &amp; Reply</button>
             </div>
 
+            <div style="display:flex;justify-content:center;padding-top:6px;">
+              <button id="tgLoadOlderBtn" class="btn" style="height:26px;font-size:10px;padding:0 14px;display:none;" onclick="tgLoadOlder()">Load older messages</button>
+            </div>
             <div id="appTgMessagesBox" style="flex:1;overflow-y:auto;padding:12px 6px;display:flex;flex-direction:column;gap:8px;"></div>
 
+            <div id="tgReplyChip" class="mono" style="display:none;align-items:center;gap:8px;padding:5px 10px;margin-top:6px;border-left:3px solid #38BDF8;background:rgba(56,189,248,0.10);border-radius:8px;font-size:10px;color:#BAE6FD;">
+              <span id="tgReplyChipLbl" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Replying</span>
+              <span style="cursor:pointer;font-weight:900;color:#F87171;" onclick="tgClearReply()">CANCEL</span>
+            </div>
             <div style="display:flex;gap:8px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);">
-              <input id="tgMsgInp" class="inp" style="flex:1;" placeholder="Write a message to this chat (or instructions for Jarvis Reply)..." onkeydown="if(event.key==='Enter') queueOrSendTg()" />
+              <input id="tgMsgInp" class="inp" style="flex:1;" placeholder="Write a message to this chat (or instructions for Jarvis Reply)..." onkeydown="if(event.key==='Enter') queueOrSendTg()" oninput="tgMaybeTyping()" />
               <button class="btn btn-primary" style="height:36px;padding:0 20px;" onclick="queueOrSendTg()">Send Message</button>
             </div>
           </div>
@@ -5687,8 +7371,25 @@ connectVoiceServerWS();
     </main>
   </div>
 
+<div id="doctorPanel" class="hidden" style="position:fixed;inset:60px 24px 24px 24px;z-index:9999;background:rgba(3,6,14,0.97);border:1px solid rgba(56,189,248,0.35);border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,0.65);">
+  <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,0.08);">
+    <span class="mono" style="font-size:12.5px;font-weight:900;color:#38BDF8;letter-spacing:0.12em;">J.A.R.V.I.S. // SELF DIAGNOSTICS</span>
+    <div style="display:flex;gap:8px;">
+      <button class="btn" style="height:26px;padding:0 12px;" onclick="runDoctorPanel()">Re-run</button>
+      <button class="btn" style="height:26px;padding:0 12px;border-color:#F43F5E;color:#FDA4AF;" onclick="toggleDoctorPanel()">Close</button>
+    </div>
+  </div>
+  <div id="doctorPanelBody" class="mono" style="flex:1;overflow-y:auto;padding:14px 16px;font-size:11px;line-height:1.55;color:#CBD5E1;">Running checks...</div>
+</div>
+
 <script>
-const { ipcRenderer } = require('electron');
+const ipcRenderer = window.jarvisIpc || {
+  invoke: async () => null,
+  send: () => {},
+  on: () => {},
+  once: () => {},
+  removeListener: () => {}
+};
 
 const SENTINEL_SKINS = [
   { id: 'stark_mk85', name: 'Mark LXXXV',     desc: 'Gold/Red Arc Visor',  color: '#00F0FF' },
@@ -5924,10 +7625,87 @@ async function startFocusApp(minutes, mode, label) {
   const blockNotifs = document.getElementById('chkFocusBlockNotifs').checked;
   const customKeywords = document.getElementById('focusKeywordsInp').value.trim();
   const goal = document.getElementById('customFocusLbl').value.trim() || label;
+  const shieldLevel = document.getElementById('focusShieldLevel')?.value || 'standard';
   await fetch('http://127.0.0.1:17780/api/focus', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'start', minutes, mode, label, goal, blockDistractions: blockApps, blockNotifications: blockNotifs, customKeywords })
-  });
+    body: JSON.stringify({ action: 'start', minutes, mode, label, goal, blockDistractions: blockApps,
+                           blockNotifications: blockNotifs, customKeywords, shieldLevel,
+                           blockApps: blockApps, blockTabs: blockApps })
+  }).catch(() => {});
+  loadFocusStats();
+}
+
+async function configureShieldApp() {
+  const level = document.getElementById('focusShieldLevel')?.value || 'standard';
+  const budget = Number(document.getElementById('focusPauseBudget')?.value || 10);
+  const allow = (document.getElementById('focusAllowList')?.value || '')
+    .split(',').map(x => x.trim()).filter(Boolean);
+  try {
+    await fetch('http://127.0.0.1:17780/api/focus', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'configure', shieldLevel: level, pauseBudgetMin: budget, allowedProcs: allow })
+    });
+  } catch {}
+}
+
+async function syncShieldControls() {
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/focus')).json();
+    const sh = d.shield || {};
+    const level = document.getElementById('focusShieldLevel');
+    if (level && sh.level) level.value = sh.level;
+    const budget = document.getElementById('focusPauseBudget');
+    if (budget && Number(sh.pauseBudgetSec) >= 0) budget.value = String(Math.round(Number(sh.pauseBudgetSec) / 60));
+    const allow = document.getElementById('focusAllowList');
+    if (allow && Array.isArray(sh.allowedProcs)) allow.value = sh.allowedProcs.join(', ');
+  } catch {}
+  loadFocusStats();
+}
+
+async function loadFocusStats() {
+  const el = document.getElementById('appFocusStreak');
+  if (!el) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/focus/stats')).json();
+    const today = d.today || {};
+    el.textContent = `TODAY: ${Number(today.minutes || 0)} MIN \u2022 STREAK ${Number(d.streakDays || 0)} DAYS`;
+  } catch {}
+}
+
+function toggleDoctorPanel() {
+  const panel = document.getElementById('doctorPanel');
+  if (!panel) return;
+  const hidden = panel.classList.contains('hidden');
+  panel.classList.toggle('hidden', !hidden);
+  if (hidden) runDoctorPanel();
+}
+
+async function runDoctorPanel() {
+  const badge = document.getElementById('appDoctorBadge');
+  const body = document.getElementById('doctorPanelBody');
+  if (body) body.innerHTML = '<div style="color:#94A3B8;">Running 30+ checks: ports, modules, Telegram, secrets, Electron...</div>';
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/doctor')).json();
+    const s = d.summary || {};
+    if (badge) {
+      const bad = Number(s.requiredFailed || 0);
+      badge.textContent = bad ? ('DIAGNOSTICS: ' + bad + ' ISSUE' + (bad > 1 ? 'S' : '')) : 'ALL SYSTEMS NOMINAL';
+      badge.style.color = bad ? '#FDA4AF' : '#34D399';
+      badge.style.borderColor = bad ? 'rgba(244,63,94,0.45)' : 'rgba(16,185,129,0.45)';
+      badge.style.background = bad ? 'rgba(244,63,94,0.16)' : 'rgba(16,185,129,0.16)';
+    }
+    if (!body) return;
+    const rows = (d.checks || []).map(c => {
+      const color = c.ok ? '#34D399' : '#F87171';
+      const fix = (!c.ok && c.fix) ? `<div style="color:#94A3B8;margin-left:58px;">fix: ${esc(c.fix)}</div>` : '';
+      return `<div style="margin-bottom:5px;"><span style="color:${color};font-weight:900;">[${c.ok ? ' OK ' : 'FAIL'}]</span>
+        <span style="color:#E2E8F0;">${esc(c.name)}</span>
+        <span style="color:#64748B;"> - ${esc(c.detail || '')}</span>${fix}</div>`;
+    }).join('');
+    body.innerHTML = `<div style="margin-bottom:8px;color:#38BDF8;">${esc(d.verdict || (d.ok ? 'ALL SYSTEMS NOMINAL' : 'ATTENTION REQUIRED'))} \u2022 ${Number(s.total || 0)} checks \u2022 ${Number(s.requiredFailed || 0)} required failed \u2022 ${Number(s.optionalFailed || 0)} optional failed</div>` + rows;
+  } catch (e) {
+    if (body) body.innerHTML = '<div style="color:#F87171;">Doctor unavailable: ' + esc(String(e)) + '</div>';
+  }
 }
 function startCustomFocusApp() {
   const mins = Number(document.getElementById('customFocusMins').value) || 45;
@@ -6139,12 +7917,28 @@ function renderAppTelegramUI() {
   document.getElementById('appTgActiveName').textContent = activeT.name;
   document.getElementById('appTgActiveType').textContent = `${activeT.type || 'Personal DM'} \u2022 ${(activeT.messages || []).length} messages loaded`;
   const msgs = activeT.messages || [];
-  msgBox.innerHTML = msgs.length ? msgs.map(m =>
-    `<div class="${m.direction === 'out' ? 'tg-bubble-out' : 'tg-bubble-in'}" dir="auto">
+  const olderBtn = document.getElementById('tgLoadOlderBtn');
+  if (olderBtn) olderBtn.style.display = msgs.length >= 25 ? 'block' : 'none';
+  msgBox.innerHTML = msgs.length ? msgs.map(m => {
+    const mid = Number(m.id) || 0;
+    const mediaHtml = (m.media === 'photo' && m.thumb)
+      ? `<img src="${esc(m.thumb)}" loading="lazy" alt="photo" style="max-width:220px;max-height:220px;border-radius:10px;margin-bottom:4px;display:block;object-fit:cover;" onerror="this.style.display='none'" />`
+      : (m.media ? `<div class="mono" style="font-size:9.5px;font-weight:800;color:#7DD3FC;margin-bottom:3px;">[${esc(String(m.media).toUpperCase())}${m.fileName ? ' - ' + esc(m.fileName) : ''}]</div>` : '');
+    const replyHtml = m.replyTo
+      ? `<div class="mono" style="font-size:9px;color:#94A3B8;border-left:2px solid #38BDF8;padding-left:5px;margin-bottom:3px;">replying to #${esc(String(m.replyTo))}</div>`
+      : '';
+    const actions = mid ? `<div class="mono" style="display:flex;gap:8px;margin-top:3px;font-size:9px;color:#64748B;">
+        <span style="cursor:pointer;" onclick="tgSetReply(${mid})">REPLY</span>
+        <span style="cursor:pointer;color:#F87171;" onclick="tgDeleteMessage(${mid})">DELETE</span>
+      </div>` : '';
+    return `<div class="${m.direction === 'out' ? 'tg-bubble-out' : 'tg-bubble-in'}" dir="auto">
       ${m.direction === 'in' ? `<div style="font-size:10px;font-weight:800;color:#38BDF8;margin-bottom:2px;">${esc(m.from)}</div>` : ''}
+      ${replyHtml}${mediaHtml}
       <div style="white-space:pre-wrap;word-break:break-word;">${esc(m.text)}</div>
       <div class="mono" style="font-size:9px;color:#94A3B8;text-align:right;margin-top:3px;">${esc(m.ts || '')} ${m.direction === 'out' ? '\u2713\u2713' : ''}</div>
-    </div>`).join('')
+      ${actions}
+    </div>`;
+  }).join('')
     : '<div class="mono" style="color:#64748B;margin:auto;text-align:center;">No messages loaded - click this chat again to pull the full history.</div>';
   msgBox.scrollTop = msgBox.scrollHeight;
 }
@@ -6162,6 +7956,106 @@ async function selectAppTgThread(tid) {
   } catch {}
 }
 
+let tgReplyTo = null;
+let tgSearchResults = null;
+let tgTypingSentAt = 0;
+
+function tgSetReply(messageId) {
+  tgReplyTo = Number(messageId) || null;
+  const chip = document.getElementById('tgReplyChip');
+  const lbl = document.getElementById('tgReplyChipLbl');
+  if (chip && lbl) {
+    lbl.textContent = 'Replying to message #' + tgReplyTo;
+    chip.style.display = tgReplyTo ? 'flex' : 'none';
+  }
+  const inp = document.getElementById('tgMsgInp');
+  if (inp) inp.focus();
+}
+
+function tgClearReply() {
+  tgReplyTo = null;
+  const chip = document.getElementById('tgReplyChip');
+  if (chip) chip.style.display = 'none';
+}
+
+function tgMaybeTyping() {
+  if (!appSelectedThreadId) return;
+  const now = Date.now();
+  if (now - tgTypingSentAt < 4500) return;
+  tgTypingSentAt = now;
+  fetch('http://127.0.0.1:17780/api/telegram_typing', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ threadId: String(appSelectedThreadId) })
+  }).catch(() => {});
+}
+
+async function tgDeleteMessage(messageId) {
+  if (!appSelectedThreadId) return;
+  if (!confirm('Delete this message for everyone?')) return;
+  const lbl = document.getElementById('tgAuthStatusLbl');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_delete', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: String(appSelectedThreadId), messageIds: [Number(messageId)] })
+    })).json();
+    if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+    if (lbl) lbl.textContent = d.ok ? ('Deleted ' + d.deleted + ' message(s).') : (d.reply || 'Delete failed.');
+  } catch (e) {
+    if (lbl) lbl.textContent = 'Delete failed: ' + e;
+  }
+}
+
+async function tgLoadOlder() {
+  const t = appTgThreads.find(x => String(x.id) === String(appSelectedThreadId));
+  if (!t || !(t.messages || []).length) return;
+  const btn = document.getElementById('tgLoadOlderBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Loading...'; }
+  const beforeId = Math.min.apply(null, t.messages.map(m => Number(m.id) || Number.MAX_SAFE_INTEGER));
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_select', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: String(appSelectedThreadId), limit: 60, beforeId: beforeId })
+    })).json();
+    if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+  } catch {}
+  if (btn) { btn.disabled = false; btn.textContent = 'Load older messages'; }
+}
+
+async function tgServerSearch() {
+  const inp = document.getElementById('appTgSearch');
+  const q = (inp && inp.value || '').trim();
+  const box = document.getElementById('appTgMessagesBox');
+  if (!box) return;
+  if (q.length < 2) return;
+  box.innerHTML = '<div class="mono" style="color:#64748B;margin:auto;">Searching Telegram for "' + esc(q) + '"...</div>';
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_search', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: q, limit: 40 })
+    })).json();
+    if (!d.ok) {
+      box.innerHTML = '<div class="mono" style="color:#F87171;margin:auto;text-align:center;">' + esc(d.reply || 'Search failed.') + '</div>';
+      return;
+    }
+    tgSearchResults = d;
+    const chatHits = (d.chats || []).map(c =>
+      `<div class="tg-row" onclick="selectAppTgThread('${esc(String(c.id))}')">
+         <div style="width:30px;height:30px;border-radius:50%;background:#38BDF8;display:flex;align-items:center;justify-content:center;font-weight:900;color:#020617;">${esc((c.name || 'T').slice(0, 1).toUpperCase())}</div>
+         <div style="flex:1;min-width:0;"><div style="font-size:11.5px;font-weight:800;color:#FFF;">${esc(c.name)}</div>
+         <div class="mono" style="font-size:9px;color:#94A3B8;">${esc(c.type || 'Chat')}</div></div></div>`).join('');
+    const msgHits = (d.messages || []).map(m =>
+      `<div class="tg-bubble-${m.direction === 'out' ? 'out' : 'in'}" style="cursor:pointer;" onclick="selectAppTgThread('${esc(String(m.threadId))}')">
+         <div style="font-size:10px;font-weight:800;color:#38BDF8;">${esc(m.chatName)} \u2022 ${esc(m.ts)}</div>
+         <div style="white-space:pre-wrap;word-break:break-word;">${esc(m.text)}</div></div>`).join('');
+    box.innerHTML = (chatHits ? '<div class="mono" style="font-size:10px;color:#64748B;">CHATS</div>' + chatHits : '')
+      + (msgHits ? '<div class="mono" style="font-size:10px;color:#64748B;margin-top:6px;">MESSAGES (' + (d.messages || []).length + ')</div>' + msgHits : '')
+      || '<div class="mono" style="color:#64748B;margin:auto;">No results for "' + esc(q) + '".</div>';
+    box.scrollTop = 0;
+  } catch (e) {
+    box.innerHTML = '<div class="mono" style="color:#F87171;margin:auto;">Search failed: ' + esc(String(e)) + '</div>';
+  }
+}
+
 async function queueOrSendTg() {
   const inp = document.getElementById('tgMsgInp');
   const msg = inp.value.trim();
@@ -6169,10 +8063,13 @@ async function queueOrSendTg() {
   inp.value = '';
   const lbl = document.getElementById('tgAuthStatusLbl');
   try {
+    const payload = { recipient: String(appSelectedThreadId), message: msg };
+    if (tgReplyTo) payload.replyTo = tgReplyTo;
     const d = await (await fetch('http://127.0.0.1:17780/api/telegram', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ recipient: String(appSelectedThreadId), message: msg })
+      body: JSON.stringify(payload)
     })).json();
+    tgClearReply();
     if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
     if (lbl) lbl.textContent = d.reply || (d.ok ? 'Sent.' : 'Send failed.');
   } catch (e) {
@@ -6262,6 +8159,11 @@ function connectControlWebSocket() {
 connectControlWebSocket();
 refreshTelegramInbox();
 setInterval(() => refreshTelegramInbox(), 15000);
+setInterval(() => loadFocusStats(), 60000);
+setTimeout(() => { syncShieldControls(); runDoctorPanel().then(() => {
+  const panel = document.getElementById('doctorPanel');
+  if (panel) panel.classList.add('hidden');
+}); }, 2200);
 
 function addWfStep(stepName) {
   const inp = document.getElementById('wfStepsInp');
@@ -6642,3 +8544,910 @@ async function saveVaultConfig() {
 </body>
 </html>
 ```
+
+### FILE: C:\Jarvis\Start_Jarvis.bat
+
+```bat
+@echo off
+title J.A.R.V.I.S. // Bootloader & Dependency Sync
+echo [1/4] Stopping previous Jarvis processes...
+taskkill /F /T /IM electron.exe >nul 2>&1
+taskkill /F /T /IM pythonw.exe >nul 2>&1
+taskkill /F /T /IM python.exe >nul 2>&1
+
+echo [2/4] Running boot doctor (self-check)...
+set "JARVIS_PY=python"
+if exist "C:\Jarvis\venv\Scripts\python.exe" set "JARVIS_PY=C:\Jarvis\venv\Scripts\python.exe"
+"%JARVIS_PY%" "C:\Jarvis\doctor.py" --quiet --fast
+if errorlevel 1 (
+    echo      [!] Doctor found issues - writing C:\Jarvis\storage\doctor_last.json
+    "%JARVIS_PY%" "C:\Jarvis\doctor.py" --json --fast > "C:\Jarvis\storage\doctor_last.json" 2>nul
+    echo      [!] Run "%JARVIS_PY%" C:\Jarvis\doctor.py to see the full report.
+)
+
+echo [3/4] Verifying Telethon MTProto library...
+if exist "C:\Jarvis\venv\Scripts\python.exe" (
+    "C:\Jarvis\venv\Scripts\python.exe" -m pip install telethon --quiet
+    start "" "C:\Jarvis\venv\Scripts\pythonw.exe" "C:\Jarvis\core\server.py"
+    start "" "C:\Jarvis\venv\Scripts\pythonw.exe" "C:\Jarvis\services\spotify\spotify_daemon.py"
+) else (
+    python -m pip install telethon --quiet
+    start "" pythonw "C:\Jarvis\core\server.py"
+    start "" pythonw "C:\Jarvis\services\spotify\spotify_daemon.py"
+)
+
+echo [4/4] Launching J.A.R.V.I.S. HUD & Master Control Center...
+timeout /t 2 /nobreak >nul
+cd /d "C:\Jarvis\hud_app"
+if exist "C:\Jarvis\hud_app\node_modules\electron\dist\electron.exe" (
+    start "" "C:\Jarvis\hud_app\node_modules\electron\dist\electron.exe" "C:\Jarvis\hud_app" --control-center
+) else (
+    start "" cmd /c "npm start -- --control-center"
+)
+```
+
+### FILE: C:\Jarvis\requirements.txt
+
+```text
+# J.A.R.V.I.S. OS - runtime dependencies (Windows 11, Python 3.11+)
+# Install with:  pip install -r requirements.txt
+# The boot doctor (`python doctor.py`) tells you exactly which of these is missing.
+
+# --- core API / orchestration
+fastapi>=0.110,<1.0
+uvicorn[standard]>=0.27,<1.0
+requests>=2.31,<3
+psutil>=5.9,<8
+numpy>=1.26,<3
+
+# --- desktop control, screen vision, clipboard
+pyautogui>=0.9.54,<1.0
+pillow>=10.0,<13
+pyperclip>=1.8.2,<2
+
+# --- personal Telegram (MTProto: QR login, DMs, groups, media)
+telethon>=1.36,<2
+
+# --- neural voice + speech
+edge-tts>=6.1,<8
+sounddevice>=0.4.6,<1
+soundfile>=0.12,<1
+pygame>=2.5,<3
+faster-whisper>=1.0,<2
+
+# --- crypto for the planner vault / DPAPI helpers
+cryptography>=42,<51
+```
+
+### FILE: C:\Jarvis\requirements-dev.txt
+
+```text
+# Development / CI only.  pip install -r requirements-dev.txt
+-r requirements.txt
+pytest>=8.0,<10
+httpx>=0.27,<1
+```
+
+### FILE: C:\Jarvis\.github\workflows\ci.yml
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+jobs:
+  python:
+    name: Python (compile + tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install fastapi "uvicorn[standard]" requests psutil numpy telethon pytest httpx
+      - name: Byte-compile every module
+        run: python -m compileall -q core agents services ui doctor.py
+      - name: Run the test suite
+        run: python -m pytest tests -q
+
+  hud:
+    name: HUD (syntax + static contracts)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Syntax-check the Electron main process and preload bridge
+        run: |
+          node --check hud_app/main.js
+          node --check hud_app/preload.js
+      - name: Syntax-check both inline renderer scripts
+        run: |
+          python - <<'PY'
+          import re, pathlib, sys
+          ok = True
+          for page in ("hud_app/index.html", "hud_app/control.html"):
+              html = pathlib.Path(page).read_text(encoding="utf-8")
+              scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+              if not scripts:
+                  print(f"no inline script found in {page}")
+                  sys.exit(1)
+              out = pathlib.Path("/tmp") / (pathlib.Path(page).stem + ".js")
+              out.write_text(scripts[-1], encoding="utf-8")
+              print(out)
+          PY
+          node --check /tmp/index.js
+          node --check /tmp/control.js
+      - name: Verify the pages declare a CSP and no Node access
+        run: |
+          ! grep -q "require('electron')" hud_app/index.html hud_app/control.html
+          grep -q "Content-Security-Policy" hud_app/index.html
+          grep -q "Content-Security-Policy" hud_app/control.html
+```
+
+### FILE: C:\Jarvis\tests\conftest.py
+
+```python
+"""Shared pytest fixtures for the J.A.R.V.I.S. core test suite.
+
+The tests exercise `core/server.py` in-process through FastAPI's TestClient, so
+they never open ports, never spawn subprocesses and never touch the network.
+"""
+
+import os
+import sys
+
+import pytest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+
+@pytest.fixture(scope="session")
+def server():
+    import core.server as server_module
+    return server_module
+
+
+@pytest.fixture(scope="session")
+def client(server):
+    from fastapi.testclient import TestClient
+    return TestClient(server.api)
+
+
+@pytest.fixture(scope="session")
+def auth(server):
+    return {"X-Jarvis-Token": server.API_TOKEN}
+
+
+@pytest.fixture()
+def clean_focus(server):
+    """Leave the focus subsystem in standby before and after each test."""
+    server.control_focus_timer("stop")
+    yield
+    server.control_focus_timer("stop")
+```
+
+### FILE: C:\Jarvis\tests\test_security.py
+
+```python
+"""Tier 0: local API token, CORS allow-list, destructive-endpoint guards."""
+
+
+def test_health_is_public(client):
+    r = client.get("/api/health")
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+
+
+def test_status_requires_token(client):
+    assert client.get("/api/status").status_code == 401
+    assert client.get("/api/status", headers={"X-Jarvis-Token": "nope"}).status_code == 401
+
+
+def test_status_accepts_header_and_query_token(client, auth, server):
+    assert client.get("/api/status", headers=auth).status_code == 200
+    assert client.get(f"/api/status?token={server.API_TOKEN}").status_code == 200
+
+
+def test_api_docs_are_disabled(client):
+    assert client.get("/openapi.json").status_code == 404
+    assert client.get("/docs").status_code == 404
+
+
+def test_cross_site_origin_gets_no_cors_permission(client, auth):
+    r = client.get("/api/status", headers={**auth, "Origin": "https://evil.example"})
+    assert r.headers.get("access-control-allow-origin") is None
+
+
+def test_shutdown_requires_confirmation(client, auth):
+    r = client.post("/api/shutdown", json={}, headers=auth)
+    assert r.status_code == 400
+    assert r.json()["error"] == "confirmation_required"
+
+
+def test_websocket_rejects_missing_token(client):
+    with pytest_raises_disconnect(client):
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_json()
+
+
+def test_websocket_accepts_token(client, server):
+    with client.websocket_connect(f"/ws?token={server.API_TOKEN}") as ws:
+        payload = ws.receive_json()
+    assert "focus" in payload
+
+
+def test_patch_target_allowlist(server):
+    allow, _ = server.safe_patch_target(r"C:\Jarvis\core\server.py")
+    assert allow
+    for blocked in (r"C:\Jarvis\.git\config", r"C:\Jarvis\storage\ai_config.json",
+                    r"C:\Jarvis\node_modules\x.js", r"C:\Windows\system32\drivers\etc\hosts"):
+        ok, reason = server.safe_patch_target(blocked)
+        assert not ok and reason
+
+
+# --- tiny helper so the websocket assertion reads well -----------------------
+import contextlib
+
+from starlette.websockets import WebSocketDisconnect
+
+
+@contextlib.contextmanager
+def pytest_raises_disconnect(client):
+    try:
+        yield
+    except WebSocketDisconnect:
+        return
+    raise AssertionError("WebSocket connection should have been rejected")
+```
+
+### FILE: C:\Jarvis\tests\test_config.py
+
+```python
+"""Tier 0/4: config persistence with typed values and secret handling."""
+
+
+def test_secret_roundtrip(server):
+    server.save_ai_config({"groq_api_key": "gsk_unit_test", "voice_speed_pct": "12"})
+    cfg = server.load_ai_config()
+    assert cfg["groq_api_key"] == "gsk_unit_test"
+    assert cfg["voice_speed_pct"] == "12"
+    server.save_ai_config({"groq_api_key": ""})
+
+
+def test_clean_api_key_strips_prefixes(server):
+    assert server.clean_api_key("  Bearer abc123  ") == "abc123"
+    assert server.clean_api_key('"quoted"') == "quoted"
+
+
+def test_typed_values_survive_save(server):
+    server.save_ai_config({"ai_prefer_local": True, "ai_provider_order": ["groq", "ollama"]})
+    cfg = server.load_ai_config()
+    assert cfg["ai_prefer_local"] is True
+    assert cfg["ai_provider_order"] == ["groq", "ollama"]
+    server.save_ai_config({"ai_prefer_local": False,
+                           "ai_provider_order": "openrouter,groq,gemini,nvidia_nim,openai,ollama"})
+
+
+def test_secret_keys_are_detected(server):
+    assert server._is_secret_key("groq_api_key")
+    assert server._is_secret_key("github_token")
+    assert server._is_secret_key("telegram_api_hash")
+    assert not server._is_secret_key("voice_speed_pct")
+
+
+def test_api_token_file_exists_with_expected_shape(server):
+    assert len(server.API_TOKEN) >= 32
+    assert all(c in "0123456789abcdef" for c in server.API_TOKEN)
+
+
+def test_ai_route_persists_preference(client, auth, server):
+    client.post("/api/ai_route", json={"preferLocal": True, "order": ["groq", "ollama"]}, headers=auth)
+    cfg = server.load_ai_config()
+    assert cfg["ai_prefer_local"] is True
+    assert cfg["ai_provider_order"] == ["groq", "ollama"]
+    client.post("/api/ai_route", json={
+        "preferLocal": False, "resetCooldowns": True,
+        "order": "openrouter,groq,gemini,nvidia_nim,openai,ollama"}, headers=auth)
+    cfg = server.load_ai_config()
+    assert cfg["ai_provider_order"] == ["openrouter", "groq", "gemini", "nvidia_nim", "openai", "ollama"]
+```
+
+### FILE: C:\Jarvis\tests\test_focus.py
+
+```python
+"""Tier 2: focus shield depth - levels, categories, pause budget, stats."""
+
+
+def test_start_applies_level_and_categories(client, auth, clean_focus):
+    r = client.post("/api/focus", json={
+        "action": "start", "minutes": 20, "label": "Exam Lock", "goal": "linear algebra",
+        "shieldLevel": "deep", "blockTabs": False, "allowedProcs": ["slack.exe"],
+    }, headers=auth)
+    assert r.status_code == 200
+    focus = r.json()["focus"]
+    assert focus["active"] is True
+    assert focus["shieldLevel"] == "deep"
+    assert focus["blockApps"] is True and focus["blockTabs"] is False
+    assert focus["allowedProcs"] == ["slack.exe"]
+    assert focus["blockedCount"] == 0 and focus["blockedLog"] == []
+
+
+def test_invalid_level_falls_back_to_standard(client, auth, clean_focus):
+    r = client.post("/api/focus", json={"action": "start", "minutes": 5, "shieldLevel": "turbo"}, headers=auth)
+    assert r.json()["focus"]["shieldLevel"] == "standard"
+
+
+def test_configure_updates_shield(client, auth, clean_focus):
+    client.post("/api/focus", json={"action": "start", "minutes": 5}, headers=auth)
+    r = client.post("/api/focus", json={
+        "action": "configure", "shieldLevel": "light", "blockNotifications": False,
+        "allowedProcs": ["Zoom.exe", " slack.exe "], "pauseBudgetMin": 3,
+    }, headers=auth)
+    focus = r.json()["focus"]
+    assert focus["shieldLevel"] == "light"
+    assert focus["blockNotifications"] is False
+    assert focus["allowedProcs"] == ["zoom.exe", "slack.exe"]
+    assert focus["pauseBudgetSec"] == 180
+
+
+def test_pause_tracks_budget(client, auth, clean_focus):
+    client.post("/api/focus", json={"action": "start", "minutes": 5}, headers=auth)
+    r = client.post("/api/focus", json={"action": "pause"}, headers=auth)
+    assert r.json()["focus"]["paused"] is True
+    assert "pause budget" in r.json()["reply"].lower()
+    r = client.post("/api/focus", json={"action": "pause"}, headers=auth)
+    assert r.json()["focus"]["paused"] is False
+    assert r.json()["focus"]["pausedTotalSec"] >= 0
+
+
+def test_add_time_and_stop(client, auth, clean_focus):
+    client.post("/api/focus", json={"action": "start", "minutes": 10}, headers=auth)
+    before = client.get("/api/focus", headers=auth).json()["focus"]["totalSec"]
+    client.post("/api/focus", json={"action": "add_time", "extraMinutes": 5}, headers=auth)
+    after = client.get("/api/focus", headers=auth).json()["focus"]["totalSec"]
+    assert after == before + 300
+    r = client.post("/api/focus", json={"action": "stop"}, headers=auth)
+    assert r.json()["focus"]["active"] is False
+
+
+def test_shield_view_exposes_config(client, auth, clean_focus):
+    client.post("/api/focus", json={"action": "start", "minutes": 5, "shieldLevel": "deep"}, headers=auth)
+    shield = client.get("/api/focus", headers=auth).json()["shield"]
+    assert shield["level"] == "deep"
+    assert shield["tickMs"] == 400
+    assert shield["pauseBudgetSec"] >= 0
+
+
+def test_block_events_and_stats(client, auth, server, clean_focus):
+    client.post("/api/focus", json={"action": "start", "minutes": 5}, headers=auth)
+    server.push_focus_block_event("App: steam.exe")
+    server.push_focus_block_event("YOUTUBE (Chrome)")
+    assert server.FOCUS_STATE["blockedCount"] == 2
+    assert server.FOCUS_STATE["blockedLog"][0]["item"] == "YOUTUBE (Chrome)"
+    assert "at" in server.FOCUS_STATE["blockedLog"][0]
+    stats = client.get("/api/focus/stats", headers=auth).json()
+    assert stats["ok"] is True
+    assert "week" in stats and len(stats["week"]) == 7
+    assert stats["today"]["blocked"] >= 2
+
+
+def test_focus_flag_and_crash_recovery(client, auth, server, clean_focus):
+    client.post("/api/focus", json={"action": "start", "minutes": 5, "label": "Crash Test"}, headers=auth)
+    flag = server.read_json(server.FOCUS_FLAG_FILE, {})
+    assert flag["active"] is True
+    server.restore_focus_after_crash()
+    assert server.FOCUS_STATE["active"] is False
+    assert "Recovered" in server.FOCUS_STATE["shieldStatus"]
+    assert not server.os.path.exists(server.FOCUS_FLAG_FILE)
+
+
+def test_voice_focus_commands(server, clean_focus):
+    assert "deactivated" in server._focus_voice_control("stop focus mode").lower()
+    server._focus_voice_control("start focus for 15 minutes to finish the report")
+    assert server.FOCUS_STATE["active"] is True
+    assert "minutes" in server._focus_voice_control("how long left in focus").lower()
+    reply = server._focus_voice_control("shield level deep")
+    assert server.FOCUS_STATE["shieldLevel"] == "deep"
+    assert "configured" in reply.lower()
+    assert "streak" in server._focus_voice_control("focus stats").lower()
+    server.control_focus_timer("stop")
+```
+
+### FILE: C:\Jarvis\tests\test_intelligence.py
+
+```python
+"""Tier 4: provider circuit breaker, relevance memory, briefing, memory search."""
+
+import time
+
+
+def test_ai_health_shape(client, auth):
+    data = client.get("/api/ai_health", headers=auth).json()
+    assert data["ok"] is True
+    assert set(data["providers"]) == {"openrouter", "groq", "gemini", "nvidia_nim", "openai", "ollama"}
+    for prov in data["providers"].values():
+        assert {"calls", "ok", "fail", "successRate", "ready", "cooldownSec"} <= set(prov)
+
+
+def test_circuit_breaker_cools_failing_provider(server, monkeypatch):
+    server.save_ai_config({"ai_prefer_local": False,
+                           "ai_provider_order": "openrouter,groq,gemini,nvidia_nim,openai,ollama"})
+    monkeypatch.setattr(server, "is_ollama_port_open", lambda: False)
+    calls = {"openrouter": 0}
+
+    def fake(prov, *args, **kwargs):
+        if prov == "openrouter":
+            calls["openrouter"] += 1
+            return False, "", ""
+        return True, "answer from " + prov, prov.upper()
+
+    monkeypatch.setattr(server, "call_single_provider", fake)
+    server.AI_PROVIDER_STATS["openrouter"].update(
+        {"calls": 0, "ok": 0, "fail": 0, "cooldownUntil": 0.0, "consecutiveFails": 0})
+
+    for i in range(4):
+        text, label = server.query_smart_hybrid_llm(
+            "deep architecture question %d about distributed storage" % i, "sys",
+            [{"role": "user", "content": "question"}])
+        assert text and label
+
+    report = server.ai_provider_report()
+    # Two consecutive failures trip the breaker; later calls must skip the provider.
+    assert calls["openrouter"] == 2
+    assert report["openrouter"]["ready"] is False
+    assert report["openrouter"]["cooldownSec"] > 0
+    server.AI_PROVIDER_STATS["openrouter"].update({"cooldownUntil": 0.0, "consecutiveFails": 0})
+
+
+def test_local_first_routing_for_trivial_prompts(server, monkeypatch):
+    server.AI_PROVIDER_STATS["ollama"].update({"cooldownUntil": 0.0, "consecutiveFails": 0})
+    monkeypatch.setattr(server, "is_ollama_port_open", lambda: True)
+    monkeypatch.setattr(server, "call_single_provider",
+                        lambda prov, *a, **k: (True, "ok from " + prov, prov.upper()))
+    text, label = server.query_smart_hybrid_llm("hello", "sys", [{"role": "user", "content": "hello"}])
+    assert label == "OLLAMA"
+
+
+def test_memory_context_is_ranked(server):
+    ctx = server.get_memory_context_string("crypto portfolio risk")
+    assert "risk" in ctx.lower() or "crypto" in ctx.lower()
+    assert ctx.count("|") < 12
+
+
+def test_memory_search_endpoint(client, auth):
+    data = client.get("/api/memory/search?q=crypto", headers=auth).json()
+    assert data["ok"] is True and data["nodes"]
+    assert any("crypto" in (n.get("detail", "").lower()) for n in data["nodes"])
+    assert client.get("/api/memory/search?q=", headers=auth).json()["nodes"]
+
+
+def test_briefing_preview_and_settings(client, auth, server):
+    data = client.get("/api/briefing", headers=auth).json()
+    assert "Good " in data["preview"]
+    r = client.post("/api/briefing", json={"time": "07:45", "enabled": True}, headers=auth).json()
+    assert r["briefing"]["time"] == "07:45"
+    assert server.load_briefing_state()["time"] == "07:45"
+
+
+def test_briefing_worker_delivers_once(server, monkeypatch):
+    delivered = []
+    monkeypatch.setattr(server, "speak_async", lambda *a, **k: delivered.append(a and a[0]))
+    slept = {"n": 0}
+
+    def fake_sleep(_seconds):
+        slept["n"] += 1
+        if slept["n"] > 1:          # deliver once, then leave the loop
+            raise SystemExit
+
+    monkeypatch.setattr(server.time, "sleep", fake_sleep)
+    if server.os.path.exists(server.BRIEFING_FILE):
+        server.os.remove(server.BRIEFING_FILE)
+    server.BRIEFING_STATE.update({"enabled": True, "time": "00:00", "lastSentDate": ""})
+    try:
+        server.briefing_worker()
+    except SystemExit:
+        pass
+    assert delivered and "Good " in delivered[0]
+    assert server.BRIEFING_STATE["lastSentDate"] == time.strftime("%Y-%m-%d")
+    assert server.load_briefing_state()["lastSentDate"] == time.strftime("%Y-%m-%d")
+    server.BRIEFING_STATE.update({"enabled": True, "time": "08:00", "lastSentDate": ""})
+```
+
+### FILE: C:\Jarvis\tests\test_telegram.py
+
+```python
+"""Tier 3: Telegram depth - graceful degradation, media mapping, live mirroring."""
+
+import asyncio
+import types
+
+import pytest
+
+
+@pytest.fixture()
+def offline(server, monkeypatch):
+    """Simulate an offline / unlinked Telegram without touching the network."""
+    def boom(coro, timeout=25):
+        try:
+            coro.close()
+        except Exception:
+            pass
+        raise RuntimeError("offline (test)")
+    monkeypatch.setattr(server, "run_tg_coro", boom)
+    return server
+
+
+def test_search_requires_two_characters(client, auth, offline):
+    r = client.post("/api/telegram_search", json={"query": "a"}, headers=auth).json()
+    assert r["ok"] is False
+
+
+def test_endpoints_degrade_when_offline(client, auth, offline):
+    assert client.post("/api/telegram_search", json={"query": "hello"}, headers=auth).json()["ok"] is False
+    assert client.post("/api/telegram_mark_read", json={"threadId": "1"}, headers=auth).json()["ok"] is False
+    assert client.post("/api/telegram_delete", json={"threadId": "1", "messageIds": [1]},
+                       headers=auth).json()["ok"] is False
+    assert client.post("/api/telegram_forward",
+                       json={"threadId": "1", "fromThreadId": "2", "messageIds": [1]},
+                       headers=auth).json()["ok"] is False
+    assert client.post("/api/telegram", json={"recipient": "1", "message": "hi", "replyTo": 4},
+                       headers=auth).status_code == 200
+
+
+def test_media_endpoint_404_and_traversal_safe(client, auth, offline):
+    assert client.get("/api/tg_media?threadId=1&messageId=9", headers=auth).status_code == 404
+    assert client.get("/api/tg_media?threadId=&messageId=0", headers=auth).status_code == 400
+    assert client.get("/api/tg_media/..%2F..%2Fcore%2Fserver.py", headers=auth).status_code == 404
+
+
+def test_media_kind_mapping(server):
+    photo = types.SimpleNamespace(media=object(), photo=object(), video=None, voice=None,
+                                  video_note=None, gif=None, sticker=None, audio=None, document=None)
+    nothing = types.SimpleNamespace(media=None, photo=None, video=None, voice=None,
+                                    video_note=None, gif=None, sticker=None, audio=None, document=None)
+    assert server.tg_media_kind(photo) == "photo"
+    assert server.tg_media_kind(nothing) == ""
+
+
+def test_incoming_message_updates_cache(server):
+    server.TELEGRAM_THREADS[:] = [{
+        "id": "555", "chat_id": "555", "name": "Unit Test DM", "type": "Personal DM",
+        "unread": 0, "messages": [],
+    }]
+    message = types.SimpleNamespace(id=91, message="live hello", media=None, date=None,
+                                    out=False, reply_to_msg_id=None)
+
+    async def get_sender():
+        return types.SimpleNamespace(first_name="Neda", title=None, username=None)
+
+    message.get_sender = get_sender
+    event = types.SimpleNamespace(chat_id=555, message=message)
+
+    asyncio.run(server._async_handle_incoming(event))
+
+    thread = server.TELEGRAM_THREADS[0]
+    assert thread["unread"] == 1
+    assert thread["messages"][-1]["text"] == "live hello"
+    assert thread["messages"][-1]["direction"] == "in"
+    assert server.STATE["tgUnread"] >= 1
+    assert server.TELEGRAM_MESSAGES[-1]["threadId"] == "555"
+
+
+def test_select_accepts_pagination(client, auth, offline):
+    r = client.post("/api/telegram_select", json={"threadId": "1", "limit": 40, "beforeId": 500},
+                    headers=auth)
+    assert r.status_code == 200
+    assert "messages" in r.json()
+```
+
+### FILE: C:\Jarvis\tests\test_doctor.py
+
+```python
+"""Tier 1: doctor engine + CLI contract used by /api/doctor and Start_Jarvis."""
+
+import json
+import subprocess
+import sys
+import os
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+
+
+def test_collect_report_shape():
+    from core.diagnostics import collect_report
+    report = collect_report(deep=False)
+    assert report["ok"] in (True, False)
+    assert report["summary"]["total"] == len(report["checks"])
+    assert {"requiredFailed", "optionalFailed"} <= set(report["summary"])
+    names = {c["name"] for c in report["checks"]}
+    assert "Python runtime" in names
+    assert any(n.startswith("port:17780") for n in names)
+    for check in report["checks"]:
+        assert {"name", "ok", "detail", "fix"} <= set(check)
+
+
+def test_doctor_endpoint_requires_token(client, auth):
+    assert client.get("/api/doctor").status_code == 401
+    data = client.get("/api/doctor", headers=auth).json()
+    assert "checks" in data and "summary" in data
+
+
+def test_doctor_cli_json_is_parseable():
+    proc = subprocess.run([sys.executable, os.path.join(ROOT, "doctor.py"), "--json", "--fast"],
+                          capture_output=True, text=True, timeout=120)
+    report = json.loads(proc.stdout)
+    assert "checks" in report
+    assert proc.returncode in (0, 1)
+
+
+def test_doctor_cli_quiet_returns_exit_code():
+    proc = subprocess.run([sys.executable, os.path.join(ROOT, "doctor.py"), "--quiet", "--fast"],
+                          capture_output=True, text=True, timeout=120)
+    assert proc.returncode in (0, 1)
+    assert proc.stdout.strip() == ""
+```
+
+### FILE: C:\Jarvis\tests\test_ui_contract.py
+
+```python
+"""Static contracts for the Electron HUD: CSP, preload bridge, token injection."""
+
+import os
+import re
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+HUD = os.path.join(ROOT, "hud_app")
+
+
+def read(name):
+    with open(os.path.join(HUD, name), encoding="utf-8") as f:
+        return f.read()
+
+
+def test_both_pages_declare_a_csp():
+    for page in ("index.html", "control.html"):
+        html = read(page)
+        assert "Content-Security-Policy" in html
+        assert "default-src 'self'" in html
+        assert "connect-src 'self' http://127.0.0.1:*" in html
+
+
+def test_renderers_no_longer_require_node():
+    for page in ("index.html", "control.html"):
+        html = read(page)
+        assert "require('electron')" not in html
+        assert "window.jarvisIpc" in html
+
+
+def test_main_process_isolates_renderers():
+    main = read("main.js")
+    assert main.count("nodeIntegration: false") >= 2
+    assert main.count("contextIsolation: true") >= 2
+    assert "preload: path.join(__dirname, 'preload.js')" in main
+    assert "onBeforeSendHeaders" in main
+    assert "X-Jarvis-Token" in main
+
+
+def test_preload_exposes_narrow_bridge():
+    preload = read("preload.js")
+    assert "contextBridge.exposeInMainWorld" in preload
+    assert "nodeIntegration" not in preload
+    for channel in ("get-ui-settings", "save-ui-settings", "jarvis-chat", "relink-spotify"):
+        assert channel in preload
+    assert "require('fs')" not in preload
+
+
+def test_island_text_is_clamped():
+    html = read("index.html")
+    assert "text-overflow: ellipsis" in html
+    # The dynamic island must never push the right-hand buttons off the pill.
+    assert re.search(r"min-width: 0", html) is not None
+```
+
+### FILE: C:\Jarvis\README.md
+
+````markdown
+# J.A.R.V.I.S. — Personal AI Operating System
+
+A local-first AI OS for Windows 11: an always-on-top holographic HUD, a full Master
+Control Center, a hybrid cloud/local brain, six specialist bots, a 400 ms Focus Shield,
+and a personal Telegram messenger (DMs, groups, channels, media).
+
+Everything runs on your machine. The only outbound traffic is what you enable:
+your own AI provider keys, GitHub, and Telegram MTProto.
+
+---
+
+## Quick start
+
+```bat
+:: one-time
+cd C:\Jarvis
+pip install -r requirements.txt
+
+:: every time
+Start_Jarvis.bat
+```
+
+`Start_Jarvis.bat` stops stale processes, runs the **boot doctor**, installs/updates
+Telethon, launches the Python core and the Spotify daemon, then opens the Electron
+HUD plus the Control Center (`--control-center`).
+
+If anything looks wrong, run the doctor — it prints one line per subsystem with a fix:
+
+```bat
+python doctor.py            :: human report
+python doctor.py --json     :: machine report (same shape as GET /api/doctor)
+python doctor.py --fix      :: create missing folders first
+python doctor.py --quiet    :: exit code only (0 = all required checks pass)
+```
+
+---
+
+## Architecture
+
+| Piece | File | Port |
+|---|---|---|
+| Core API + WebSocket + HUD/Studio HTML | `core/server.py` | `17780` |
+| Telethon MTProto client (personal Telegram) | `core/server.py` | outbound |
+| Self-diagnostics engine (shared by CLI + API) | `core/diagnostics.py` | — |
+| Doctor CLI | `doctor.py` | — |
+| HUD + Control Center renderer | `hud_app/index.html`, `hud_app/control.html` | — |
+| Electron shell | `hud_app/main.js` (+ `hud_app/preload.js`) | — |
+| Spotify daemon | `services/spotify/spotify_daemon.py` | — |
+| Agent Studio | `agents/studio_server.py` | `17779` |
+| Biometric lab | `ui/` | `17782` |
+| Ollama (optional local brain) | you install it | `11434` |
+
+Startup lock: `127.0.0.1:17777` (a second core exits instead of double-spawning).
+
+---
+
+## Security model (v19.1)
+
+* **Local API token.** On first boot the core writes `storage\api_token.txt`
+  (48 hex chars, user-only ACL). Every `/api/*` and `/ws` request must carry
+  `X-Jarvis-Token`. The Electron main process injects the header for renderer
+  requests via `webRequest.onBeforeSendHeaders`, so page JavaScript never sees it.
+  Public exceptions: `/`, `/studio`, `/api/health`.
+* **Locked-down CORS.** Only `null` (Electron `file://`) and the local origins are
+  allowed — a random website cannot call the API even if it learns the port.
+* **Destructive endpoints require confirmation.** `POST /api/shutdown` needs
+  `{"confirm": "SHUTDOWN"}`.
+* **Secrets at rest.** API keys, GitHub/Vercel/Telegram tokens are encrypted with
+  Windows DPAPI (`dpapi:` prefix, per-user, per-machine) before hitting
+  `storage\ai_config.json`. Legacy plaintext keys are migrated automatically on boot.
+* **Renderer isolation.** `nodeIntegration: false`, `contextIsolation: true`, a
+  narrow `preload.js` bridge with channel allow-lists, CSP on both HTML pages.
+* **Patch applier allow-list.** Upgrade files may only target `C:\Jarvis` (never
+  `.git`, `node_modules`, `storage`, `creations`, or `ai_config.json`).
+* **Git tokens are never in `.git/config`.** If a legacy remote was patched with a
+  token, boot scrubs it (backup: `.git\config.token-backup`) and moves the token into
+  DPAPI storage.
+* **Crash recovery.** Focus Shield writes `storage\focus_flag.json`; if the core dies
+  mid-session, next boot un-mutes Windows notifications and tells you.
+
+The API docs endpoints are intentionally disabled (`/docs`, `/openapi.json` → 404).
+
+---
+
+## Personal Telegram (MTProto)
+
+1. Control Center → **Telegram** → **QR Login** (fastest) or phone number → **Send Code** → 5-digit code / 2FA password.
+2. Every personal DM, group and channel appears in the left chat list with unread counts.
+3. Clicking a chat loads history, marks it read, and enables two-way sending.
+4. Depth features: server-side search across all chats, reply-quoting, delete,
+   forward, typing indicators, photo/document media download, and `Load older messages`
+   paging. Live incoming messages are mirrored into the chat list as they arrive.
+
+For production-grade limits, create your own `api_id` / `api_hash` at
+[my.telegram.org](https://my.telegram.org) and paste them in **Vault → Telegram API**.
+Without them Jarvis uses a shared fallback and logs a warning (it can be rate-limited).
+
+---
+
+## Focus Shield & study timer
+
+* Enforced every **400 ms**: distracting processes are terminated and distracting
+  browser tabs are closed/minimized while notifications are silenced (registry + DND).
+* **Shield levels:** `light` (notifications only), `standard` (default: apps + tabs),
+  `deep` (instant re-block, 350 ms cooldown).
+* Per-category toggles (`blockApps`, `blockTabs`), an allow-list (`allowedProcs`) that is
+  never touched, and a **pause budget** that auto-resumes the session when spent.
+* Milestone callouts at 5 minutes and 1 minute remaining, XP per completed session, and
+  daily stats/streaks in `storage\focus_stats.json` (`GET /api/focus/stats`).
+* Voice commands: “start focus for 45 minutes to finish the report”, “pause focus”,
+  “how long left in focus”, “shield level deep”, “focus stats”, “stop focus”.
+
+---
+
+## Specialist bots
+
+`ATLAS` (coding/3D), `NOVA` (ventures), `PRISM` (visuals), `QUANT` (finance),
+`ORACLE` (research), `SOPHIA` (study). Jarvis auto-hands off, the Dynamic Island and HUD
+avatar swap to the active bot, live progress percentages stream over the WebSocket, and
+you can steer a running bot at any time and return to Jarvis while it keeps working.
+
+---
+
+## Intelligence layer
+
+* Provider cascade: `openrouter → groq → gemini → nvidia_nim → openai → ollama`
+  (configurable through `POST /api/ai_route`).
+* **Circuit breaker:** two consecutive failures cool a provider for 30 s → up to 10 min,
+  then it is retried automatically. `GET /api/ai_health` shows calls, success rate,
+  latency, cooldowns and which credentials exist (never the keys).
+* **Local-first routing:** trivial commands and `ai_prefer_local` prefer Ollama when it
+  is running, saving cloud tokens.
+* **Memory relevance:** the neural memory graph is ranked per prompt instead of dumping
+  the first ten nodes; `GET /api/memory/search?q=` searches it.
+* **Daily briefing:** configurable time (`GET/POST /api/briefing`), spoken summary of
+  focus stats, streak, unread Telegram chats and bot activity.
+
+---
+
+## Tests & CI
+
+```bat
+pip install -r requirements-dev.txt
+python -m pytest tests -q
+```
+
+46 tests cover the API token, CORS, WebSocket auth, destructive-endpoint guards, patch
+allow-list, config crypto/typing, focus depth, Telegram degradation + live mirroring,
+circuit breaker, briefing, doctor contract and the CSP/preload UI contract.
+CI (`.github/workflows/ci.yml`) runs `py_compile`, the pytest suite, and `node --check`
+over `main.js`, `preload.js` and both inline renderer scripts on every push.
+
+---
+
+## Troubleshooting
+
+| Symptom | Try |
+|---|---|
+| HUD shows “CORE OFFLINE” | `python doctor.py` → look at `core server` / `port:17780` |
+| `401 unauthorized` from a script | send `X-Jarvis-Token` (value in `storage\api_token.txt`) |
+| Telegram QR never confirms | check internet, then `python -m pip install -U telethon` |
+| No cloud answers | Vault → paste keys; `GET /api/ai_health` shows which provider is ready |
+| Focus Shield did not restore notifications | `python doctor.py --fix`, then start/stop a session |
+| Electron window is blank | `cd hud_app && npm install`, then rerun `Start_Jarvis.bat` |
+````
+
+---
+
+## File manifest (verify after applying)
+
+| File | Lines | Bytes | SHA-256 (first 16) |
+|---|---|---|---|
+| `core/server.py` | 3996 | 169537 | `e58add7c3b75ea0b` |
+| `core/diagnostics.py` | 368 | 13050 | `abb6c0007010bce8` |
+| `doctor.py` | 100 | 3572 | `c5e6f861bd0ccf0d` |
+| `hud_app/main.js` | 517 | 17249 | `174d2107a8e32fe4` |
+| `hud_app/preload.js` | 47 | 1409 | `0a850fcfd19fc045` |
+| `hud_app/index.html` | 1699 | 90567 | `3b0cd466c2ded15e` |
+| `hud_app/control.html` | 1718 | 102380 | `6ee53f6829d48349` |
+| `Start_Jarvis.bat` | 36 | 1608 | `1d080d64f3af48b3` |
+| `requirements.txt` | 28 | 720 | `9768f18c98dd066d` |
+| `requirements-dev.txt` | 4 | 113 | `d72c67964a4ad318` |
+| `.github/workflows/ci.yml` | 59 | 2049 | `cf24669ad827e611` |
+| `tests/conftest.py` | 39 | 946 | `ea51029891582d59` |
+| `tests/test_security.py` | 69 | 2331 | `a51362c4d46a77ce` |
+| `tests/test_config.py` | 47 | 2007 | `e3a2bff4ffc1fbdb` |
+| `tests/test_focus.py` | 96 | 4688 | `189a42c9a20390e5` |
+| `tests/test_intelligence.py` | 95 | 4183 | `d4c1e5cc212727b6` |
+| `tests/test_telegram.py` | 82 | 3517 | `430c7f72c538aa52` |
+| `tests/test_doctor.py` | 42 | 1574 | `cf8dc47f5a15c89b` |
+| `tests/test_ui_contract.py` | 52 | 1710 | `c5004562a6544dc0` |
+| `README.md` | 164 | 7581 | `d50e79c446d8c0f1` |
+
+Generated for J.A.R.V.I.S. v19.1 — applies on Windows 11 with Python 3.11+.
