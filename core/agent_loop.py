@@ -24,6 +24,10 @@ from core import plan_memory, tool_registry
 from core.tool_registry import execute, list_tools, openai_tools  # noqa: F401
 import core.tools_pc  # noqa: F401  (registers PC tools)
 import core.tools_web  # noqa: F401  (registers web tools)
+try:  # browser tools are optional: Playwright may not be installed yet
+    import core.tools_browser  # noqa: F401
+except Exception:  # pragma: no cover - degraded without the dependency
+    pass
 from core.tools_web import has_internet
 
 MAX_OBSERVATION_CHARS = 1800
@@ -138,6 +142,16 @@ OFFLINE_RULES = (
 )
 
 
+URL_RE = re.compile(
+    r"((?:https?://)?(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|ai|co|app|me|info|news|gov|edu)"
+    r"(?:/[^\s\"']*)?)", re.I)
+
+
+def _guess_url(goal: str):
+    match = URL_RE.search(goal or "")
+    return match.group(1) if match else ""
+
+
 def _guess_path(goal: str) -> str:
     match = re.search(r"([A-Za-z]:\\\\[^\"'\\n]+|/[\\w./-]{3,})", goal or "")
     return match.group(1).strip() if match else ""
@@ -183,6 +197,9 @@ def _guess_filename(goal: str) -> str:
 def offline_plan(goal: str) -> list:
     """Deterministic fallback when no model is reachable."""
     low = (goal or "").lower()
+    target_url = _guess_url(goal)
+    if target_url and re.search(r"\b(open|go to|goto|visit|browse|check|read|load)\b", low):
+        return [("browser_open", {"url": target_url})]
     for triggers, tool_name, arg_fn in OFFLINE_RULES:
         if any(trigger in low for trigger in triggers):
             try:

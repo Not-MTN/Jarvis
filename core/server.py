@@ -3771,6 +3771,50 @@ def _agent_llm_callable():
     return call
 
 
+BROWSER_CONFIRM_ACTIONS = {"click", "type", "submit"}
+
+
+@api.get("/api/browser/status")
+def get_browser_status():
+    try:
+        from core import tools_browser
+        status = tools_browser.browser_status()
+    except Exception as e:
+        status = {"state": "unavailable", "error": str(e)}
+    return JSONResponse({"ok": True, **status})
+
+
+@api.post("/api/browser/action")
+def post_browser_action(payload: dict = None):
+    """Drive the Chromium bridge directly (the agent uses the same tools)."""
+    from core import tool_registry, tools_browser
+    p = payload or {}
+    action = str(p.get("action") or "").strip().lower()
+    if not action:
+        return JSONResponse({"ok": False, "error": "action_required",
+                             "actions": ["open", "extract", "links", "screenshot", "click",
+                                         "type", "back", "status", "close"]}, status_code=400)
+    if action == "status":
+        return JSONResponse({"ok": True, **tools_browser.browser_status()})
+    if action == "close":
+        try:
+            tools_browser._BACKEND.close()
+        except Exception:
+            pass
+        audit("browser.close", "session", "ok")
+        return JSONResponse({"ok": True, "closed": True})
+    tool_name = "browser_" + action
+    if tool_registry.get(tool_name) is None:
+        return JSONResponse({"ok": False, "error": "unknown_action", "action": action},
+                            status_code=400)
+    confirmed = bool(p.get("confirm")) or action not in BROWSER_CONFIRM_ACTIONS
+    result = tool_registry.execute(tool_name, dict(p.get("args") or {}),
+                                   ctx={"audit": audit}, confirmed=confirmed)
+    audit("browser.action", action, "ok" if result.get("ok") else "attention",
+          {"args": p.get("args") or {}, "needsConfirm": bool(result.get("needsConfirm"))})
+    return JSONResponse(result)
+
+
 @api.get("/api/agent/tools")
 def get_agent_tools():
     from core import agent_loop

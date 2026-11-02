@@ -931,7 +931,8 @@ async function opsLoadAgent() {
       <span class="mono" style="font-size:10.5px;color:#94A3B8;">internet: ${caps.online ? 'yes' : 'no'}</span>
       <span class="mono" style="font-size:10.5px;color:#94A3B8;">local brain: ${caps.localBrain ? 'ollama' : 'off'}</span>
       <span class="mono" style="font-size:10.5px;color:#94A3B8;">cloud brain: ${caps.cloudBrain ? 'ready' : 'no key'}</span>
-      <span class="mono" style="font-size:10.5px;color:#94A3B8;">tools: ${Number((tools && tools.tools || []).length)}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">tools: ${Number(((tools && tools.tools) || []).length)}</span>
+      <span id="agentBrowserLbl" class="mono" style="font-size:10.5px;color:#94A3B8;">browser: ...</span>
     </div>
     <div class="mono" style="font-size:10.5px;color:#7DD3FC;margin-bottom:6px;">needs approval: ${esc(((summary.confirmRequired) || []).join(', ') || 'none')} \u2022 dangerous: ${esc(((summary.dangerous) || []).join(', ') || 'none')}</div>
     <div style="display:flex;gap:8px;margin:10px 0;">
@@ -941,6 +942,14 @@ async function opsLoadAgent() {
     </div>
     <div id="agentOut" style="white-space:pre-wrap;word-break:break-word;color:#CBD5E1;font-size:10.5px;line-height:1.5;"></div>`;
   opsStatus('agent ready \u2022 ' + mode);
+  try {
+    const b = await (await fetch('http://127.0.0.1:17780/api/browser/status')).json();
+    const lbl = document.getElementById('agentBrowserLbl');
+    if (lbl) {
+      lbl.textContent = 'browser: ' + (b.state || 'unknown') + (b.url ? ' \u2022 ' + b.url.slice(0, 48) : '');
+      lbl.style.color = b.state === 'ready' ? '#22C55E' : '#94A3B8';
+    }
+  } catch {}
 }
 
 async function opsRunAgent(approveAll) {

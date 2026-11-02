@@ -26,3 +26,5 @@ faster-whisper>=1.0,<2
 
 # --- crypto for the planner vault / DPAPI helpers
 cryptography>=42,<51
+# Browser tools (optional): pip install playwright && python -m playwright install chromium
+playwright>=1.44,<2
