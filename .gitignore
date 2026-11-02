@@ -21,3 +21,6 @@ __pycache__/
 core/voices.json
 storage/
 creations/
+
+# Forged tools are user-authored at runtime; keep them out of git.
+tools/generated/

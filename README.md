@@ -1,8 +1,9 @@
 # J.A.R.V.I.S. — Personal AI Operating System
 
 A local-first AI OS for Windows 11: an always-on-top holographic HUD, a full Master
-Control Center, a hybrid cloud/local brain, six specialist bots, a 400 ms Focus Shield,
-and a personal Telegram messenger (DMs, groups, channels, media).
+Control Center, a hybrid cloud/local brain, an agent that actually operates the machine and
+the web, six specialist bots, a 400 ms Focus Shield, and a personal Telegram messenger
+(DMs, groups, channels, media).
 
 Everything runs on your machine. The only outbound traffic is what you enable:
 your own AI provider keys, GitHub, and Telegram MTProto.
@@ -145,13 +146,13 @@ loop, calling real tools on this PC and on the internet until the goal is met or
 your approval. The **Control Center → Operations → Agent** tab shows the same thing with
 buttons, including a live mode badge and the tool catalog.
 
-* **22 tools, three permission tiers** (`core/tool_registry.py`, `core/tools_pc.py`,
-  `core/tools_web.py`):
+* **33 tools, three permission tiers** (`core/tool_registry.py`, `core/tools_pc.py`,
+  `core/tools_web.py`, `core/tools_browser.py`, `core/vision.py`):
 
   | tier | behaviour | examples |
   |---|---|---|
-  | `safe` | runs immediately | `system_info`, `list_processes`, `search_files`, `list_dir`, `read_text_file`, `list_windows`, `clipboard_read`, `screenshot_text`, `disk_usage`, `internet_status`, `web_search`, `fetch_url`, `github_api`, `read_rss` |
-  | `confirm` | asks once per run | `write_text_file`, `launch_app`, `focus_window`, `clipboard_write`, `download_file` |
+  | `safe` | runs immediately | `system_info`, `list_processes`, `search_files`, `list_dir`, `read_text_file`, `list_windows`, `clipboard_read`, `screenshot_text`, `disk_usage`, `internet_status`, `web_search`, `fetch_url`, `github_api`, `read_rss`, `browser_status`, `browser_open`, `browser_extract`, `browser_links`, `browser_screenshot`, `browser_back`, `vision_status`, `look_at_screen`, `read_image` |
+  | `confirm` | asks once per run | `write_text_file`, `launch_app`, `focus_window`, `clipboard_write`, `download_file`, `browser_click`, `browser_type`, forged tools |
   | `dangerous` | asks every time + always audited | `kill_process`, `shell` |
 
 * **Hard guardrails** — secret-looking files (`api_token`, keys, `.env`, `storage\`) are
@@ -177,6 +178,77 @@ buttons, including a live mode badge and the tool catalog.
 * **Chat & voice** — `agent: <goal>` works in `/api/chat_sync`, the SSE
   `/api/chat_stream` (steps are appended to the reply and returned in the `done` event)
   and through the HUD composer, so spoken goals work too.
+
+---
+
+## Autonomy stack (v19.4)
+
+Seven upgrades that turn the agent from "calls tools" into "gets things done alone".
+
+### 1. Plan memory — `core/plan_memory.py`
+Every successful run is distilled into a reusable plan (tool names + arguments).
+A similar goal replays it instantly: **no model call, no latency, works offline**, and
+`confirm` tools still ask. Stale plans self-heal — a failing step drops the replay and
+falls back to reasoning. `GET /api/memory/plans`, `POST /api/memory/plans/forget`
+(`{all:true, confirm:"FORGET"}` clears). `agent` responses carry `reusedPlan` + `planScore`.
+
+### 2. Browser control — `core/tools_browser.py`
+Eight Playwright tools: `browser_open`, `browser_extract`, `browser_links`,
+`browser_screenshot`, `browser_click`(confirm), `browser_type`(confirm), `browser_back`,
+`browser_status`. One long-lived Chromium on its own thread (the sync API is thread-affine),
+only `http(s)` URLs, screenshots in `creations\screenshots`. `GET /api/browser/status`,
+`POST /api/browser/action {action, args, confirm}`. Needs
+`pip install playwright && python -m playwright install chromium`; without it everything
+degrades to a clear hint. Say *"open python.org"* and the planner routes it to the browser.
+
+### 3. Vision — `core/vision.py`
+`look_at_screen(question)`, `read_image(path, question)`, `vision_status`. Screenshots are
+captured (mss → PIL → screen tools), base64-encoded and sent through a provider cascade:
+OpenAI → Gemini → OpenRouter → NVIDIA NIM → xAI. No key, no upload. `GET /api/vision/status`,
+`POST /api/vision/describe {question, path?}`. "What's on my screen?" now means *what is
+literally on the screen*, not an OCR guess.
+
+### 4. Wake word — `core/wake_word.py`
+Ambient listening with a 50 ms energy gate and Faster-Whisper transcription of just the spoken
+snippet. Fuzzy matching tolerates one typo per word ("jarvus", "jervis") and rejects noise
+("harvest"). `GET /api/wake`, `POST /api/wake {enabled, phrase, sensitivity}`,
+`POST /api/wake/test {text}`. Detection acknowledges ("Yes, sir?") and routes the rest of the
+sentence; audio never leaves the machine. Toggle it from **Operations → Agent**.
+
+### 5. Proactive daemons — `core/daemons.py`
+Five quiet checks: disk guard (<10 GB / >92 %), backup freshness (>30 h), update watcher
+(commits behind origin), connection watcher (announces coming back online) and memory
+janitor (>500 entries). Six-hour cooldown per finding, quiet hours (23:00–08:00) buffer
+alerts into one digest. `GET /api/daemons`, `POST /api/daemons {enabled, intervalMin,
+quietStart, quietEnd, jobs}`, `POST /api/daemons/run {job?}`, `POST /api/daemons/flush`.
+**Operations → Daemons** shows the schedule, last result and a Run button per check.
+
+### 6. Tool forge — `core/tool_forge.py`
+Jarvis writes new tools and proves they work before trusting them:
+`propose()` (model-drafted, template fallback) → `validate_code()` (AST audit: module
+allow-list, no `subprocess`/`ctypes`/`eval`/`exec`, no file writes, no dunder spelunking,
+`TOOL_SPEC` + `run(args)` contract) → `test_tool()` (isolated `-I` subprocess, 12 s timeout)
+→ `install()` (writes `tools\generated\<name>.py`, registers in the live registry, persists
+`storage\forge_registry.json`) → `remove()`. Endpoints: `GET /api/forge`,
+`POST /api/forge/{propose,test,install,remove}`; install needs `confirm:"INSTALL"`, remove
+needs `"REMOVE"`. UI: **Operations → Agent → Tool Forge**.
+
+### 7. Packaging & release — `packaging/`, `package.json`, `.github/workflows/release.yml`
+`packaging/jarvis.spec` freezes the core with PyInstaller (hidden imports for every lazily
+imported module, optional libs included only if present). `packaging/build_windows.ps1` runs
+the whole chain and prints the installer SHA-256. `package.json` drives electron-builder
+(NSIS, per-user install, desktop + Start-menu shortcuts) and ships the frozen core as
+`resources/jarvis-core`; `hud_app/main.js` prefers that binary over the venv Python. Tag
+`v19.4.0` and CI builds, tests, and attaches the installer + checksums to the release.
+
+| new endpoint | what it does |
+|---|---|
+| `GET /api/memory/plans`, `POST /api/memory/plans/forget` | inspect / clear remembered plans |
+| `GET /api/browser/status`, `POST /api/browser/action` | drive Chromium |
+| `GET /api/vision/status`, `POST /api/vision/describe` | look at a screen or an image |
+| `GET/POST /api/wake`, `POST /api/wake/test` | wake word control + simulation |
+| `GET/POST /api/daemons`, `POST /api/daemons/run|flush` | proactive checks |
+| `GET /api/forge`, `POST /api/forge/propose|test|install|remove` | self-authored tools |
 
 ---
 ## Operations: streaming, logs, backups, audit (v19.2)
@@ -237,10 +309,13 @@ python -m pytest tests -q
 ruff check --config ruff.toml core doctor.py tests
 ```
 
-87 tests cover the API token, CORS, WebSocket auth, rate limiting, destructive-endpoint
+163 tests cover the API token, CORS, WebSocket auth, rate limiting, destructive-endpoint
 guards, patch allow-list, config crypto/typing, agent tool permissions (confirm gate,
 secret-file refusal, shell blocklist), offline planning, `needsConfirmation` flow,
-capability modes, focus depth + schedules, Telegram
+capability modes, plan memory (replay, stale fallback, cooldowns), browser URL safety and
+page actions against a fake Chromium, vision provider cascade, wake-word matching and the
+audio gate state machine, daemon quiet hours/cooldowns/scheduling, forge AST audit and
+sandbox execution, packaging version parity, focus depth + schedules, Telegram
 degradation + live mirroring, circuit breaker, briefing, doctor contract, log rotation,
 backups (secret exclusion), audit trail, sessions, SSE streaming, sandboxed tools and the
 CSP/preload/accessibility UI contracts.

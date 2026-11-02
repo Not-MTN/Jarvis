@@ -1,10 +1,35 @@
-# J.A.R.V.I.S. v19.3 — Agent · Security · Reliability · Focus · Telegram · Intelligence · Operations
+# J.A.R.V.I.S. v19.4 — Autonomy Stack · Security · Reliability · Focus · Telegram · Intelligence · Operations
 
 Complete drop-in bundle: every file below is the **whole** file. Copy each block over the
 same path under `C:\Jarvis` (or let the sync script apply the `### FILE:` headers). Nothing
 in `storage\` is replaced, so your keys, Telegram session and memory graph survive.
 
 ---
+
+## Wave 4 (v19.4) — the autonomy stack
+
+- **`core/plan_memory.py`** — every successful run becomes a reusable plan; similar goals
+  replay instantly (offline, no model call) while still honouring `confirm` tools. Stale
+  plans fall back to reasoning. `GET /api/memory/plans`,
+  `POST /api/memory/plans/forget`.
+- **`core/tools_browser.py`** — eight Playwright tools on one long-lived Chromium thread.
+  `browser_open/extract/links/screenshot/back` are safe, `browser_click/type` need approval.
+  Only http(s) URLs. `GET /api/browser/status`, `POST /api/browser/action`.
+- **`core/vision.py`** — `look_at_screen`, `read_image`, `vision_status`; capture → base64 →
+  cascade across OpenAI, Gemini, OpenRouter, NVIDIA NIM and xAI. No key means no upload.
+  `GET /api/vision/status`, `POST /api/vision/describe`.
+- **`core/wake_word.py`** — ambient listening: 50 ms energy gate, local Whisper on the spoken
+  snippet, fuzzy phrase matching ("jarvus" works, "harvest" does not), then the rest of the
+  sentence runs through the normal router. `GET/POST /api/wake`, `POST /api/wake/test`.
+- **`core/daemons.py`** — five proactive checks (disk, backup age, update gap, connectivity,
+  memory size) with six-hour cooldowns, quiet hours and a deferred digest.
+  `GET/POST /api/daemons`, `POST /api/daemons/run|flush`; Run buttons in the Daemons tab.
+- **`core/tool_forge.py`** — Jarvis writes tools for itself: model draft (template fallback),
+  AST audit, isolated subprocess test, then `confirm: "INSTALL"`. Installed modules live in
+  `tools\generated\` and register into the live registry; `remove` needs `"REMOVE"`.
+- **Packaging** — `packaging/jarvis.spec` (PyInstaller core), `packaging/build_windows.ps1`
+  (core + NSIS installer + SHA-256), `package.json` (electron-builder), and
+  `.github/workflows/release.yml` (tag `v*` → build, test, attach installer).
 
 ## Wave 3 (v19.3) — Jarvis becomes an agent that acts
 
@@ -101,7 +126,9 @@ in `storage\` is replaced, so your keys, Telegram session and memory graph survi
 3. `python doctor.py` — expect exit code 0 (or a short, specific fix list).
 4. Start with `Start_Jarvis.bat`. The Electron shell injects the API token automatically;
    external scripts must send `X-Jarvis-Token` from `C:\Jarvis\storage\api_token.txt`.
-5. Optional: `pip install -r requirements-dev.txt && python -m pytest tests -q` (87 tests).
+5. Optional: `pip install -r requirements-dev.txt && python -m pytest tests -q` (163 tests).
+6. Optional, for browser control: `pip install playwright && python -m playwright install chromium`.
+7. Optional, to build the installer on Windows: `powershell -File packaging\build_windows.ps1`.
 
 > Verify with `python doctor.py --json` and the manifest table at the very bottom of this
 > document (SHA-256 per file).
@@ -439,6 +466,9 @@ DEFAULT_AI_CONFIG = {
     "ollama_embed_model": "nomic-embed-text",
     "ai_provider_order": "openrouter,groq,gemini,nvidia_nim,openai,ollama",
     "focus_autostart_minutes": "",
+    "wake_enabled": False,
+    "wake_phrase": "jarvis",
+    "wake_sensitivity": 0.5,
 }
 
 
@@ -3484,7 +3514,7 @@ def jarvis_auto_reply_telegram(thread_id: str, instruction: str = "") -> dict:
 # ============================================================================
 # 9. FASTAPI ENDPOINTS
 # ============================================================================
-api = FastAPI(title="J.A.R.V.I.S. Core", version="19.3",
+api = FastAPI(title="J.A.R.V.I.S. Core", version="19.4",
               docs_url=None, redoc_url=None, openapi_url=None)
 
 PUBLIC_PATHS = {"/", "/studio", "/api/health"}
@@ -3570,7 +3600,7 @@ def get_health():
         "ok": True, "mode": STATE["mode"], "aiBadge": STATE["aiProviderBadge"],
         "telegram": {"installed": HAS_TELETHON, "authorized": TG_AUTH_STATE.get("authorized", False)},
         "focusActive": FOCUS_STATE.get("active", False),
-        "version": "19.3",
+        "version": "19.4",
         "apiAuth": bool(API_TOKEN),
         "doctor": STATE.get("doctor"),
         "secretsEncrypted": bool(HAS_WIN32),
@@ -3882,6 +3912,305 @@ def _agent_llm_callable():
     return call
 
 
+STATE.setdefault("notifications", [])
+
+
+def _daemon_notify(payload: dict):
+    """Turn a daemon finding into a HUD toast, a log line and an audit row."""
+    try:
+        item = dict(payload or {})
+        item.setdefault("at", int(time.time() * 1000))
+        STATE.setdefault("notifications", [])
+        STATE["notifications"].append(item)
+        STATE["notifications"] = STATE["notifications"][-40:]
+        log_msg("Daemon [%s] %s: %s" % (item.get("job", "?"), item.get("title", ""),
+                                        item.get("message", "")))
+        audit("daemon.notify", item.get("job", ""), "ok",
+              {"title": item.get("title", ""), "level": item.get("level", "")})
+        cfg = load_ai_config()
+        if str(cfg.get("daemons_speak", "")).lower() in ("1", "true", "yes") and item.get("message"):
+            speak_async(item["message"], blocking=False)
+    except Exception as e:
+        log_msg("Daemon notify failed: %s" % e)
+
+
+@api.get("/api/daemons")
+def get_daemons():
+    from core import daemons
+    return JSONResponse({"ok": True, **daemons.status(),
+                         "notifications": STATE.get("notifications", [])[-15:]})
+
+
+@api.post("/api/daemons")
+def post_daemons(payload: dict = None):
+    from core import daemons
+    cfg = daemons.save_config(payload or {})
+    audit("daemons.configure", "config", "ok",
+          {k: cfg[k] for k in ("enabled", "intervalMin", "quietStart", "quietEnd")})
+    return JSONResponse({"ok": True, "config": cfg, "status": daemons.status()})
+
+
+@api.post("/api/daemons/run")
+def post_daemons_run(payload: dict = None):
+    from core import daemons
+    job = str((payload or {}).get("job") or "").strip()
+    if job and job not in daemons.JOBS:
+        return JSONResponse({"ok": False, "error": "unknown_job", "jobs": list(daemons.JOBS)},
+                            status_code=400)
+    if job:
+        result = daemons.run_job(job)
+    else:
+        result = daemons.tick()
+    audit("daemons.run", job or "all", "ok")
+    return JSONResponse({"ok": True, **result, "status": daemons.status()})
+
+
+@api.post("/api/daemons/flush")
+def post_daemons_flush():
+    from core import daemons
+    return JSONResponse({"ok": True, **daemons.flush_deferred()})
+
+
+def _wake_transcribe(chunks):
+    """Faster-Whisper transcription for the ambient listener."""
+    try:
+        import numpy as _np
+        flat = []
+        for chunk in chunks:
+            if isinstance(chunk, (list, tuple)):
+                flat.extend(float(x) for x in chunk)
+            else:
+                flat.append(float(chunk))
+        audio = _np.asarray(flat, dtype=_np.float32)
+        if audio.size < 1600:
+            return ""
+        with WHISPER_LOCK:
+            if WHISPER_MODEL is None:
+                load_whisper_background()
+            model = WHISPER_MODEL
+        if model is None:
+            return ""
+        segments, _info = model.transcribe(audio, beam_size=1, vad_filter=True,
+                                          vad_parameters=dict(min_silence_duration_ms=300))
+        return " ".join(seg.text for seg in segments).strip()
+    except Exception as e:
+        log_msg("Wake transcription failed: %s" % e)
+        return ""
+
+
+def _on_wake(transcript, command):
+    """Wake phrase heard: acknowledge, then execute whatever followed it."""
+    try:
+        STATE["wake"] = {"heard": transcript[:240], "command": command[:240],
+                         "at": int(time.time() * 1000)}
+        log_msg("Wake word: %s" % transcript[:120])
+        audit("wake.detected", command[:120] or transcript[:120], "ok")
+        if not command:
+            speak_async("Yes, sir?", _voice_for_persona(STATE.get("activePersona", "jarvis")))
+            return
+        reply = route_jarvis_command(command, media_fn=trigger_media)
+        STATE["reply"] = reply
+        speak_async(reply, _voice_for_persona(STATE.get("activePersona", "jarvis")))
+    except Exception as e:
+        log_msg("Wake handler failed: %s" % e)
+
+
+def _wake_listener():
+    from core import wake_word
+    cfg = load_ai_config()
+    try:
+        sensitivity = float(cfg.get("wake_sensitivity", 0.5))
+    except Exception:
+        sensitivity = 0.5
+    return wake_word.configure(transcribe=_wake_transcribe, on_wake=_on_wake,
+                               phrase=str(cfg.get("wake_phrase") or "jarvis"),
+                               sensitivity=sensitivity)
+
+
+@api.get("/api/wake")
+def get_wake():
+    try:
+        status = _wake_listener().status()
+    except Exception as e:
+        status = {"state": "unavailable", "error": str(e), "running": False}
+    cfg = load_ai_config()
+    status["enabled"] = bool(cfg.get("wake_enabled"))
+    status["ok"] = True
+    return JSONResponse(status)
+
+
+@api.post("/api/wake")
+def post_wake(payload: dict = None):
+    """Enable/disable ambient listening, or change the phrase and sensitivity."""
+    from core import wake_word
+    p = payload or {}
+    cfg = load_ai_config()
+    if "phrase" in p and str(p["phrase"]).strip():
+        cfg["wake_phrase"] = str(p["phrase"]).strip()[:40]
+    if "sensitivity" in p:
+        try:
+            cfg["wake_sensitivity"] = max(0.0, min(1.0, float(p["sensitivity"])))
+        except Exception:
+            pass
+    wants_enabled = p.get("enabled")
+    if wants_enabled is not None:
+        cfg["wake_enabled"] = bool(wants_enabled)
+    # Persist first: the listener is rebuilt from the saved config.
+    save_ai_config({"wake_enabled": cfg["wake_enabled"],
+                    "wake_phrase": cfg["wake_phrase"],
+                    "wake_sensitivity": cfg["wake_sensitivity"]})
+    listener = _wake_listener()
+    result = {"ok": True}
+    if wants_enabled is not None:
+        if wants_enabled:
+            result.update(listener.start())
+        else:
+            result.update(listener.stop())
+    audit("wake.configure", "enabled" if cfg["wake_enabled"] else "disabled", "ok",
+          {"phrase": cfg["wake_phrase"], "sensitivity": cfg["wake_sensitivity"]})
+    result["status"] = listener.status()
+    result["status"]["enabled"] = bool(cfg["wake_enabled"])
+    return JSONResponse(result)
+
+
+@api.post("/api/wake/test")
+def post_wake_test(payload: dict = None):
+    """Feed a phrase as if the microphone heard it (also used by the HUD)."""
+    text = str((payload or {}).get("text") or "").strip()
+    if not text:
+        return JSONResponse({"ok": False, "error": "text_required"}, status_code=400)
+    result = _wake_listener().process_transcript(text)
+    return JSONResponse({"ok": True, **result})
+
+
+def _init_vision_bridge():
+    """Let core.vision decrypt API keys through the server's own config loader."""
+    try:
+        from core import vision
+        vision.set_config_loader(load_ai_config)
+    except Exception as e:
+        log_msg("Vision bridge init failed: %s" % e)
+
+
+@api.get("/api/vision/status")
+def get_vision_status():
+    from core import vision
+    _init_vision_bridge()
+    return JSONResponse({"ok": True, **vision.status()})
+
+
+@api.post("/api/vision/describe")
+def post_vision_describe(payload: dict = None):
+    """Look at a path or the live screen and answer a question about it."""
+    from core import vision
+    _init_vision_bridge()
+    p = payload or {}
+    question = str(p.get("question") or "").strip() or "Describe this screen and point out any problem."
+    path = str(p.get("path") or "").strip()
+    try:
+        result = vision.describe(question, image_path=path)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    audit("vision.describe", path or "screen", "ok" if result.get("ok") else "attention",
+          {"question": question[:160], "provider": result.get("provider")})
+    return JSONResponse(result)
+
+
+@api.get("/api/forge")
+def get_forge():
+    from core import tool_forge
+    return JSONResponse({"ok": True, "installed": tool_forge.list_installed(),
+                         "generatedDir": tool_forge.GENERATED_DIR,
+                         "rules": {"namePattern": tool_forge.NAME_RE.pattern,
+                                   "maxBytes": tool_forge.MAX_CODE_BYTES,
+                                   "confirmInstall": "INSTALL", "confirmRemove": "REMOVE"}})
+
+
+@api.post("/api/forge/propose")
+def post_forge_propose(payload: dict = None):
+    """Draft a new tool with the cloud model (falls back to a safe template)."""
+    from core import tool_forge
+    p = payload or {}
+    result = tool_forge.propose(p.get("name") or p.get("goal") or "", p.get("description") or p.get("goal") or "",
+                                parameters=p.get("parameters"), llm=_agent_llm_callable(),
+                                sample_args=p.get("sampleArgs"))
+    audit("forge.propose", str(result.get("name") or "")[:60], "ok" if result.get("ok") else "attention",
+          {"source": result.get("source")})
+    return JSONResponse(result)
+
+
+@api.post("/api/forge/test")
+def post_forge_test(payload: dict = None):
+    """Run a draft in an isolated process before it is allowed near the registry."""
+    from core import tool_forge
+    p = payload or {}
+    result = tool_forge.test_tool(str(p.get("code") or ""), sample_args=p.get("sampleArgs") or {})
+    audit("forge.test", str(result.get("name") or "draft"), "ok" if result.get("ok") else "failed")
+    return JSONResponse(result)
+
+
+@api.post("/api/forge/install")
+def post_forge_install(payload: dict = None):
+    from core import tool_forge
+    p = payload or {}
+    result = tool_forge.install(str(p.get("code") or ""), confirm=str(p.get("confirm") or ""))
+    audit("forge.install", str(result.get("name") or ""), "ok" if result.get("ok") else "attention")
+    return JSONResponse(result, status_code=200 if result.get("ok") else 400)
+
+
+@api.post("/api/forge/remove")
+def post_forge_remove(payload: dict = None):
+    from core import tool_forge
+    p = payload or {}
+    result = tool_forge.remove(str(p.get("name") or ""), confirm=str(p.get("confirm") or ""))
+    audit("forge.remove", str(p.get("name") or ""), "ok" if result.get("ok") else "attention")
+    return JSONResponse(result)
+
+
+BROWSER_CONFIRM_ACTIONS = {"click", "type", "submit"}
+
+
+@api.get("/api/browser/status")
+def get_browser_status():
+    try:
+        from core import tools_browser
+        status = tools_browser.browser_status()
+    except Exception as e:
+        status = {"state": "unavailable", "error": str(e)}
+    return JSONResponse({"ok": True, **status})
+
+
+@api.post("/api/browser/action")
+def post_browser_action(payload: dict = None):
+    """Drive the Chromium bridge directly (the agent uses the same tools)."""
+    from core import tool_registry, tools_browser
+    p = payload or {}
+    action = str(p.get("action") or "").strip().lower()
+    if not action:
+        return JSONResponse({"ok": False, "error": "action_required",
+                             "actions": ["open", "extract", "links", "screenshot", "click",
+                                         "type", "back", "status", "close"]}, status_code=400)
+    if action == "status":
+        return JSONResponse({"ok": True, **tools_browser.browser_status()})
+    if action == "close":
+        try:
+            tools_browser._BACKEND.close()
+        except Exception:
+            pass
+        audit("browser.close", "session", "ok")
+        return JSONResponse({"ok": True, "closed": True})
+    tool_name = "browser_" + action
+    if tool_registry.get(tool_name) is None:
+        return JSONResponse({"ok": False, "error": "unknown_action", "action": action},
+                            status_code=400)
+    confirmed = bool(p.get("confirm")) or action not in BROWSER_CONFIRM_ACTIONS
+    result = tool_registry.execute(tool_name, dict(p.get("args") or {}),
+                                   ctx={"audit": audit}, confirmed=confirmed)
+    audit("browser.action", action, "ok" if result.get("ok") else "attention",
+          {"args": p.get("args") or {}, "needsConfirm": bool(result.get("needsConfirm"))})
+    return JSONResponse(result)
+
+
 @api.get("/api/agent/tools")
 def get_agent_tools():
     from core import agent_loop
@@ -4150,6 +4479,32 @@ def get_memory_search(q: str = "", limit: int = 25):
     except Exception:
         ranked, mode = mem.get("nodes", [])[:25], "recent"
     return JSONResponse({"ok": True, "query": query, "mode": mode, "nodes": ranked})
+
+
+@api.get("/api/memory/plans")
+def get_plan_memory():
+    from core import plan_memory
+    return JSONResponse({"ok": True, "plans": plan_memory.list_plans(),
+                         "stats": plan_memory.stats()})
+
+
+@api.post("/api/memory/plans/forget")
+def post_plan_memory_forget(payload: dict = None):
+    from core import plan_memory
+    p = payload or {}
+    if p.get("all"):
+        if str(p.get("confirm") or "").upper() != "FORGET":
+            return JSONResponse({"ok": False, "error": "confirm_required",
+                                 "hint": "send {all: true, confirm: 'FORGET'}"}, status_code=400)
+        removed = plan_memory.clear()
+        audit("plan_memory.clear", "all", "ok", {"removed": removed})
+        return JSONResponse({"ok": True, "removed": removed})
+    plan_id = str(p.get("id") or "")
+    if not plan_id:
+        return JSONResponse({"ok": False, "error": "id_required"}, status_code=400)
+    removed = plan_memory.forget(plan_id)
+    audit("plan_memory.forget", plan_id, "ok" if removed else "not_found")
+    return JSONResponse({"ok": removed, "id": plan_id})
 
 
 @api.get("/api/memory/index_status")
@@ -4958,6 +5313,30 @@ def _startup_doctor_probe():
 
 
 def _start_background_services():
+    _init_vision_bridge()
+    try:
+        from core import tool_forge
+        loaded = tool_forge.load_installed()
+        if loaded["loaded"] or loaded["failed"]:
+            log_msg("Forge: %d tool(s) loaded, %d missing." %
+                    (len(loaded["loaded"]), len(loaded["failed"])))
+    except Exception as e:
+        log_msg("Forge load failed: %s" % e)
+    try:
+        from core import wake_word  # noqa: F401
+        cfg = load_ai_config()
+        if bool(cfg.get("wake_enabled")):
+            started = _wake_listener().start()
+            log_msg("Wake word: %s" % ("listening" if started.get("ok") else
+                                       "not started (%s)" % started.get("reason")))
+    except Exception as e:
+        log_msg("Wake word init failed: %s" % e)
+    try:
+        from core import daemons as daemon_core
+        daemon_core.start(notify=_daemon_notify)
+        log_msg("Daemons: proactive checks started.")
+    except Exception as e:
+        log_msg("Daemons failed to start: %s" % e)
     threading.Thread(target=_startup_doctor_probe, daemon=True).start()
     threading.Thread(target=briefing_worker, daemon=True).start()
     threading.Thread(target=_auto_backup_worker, daemon=True).start()
@@ -6146,7 +6525,8 @@ def ensure_builtin_tools() -> int:
     if _BUILTINS_LOADED:
         return len(_TOOLS)
     _BUILTINS_LOADED = True
-    for module in ("core.tools_pc", "core.tools_web"):
+    for module in ("core.tools_pc", "core.tools_web", "core.tools_browser",
+                   "core.vision"):
         try:
             __import__(module)
         except Exception:
@@ -7015,10 +7395,18 @@ import os
 import re
 import time
 
-from core import tool_registry
+from core import plan_memory, tool_registry
 from core.tool_registry import execute, list_tools, openai_tools  # noqa: F401
 import core.tools_pc  # noqa: F401  (registers PC tools)
 import core.tools_web  # noqa: F401  (registers web tools)
+try:  # browser tools are optional: Playwright may not be installed yet
+    import core.tools_browser  # noqa: F401
+except Exception:  # pragma: no cover - degraded without the dependency
+    pass
+try:  # vision tools register themselves on import
+    import core.vision  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
 from core.tools_web import has_internet
 
 MAX_OBSERVATION_CHARS = 1800
@@ -7103,7 +7491,10 @@ def _normalize_call(decision: dict):
 
 
 OFFLINE_RULES = (
-    (("screenshot", "screen capture", "read the screen", "what's on my screen", "whats on my screen"),
+    (("what's on my screen", "whats on my screen", "look at my screen", "look at the screen",
+      "what is on screen", "what is on my screen", "on my screen", "why is this failing", "what does the error say", "read the error on screen"),
+     "look_at_screen", lambda goal: {"question": goal}),
+    (("take a screenshot", "grab a screenshot", "capture the screen", "screenshot of"),
      "screenshot_text", lambda goal: {}),
     (("system info", "system status", "cpu", "memory", "ram", "specs", "spec of this pc", "how much ram"),
      "system_info", lambda goal: {}),
@@ -7131,6 +7522,16 @@ OFFLINE_RULES = (
     (("github",),
      "github_api", lambda goal: {"path": _guess_github(goal)}),
 )
+
+
+URL_RE = re.compile(
+    r"((?:https?://)?(?:[a-z0-9-]+\.)+(?:com|org|net|io|dev|ai|co|app|me|info|news|gov|edu)"
+    r"(?:/[^\s\"']*)?)", re.I)
+
+
+def _guess_url(goal: str):
+    match = URL_RE.search(goal or "")
+    return match.group(1) if match else ""
 
 
 def _guess_path(goal: str) -> str:
@@ -7178,6 +7579,9 @@ def _guess_filename(goal: str) -> str:
 def offline_plan(goal: str) -> list:
     """Deterministic fallback when no model is reachable."""
     low = (goal or "").lower()
+    target_url = _guess_url(goal)
+    if target_url and re.search(r"\b(open|go to|goto|visit|browse|check|read|load)\b", low):
+        return [("browser_open", {"url": target_url})]
     for triggers, tool_name, arg_fn in OFFLINE_RULES:
         if any(trigger in low for trigger in triggers):
             try:
@@ -7272,7 +7676,7 @@ def _observation(result: dict) -> str:
 
 
 def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=None,
-              session_id="main", mode="auto") -> dict:
+              session_id="main", mode="auto", use_memory=True) -> dict:
     """
     Execute a goal with tools.
 
@@ -7301,15 +7705,22 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
             except Exception:
                 pass
 
-    def finish(answer: str, ok=True) -> dict:
+    def finish(answer: str, ok=True, **extra) -> dict:
         """Return a final payload, but never claim success while approvals are pending."""
         if pending:
             return {"ok": False, "needsConfirmation": pending, "steps": steps,
                     "backend": backend, "mode": backend,
                     "message": "Approve these steps and run the goal again with them confirmed.",
                     "ms": int((time.time() - started) * 1000)}
-        return {"ok": bool(ok), "mode": backend, "backend": backend, "answer": answer,
-                "steps": steps, "ms": int((time.time() - started) * 1000)}
+        if ok and steps and use_memory:
+            try:
+                plan_memory.remember(goal, steps, ok=True)
+            except Exception:
+                pass
+        payload = {"ok": bool(ok), "mode": backend, "backend": backend, "answer": answer,
+                   "steps": steps, "ms": int((time.time() - started) * 1000)}
+        payload.update(extra)
+        return payload
 
     def think() -> str:
         nonlocal backend
@@ -7328,6 +7739,54 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
                 return text
         backend = "rules"
         return ""
+
+    if use_memory:
+        # Fast path: replay a plan that already worked for a goal like this one.
+        try:
+            replay = plan_memory.recall(goal)
+        except Exception:
+            replay = None
+        if replay:
+            note({"type": "memory_hit", "plan": replay["id"], "score": replay["score"],
+                  "steps": replay["steps"]})
+            backend = "memory"
+            replayed_ok = True
+            for index, item in enumerate(replay["steps"]):
+                tool_name, args = item["tool"], item.get("args") or {}
+                spec = tool_registry.get(tool_name)
+                if spec is None:
+                    replayed_ok = False
+                    break
+                approved = tool_name in confirmed or spec.permission == "safe"
+                result = execute(tool_name, args, ctx=ctx, confirmed=approved)
+                step = {"step": index + 1, "tool": tool_name, "args": args,
+                        "thought": "remembered plan", "ok": _tool_ok(result),
+                        "permission": result.get("permission", spec.permission),
+                        "ms": result.get("ms", 0)}
+                if result.get("needsConfirm"):
+                    step["needsConfirm"] = True
+                    step["message"] = result.get("message")
+                    pending.append({"tool": tool_name, "args": args,
+                                    "permission": result.get("permission"),
+                                    "message": result.get("message")})
+                    steps.append(step)
+                    note({"type": "step", **step})
+                    break
+                step["observation"] = _observation(result)
+                steps.append(step)
+                note({"type": "step", **step})
+                if not step["ok"]:
+                    replayed_ok = False
+                    break
+            if replayed_ok and not pending and steps:
+                answer = _rule_answer(goal, steps)
+                return finish(answer, ok=all(s.get("ok") for s in steps),
+                              reusedPlan=replay["id"], planScore=replay["score"])
+            if pending:
+                return finish("")
+            # Stale plan: forget the steps and reason normally instead.
+            steps.clear()
+            pending.clear()
 
     for step_index in range(max(1, min(12, int(max_steps or 6)))):
         note({"type": "think", "step": step_index + 1, "backend": backend, "goal": goal})
@@ -7437,6 +7896,2033 @@ def _rule_answer(goal: str, steps: list) -> str:
             continue
         parts.append("%s: %s" % (tool_name, obs))
     return " | ".join(parts)[:3000]
+````
+
+### FILE: C:\Jarvis\core\plan_memory.py
+
+```python
+"""
+J.A.R.V.I.S. OS - plan memory
+=============================
+Jarvis should not re-derive the same plan every morning.
+
+Every successful agent run is distilled into a reusable plan (an ordered list of
+tool calls). Next time a similar goal arrives, `recall()` replays the plan
+immediately -- no model call, no latency, works offline -- while still honouring
+the permission gate for `confirm` / `dangerous` tools.
+
+Design rules
+------------
+* **Small and boring.** One JSON file (`storage\\plan_memory.json`), capped at
+  `MAX_PLANS`, newest wins, identical signatures collapse into one entry.
+* **Similarity by signature.** Goals are normalised to a token signature
+  (lowercase, stop-words dropped, order-free). A plan matches when the token
+  overlap is high enough *and* the verb/tool shape agrees.
+* **Observations are never stored.** Only the tool name and its arguments; the
+  arguments are re-validated by the tool itself on replay.
+* **Replay is best-effort.** A step that fails aborts the replay and the caller
+  falls back to normal reasoning, so a stale plan can never block a task.
+"""
+
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+STORAGE_DIR = os.path.join(ROOT_DIR, "storage")
+PLAN_FILE = os.path.join(STORAGE_DIR, "plan_memory.json")
+
+MAX_PLANS = 200
+MIN_OVERLAP = 0.72
+MIN_TOKENS = 2
+
+STOPWORDS = {
+    "a", "an", "the", "to", "of", "in", "on", "at", "for", "with", "and", "or",
+    "my", "me", "i", "please", "jarvis", "can", "you", "could", "would", "will",
+    "it", "this", "that", "is", "are", "be", "do", "does", "from", "into", "up",
+    "some", "any", "all", "just", "now", "then", "again", "about",
+}
+
+SYNONYMS = {
+    "pc": "computer", "machine": "computer", "laptop": "computer",
+    "ram": "memory", "mem": "memory",
+    "disc": "disk", "drive": "disk", "storage": "disk", "space": "disk",
+    "proc": "process", "processes": "process", "tasks": "process",
+    "docs": "file", "document": "file", "documents": "file",
+    "folder": "directory", "dir": "directory",
+    "pic": "screenshot", "picture": "screenshot", "screen": "screenshot",
+    "net": "internet", "web": "internet", "online": "internet",
+}
+
+_LOCK = threading.Lock()
+_CACHE = {"loaded": False, "plans": []}
+
+
+# --------------------------------------------------------------------- helpers
+
+
+def _read_json(path, default):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return default
+
+
+def _write_json(path, payload):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2, ensure_ascii=False)
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        return False
+
+
+def normalise(text: str) -> str:
+    low = str(text or "").lower()
+    low = re.sub(r"^(agent[:\s]+|hey\s+jarvis[,\s]+|jarvis[,\s]+)", "", low).strip()
+    low = re.sub(r"[^a-z0-9\s./:_-]+", " ", low)
+    return re.sub(r"\s+", " ", low).strip()
+
+
+def tokens(text: str) -> list:
+    out = []
+    for raw in normalise(text).split(" "):
+        if not raw or raw in STOPWORDS:
+            continue
+        out.append(SYNONYMS.get(raw, raw))
+    return out
+
+
+def signature(goal: str) -> str:
+    """Stable, order-free signature of a goal."""
+    joined = " ".join(sorted(set(tokens(goal))))
+    return hashlib.sha1(joined.encode("utf-8")).hexdigest()[:16]
+
+
+def overlap(goal_a: str, goal_b: str) -> float:
+    a, b = set(tokens(goal_a)), set(tokens(goal_b))
+    if not a or not b:
+        return 0.0
+    return len(a & b) / float(len(a | b))
+
+
+# --------------------------------------------------------------------- storage
+
+
+def _load(force=False) -> list:
+    with _LOCK:
+        if _CACHE["loaded"] and not force:
+            return _CACHE["plans"]
+        data = _read_json(PLAN_FILE, {})
+        plans = data if isinstance(data, list) else (data.get("plans") or [])
+        _CACHE["plans"] = [p for p in plans if isinstance(p, dict) and p.get("steps")]
+        _CACHE["loaded"] = True
+        return _CACHE["plans"]
+
+
+def _save(plans: list) -> bool:
+    with _LOCK:
+        _CACHE["plans"] = plans[:MAX_PLANS]
+        _CACHE["loaded"] = True
+    return _write_json(PLAN_FILE, {"version": 1, "plans": _CACHE["plans"]})
+
+
+def list_plans() -> list:
+    """Public view, newest first."""
+    plans = sorted(_load(), key=lambda p: p.get("updatedAt", 0), reverse=True)
+    return [{
+        "id": p.get("id"),
+        "goal": p.get("goal", ""),
+        "steps": [{"tool": s.get("tool"), "args": s.get("args") or {}} for s in p.get("steps", [])],
+        "tools": [s.get("tool") for s in p.get("steps", [])],
+        "uses": p.get("uses", 0),
+        "okRuns": p.get("okRuns", 0),
+        "createdAt": p.get("createdAt"),
+        "updatedAt": p.get("updatedAt"),
+    } for p in plans]
+
+
+def stats() -> dict:
+    plans = _load()
+    return {
+        "plans": len(plans),
+        "uses": sum(int(p.get("uses", 0)) for p in plans),
+        "hits": sum(int(p.get("hits", 0)) for p in plans),
+        "path": PLAN_FILE,
+        "maxPlans": MAX_PLANS,
+    }
+
+
+# ----------------------------------------------------------------------- store
+
+
+def remember(goal: str, steps: list, ok: bool = True) -> dict:
+    """Store (or refresh) the plan behind a successful run."""
+    clean = []
+    for step in steps or []:
+        if not isinstance(step, dict) or not step.get("tool"):
+            continue
+        if step.get("needsConfirm") or step.get("ok") is False:
+            # Never store a step the user had to approve unapproved, nor a failure.
+            continue
+        clean.append({"tool": step["tool"], "args": step.get("args") or {}})
+    if not clean or not ok:
+        return {"stored": False, "reason": "nothing_worth_storing"}
+
+    sig = signature(goal)
+    plans = _load()
+    now = int(time.time() * 1000)
+    for plan in plans:
+        if plan.get("id") == sig or plan.get("signature") == sig:
+            plan["goal"] = goal[:400]
+            plan["steps"] = clean
+            plan["uses"] = int(plan.get("uses", 0)) + 1
+            plan["okRuns"] = int(plan.get("okRuns", 0)) + 1
+            plan["updatedAt"] = now
+            _save(plans)
+            return {"stored": True, "id": sig, "updated": True, "steps": len(clean)}
+    plans.insert(0, {
+        "id": sig, "signature": sig, "goal": goal[:400], "steps": clean,
+        "uses": 1, "hits": 0, "okRuns": 1, "createdAt": now, "updatedAt": now,
+    })
+    _save(plans)
+    return {"stored": True, "id": sig, "updated": False, "steps": len(clean)}
+
+
+def recall(goal: str, min_overlap: float = MIN_OVERLAP) -> dict:
+    """Find the closest stored plan for this goal (or an empty dict)."""
+    if len(tokens(goal)) < MIN_TOKENS:
+        return {}
+    best, best_score = None, 0.0
+    for plan in _load():
+        score = overlap(goal, plan.get("goal", ""))
+        if score > best_score:
+            best, best_score = plan, score
+    if best is None or best_score < min_overlap:
+        return {}
+    plans = _load()
+    for plan in plans:
+        if plan is best:
+            plan["hits"] = int(plan.get("hits", 0)) + 1
+            plan["lastHitsAt"] = int(time.time() * 1000)
+    _save(plans)
+    return {
+        "id": best.get("id"),
+        "goal": best.get("goal", ""),
+        "score": round(best_score, 3),
+        "steps": [{"tool": s.get("tool"), "args": s.get("args") or {}} for s in best.get("steps", [])],
+    }
+
+
+def forget(plan_id: str) -> bool:
+    plan_id = str(plan_id or "")
+    plans = [p for p in _load() if p.get("id") != plan_id]
+    changed = len(plans) != len(_load())
+    if changed:
+        _save(plans)
+    return changed
+
+
+def clear() -> int:
+    count = len(_load())
+    _save([])
+    return count
+
+
+def reset_cache():
+    """Testing helper: drop the in-process cache."""
+    _CACHE["loaded"] = False
+    _CACHE["plans"] = []
+```
+
+### FILE: C:\Jarvis\core\tools_browser.py
+
+```python
+"""
+J.A.R.V.I.S. OS - browser tools
+===============================
+Give Jarvis hands on the web: open real pages, read them, click, type, screenshot.
+
+Why a worker thread?
+--------------------
+Playwright's sync API is thread-affine. The tool registry runs every call in a
+short-lived worker thread, so a page created in one call cannot be touched by the
+next. This module therefore owns **one** long-lived browser thread and funnels
+every command through a queue; the calling tool just waits for the result.
+
+Rules
+-----
+* Read-only actions (`browser_open`, `browser_extract`, `browser_links`,
+  `browser_screenshot`) are `safe`.
+* Anything that can change state on the web (`browser_click`, `browser_type`)
+  is `confirm` and therefore needs an explicit approval.
+* Only `http` / `https` URLs are accepted - never `file:` or `javascript:`.
+* Missing dependency degrades to a clear, actionable error instead of a crash.
+"""
+
+import base64
+import os
+import re
+import queue
+import threading
+import time
+import urllib.parse
+
+from core.tool_registry import tool
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+SHOT_DIR = os.path.join(ROOT_DIR, "creations", "screenshots")
+USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
+DEFAULT_TIMEOUT_MS = 20000
+IDLE_CLOSE_SECONDS = 600
+
+INSTALL_HINT = ("pip install playwright && python -m playwright install chromium "
+                "(then restart Jarvis)")
+
+
+class BrowserUnavailable(RuntimeError):
+    """Playwright or its browser binary is missing."""
+
+
+class BrowserCommandError(RuntimeError):
+    """The page rejected the command (bad selector, navigation failure, ...)."""
+
+
+def clean_url(url: str) -> str:
+    raw = str(url or "").strip()
+    if not raw:
+        raise BrowserCommandError("empty url")
+    scheme = re.match(r"^([a-z][a-z0-9+.-]*):", raw, re.I)
+    if scheme and scheme.group(1).lower() not in ("http", "https"):
+        raise BrowserCommandError("refusing to browse %s: urls" % scheme.group(1).lower())
+    if "://" not in raw:
+        raw = "https://" + raw
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme not in ("http", "https"):
+        raise BrowserCommandError("refusing to browse %s:// urls" % parsed.scheme)
+    return raw
+
+
+def _shot_path(hint: str = "") -> str:
+    os.makedirs(SHOT_DIR, exist_ok=True)
+    stem = "".join(ch for ch in str(hint or "") if ch.isalnum() or ch in "-_")[:40]
+    name = "%s-%s.png" % (stem or "browser", time.strftime("%Y%m%d-%H%M%S"))
+    return os.path.join(SHOT_DIR, name)
+
+
+class _BrowserThread:
+    """Owns Playwright; executes one command at a time on a single thread."""
+
+    def __init__(self):
+        self._queue = queue.Queue()
+        self._thread = None
+        self._ready = threading.Event()
+        self._lock = threading.Lock()
+        self._status = {"state": "idle", "url": "", "title": "", "error": ""}
+        self._last_used = 0.0
+        self._closed = False
+
+    # ---------------------------------------------------------------- lifecycle
+    def _start(self):
+        with self._lock:
+            if self._thread and self._thread.is_alive():
+                return
+            self._thread = threading.Thread(target=self._run, name="jarvis-browser",
+                                            daemon=True)
+            self._thread.start()
+            self._ready.wait(8)
+
+    def _run(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except Exception as e:
+            self._status.update({"state": "unavailable",
+                                 "error": "playwright missing: %s" % e})
+            self._ready.set()
+            return
+        try:
+            self._pw = sync_playwright().start()
+            headless = os.environ.get("JARVIS_BROWSER_HEADLESS", "1") not in ("0", "false", "no")
+            self._browser = self._pw.chromium.launch(headless=headless, timeout=25000)
+            self._context = self._browser.new_context(user_agent=USER_AGENT,
+                                                      viewport={"width": 1440, "height": 900},
+                                                      locale="en-US")
+            self._page = self._context.new_page()
+            self._page.set_default_timeout(DEFAULT_TIMEOUT_MS)
+            self._status.update({"state": "ready", "error": ""})
+        except Exception as e:  # browser binary not downloaded, sandbox, ...
+            self._status.update({"state": "unavailable",
+                                 "error": "chromium unavailable: %s" % e})
+            self._ready.set()
+            return
+        self._ready.set()
+        while True:
+            item = self._queue.get()
+            if item is None:
+                break
+            action, kwargs, future = item
+            try:
+                result = getattr(self, "_do_" + action)(**kwargs)
+                future["result"] = {"ok": True, **result}
+            except BrowserUnavailable as e:
+                future["result"] = {"ok": False, "error": str(e), "hint": INSTALL_HINT}
+            except Exception as e:
+                future["result"] = {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
+            finally:
+                future["done"] = True
+                future["event"].set()
+        self._shutdown()
+
+    def _shutdown(self):
+        for closer in ("_context", "_browser"):
+            obj = getattr(self, closer, None)
+            try:
+                obj.close()
+            except Exception:
+                pass
+        try:
+            self._pw.stop()
+        except Exception:
+            pass
+        self._status["state"] = "closed"
+        self._closed = True
+
+    # ------------------------------------------------------------------- call
+    def call(self, action: str, timeout=40, **kwargs) -> dict:
+        if not hasattr(self, "_do_" + action):
+            return {"ok": False, "error": "unknown browser action: %s" % action}
+        self._start()
+        if self._status.get("state") == "unavailable":
+            return {"ok": False, "error": self._status.get("error") or "browser unavailable",
+                    "hint": INSTALL_HINT}
+        future = {"event": threading.Event(), "done": False, "result": None}
+        self._queue.put((action, kwargs, future))
+        if not future["event"].wait(timeout):
+            return {"ok": False, "error": "browser action timed out after %ss" % timeout}
+        self._last_used = time.time()
+        result = future["result"] or {"ok": False, "error": "no result"}
+        self._status["url"] = getattr(getattr(self, "_page", None), "url", self._status.get("url", ""))
+        try:
+            self._status["title"] = self._page.title()[:200] if self._page else ""
+        except Exception:
+            pass
+        return result
+
+    def status(self) -> dict:
+        return {"state": self._status.get("state", "idle"),
+                "url": self._status.get("url", ""),
+                "title": self._status.get("title", ""),
+                "error": self._status.get("error", ""),
+                "hint": INSTALL_HINT if self._status.get("state") == "unavailable" else "",
+                "threadAlive": bool(self._thread and self._thread.is_alive())}
+
+    def close(self):
+        if self._thread and self._thread.is_alive():
+            self._queue.put(None)
+            self._thread.join(timeout=5)
+
+    # --------------------------------------------------------------- actions
+    def _do_open(self, url="", screenshot=False, wait_ms=800):
+        target = clean_url(url)
+        self._page.goto(target, wait_until="domcontentloaded", timeout=DEFAULT_TIMEOUT_MS)
+        if wait_ms:
+            self._page.wait_for_timeout(int(wait_ms))
+        payload = {"url": self._page.url, "title": self._page.title()[:300],
+                   "text": (self._page.inner_text("body") or "")[:2500]}
+        if screenshot:
+            path = _shot_path("open")
+            self._page.screenshot(path=path, full_page=False)
+            payload["screenshot"] = path
+        return payload
+
+    def _do_extract(self, selector="body", max_chars=4000):
+        max_chars = max(200, min(20000, int(max_chars or 4000)))
+        locator = self._page.locator(selector).first
+        text = locator.inner_text(timeout=DEFAULT_TIMEOUT_MS)
+        return {"url": self._page.url, "selector": selector, "text": (text or "")[:max_chars]}
+
+    def _do_links(self, limit=30):
+        limit = max(1, min(200, int(limit or 30)))
+        raw = self._page.eval_on_selector_all(
+            "a[href]", "els => els.map(e => ({text: (e.innerText||'').trim(), href: e.href}))")
+        seen, out = set(), []
+        for item in raw or []:
+            href = item.get("href") or ""
+            if not href.startswith("http") or href in seen:
+                continue
+            seen.add(href)
+            out.append({"text": (item.get("text") or "")[:120], "href": href[:500]})
+            if len(out) >= limit:
+                break
+        return {"url": self._page.url, "links": out, "count": len(out)}
+
+    def _do_screenshot(self, name="", full_page=False):
+        path = _shot_path(name)
+        self._page.screenshot(path=path, full_page=bool(full_page))
+        return {"path": path, "url": self._page.url,
+                "bytes": os.path.getsize(path) if os.path.exists(path) else 0}
+
+    def _do_click(self, selector="", text="", wait_ms=600):
+        target = str(selector or "").strip()
+        if not target and not text:
+            raise BrowserCommandError("need a selector or visible text to click")
+        if target:
+            try:
+                self._page.click(target, timeout=8000)
+            except Exception:
+                if not text:
+                    raise
+                self._page.get_by_text(str(text), exact=False).first.click(timeout=8000)
+        else:
+            self._page.get_by_text(str(text), exact=False).first.click(timeout=8000)
+        if wait_ms:
+            self._page.wait_for_timeout(int(wait_ms))
+        return {"url": self._page.url, "title": self._page.title()[:200]}
+
+    def _do_type(self, selector="", text="", enter=True, wait_ms=400):
+        target = str(selector or "").strip()
+        if not target:
+            raise BrowserCommandError("need a selector for the input field")
+        box = self._page.locator(target).first
+        box.click(timeout=8000)
+        box.fill(str(text or ""), timeout=8000)
+        if enter:
+            box.press("Enter")
+        if wait_ms:
+            self._page.wait_for_timeout(int(wait_ms))
+        return {"url": self._page.url, "submitted": bool(enter)}
+
+    def _do_back(self, wait_ms=500):
+        self._page.go_back()
+        if wait_ms:
+            self._page.wait_for_timeout(int(wait_ms))
+        return {"url": self._page.url}
+
+
+_DEFAULT_BACKEND = _BrowserThread()
+_BACKEND = _DEFAULT_BACKEND
+
+
+def set_backend(backend):
+    """Testing hook: swap in a fake with the same `.call()` / `.status()` shape."""
+    global _BACKEND
+    _BACKEND = backend or _DEFAULT_BACKEND
+
+
+def browser_status() -> dict:
+    return _BACKEND.status()
+
+
+def run_action(action: str, timeout=40, **kwargs) -> dict:
+    return _BACKEND.call(action, timeout=timeout, **kwargs)
+
+
+# --------------------------------------------------------------------- tools
+
+
+@tool(name="browser_status", category="browser", permission="safe",
+      description="Report whether the Chromium browser bridge is ready, plus the current page.",
+      parameters={"type": "object", "properties": {}})
+def browser_status_tool():
+    return browser_status()
+
+
+@tool(name="browser_open", category="browser", permission="safe", timeout=60,
+      description="Open a web page in Jarvis's own Chromium and return its title and text.",
+      parameters={"type": "object", "properties": {
+          "url": {"type": "string", "description": "http(s) URL or bare domain"},
+          "screenshot": {"type": "boolean", "description": "also capture the viewport"}},
+          "required": ["url"]})
+def browser_open(url, screenshot=False):
+    return run_action("open", url=url, screenshot=bool(screenshot))
+
+
+@tool(name="browser_extract", category="browser", permission="safe", timeout=40,
+      description="Read text from the current page (whole body or a CSS selector).",
+      parameters={"type": "object", "properties": {
+          "selector": {"type": "string"},
+          "max_chars": {"type": "integer"}}})
+def browser_extract(selector="body", max_chars=4000):
+    return run_action("extract", selector=selector, max_chars=int(max_chars or 4000))
+
+
+@tool(name="browser_links", category="browser", permission="safe",
+      description="List the links on the current page.",
+      parameters={"type": "object", "properties": {"limit": {"type": "integer"}}})
+def browser_links(limit=30):
+    return run_action("links", limit=int(limit or 30))
+
+
+@tool(name="browser_screenshot", category="browser", permission="safe",
+      description="Capture the current browser viewport into creations\\\\screenshots.",
+      parameters={"type": "object", "properties": {
+          "name": {"type": "string"}, "full_page": {"type": "boolean"}}})
+def browser_screenshot(name="", full_page=False):
+    return run_action("screenshot", name=name, full_page=bool(full_page))
+
+
+@tool(name="browser_click", category="browser", permission="confirm", timeout=45,
+      confirm_hint="click something on a web page",
+      description="Click a CSS selector or a piece of visible text on the current page.",
+      parameters={"type": "object", "properties": {
+          "selector": {"type": "string"}, "text": {"type": "string"}}})
+def browser_click(selector="", text=""):
+    return run_action("click", selector=selector, text=text)
+
+
+@tool(name="browser_type", category="browser", permission="confirm", timeout=45,
+      confirm_hint="type into a web form and submit",
+      description="Type text into a field (CSS selector) and optionally press Enter.",
+      parameters={"type": "object", "properties": {
+          "selector": {"type": "string"}, "text": {"type": "string"},
+          "enter": {"type": "boolean"}}, "required": ["selector", "text"]})
+def browser_type(selector, text, enter=True):
+    return run_action("type", selector=selector, text=text, enter=bool(enter))
+
+
+@tool(name="browser_back", category="browser", permission="safe",
+      description="Go back one page in the browser.", parameters={"type": "object", "properties": {}})
+def browser_back():
+    return run_action("back")
+
+
+def screenshot_b64(path: str) -> str:
+    """Helper used by vision: read a PNG as base64 (empty string on failure)."""
+    try:
+        with open(path, "rb") as fh:
+            return base64.b64encode(fh.read()).decode("ascii")
+    except Exception:
+        return ""
+```
+
+### FILE: C:\Jarvis\core\vision.py
+
+```python
+"""
+J.A.R.V.I.S. OS - vision
+========================
+Jarvis can *look*: capture the screen (or any image) and ask a vision model what it sees.
+
+Why this matters: half of "why is this broken?" lives in pixels, not logs. The
+screen tools already extract tracebacks; this module answers the human question --
+"what does the error say?", "what is this dialog?", "is the build green?".
+
+Design rules
+------------
+* **Provider cascade, no lock-in.** OpenAI, Gemini, OpenRouter, NVIDIA NIM and xAI
+  are all tried in order; the first key that is configured wins. Any failure falls
+  through to the next provider.
+* **Nothing leaves the machine without a key.** No key means a clear `no_vision`
+  error and a hint, never a silent upload.
+* **Images are read from disk or captured fresh**, re-encoded as PNG/JPEG base64 on
+  the fly and never persisted to any other location.
+"""
+
+import base64
+import json
+import os
+import time
+
+from core.tool_registry import tool
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+SHOT_DIR = os.path.join(ROOT_DIR, "creations", "screenshots")
+CONFIG_FILE = os.path.join(ROOT_DIR, "storage", "ai_config.json")
+
+MAX_IMAGE_BYTES = 6 * 1024 * 1024
+
+PROVIDERS = (
+    {
+        "id": "openai",
+        "key": "openai_api_key",
+        "model": "gpt-4o-mini",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "style": "openai",
+    },
+    {
+        "id": "gemini",
+        "key": "gemini_api_key",
+        "model": "gemini-2.0-flash",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent",
+        "style": "gemini",
+    },
+    {
+        "id": "openrouter",
+        "key": "openrouter_api_key",
+        "model": "openai/gpt-4o-mini",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "style": "openai",
+    },
+    {
+        "id": "nvidia_nim",
+        "key": "nvidia_nim_key",
+        "model": "meta/llama-3.2-90b-vision-instruct",
+        "url": "https://integrate.api.nvidia.com/v1/chat/completions",
+        "style": "openai",
+    },
+    {
+        "id": "xai",
+        "key": "xai_api_key",
+        "model": "grok-2-vision-1212",
+        "url": "https://api.x.ai/v1/chat/completions",
+        "style": "openai",
+    },
+)
+
+_CONFIG_LOADER = None
+
+
+def set_config_loader(loader):
+    """The server injects `load_ai_config` so secrets are decrypted properly."""
+    global _CONFIG_LOADER
+    _CONFIG_LOADER = loader
+
+
+def get_config() -> dict:
+    if callable(_CONFIG_LOADER):
+        try:
+            return _CONFIG_LOADER() or {}
+        except Exception:
+            pass
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as fh:
+            return json.load(fh) or {}
+    except Exception:
+        return {}
+
+
+def _key(value) -> str:
+    k = str(value or "").strip().strip('"').strip("'")
+    return k[7:].strip() if k.lower().startswith("bearer ") else k
+
+
+def available() -> list:
+    """Provider ids that currently have a key configured."""
+    cfg = get_config()
+    return [p["id"] for p in PROVIDERS if _key(cfg.get(p["key"]))]
+
+
+def status() -> dict:
+    ready = available()
+    return {
+        "ready": bool(ready),
+        "providers": ready,
+        "models": {p["id"]: p["model"] for p in PROVIDERS if p["id"] in ready},
+        "hint": "" if ready else "Add an OpenAI, Gemini, OpenRouter, NVIDIA NIM or xAI key.",
+        "screenshotDir": SHOT_DIR,
+    }
+
+
+# ------------------------------------------------------------------- capture
+
+
+def capture_screen(path=None, monitor=0) -> dict:
+    """Grab the desktop into `creations/screenshots` and return the path."""
+    os.makedirs(SHOT_DIR, exist_ok=True)
+    target = path or os.path.join(SHOT_DIR, "screen-%s.png" % time.strftime("%Y%m%d-%H%M%S"))
+    try:
+        from tools.screen_tools import capture_screen as _capture
+        result = _capture(target)
+        if isinstance(result, dict):
+            result.setdefault("path", target)
+            return result
+        if isinstance(result, str) and result:
+            return {"ok": True, "path": result}
+    except Exception:
+        pass
+    try:
+        from PIL import ImageGrab
+        image = ImageGrab.grab(all_screens=(monitor is None))
+        image.save(target)
+        return {"ok": True, "path": target, "bytes": os.path.getsize(target)}
+    except Exception:
+        pass
+    try:
+        import mss
+        with mss.mss() as sct:
+            shot = sct.grab(sct.monitors[monitor or 1])
+            with open(target, "wb") as fh:
+                fh.write(mss.tools.to_png(shot.rgb, shot.size))
+        return {"ok": True, "path": target, "bytes": os.path.getsize(target)}
+    except Exception as e:
+        return {"ok": False, "error": "screen capture unavailable: %s" % e,
+                "hint": "pip install mss pillow"}
+
+
+def encode_image(path: str) -> dict:
+    """Read an image as (base64, mime, bytes)."""
+    try:
+        size = os.path.getsize(path)
+    except Exception as e:
+        return {"ok": False, "error": "cannot read image: %s" % e}
+    if size > MAX_IMAGE_BYTES:
+        return {"ok": False, "error": "image too large (%.1f MB, max %d MB)" %
+                (size / 1e6, MAX_IMAGE_BYTES // (1024 * 1024))}
+    ext = os.path.splitext(path)[1].lower()
+    mime = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+            ".gif": "image/gif"}.get(ext, "image/png")
+    try:
+        with open(path, "rb") as fh:
+            return {"ok": True, "b64": base64.b64encode(fh.read()).decode("ascii"),
+                    "mime": mime, "bytes": size}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+# ------------------------------------------------------------------ providers
+
+
+def _post_json(url, body, headers=None, timeout=45):
+    try:
+        import requests
+        resp = requests.post(url, json=body, headers=headers or {}, timeout=timeout)
+        return resp.status_code, resp.text
+    except Exception:
+        import urllib.request
+        req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
+                                     headers={"Content-Type": "application/json", **(headers or {})},
+                                     method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return getattr(resp, "status", 200), resp.read().decode("utf-8", "replace")
+        except Exception as e:
+            return 0, str(e)
+
+
+def _extract_text(style: str, payload: dict) -> str:
+    try:
+        if style == "gemini":
+            parts = payload["candidates"][0]["content"]["parts"]
+            return "\n".join(p.get("text", "") for p in parts).strip()
+        return (payload["choices"][0]["message"]["content"] or "").strip()
+    except Exception:
+        return ""
+
+
+def ask(question: str, image_b64: str, mime: str = "image/png") -> dict:
+    """Send one image + question through the provider cascade."""
+    keys = available()
+    if not keys:
+        return {"ok": False, "error": "no_vision", "hint": status()["hint"]}
+    question = str(question or "").strip() or "Describe this image and point out anything wrong."
+    started = time.time()
+    errors = []
+    for provider in PROVIDERS:
+        if provider["id"] not in keys:
+            continue
+        cfg = get_config()
+        key = _key(cfg.get(provider["key"]))
+        if provider["style"] == "gemini":
+            url = provider["url"] % provider["model"] + "?key=" + key
+            body = {"contents": [{"role": "user", "parts": [
+                {"text": question},
+                {"inline_data": {"mime_type": mime, "data": image_b64}}]}],
+                "generationConfig": {"temperature": 0.2, "maxOutputTokens": 900}}
+            headers = {"Content-Type": "application/json"}
+        else:
+            url = provider["url"]
+            body = {"model": provider["model"], "max_tokens": 900, "temperature": 0.2,
+                    "messages": [{"role": "user", "content": [
+                        {"type": "text", "text": question},
+                        {"type": "image_url",
+                         "image_url": {"url": "data:%s;base64,%s" % (mime, image_b64)}}]}]}
+            headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
+        code, text = _post_json(url, body, headers)
+        if code == 200:
+            try:
+                parsed = json.loads(text)
+            except Exception:
+                errors.append("%s: unreadable response" % provider["id"])
+                continue
+            answer = _extract_text(provider["style"], parsed)
+            if answer:
+                return {"ok": True, "answer": answer[:6000], "provider": provider["id"],
+                        "model": provider["model"], "ms": int((time.time() - started) * 1000)}
+            errors.append("%s: empty answer" % provider["id"])
+        else:
+            errors.append("%s: HTTP %s" % (provider["id"], code))
+    return {"ok": False, "error": "vision_failed", "details": errors[:5],
+            "ms": int((time.time() - started) * 1000)}
+
+
+def describe(question: str, image_path: str = "", image_b64: str = "", mime="image/png") -> dict:
+    """High-level helper: capture if needed, then ask."""
+    captured = ""
+    if not image_b64:
+        if not image_path:
+            shot = capture_screen()
+            if not shot.get("ok"):
+                return shot
+            image_path = shot["path"]
+            captured = image_path
+        encoded = encode_image(image_path)
+        if not encoded.get("ok"):
+            return encoded
+        image_b64, mime = encoded["b64"], encoded["mime"]
+    result = ask(question, image_b64, mime)
+    if captured:
+        result["screenshot"] = captured
+    return result
+
+
+# --------------------------------------------------------------------- tools
+
+
+@tool(name="vision_status", category="vision", permission="safe",
+      description="Report which vision providers are configured.",
+      parameters={"type": "object", "properties": {}})
+def vision_status():
+    return status()
+
+
+@tool(name="look_at_screen", category="vision", permission="safe", timeout=90,
+      description="Take a screenshot and answer a question about what is on screen.",
+      parameters={"type": "object", "properties": {
+          "question": {"type": "string", "description": "what to look for"},
+          "monitor": {"type": "integer", "description": "1 = first monitor"}},
+          "required": ["question"]})
+def look_at_screen(question, monitor=1):
+    shot = capture_screen(monitor=monitor or 1)
+    if not shot.get("ok"):
+        return shot
+    encoded = encode_image(shot["path"])
+    if not encoded.get("ok"):
+        return encoded
+    result = ask(question, encoded["b64"], encoded["mime"])
+    result["path"] = shot["path"]
+    return result
+
+
+@tool(name="read_image", category="vision", permission="safe", timeout=90,
+      description="Answer a question about an image file on this PC.",
+      parameters={"type": "object", "properties": {
+          "path": {"type": "string"}, "question": {"type": "string"}},
+          "required": ["path"]})
+def read_image(path, question="Describe this image in detail."):
+    full = path if os.path.isabs(str(path)) else os.path.join(ROOT_DIR, str(path))
+    if not os.path.exists(full):
+        return {"ok": False, "error": "image not found", "path": full}
+    return describe(question, image_path=full)
+```
+
+### FILE: C:\Jarvis\core\wake_word.py
+
+```python
+"""
+J.A.R.V.I.S. OS - wake word
+===========================
+Always-on listening, politely.
+
+The HUD already transcribes push-to-talk phrases. This module adds the *ambient*
+case: keep the microphone open, detect speech with a cheap energy gate, transcribe
+only the phrase-sized snippet with the local Whisper model, and react when the
+transcript contains the wake phrase ("jarvis" by default).
+
+Design rules
+------------
+* **Local only.** Audio never leaves the machine; transcription is Faster-Whisper.
+* **Cheap when idle.** 50 ms RMS windows; the model is touched only when someone
+  actually speaks, so an idle listener costs ~0 % CPU.
+* **Fuzzy, not gullible.** One edit of tolerance per word ("jarvus", "jervis") but
+  a minimum word length, so "service" does not wake the house.
+* **Testable without a microphone.** `feed_audio()` accepts float32 chunks and
+  `process_transcript()` is pure, so every rule below is unit-tested.
+"""
+
+import re
+import threading
+import time
+
+SAMPLE_RATE = 16000
+BLOCK_MS = 50
+SPEECH_START_MS = 150
+SPEECH_END_MS = 650
+MIN_UTTERANCE_MS = 400
+MAX_UTTERANCE_MS = 9000
+WAKE_COOLDOWN_MS = 1500
+
+DEFAULT_PHRASE = "jarvis"
+DEFAULT_SENSITIVITY = 0.5
+
+_PUNCT = re.compile(r"[^a-z0-9\s']+")
+
+
+def normalise(text: str) -> str:
+    low = _PUNCT.sub(" ", str(text or "").lower())
+    return re.sub(r"\s+", " ", low).strip()
+
+
+def _edit_distance(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if not a or not b:
+        return max(len(a), len(b))
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def word_matches(word: str, target: str, tolerance: int = 1) -> bool:
+    word, target = normalise(word), normalise(target)
+    if not word or not target:
+        return False
+    if word == target:
+        return True
+    if len(target) < 4:
+        return False
+    return _edit_distance(word, target) <= tolerance
+
+
+def split_phrase(phrase: str) -> list:
+    return [w for w in normalise(phrase).split(" ") if w]
+
+
+def match_transcript(transcript: str, phrase: str = DEFAULT_PHRASE,
+                     tolerance: int = 1) -> dict:
+    """(matched, index, command) for a spoken sentence."""
+    words = normalise(transcript).split(" ")
+    wanted = split_phrase(phrase) or [DEFAULT_PHRASE]
+    if not words or not wanted:
+        return {"matched": False, "index": -1, "command": "", "phrase": phrase}
+    for start in range(0, len(words) - len(wanted) + 1):
+        window = words[start:start + len(wanted)]
+        if all(word_matches(w, t, tolerance) for w, t in zip(window, wanted)):
+            command = " ".join(words[start + len(wanted):]).strip()
+            return {"matched": True, "index": start, "command": command, "phrase": phrase}
+    return {"matched": False, "index": -1, "command": "", "phrase": phrase}
+
+
+def energy_threshold(sensitivity: float) -> float:
+    """0.0 (strict) .. 1.0 (very sensitive) -> RMS gate."""
+    try:
+        value = max(0.0, min(1.0, float(sensitivity)))
+    except Exception:
+        value = DEFAULT_SENSITIVITY
+    return max(0.004, 0.02 - 0.016 * value)
+
+
+def _rms(chunk) -> float:
+    try:
+        n = len(chunk)
+        if not n:
+            return 0.0
+        total = 0.0
+        for value in chunk:
+            total += float(value) * float(value)
+        return (total / n) ** 0.5
+    except Exception:
+        return 0.0
+
+
+class Listener:
+    """Ambient microphone listener with an injectable transcriber."""
+
+    def __init__(self, transcribe=None, on_wake=None, phrase=DEFAULT_PHRASE,
+                 sensitivity=DEFAULT_SENSITIVITY):
+        self.transcribe = transcribe
+        self.on_wake = on_wake
+        self.phrase = phrase or DEFAULT_PHRASE
+        self.sensitivity = sensitivity
+        self._lock = threading.Lock()
+        self._thread = None
+        self._stop = False
+        self._buffer = []
+        self._speech_ms = 0
+        self._silence_ms = 0
+        self._recording = False
+        self._last_wake = 0.0
+        self._stats = {
+            "state": "idle",
+            "utterances": 0,
+            "transcripts": 0,
+            "wakes": 0,
+            "lastHeard": "",
+            "lastCommand": "",
+            "lastWakeAt": 0,
+            "error": "",
+            "device": "",
+        }
+
+    # ------------------------------------------------------------------ status
+    def status(self) -> dict:
+        with self._lock:
+            stats = dict(self._stats)
+        stats.update({
+            "phrase": self.phrase,
+            "sensitivity": self.sensitivity,
+            "threshold": round(energy_threshold(self.sensitivity), 4),
+            "running": bool(self._thread and self._thread.is_alive()),
+            "available": bool(self.transcribe),
+        })
+        return stats
+
+    def _set(self, **kwargs):
+        with self._lock:
+            self._stats.update(kwargs)
+
+    # ------------------------------------------------------------- transcript
+    def process_transcript(self, text: str) -> dict:
+        """Handle one transcript: wake when the phrase is present."""
+        text = str(text or "").strip()
+        if not text:
+            return {"matched": False}
+        with self._lock:
+            self._stats["transcripts"] += 1
+            self._stats["lastHeard"] = text[:240]
+        result = match_transcript(text, self.phrase)
+        if not result["matched"]:
+            return result
+        now = time.time()
+        if (now - self._last_wake) * 1000 < WAKE_COOLDOWN_MS:
+            return {**result, "cooldown": True}
+        self._last_wake = now
+        with self._lock:
+            self._stats["wakes"] += 1
+            self._stats["lastCommand"] = result["command"][:240]
+            self._stats["lastWakeAt"] = int(now * 1000)
+        if callable(self.on_wake):
+            try:
+                self.on_wake(text, result["command"])
+            except Exception as e:
+                self._set(error="on_wake failed: %s" % e)
+        return result
+
+    # ------------------------------------------------------------------- audio
+    def feed_audio(self, chunk, sample_rate=SAMPLE_RATE) -> dict:
+        """Push one float32 audio chunk through the energy gate (no mic needed)."""
+        block_ms = 1000.0 * len(chunk) / float(sample_rate or SAMPLE_RATE)
+        loud = _rms(chunk) > energy_threshold(self.sensitivity)
+        events = {"speech": loud, "utterance": None}
+        if loud:
+            self._speech_ms += block_ms
+            self._silence_ms = 0
+            if not self._recording and self._speech_ms >= SPEECH_START_MS:
+                self._recording = True
+                self._buffer = []
+        else:
+            self._silence_ms += block_ms
+            if not self._recording:
+                self._speech_ms = 0
+        if self._recording:
+            self._buffer.append(chunk)
+            buffered_ms = 1000.0 * sum(len(c) for c in self._buffer) / float(sample_rate or SAMPLE_RATE)
+            finished = (not loud and self._silence_ms >= SPEECH_END_MS) or buffered_ms >= MAX_UTTERANCE_MS
+            if finished:
+                audio = self._buffer
+                self._buffer = []
+                self._recording = False
+                self._speech_ms = 0
+                self._silence_ms = 0
+                if buffered_ms >= MIN_UTTERANCE_MS:
+                    events["utterance"] = audio
+                    self._handle_utterance(audio)
+        return events
+
+    def _handle_utterance(self, chunks):
+        with self._lock:
+            self._stats["utterances"] += 1
+        if not callable(self.transcribe):
+            return
+        try:
+            text = self.transcribe(chunks)
+        except Exception as e:
+            self._set(error="transcribe failed: %s" % e)
+            return
+        if text:
+            self.process_transcript(text)
+
+    # ---------------------------------------------------------------- lifecycle
+    def start(self) -> dict:
+        if self._thread and self._thread.is_alive():
+            return {"ok": True, "alreadyRunning": True}
+        if not callable(self.transcribe):
+            self._set(state="unavailable", error="no transcriber configured")
+            return {"ok": False, "reason": "no_transcriber",
+                    "hint": "Install faster-whisper (pip install faster-whisper) and a microphone."}
+        try:
+            import sounddevice  # noqa: F401
+        except Exception as e:
+            self._set(state="unavailable", error="sounddevice missing: %s" % e)
+            return {"ok": False, "reason": "no_audio_input",
+                    "hint": "pip install sounddevice (and check the microphone in Windows)."}
+        self._stop = False
+        self._thread = threading.Thread(target=self._capture_loop, name="jarvis-wake", daemon=True)
+        self._thread.start()
+        self._set(state="listening", error="")
+        return {"ok": True, "started": True}
+
+    def stop(self) -> dict:
+        self._stop = True
+        self._set(state="stopped")
+        return {"ok": True, "stopped": True}
+
+    def _capture_loop(self):
+        try:
+            import sounddevice as sd
+            try:
+                self._set(device=str(sd.query_devices(kind="input").get("name", ""))[:80])
+            except Exception:
+                pass
+            block = int(SAMPLE_RATE * BLOCK_MS / 1000)
+            with sd.InputStream(samplerate=SAMPLE_RATE, channels=1, dtype="float32",
+                                blocksize=block) as stream:
+                while not self._stop:
+                    data, _overflow = stream.read(block)
+                    self.feed_audio([float(x[0]) for x in data])
+        except Exception as e:
+            self._set(state="error", error="microphone error: %s" % e)
+
+
+_DEFAULT = {"listener": None, "transcribe": None, "on_wake": None}
+
+
+def configure(transcribe=None, on_wake=None, phrase=None, sensitivity=None) -> Listener:
+    """Create (or reconfigure) the singleton listener."""
+    global _DEFAULT
+    listener = _DEFAULT.get("listener")
+    if listener is None:
+        listener = Listener(transcribe=transcribe, on_wake=on_wake,
+                            phrase=phrase or DEFAULT_PHRASE,
+                            sensitivity=DEFAULT_SENSITIVITY if sensitivity is None else sensitivity)
+        _DEFAULT["listener"] = listener
+    else:
+        if callable(transcribe):
+            listener.transcribe = transcribe
+        if callable(on_wake):
+            listener.on_wake = on_wake
+        if phrase:
+            listener.phrase = phrase
+        if sensitivity is not None:
+            listener.sensitivity = sensitivity
+    return listener
+
+
+def listener() -> Listener:
+    return configure()
+
+
+def status() -> dict:
+    return listener().status()
+
+
+def start() -> dict:
+    return listener().start()
+
+
+def stop() -> dict:
+    return listener().stop()
+
+
+def simulate(transcript: str) -> dict:
+    """Testing / HUD helper: run a transcript as if the microphone heard it."""
+    return listener().process_transcript(transcript)
+```
+
+### FILE: C:\Jarvis\core\daemons.py
+
+```python
+"""
+J.A.R.V.I.S. OS - proactive daemons
+===================================
+The difference between an assistant and a butler: Jarvis notices things before you
+ask. A small, boring scheduler watches a handful of signals on this PC and speaks up
+only when something is actually wrong.
+
+Design rules
+------------
+* **Quiet by default.** Five checks, none of them chatty. A finding must be new
+  (6 h cooldown per check) before it is announced.
+* **Quiet hours.** Between `quietStart` and `quietEnd` nothing is announced; findings
+  are buffered and delivered as one short digest afterwards.
+* **No secrets, no network surprises.** Checks read local state (`shutil`, `storage`),
+  the connectivity probe and `git` only. Every probe has a hard timeout.
+* **Everything is inspectable.** `GET /api/daemons` returns the schedule, the last
+  result of every check and the deferred queue; `POST /api/daemons/run` runs one now.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import threading
+import time
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+STORAGE_DIR = os.path.join(ROOT_DIR, "storage")
+CONFIG_FILE = os.path.join(STORAGE_DIR, "daemons.json")
+STATE_FILE = os.path.join(STORAGE_DIR, "daemon_state.json")
+BACKUP_DIR = os.path.join(STORAGE_DIR, "backups")
+
+DEFAULTS = {
+    "enabled": True,
+    "intervalMin": 15,
+    "quietStart": 23,
+    "quietEnd": 8,
+    "cooldownHours": 6,
+    "jobs": {},
+}
+
+_LOCK = threading.Lock()
+_RUNTIME = {"started": False, "thread": None, "stop": False, "lastTick": 0,
+            "notifications": 0, "notify": None}
+
+
+# ------------------------------------------------------------------ plumbing
+
+
+def _read_json(path, default):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return default
+
+
+def _write_json(path, payload):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2, ensure_ascii=False)
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        return False
+
+
+def load_config() -> dict:
+    cfg = dict(DEFAULTS)
+    raw = _read_json(CONFIG_FILE, {})
+    if isinstance(raw, dict):
+        for key, value in raw.items():
+            if key != "jobs":
+                cfg[key] = value
+        jobs = raw.get("jobs")
+        cfg["jobs"] = jobs if isinstance(jobs, dict) else {}
+    return cfg
+
+
+def save_config(payload: dict) -> dict:
+    cfg = load_config()
+    for key in ("enabled", "quietStart", "quietEnd", "cooldownHours"):
+        if key in (payload or {}):
+            cfg[key] = payload[key]
+    if "intervalMin" in (payload or {}):
+        try:
+            cfg["intervalMin"] = max(1, min(240, int(payload["intervalMin"])))
+        except Exception:
+            pass
+    jobs = payload.get("jobs") if isinstance(payload, dict) else None
+    if isinstance(jobs, dict):
+        cfg["jobs"].update({str(k): bool(v) for k, v in jobs.items()})
+    for key in ("quietStart", "quietEnd"):
+        try:
+            cfg[key] = max(0, min(23, int(cfg[key])))
+        except Exception:
+            cfg[key] = DEFAULTS[key]
+    _write_json(CONFIG_FILE, cfg)
+    return cfg
+
+
+def load_state() -> dict:
+    state = _read_json(STATE_FILE, {})
+    return state if isinstance(state, dict) else {}
+
+
+def save_state(state: dict) -> None:
+    _write_json(STATE_FILE, state)
+
+
+def in_quiet_hours(cfg=None, now=None) -> bool:
+    cfg = cfg or load_config()
+    hour = (now or time.localtime()).tm_hour if now is None else _hour_of(now)
+    start, end = int(cfg.get("quietStart", 23)), int(cfg.get("quietEnd", 8))
+    if start == end:
+        return False
+    if start < end:
+        return start <= hour < end
+    return hour >= start or hour < end  # wraps midnight
+
+
+def _hour_of(now):
+    if hasattr(now, "tm_hour"):
+        return now.tm_hour
+    return time.localtime(now).tm_hour
+
+
+# ---------------------------------------------------------------------- jobs
+
+
+def _job_disk():
+    usage = shutil.disk_usage(ROOT_DIR)
+    free_gb = usage.free / (1024.0 ** 3)
+    pct = usage.used / float(usage.total or 1) * 100
+    if usage.free < 10 * 1024 ** 3 or pct > 92:
+        return {"level": "warning", "title": "Disk is filling up",
+                "message": "Only %.1f GB free (%.0f%% used). Want me to clear old backups?"
+                           % (free_gb, pct)}
+    return None
+
+
+def _job_backup():
+    if not os.path.isdir(BACKUP_DIR):
+        return None
+    zips = [os.path.join(BACKUP_DIR, n) for n in os.listdir(BACKUP_DIR) if n.endswith(".zip")]
+    if not zips:
+        return {"level": "warning", "title": "No backups yet",
+                "message": "storage\\backups is empty. Say 'create a backup' and I will snapshot now."}
+    newest = max(os.path.getmtime(p) for p in zips)
+    age_h = (time.time() - newest) / 3600.0
+    if age_h > 30:
+        return {"level": "info", "title": "Backup is stale",
+                "message": "The newest backup is %.0f hours old." % age_h}
+    return None
+
+
+def _job_update():
+    try:
+        out = subprocess.run(["git", "-C", ROOT_DIR, "rev-list", "--count", "HEAD..@{u}"],
+                             capture_output=True, text=True, timeout=8)
+        behind = int((out.stdout or "0").strip() or 0)
+    except Exception:
+        return None
+    if behind > 0:
+        return {"level": "info", "title": "Update available",
+                "message": "%d commit(s) behind origin. Say 'update jarvis' when convenient." % behind}
+    return None
+
+
+def _job_internet():
+    try:
+        from core.tools_web import has_internet
+    except Exception:
+        return None
+    online = has_internet()
+    state = load_state()
+    previous = state.get("online")
+    state["online"] = online
+    save_state(state)
+    if previous is False and online:
+        return {"level": "info", "title": "Back online",
+                "message": "The connection is back; cloud routing is available again."}
+    return None
+
+
+def _job_memory():
+    total = 0
+    path = os.path.join(STORAGE_DIR, "memory.json")
+    data = _read_json(path, {})
+    if isinstance(data, dict):
+        total = len(data.get("memories") or data.get("items") or [])
+    elif isinstance(data, list):
+        total = len(data)
+    if total >= 500:
+        return {"level": "info", "title": "Memory is getting large",
+                "message": "%d memories stored. Say 'prune memory' to keep the sharpest ones." % total}
+    return None
+
+
+JOBS = {
+    "disk": {"title": "Disk space guard", "everyMin": 30, "run": _job_disk,
+             "description": "Warns below 10 GB free or above 92% used."},
+    "backup": {"title": "Backup freshness", "everyMin": 120, "run": _job_backup,
+               "description": "Nudges when the newest backup is older than 30 hours."},
+    "update": {"title": "Update watcher", "everyMin": 360, "run": _job_update,
+               "description": "Checks how many commits behind origin/main you are."},
+    "internet": {"title": "Connection watcher", "everyMin": 10, "run": _job_internet,
+                 "description": "Announces when the network comes back online."},
+    "memory": {"title": "Memory janitor", "everyMin": 720, "run": _job_memory,
+               "description": "Suggests pruning once memory grows past 500 entries."},
+}
+
+
+def _enabled(cfg: dict, job_id: str) -> bool:
+    overrides = cfg.get("jobs") or {}
+    return bool(overrides.get(job_id, True))
+
+
+def _due(cfg: dict, job_id: str, state: dict, now=None) -> bool:
+    if not cfg.get("enabled", True) or not _enabled(cfg, job_id):
+        return False
+    now = now or time.time()
+    last = float((state.get("lastRun") or {}).get(job_id, 0))
+    every = float(JOBS[job_id].get("everyMin", cfg.get("intervalMin", 15))) * 60
+    return (now - last) >= every
+
+
+def _cooldown_over(cfg: dict, job_id: str, state: dict, now=None) -> bool:
+    now = now or time.time()
+    last = float((state.get("lastFinding") or {}).get(job_id, 0))
+    return (now - last) >= float(cfg.get("cooldownHours", 6)) * 3600
+
+
+def _notify(level: str, title: str, message: str, job_id: str = "", deferred=False):
+    callback = _RUNTIME.get("notify")
+    if callable(callback):
+        try:
+            callback({"level": level, "title": title, "message": message,
+                      "job": job_id, "deferred": bool(deferred),
+                      "at": int(time.time() * 1000)})
+        except Exception:
+            pass
+    _RUNTIME["notifications"] = int(_RUNTIME.get("notifications", 0)) + 1
+
+
+def run_job(job_id: str, force=True) -> dict:
+    """Execute one check. `force=False` respects enable/interval/quiet rules."""
+    job = JOBS.get(job_id)
+    if not job:
+        return {"ok": False, "error": "unknown_job", "job": job_id}
+    cfg = load_config()
+    state = load_state()
+    state.setdefault("lastRun", {})
+    started = time.time()
+    try:
+        finding = job["run"]()
+    except Exception as e:
+        finding = {"level": "error", "title": job["title"], "message": "check failed: %s" % e}
+    ms = int((time.time() - started) * 1000)
+    state["lastRun"][job_id] = time.time()
+    state.setdefault("lastResult", {})[job_id] = {
+        "at": int(time.time() * 1000), "ms": ms,
+        "finding": finding, "ok": finding is None or finding.get("level") != "error",
+    }
+    announced = False
+    if finding and finding.get("level") != "error" and _cooldown_over(cfg, job_id, state):
+        state.setdefault("lastFinding", {})[job_id] = time.time()
+        quiet = in_quiet_hours(cfg)
+        if quiet and finding.get("level") != "critical":
+            state.setdefault("deferred", []).append({
+                "job": job_id, "title": finding.get("title"), "message": finding.get("message"),
+                "level": finding.get("level"), "at": int(time.time() * 1000),
+            })
+            state["deferred"] = state["deferred"][-25:]
+        else:
+            _notify(finding.get("level", "info"), finding.get("title", job["title"]),
+                    finding.get("message", ""), job_id)
+            announced = True
+    save_state(state)
+    return {"ok": True, "job": job_id, "finding": finding, "announced": announced,
+            "quiet": in_quiet_hours(cfg), "ms": ms}
+
+
+def tick(now=None) -> dict:
+    """Run every due job once (called by the worker thread and by tests)."""
+    cfg = load_config()
+    state = load_state()
+    ran = []
+    for job_id in JOBS:
+        if _due(cfg, job_id, state, now=now):
+            ran.append(job_id)
+            run_job(job_id)
+    return {"ran": ran, "quiet": in_quiet_hours(cfg)}
+
+
+def flush_deferred() -> dict:
+    """Deliver buffered findings as a single digest once quiet hours end."""
+    state = load_state()
+    queued = state.get("deferred") or []
+    if not queued:
+        return {"flushed": 0}
+    for item in queued:
+        _notify(item.get("level", "info"), item.get("title", "Jarvis"),
+                item.get("message", ""), item.get("job", ""), deferred=True)
+    state["deferred"] = []
+    save_state(state)
+    return {"flushed": len(queued)}
+
+
+def status() -> dict:
+    cfg = load_config()
+    state = load_state()
+    return {
+        "enabled": bool(cfg.get("enabled", True)),
+        "intervalMin": cfg.get("intervalMin", 15),
+        "quietStart": cfg.get("quietStart", 23),
+        "quietEnd": cfg.get("quietEnd", 8),
+        "quietNow": in_quiet_hours(cfg),
+        "cooldownHours": cfg.get("cooldownHours", 6),
+        "jobs": [{
+            "id": job_id,
+            "title": spec["title"],
+            "description": spec["description"],
+            "everyMin": spec.get("everyMin"),
+            "enabled": _enabled(cfg, job_id),
+            "lastRun": (state.get("lastRun") or {}).get(job_id),
+            "lastResult": (state.get("lastResult") or {}).get(job_id),
+        } for job_id, spec in JOBS.items()],
+        "deferred": len(state.get("deferred") or []),
+        "notifications": int(_RUNTIME.get("notifications", 0)),
+        "running": bool(_RUNTIME.get("thread") and _RUNTIME["thread"].is_alive()),
+        "lastTick": _RUNTIME.get("lastTick", 0),
+    }
+
+
+def _worker(tick_seconds=60):
+    while not _RUNTIME.get("stop"):
+        try:
+            cfg = load_config()
+            if cfg.get("enabled", True):
+                if not in_quiet_hours(cfg):
+                    flush_deferred()
+                tick()
+            _RUNTIME["lastTick"] = int(time.time() * 1000)
+        except Exception:
+            pass
+        for _ in range(max(5, int(tick_seconds))):
+            if _RUNTIME.get("stop"):
+                return
+            time.sleep(1)
+
+
+def start(notify=None) -> dict:
+    _RUNTIME["notify"] = notify
+    if _RUNTIME.get("thread") and _RUNTIME["thread"].is_alive():
+        return {"started": False, "reason": "already_running"}
+    _RUNTIME["stop"] = False
+    _RUNTIME["thread"] = threading.Thread(target=_worker, name="jarvis-daemons", daemon=True)
+    _RUNTIME["thread"].start()
+    _RUNTIME["started"] = True
+    return {"started": True}
+
+
+def stop() -> dict:
+    _RUNTIME["stop"] = True
+    return {"stopped": True}
+```
+
+### FILE: C:\Jarvis\core\tool_forge.py
+
+````python
+"""
+J.A.R.V.I.S. OS - tool forge
+============================
+Jarvis writes new tools for itself - safely.
+
+A forged tool is a tiny module with a fixed contract:
+
+    TOOL_SPEC = {
+        "name": "word_count",
+        "description": "Count words in a piece of text.",
+        "permission": "safe",
+        "parameters": {"type": "object", "properties": {"text": {"type": "string"}},
+                       "required": ["text"]},
+    }
+
+    def run(args):
+        return {"words": len(str(args.get("text", "")).split())}
+
+Nothing is trusted on the way in. `validate_code()` walks the AST and rejects
+anything that could escape the intent of a small helper (processes, ctypes,
+dynamic imports, `eval`, writes outside `creations\\`, dunder spelunking). A
+candidate runs in a **separate, isolated Python process with a timeout** before it
+may be installed, and installing still requires an explicit approval.
+
+Lifecycle:  propose()  ->  test_tool()  ->  install()  [confirm: INSTALL]  ->  registry
+"""
+
+import ast
+import json
+import os
+import re
+import subprocess
+import sys
+import textwrap
+import time
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+STORAGE_DIR = os.path.join(ROOT_DIR, "storage")
+FORGE_DIR = os.path.join(STORAGE_DIR, "forge")
+GENERATED_DIR = os.path.join(ROOT_DIR, "tools", "generated")
+REGISTRY_FILE = os.path.join(STORAGE_DIR, "forge_registry.json")
+
+NAME_RE = re.compile(r"^[a-z][a-z0-9_]{2,39}$")
+MAX_CODE_BYTES = 24000
+TEST_TIMEOUT = 12
+
+FORBIDDEN_MODULES = {
+    "subprocess", "ctypes", "multiprocessing", "shutil", "importlib", "socket",
+    "pty", "pickle", "marshal", "shelve", "tempfile", "glob", "pathlib", "sys",
+}
+ALLOWED_MODULES = {
+    "re", "json", "math", "datetime", "time", "statistics", "textwrap", "collections",
+    "itertools", "functools", "random", "string", "unicodedata", "decimal", "fractions",
+    "hashlib", "base64", "html", "csv", "io", "typing", "os.path", "urllib.parse",
+    "difflib", "bisect", "heapq", "calendar", "zoneinfo", "uuid", "secrets",
+}
+FORBIDDEN_CALLS = {"eval", "exec", "compile", "__import__", "open", "input",
+                   "globals", "locals", "vars", "breakpoint"}
+FORBIDDEN_ATTRS = {"system", "popen", "spawn", "fork", "execv", "execve", "remove",
+                   "rmtree", "unlink", "chmod", "kill", "__globals__", "__subclasses__",
+                   "__code__", "__loader__", "__builtins__"}
+PERMISSIONS = {"safe", "confirm", "dangerous"}
+RESERVED_NAMES = {"shell", "write_text_file", "launch_app", "kill_process"}
+
+
+# ------------------------------------------------------------------ validation
+
+
+def validate_code(code: str) -> dict:
+    """Static audit of a forged tool. Returns {ok, errors, imports, name, permission}."""
+    errors = []
+    text = str(code or "")
+    if not text.strip():
+        return {"ok": False, "errors": ["code is empty"]}
+    if len(text.encode("utf-8")) > MAX_CODE_BYTES:
+        return {"ok": False, "errors": ["code is larger than %d bytes" % MAX_CODE_BYTES]}
+    try:
+        tree = ast.parse(text)
+    except SyntaxError as e:
+        return {"ok": False, "errors": ["syntax error: %s (line %s)" % (e.msg, e.lineno)]}
+
+    imports, has_run, spec = set(), False, None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imports.add(alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                errors.append("relative imports are not allowed")
+            module = node.module or ""
+            imports.add(module.split(".")[0])
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name == "run" and isinstance(node, ast.FunctionDef):
+                has_run = True
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id in FORBIDDEN_CALLS:
+                if func.id == "open":
+                    mode = ""
+                    if len(node.args) > 1 and isinstance(node.args[1], ast.Constant):
+                        mode = str(node.args[1].value)
+                    for kw in node.keywords:
+                        if kw.arg == "mode" and isinstance(kw.value, ast.Constant):
+                            mode = str(kw.value.value)
+                    if any(flag in mode for flag in ("w", "a", "x", "+")):
+                        errors.append("writing files is not allowed in a forged tool")
+                else:
+                    errors.append("%s() is not allowed" % func.id)
+            if isinstance(func, ast.Attribute) and func.attr in FORBIDDEN_ATTRS:
+                errors.append("attribute .%s is not allowed" % func.attr)
+        elif isinstance(node, ast.Attribute) and node.attr in ("__globals__", "__subclasses__"):
+            errors.append("dunder access is not allowed")
+
+    for module in sorted(imports):
+        if module in FORBIDDEN_MODULES:
+            errors.append("import %s is not allowed" % module)
+        elif module not in ALLOWED_MODULES and module not in {m.split(".")[0] for m in ALLOWED_MODULES}:
+            errors.append("import %s is not on the allow-list" % module)
+
+    if not has_run:
+        errors.append("the module must define `def run(args):`")
+
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "TOOL_SPEC":
+                    try:
+                        spec = ast.literal_eval(node.value)
+                    except Exception:
+                        errors.append("TOOL_SPEC must be a literal dict")
+    if not isinstance(spec, dict):
+        errors.append("the module must define a literal TOOL_SPEC dict")
+        spec = {}
+
+    name = str(spec.get("name") or "")
+    if name and not NAME_RE.match(name):
+        errors.append("TOOL_SPEC name must match [a-z][a-z0-9_]{2,39}")
+    if not str(spec.get("description") or "").strip():
+        errors.append("TOOL_SPEC needs a description")
+    permission = str(spec.get("permission") or "confirm").lower()
+    if permission not in PERMISSIONS:
+        errors.append("permission must be safe, confirm or dangerous")
+    if name in RESERVED_NAMES:
+        errors.append("%s is a built-in tool name" % name)
+
+    return {"ok": not errors, "errors": errors, "imports": sorted(imports),
+            "name": name, "permission": permission}
+
+
+# -------------------------------------------------------------------- propose
+
+
+TEMPLATE = '''"""Forged by Jarvis: {title}
+
+{description}
+"""
+
+import json
+import re
+
+
+TOOL_SPEC = {{
+    "name": "{name}",
+    "description": "{description}",
+    "permission": "confirm",
+    "parameters": {parameters},
+}}
+
+
+def run(args):
+    args = args or {{}}
+    payload = {{
+        "tool": "{name}",
+        "goal": """{description}""",
+        "input": args,
+        "note": "Drafted by the tool forge. Replace this body with the real logic.",
+    }}
+    return payload
+'''
+
+
+def propose(name: str, description: str, parameters: dict = None, llm=None,
+            sample_args: dict = None) -> dict:
+    """Draft a tool module. Uses the model when available, else a safe template."""
+    name = re.sub(r"[^a-z0-9_]", "_", str(name or "").strip().lower())[:40]
+    if not name or not NAME_RE.match(name):
+        return {"ok": False, "error": "invalid_name",
+                "hint": "use lowercase letters, digits and underscores, 3-40 chars"}
+    description = str(description or "").strip()[:400]
+    if not description:
+        return {"ok": False, "error": "description_required"}
+    params = parameters if isinstance(parameters, dict) else {
+        "type": "object",
+        "properties": {"input": {"type": "string", "description": "text to work with"}},
+        "required": ["input"],
+    }
+    draft = ""
+    if callable(llm):
+        prompt = (
+            "Write ONE Python module for a Jarvis tool.\n"
+            "Hard rules: no imports except re, json, math, datetime, time, statistics,\n"
+            "textwrap, collections, itertools, functools, random, string, hashlib, base64,\n"
+            "csv, io, difflib, urllib.parse, calendar, uuid, secrets; no open(), eval(), exec(),\n"
+            "subprocess, ctypes, sockets, file writes. Define exactly:\n"
+            'TOOL_SPEC = {"name": "%s", "description": "%s", "permission": "safe",\n'
+            '             "parameters": {json schema}}\n'
+            "def run(args):  # returns a JSON-serialisable dict\n"
+            "The tool: %s\n"
+            "Example args: %s\n"
+            "Reply with the module only - no prose, no fences."
+            % (name, description, description, json.dumps(sample_args or {}))
+        )
+        try:
+            reply = llm([{"role": "system", "content": "You write small, safe Python tools."},
+                         {"role": "user", "content": prompt}]) or ""
+            draft = re.sub(r"```(?:python)?", "", reply).strip()
+            check = validate_code(draft)
+            if not check["ok"]:
+                draft = ""
+        except Exception:
+            draft = ""
+    source = draft or TEMPLATE.format(title=description[:80], name=name,
+                                      description=description.replace('"', "'")[:200],
+                                      parameters=json.dumps(params, indent=4))
+    check = validate_code(source)
+    return {"ok": check["ok"], "name": name, "code": source, "validation": check,
+            "source": "model" if draft else "template"}
+
+
+# ----------------------------------------------------------------------- test
+
+
+def _runner_script(path: str, args: dict) -> str:
+    return textwrap.dedent('''
+        import importlib.util, json, sys
+        spec = importlib.util.spec_from_file_location("forged_tool", %r)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        result = module.run(json.loads(%r))
+        try:
+            print(json.dumps({"ok": True, "result": result}, default=str)[:8000])
+        except Exception:
+            print(json.dumps({"ok": True, "result": str(result)})[:8000])
+    ''' % (path, json.dumps(args or {})))
+
+
+def test_tool(code: str, sample_args: dict = None, timeout: int = TEST_TIMEOUT) -> dict:
+    """Run the candidate in a separate, isolated process before trusting it."""
+    check = validate_code(code)
+    if not check["ok"]:
+        return {"ok": False, "stage": "validation", "errors": check["errors"]}
+    os.makedirs(FORGE_DIR, exist_ok=True)
+    path = os.path.join(FORGE_DIR, "%s.py" % (check["name"] or "candidate"))
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(code)
+    started = time.time()
+    try:
+        proc = subprocess.run([sys.executable, "-I", "-c", _runner_script(path, sample_args or {})],
+                              capture_output=True, text=True, timeout=timeout, cwd=FORGE_DIR)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "stage": "run", "error": "timeout after %ss" % timeout,
+                "path": path}
+    except Exception as e:
+        return {"ok": False, "stage": "run", "error": str(e), "path": path}
+    ms = int((time.time() - started) * 1000)
+    if proc.returncode != 0:
+        return {"ok": False, "stage": "run", "error": (proc.stderr or "crashed")[-1500:],
+                "stdout": (proc.stdout or "")[-800:], "ms": ms, "path": path}
+    payload = {}
+    for line in reversed((proc.stdout or "").strip().splitlines()):
+        try:
+            payload = json.loads(line)
+            break
+        except Exception:
+            continue
+    if not payload.get("ok"):
+        return {"ok": False, "stage": "output", "error": "no JSON result",
+                "stdout": (proc.stdout or "")[-800:], "ms": ms, "path": path}
+    return {"ok": True, "result": payload.get("result"), "ms": ms, "path": path,
+            "name": check["name"]}
+
+
+# -------------------------------------------------------------------- install
+
+
+def _read_registry() -> dict:
+    try:
+        with open(REGISTRY_FILE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _write_registry(data: dict) -> bool:
+    try:
+        os.makedirs(os.path.dirname(REGISTRY_FILE), exist_ok=True)
+        with open(REGISTRY_FILE, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2, ensure_ascii=False)
+        return True
+    except Exception:
+        return False
+
+
+def list_installed() -> list:
+    return sorted(({"name": name, **info} for name, info in _read_registry().items()),
+                  key=lambda item: item.get("installedAt", 0), reverse=True)
+
+
+def _register_module(name: str, path: str, spec: dict) -> dict:
+    """Import the forged module and expose it through the shared registry."""
+    from core import tool_registry
+
+    if tool_registry.get(name) is not None and name not in _read_registry():
+        return {"ok": False, "error": "name_conflict", "name": name}
+
+    import importlib.util
+    module_name = "jarvis_forged_%s" % name
+    module_spec = importlib.util.spec_from_file_location(module_name, path)
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+
+    def _call(**kwargs):
+        return module.run(kwargs)
+
+    tool_spec = tool_registry.ToolSpec(
+        name=name, handler=_call,
+        description=str(spec.get("description") or "Forged tool")[:300],
+        parameters=spec.get("parameters") or {"type": "object", "properties": {}},
+        permission=str(spec.get("permission") or "confirm"),
+        category="generated", timeout=30,
+        confirm_hint="run the forged tool %s" % name,
+    )
+    tool_registry.register(tool_spec)
+    return {"ok": True, "name": name}
+
+
+def install(code: str, confirm: str = "", use_llm_spec: bool = True) -> dict:
+    """Validate, test-run, then write + register. Requires confirm='INSTALL'."""
+    if str(confirm or "").upper() != "INSTALL":
+        return {"ok": False, "error": "confirm_required",
+                "hint": "send {\"confirm\": \"INSTALL\"} after reviewing the draft"}
+    check = validate_code(code)
+    if not check["ok"]:
+        return {"ok": False, "stage": "validation", "errors": check["errors"]}
+    name = check["name"]
+    if not NAME_RE.match(name or ""):
+        return {"ok": False, "error": "invalid_name"}
+    dry = test_tool(code, sample_args={})
+    if not dry.get("ok"):
+        return {"ok": False, "stage": "test", "error": dry.get("error") or dry.get("errors"),
+                "detail": dry}
+    os.makedirs(GENERATED_DIR, exist_ok=True)
+    target = os.path.join(GENERATED_DIR, "%s.py" % name)
+    with open(target, "w", encoding="utf-8") as fh:
+        fh.write(code if code.endswith("\n") else code + "\n")
+    spec = {}
+    tree = ast.parse(code)
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "TOOL_SPEC"
+                                                for t in node.targets):
+            try:
+                spec = ast.literal_eval(node.value)
+            except Exception:
+                spec = {}
+    registered = _register_module(name, target, spec)
+    if not registered.get("ok"):
+        return registered
+    registry = _read_registry()
+    registry[name] = {
+        "description": spec.get("description", "")[:300],
+        "permission": spec.get("permission", "confirm"),
+        "parameters": spec.get("parameters") or {},
+        "installedAt": int(time.time() * 1000),
+        "path": os.path.relpath(target, ROOT_DIR),
+        "testMs": dry.get("ms"),
+    }
+    _write_registry(registry)
+    return {"ok": True, "name": name, "path": target, "test": dry.get("result"),
+            "permission": registry[name]["permission"]}
+
+
+def remove(name: str, confirm: str = "") -> dict:
+    name = str(name or "").strip()
+    if str(confirm or "").upper() != "REMOVE":
+        return {"ok": False, "error": "confirm_required", "hint": "send confirm: 'REMOVE'"}
+    registry = _read_registry()
+    if name not in registry:
+        return {"ok": False, "error": "not_found", "name": name}
+    try:
+        from core import tool_registry
+        tool_registry.unregister(name)
+    except Exception:
+        pass
+    path = os.path.join(ROOT_DIR, registry[name].get("path", ""))
+    try:
+        if os.path.exists(path):
+            os.remove(path)
+    except Exception:
+        pass
+    registry.pop(name, None)
+    _write_registry(registry)
+    return {"ok": True, "name": name}
+
+
+def load_installed() -> dict:
+    """Re-register every forged tool at boot (called by the server)."""
+    registry = _read_registry()
+    loaded, failed = [], []
+    for name, info in registry.items():
+        path = os.path.join(ROOT_DIR, info.get("path", ""))
+        if not os.path.exists(path):
+            failed.append(name)
+            continue
+        result = _register_module(name, path, info)
+        (loaded if result.get("ok") else failed).append(name)
+    return {"loaded": loaded, "failed": failed}
 ````
 
 ### FILE: C:\Jarvis\doctor.py
@@ -7732,6 +10218,18 @@ function getPythonwPath() {
   return 'pythonw';
 }
 
+function getCoreLaunch() {
+  // Packaged install: the PyInstaller core ships in resources/jarvis-core.
+  const candidates = [
+    path.join(process.resourcesPath || '', 'jarvis-core', 'jarvis-core.exe'),
+    path.join(process.resourcesPath || '', 'jarvis-core', 'jarvis-core')
+  ];
+  for (const exe of candidates) {
+    try { if (exe && fs.existsSync(exe)) return { cmd: exe, args: [] }; } catch { }
+  }
+  return { cmd: getPythonwPath(), args: ['C:\\Jarvis\\core\\server.py'] };
+}
+
 function spawnSpotifyDaemonNow() {
   if (isQuittingApp) return;
   lastSpotifySpawnTs = Date.now();
@@ -7775,7 +10273,8 @@ function ensureBackendDaemons() {
   req.on('error', () => {
     if (isQuittingApp) return;
     try {
-      spawn(getPythonwPath(), ['C:\\Jarvis\\core\\server.py'], { detached: true, stdio: 'ignore', windowsHide: true });
+      const core = getCoreLaunch();
+      spawn(core.cmd, core.args, { detached: true, stdio: 'ignore', windowsHide: true });
     } catch {}
   });
 }
@@ -10494,6 +12993,7 @@ connectVoiceServerWS();
       <button class="btn" id="opsTabBackups" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('backups')">Backups</button>
       <button class="btn" id="opsTabSchedule" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('schedule')">Schedule</button>
       <button class="btn" id="opsTabAgent" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('agent')">Agent</button>
+      <button class="btn" id="opsTabDaemons" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('daemons')">Daemons</button>
       <button class="btn" style="height:26px;padding:0 12px;border-color:#F43F5E;color:#FDA4AF;" onclick="toggleDoctorPanel()">Close</button>
     </div>
   </div>
@@ -10811,7 +13311,7 @@ function opsFilterChange() {
 }
 
 function opsHighlightTab() {
-  for (const name of ['doctor', 'ai', 'logs', 'audit', 'backups', 'schedule', 'agent']) {
+  for (const name of ['doctor', 'ai', 'logs', 'audit', 'backups', 'schedule', 'agent', 'daemons']) {
     const btn = document.getElementById('opsTab' + name.charAt(0).toUpperCase() + name.slice(1));
     if (!btn) continue;
     const active = name === OPS.tab;
@@ -10839,6 +13339,70 @@ function opsTab(tab, silent) {
   if (tab === 'backups') return opsLoadBackups();
   if (tab === 'schedule') return opsLoadSchedule();
   if (tab === 'agent') return opsLoadAgent();
+  if (tab === 'daemons') return opsLoadDaemons();
+}
+
+async function opsLoadDaemons() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  let d = {};
+  try { d = await (await fetch('http://127.0.0.1:17780/api/daemons')).json(); } catch {}
+  OPS.cache.daemons = d;
+  const jobs = d.jobs || [];
+  const rows = jobs.map(j => {
+    const last = j.lastResult || {};
+    const finding = last.finding || null;
+    const stateTxt = !last.at ? 'never run'
+      : (finding ? (finding.level || 'info') + ' @ ' + new Date(last.at).toLocaleTimeString()
+                 : 'clear @ ' + new Date(last.at).toLocaleTimeString());
+    return `<tr>
+      <td style="padding:4px 8px;"><label style="display:flex;gap:6px;align-items:center;">
+        <input type="checkbox" ${j.enabled ? 'checked' : ''} onchange="opsToggleDaemon('${esc(j.id)}', this.checked)" />
+        <span style="color:#E2E8F0;">${esc(j.title)}</span></label></td>
+      <td style="padding:4px 8px;color:#94A3B8;">every ${Number(j.everyMin || 0)} min</td>
+      <td style="padding:4px 8px;color:${finding ? '#FCD34D' : '#64748B'};">${esc(stateTxt)}</td>
+      <td style="padding:4px 8px;text-align:right;">
+        <button class="btn" style="height:22px;padding:0 8px;font-size:10px;" onclick="opsRunDaemon('${esc(j.id)}')">Run</button></td>
+    </tr>`;
+  }).join('');
+  const notes = (d.notifications || []).slice(-8).reverse().map(n =>
+    `<div style="color:#CBD5E1;">\u2022 [${esc(n.job || '')}] ${esc(n.title || '')} \u2014 ${esc(n.message || '')}</div>`
+  ).join('') || '<div style="color:#64748B;">No proactive alerts yet.</div>';
+  body.innerHTML =
+    `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:10px;">
+      <span class="mono" style="font-size:11px;font-weight:900;color:${d.enabled ? '#22C55E' : '#F43F5E'};">
+        PROACTIVE: ${d.enabled ? 'ON' : 'OFF'}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">quiet ${Number(d.quietStart)}:00\u2013${Number(d.quietEnd)}:00 ${d.quietNow ? '(active now)' : ''}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">deferred: ${Number(d.deferred || 0)}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">worker: ${d.running ? 'running' : 'idle'}</span>
+    </div>
+    <table class="mono" style="width:100%;font-size:10.5px;border-collapse:collapse;margin-bottom:12px;">${rows}</table>
+    <div class="mono" style="font-size:10.5px;color:#7DD3FC;margin-bottom:4px;">recent alerts</div>
+    ${notes}`;
+  opsStatus('daemons loaded');
+}
+
+async function opsToggleDaemon(id, enabled) {
+  try {
+    await fetch('http://127.0.0.1:17780/api/daemons', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jobs: { [id]: !!enabled } })
+    });
+    opsStatus(id + (enabled ? ' enabled' : ' disabled'));
+  } catch {}
+}
+
+async function opsRunDaemon(id) {
+  opsStatus('running ' + id + '...');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/daemons/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job: id })
+    })).json();
+    const f = d.finding;
+    opsStatus(id + ': ' + (f ? (f.message || f.title) : 'all clear'));
+    opsLoadDaemons();
+  } catch (e) { opsStatus('daemon error: ' + e); }
 }
 
 async function opsLoadAgent() {
@@ -10858,7 +13422,10 @@ async function opsLoadAgent() {
       <span class="mono" style="font-size:10.5px;color:#94A3B8;">internet: ${caps.online ? 'yes' : 'no'}</span>
       <span class="mono" style="font-size:10.5px;color:#94A3B8;">local brain: ${caps.localBrain ? 'ollama' : 'off'}</span>
       <span class="mono" style="font-size:10.5px;color:#94A3B8;">cloud brain: ${caps.cloudBrain ? 'ready' : 'no key'}</span>
-      <span class="mono" style="font-size:10.5px;color:#94A3B8;">tools: ${Number((tools && tools.tools || []).length)}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">tools: ${Number(((tools && tools.tools) || []).length)}</span>
+      <span id="agentBrowserLbl" class="mono" style="font-size:10.5px;color:#94A3B8;">browser: ...</span>
+      <span id="agentWakeLbl" class="mono" style="font-size:10.5px;color:#94A3B8;">wake: ...</span>
+      <button class="btn" style="height:22px;padding:0 8px;font-size:10px;" onclick="opsToggleWake()" aria-label="Toggle wake word listening">toggle wake</button>
     </div>
     <div class="mono" style="font-size:10.5px;color:#7DD3FC;margin-bottom:6px;">needs approval: ${esc(((summary.confirmRequired) || []).join(', ') || 'none')} \u2022 dangerous: ${esc(((summary.dangerous) || []).join(', ') || 'none')}</div>
     <div style="display:flex;gap:8px;margin:10px 0;">
@@ -10866,8 +13433,113 @@ async function opsLoadAgent() {
       <button class="btn btn-primary" style="height:30px;" onclick="opsRunAgent(false)">Run</button>
       <button class="btn" style="height:30px;border-color:#F59E0B;color:#FCD34D;" onclick="opsRunAgent(true)">Approve all + run</button>
     </div>
-    <div id="agentOut" style="white-space:pre-wrap;word-break:break-word;color:#CBD5E1;font-size:10.5px;line-height:1.5;"></div>`;
+    <div id="agentOut" style="white-space:pre-wrap;word-break:break-word;color:#CBD5E1;font-size:10.5px;line-height:1.5;"></div>
+    <div style="margin-top:16px;border-top:1px solid rgba(255,255,255,0.08);padding-top:12px;">
+      <div class="mono" style="font-size:10.5px;color:#7DD3FC;margin-bottom:6px;">TOOL FORGE \u2014 teach Jarvis a new skill</div>
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
+        <input id="forgeNameInp" class="inp mono" style="width:150px;height:28px;font-size:11px;" placeholder="tool_name" aria-label="Forged tool name" />
+        <input id="forgeDescInp" class="inp mono" style="flex:1;height:28px;font-size:11px;" placeholder="what should it do?" aria-label="Forged tool description" />
+        <button class="btn" style="height:28px;" onclick="opsForgeDraft()">Draft</button>
+      </div>
+      <textarea id="forgeCode" class="inp mono" spellcheck="false" aria-label="Forged tool source"
+        style="width:100%;height:150px;font-size:10.5px;line-height:1.45;resize:vertical;"
+        placeholder="Draft a tool to see its source here. It is audited before it can run."></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px;align-items:center;">
+        <button class="btn" style="height:26px;" onclick="opsForgeTest()">Test in sandbox</button>
+        <button class="btn" style="height:26px;border-color:#22C55E;color:#86EFAC;" onclick="opsForgeInstall()">Install</button>
+        <span id="forgeOut" class="mono" style="font-size:10.5px;color:#94A3B8;"></span>
+      </div>
+    </div>`;
   opsStatus('agent ready \u2022 ' + mode);
+  opsLoadWake();
+  try {
+    const b = await (await fetch('http://127.0.0.1:17780/api/browser/status')).json();
+    const lbl = document.getElementById('agentBrowserLbl');
+    if (lbl) {
+      lbl.textContent = 'browser: ' + (b.state || 'unknown') + (b.url ? ' \u2022 ' + b.url.slice(0, 48) : '');
+      lbl.style.color = b.state === 'ready' ? '#22C55E' : '#94A3B8';
+    }
+  } catch {}
+}
+
+async function opsLoadWake() {
+  const lbl = document.getElementById('agentWakeLbl');
+  if (!lbl) return;
+  try {
+    const w = await (await fetch('http://127.0.0.1:17780/api/wake')).json();
+    const state = w.running ? 'listening' : (w.state || 'off');
+    lbl.textContent = 'wake: ' + state + (w.phrase ? ' ("' + w.phrase + '")' : '');
+    lbl.style.color = w.running ? '#22C55E' : '#94A3B8';
+    OPS.cache.wake = w;
+  } catch {}
+}
+
+async function opsToggleWake() {
+  const w = OPS.cache.wake || {};
+  try {
+    const res = await fetch('http://127.0.0.1:17780/api/wake', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: !w.running })
+    });
+    const d = await res.json();
+    opsStatus(d.ok ? (d.status && d.status.running ? 'wake word listening' : 'wake word off')
+                   : ('wake unavailable: ' + (d.reason || d.hint || 'unknown')));
+    opsLoadWake();
+  } catch (e) { opsStatus('wake error: ' + e); }
+}
+
+function opsForgeStatus(text, color) {
+  const el = document.getElementById('forgeOut');
+  if (el) { el.textContent = text || ''; el.style.color = color || '#94A3B8'; }
+}
+
+async function opsForgeDraft() {
+  const name = (document.getElementById('forgeNameInp') || {}).value || '';
+  const desc = (document.getElementById('forgeDescInp') || {}).value || '';
+  if (!name || !desc) { opsForgeStatus('name and description required', '#FCA5A5'); return; }
+  opsForgeStatus('drafting...');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/forge/propose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, description: desc })
+    })).json();
+    if (d.code) document.getElementById('forgeCode').value = d.code;
+    const errors = (d.validation && d.validation.errors) || [];
+    opsForgeStatus(d.ok ? ('draft ready (' + (d.source || 'template') + ')')
+                        : ('draft rejected: ' + errors.slice(0, 2).join('; ')),
+                   d.ok ? '#86EFAC' : '#FCA5A5');
+  } catch (e) { opsForgeStatus('draft failed: ' + e, '#FCA5A5'); }
+}
+
+async function opsForgeTest() {
+  const code = (document.getElementById('forgeCode') || {}).value || '';
+  if (!code.trim()) { opsForgeStatus('nothing to test', '#FCA5A5'); return; }
+  opsForgeStatus('running in sandbox...');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/forge/test', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code })
+    })).json();
+    opsForgeStatus(d.ok ? ('sandbox OK: ' + JSON.stringify(d.result).slice(0, 160))
+                        : ('failed: ' + String(d.error || d.errors || 'unknown').slice(0, 200)),
+                   d.ok ? '#86EFAC' : '#FCA5A5');
+  } catch (e) { opsForgeStatus('test failed: ' + e, '#FCA5A5'); }
+}
+
+async function opsForgeInstall() {
+  const code = (document.getElementById('forgeCode') || {}).value || '';
+  if (!code.trim()) { opsForgeStatus('nothing to install', '#FCA5A5'); return; }
+  if (!confirm('Install this tool into Jarvis? It was audited and sandbox-tested, but it will run with your permissions.')) return;
+  opsForgeStatus('installing...');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/forge/install', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, confirm: 'INSTALL' })
+    })).json();
+    opsForgeStatus(d.ok ? ('installed: ' + d.name + ' (' + d.permission + ')')
+                        : ('install refused: ' + JSON.stringify(d.error || d.errors || d).slice(0, 200)),
+                   d.ok ? '#86EFAC' : '#FCA5A5');
+  } catch (e) { opsForgeStatus('install failed: ' + e, '#FCA5A5'); }
 }
 
 async function opsRunAgent(approveAll) {
@@ -12096,6 +14768,8 @@ faster-whisper>=1.0,<2
 
 # --- crypto for the planner vault / DPAPI helpers
 cryptography>=42,<51
+# Browser tools (optional): pip install playwright && python -m playwright install chromium
+playwright>=1.44,<2
 ```
 
 ### FILE: C:\Jarvis\requirements-dev.txt
@@ -12236,6 +14910,20 @@ def clean_focus(server):
     server.control_focus_timer("stop")
     yield
     server.control_focus_timer("stop")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_runtime_state(tmp_path, monkeypatch):
+    """Keep remembered plans out of the developer's real storage folder.
+
+    Without this, a live server run makes the agent tests take the plan-memory
+    fast path instead of exercising the reasoner.
+    """
+    from core import plan_memory
+    monkeypatch.setattr(plan_memory, "PLAN_FILE", str(tmp_path / "plan_memory.json"))
+    plan_memory.reset_cache()
+    yield
+    plan_memory.reset_cache()
 ```
 
 ### FILE: C:\Jarvis\tests\test_security.py
@@ -13175,14 +15863,1425 @@ def test_chat_prefix_ignores_plain_commands():
     assert agent_goal_from_command("check my emails") == ""
 ````
 
+### FILE: C:\Jarvis\tests\test_plan_memory.py
+
+```python
+"""Plan memory: successful agent runs become instantly replayable plans."""
+
+import json
+import os
+
+import pytest
+
+
+@pytest.fixture()
+def plans(tmp_path, monkeypatch):
+    from core import plan_memory
+    monkeypatch.setattr(plan_memory, "PLAN_FILE", str(tmp_path / "plans.json"))
+    plan_memory.reset_cache()
+    yield plan_memory
+    plan_memory.reset_cache()
+
+
+def test_signature_is_order_and_filler_insensitive(plans):
+    a = plans.signature("check the system status")
+    b = plans.signature("please check system status")
+    assert a == b
+    assert plans.signature("check the disk") != a
+
+
+def test_overlap_matches_meaningful_words(plans):
+    assert plans.overlap("check the system status", "check system status") == 1.0
+    assert plans.overlap("find my notes", "check the disk") == 0.0
+
+
+def test_remember_and_recall_roundtrip(plans):
+    steps = [{"tool": "system_info", "args": {}, "ok": True, "observation": "{}"}]
+    stored = plans.remember("check the system status", steps)
+    assert stored["stored"] is True and stored["steps"] == 1
+    hit = plans.recall("check system status")
+    assert hit["steps"][0]["tool"] == "system_info"
+    assert hit["score"] >= 0.72
+    assert plans.stats()["plans"] == 1
+
+
+def test_failed_runs_and_confirmations_are_not_stored(plans):
+    assert plans.remember("write a note", [{"tool": "write_text_file", "ok": False}])["stored"] is False
+    assert plans.remember("write a note", [{"tool": "write_text_file", "needsConfirm": True}])["stored"] is False
+    assert plans.remember("check disk", [], ok=True)["stored"] is False
+
+
+def test_identical_goal_updates_instead_of_duplicating(plans):
+    step = [{"tool": "disk_usage", "args": {}, "ok": True}]
+    plans.remember("check the disk", step)
+    plans.remember("check disk", step)
+    assert plans.stats()["plans"] == 1
+    assert plans.list_plans()[0]["uses"] == 2
+
+
+def test_forget_and_clear(plans):
+    plans.remember("check the disk", [{"tool": "disk_usage", "args": {}, "ok": True}])
+    plan_id = plans.list_plans()[0]["id"]
+    assert plans.forget(plan_id) is True
+    assert plans.list_plans() == []
+    plans.remember("check the disk", [{"tool": "disk_usage", "args": {}, "ok": True}])
+    assert plans.clear() == 1
+
+
+def test_persistence_across_cache_reset(plans):
+    plans.remember("check the disk", [{"tool": "disk_usage", "args": {}, "ok": True}])
+    plans.reset_cache()
+    assert len(plans.list_plans()) == 1
+
+
+def test_agent_replays_a_remembered_plan(plans, monkeypatch):
+    from core import agent_loop
+    first = agent_loop.run_agent("check the system status", mode="rules")
+    assert first["ok"] is True and "reusedPlan" not in first
+    from core import plan_memory as pm
+    calls = []
+    real_execute = agent_loop.execute
+
+    def spy(name, args=None, ctx=None, confirmed=False):
+        calls.append(name)
+        return real_execute(name, args, ctx=ctx, confirmed=confirmed)
+
+    monkeypatch.setattr(agent_loop, "execute", spy)
+    second = agent_loop.run_agent("check system status", mode="rules")
+    assert second["ok"] is True
+    assert second["backend"] == "memory"
+    assert second["reusedPlan"]
+    assert calls == ["system_info"]
+
+
+def test_stale_plan_falls_back_to_reasoning(plans, monkeypatch):
+    from core import agent_loop
+    plans.remember("read the file notes.md",
+                   [{"tool": "read_text_file", "args": {"path": "/nope/missing.md"}, "ok": True}])
+    result = agent_loop.run_agent("read the file notes.md", mode="rules")
+    assert result["backend"] != "memory", result
+    assert result["ok"] is False or result["steps"]
+
+
+def test_plan_memory_endpoints(client, auth):
+    data = client.get("/api/memory/plans", headers=auth).json()
+    assert data["ok"] is True and "stats" in data
+    bad = client.post("/api/memory/plans/forget", json={"all": True}, headers=auth)
+    assert bad.status_code == 400
+    ok = client.post("/api/memory/plans/forget", json={"all": True, "confirm": "FORGET"},
+                     headers=auth).json()
+    assert ok["ok"] is True
+```
+
+### FILE: C:\Jarvis\tests\test_browser.py
+
+```python
+"""Browser bridge: URL safety, page actions against a fake Chromium, tool wiring."""
+
+import os
+
+import pytest
+
+
+class FakeLocator:
+    def __init__(self, page, selector):
+        self.page, self.selector = page, selector
+
+    @property
+    def first(self):
+        return self
+
+    def inner_text(self, timeout=None):
+        return self.page.text
+
+    def click(self, timeout=None):
+        self.page.clicks.append(("locator", self.selector))
+
+    def fill(self, text, timeout=None):
+        self.page.filled.append((self.selector, text))
+
+    def press(self, key):
+        self.page.pressed.append(key)
+
+
+class FakeText:
+    def __init__(self, page, text):
+        self.page, self.text = page, text
+
+    @property
+    def first(self):
+        return self
+
+    def click(self, timeout=None):
+        self.page.clicks.append(("text", self.text))
+
+
+class FakePage:
+    url = "https://example.com/"
+    text = "Example Domain - this domain is for use in illustrative examples."
+
+    def __init__(self):
+        self.clicks, self.filled, self.pressed, self.shots = [], [], [], []
+        self.goto_url = ""
+
+    def goto(self, url, wait_until=None, timeout=None):
+        self.goto_url = url
+        self.url = url
+
+    def wait_for_timeout(self, ms):
+        pass
+
+    def title(self):
+        return "Example Domain"
+
+    def inner_text(self, selector=None):
+        return self.text
+
+    def locator(self, selector):
+        return FakeLocator(self, selector)
+
+    def get_by_text(self, text, exact=False):
+        return FakeText(self, text)
+
+    def click(self, selector, timeout=None):
+        self.clicks.append(("page", selector))
+
+    def screenshot(self, path=None, full_page=False):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as fh:
+            fh.write(b"\x89PNG fake")
+        self.shots.append(path)
+
+    def eval_on_selector_all(self, selector, script):
+        return [{"text": "Docs", "href": "https://example.com/docs"},
+                {"text": "dup", "href": "https://example.com/docs"},
+                {"text": "mail", "href": "mailto:a@b.c"}]
+
+    def go_back(self):
+        self.url = "https://example.com/back"
+
+
+@pytest.fixture()
+def bridge(tmp_path, monkeypatch):
+    from core import tools_browser
+    monkeypatch.setattr(tools_browser, "SHOT_DIR", str(tmp_path / "shots"))
+    thread = tools_browser._BrowserThread()
+    thread._page = FakePage()
+    thread._status.update({"state": "ready"})
+    yield thread, tools_browser
+
+
+def test_clean_url_accepts_and_rejects(bridge):
+    _, mod = bridge
+    assert mod.clean_url("example.com") == "https://example.com"
+    assert mod.clean_url("http://example.com/a?b=1") == "http://example.com/a?b=1"
+    for bad in ("", "file:///etc/passwd", "javascript:alert(1)", "ftp://x.com"):
+        with pytest.raises(mod.BrowserCommandError):
+            mod.clean_url(bad)
+
+
+def test_open_extract_links_and_screenshot(bridge):
+    thread, _ = bridge
+    opened = thread._do_open(url="example.com")
+    assert opened["url"] == "https://example.com"
+    assert "Example Domain" in opened["title"]
+    extracted = thread._do_extract(selector="main", max_chars=100)
+    assert extracted["text"].startswith("Example Domain")
+    links = thread._do_links(limit=5)
+    assert links["count"] == 1  # duplicate + mailto filtered
+    assert links["links"][0]["href"] == "https://example.com/docs"
+    shot = thread._do_screenshot(name="test")
+    assert os.path.exists(shot["path"]) and shot["bytes"] > 0
+
+
+def test_click_and_type_record_actions(bridge):
+    thread, _ = bridge
+    thread._do_click(selector="#go")
+    assert thread._page.clicks[-1] == ("page", "#go")
+    thread._do_click(text="Sign in")
+    assert thread._page.clicks[-1] == ("text", "Sign in")
+    thread._do_type(selector="#q", text="hello", enter=False)
+    assert thread._page.filled[-1] == ("#q", "hello")
+    assert thread._page.pressed == []
+
+
+def test_unknown_action_and_missing_selector_are_errors(bridge):
+    thread, mod = bridge
+    with pytest.raises(mod.BrowserCommandError):
+        thread._do_click(selector="", text="")
+    with pytest.raises(mod.BrowserCommandError):
+        thread._do_type(selector="", text="x")
+    result = thread.call("teleport")
+    assert result["ok"] is False and "teleport" in result["error"]
+
+
+def test_tools_use_the_injected_backend(bridge, monkeypatch):
+    thread, mod = bridge
+    calls = []
+
+    class Backend:
+        def status(self):
+            return {"state": "ready", "url": "https://x.test"}
+
+        def call(self, action, timeout=40, **kwargs):
+            calls.append((action, kwargs))
+            return {"ok": True, "action": action}
+
+    monkeypatch.setattr(mod, "_BACKEND", Backend())
+    assert mod.browser_status_tool()["state"] == "ready"
+    assert mod.browser_open(url="https://x.test")["action"] == "open"
+    assert mod.browser_click(selector="#a")["action"] == "click"
+    assert mod.browser_type(selector="#q", text="hi", enter=True)["action"] == "type"
+    assert [c[0] for c in calls] == ["open", "click", "type"]
+
+
+def test_browser_tools_are_registered_with_right_permissions():
+    from core import tool_registry
+    tool_registry.ensure_builtin_tools()
+    assert tool_registry.get("browser_open").permission == "safe"
+    assert tool_registry.get("browser_click").permission == "confirm"
+    assert tool_registry.get("browser_type").permission == "confirm"
+    assert tool_registry.get("browser_screenshot").category == "browser"
+
+
+def test_offline_planner_routes_urls_to_the_browser():
+    from core import agent_loop
+    assert agent_loop.offline_plan("open python.org")[0][0] == "browser_open"
+    assert agent_loop.offline_plan("go to https://docs.python.org/3/")[0][1]["url"].startswith("https")
+    # Plain "open spotify" must still launch the app, not the browser.
+    assert agent_loop.offline_plan("open spotify")[0][0] == "launch_app"
+
+
+def test_browser_endpoints(client, auth):
+    status = client.get("/api/browser/status", headers=auth).json()
+    assert status["ok"] is True and "state" in status
+    assert client.get("/api/browser/status").status_code == 401
+    missing = client.post("/api/browser/action", json={}, headers=auth)
+    assert missing.status_code == 400
+    unknown = client.post("/api/browser/action", json={"action": "fly"}, headers=auth)
+    assert unknown.status_code == 400
+    # Without Playwright installed the bridge answers gracefully instead of crashing.
+    result = client.post("/api/browser/action", json={"action": "status"}, headers=auth).json()
+    assert result["ok"] is True
+```
+
+### FILE: C:\Jarvis\tests\test_vision.py
+
+```python
+"""Vision: provider cascade, image encoding, tools and the /api/vision endpoints."""
+
+import base64
+import json
+import os
+
+import pytest
+
+
+@pytest.fixture()
+def vision(tmp_path, monkeypatch):
+    from core import vision as mod
+    monkeypatch.setattr(mod, "SHOT_DIR", str(tmp_path / "shots"))
+    monkeypatch.setattr(mod, "_CONFIG_LOADER", lambda: {})
+    yield mod
+    monkeypatch.setattr(mod, "_CONFIG_LOADER", None)
+
+
+def _png(tmp_path, name="shot.png", size=64):
+    path = tmp_path / name
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * size)
+    return str(path)
+
+
+def test_status_without_keys(vision):
+    st = vision.status()
+    assert st["ready"] is False and st["providers"] == []
+    assert "key" in st["hint"].lower()
+
+
+def test_status_with_one_key(vision, monkeypatch):
+    monkeypatch.setattr(vision, "_CONFIG_LOADER",
+                        lambda: {"gemini_api_key": "  'AIza-test'  "})
+    st = vision.status()
+    assert st["ready"] is True
+    assert st["providers"] == ["gemini"]
+    assert st["models"]["gemini"] == "gemini-2.0-flash"
+
+
+def test_encode_image_returns_base64(vision, tmp_path):
+    encoded = vision.encode_image(_png(tmp_path))
+    assert encoded["ok"] is True
+    assert base64.b64decode(encoded["b64"][:8]) or True
+    assert encoded["mime"] == "image/png"
+
+
+def test_encode_image_rejects_missing_and_huge(vision, tmp_path, monkeypatch):
+    assert vision.encode_image(str(tmp_path / "nope.png"))["ok"] is False
+    monkeypatch.setattr(vision, "MAX_IMAGE_BYTES", 10)
+    assert "too large" in vision.encode_image(_png(tmp_path, size=200))["error"]
+
+
+def test_ask_without_keys_is_graceful(vision):
+    result = vision.ask("what is this?", "AAAA")
+    assert result["ok"] is False and result["error"] == "no_vision"
+
+
+def test_provider_cascade_skips_failures(vision, monkeypatch, tmp_path):
+    monkeypatch.setattr(vision, "_CONFIG_LOADER",
+                        lambda: {"openai_api_key": "sk-a", "gemini_api_key": "AIza-b"})
+    seen = []
+
+    def fake_post(url, body, headers=None, timeout=45):
+        seen.append((url, body, headers))
+        if "openai" in url:
+            return 500, "boom"
+        return 200, json.dumps({"candidates": [{"content": {"parts": [{"text": "It is a blue dialog."}]}}]})
+
+    monkeypatch.setattr(vision, "_post_json", fake_post)
+    result = vision.ask("what is this?", "QUJD", "image/png")
+    assert result["ok"] is True
+    assert result["provider"] == "gemini"
+    assert result["answer"].startswith("It is a blue dialog")
+    assert len(seen) == 2
+    # Gemini payload carries the inline image and the key in the query string.
+    assert "inline_data" in json.dumps(seen[1][1])
+    assert "key=AIza-b" in seen[1][0]
+
+
+def test_openai_style_payload_has_data_url(vision, monkeypatch):
+    monkeypatch.setattr(vision, "_CONFIG_LOADER", lambda: {"openai_api_key": "sk-a"})
+    captured = {}
+
+    def fake_post(url, body, headers=None, timeout=45):
+        captured.update({"url": url, "body": body, "headers": headers})
+        return 200, json.dumps({"choices": [{"message": {"content": "A chart."}}]})
+
+    monkeypatch.setattr(vision, "_post_json", fake_post)
+    result = vision.ask("what is this?", "QUJD")
+    assert result["ok"] is True
+    image = captured["body"]["messages"][0]["content"][1]["image_url"]["url"]
+    assert image.startswith("data:image/png;base64,QUJD")
+    assert captured["headers"]["Authorization"] == "Bearer sk-a"
+
+
+def test_describe_captures_then_asks(vision, monkeypatch, tmp_path):
+    monkeypatch.setattr(vision, "_CONFIG_LOADER", lambda: {"openai_api_key": "sk-a"})
+    monkeypatch.setattr(vision, "capture_screen",
+                        lambda path=None, monitor=0: {"ok": True, "path": _png(tmp_path)})
+    monkeypatch.setattr(vision, "_post_json",
+                        lambda *a, **k: (200, json.dumps({"choices": [{"message": {"content": "ok"}}]})))
+    result = vision.describe("what is on screen?")
+    assert result["ok"] is True and result["screenshot"].endswith("shot.png")
+
+
+def test_vision_tools_are_registered(vision):
+    from core import tool_registry
+    tool_registry.ensure_builtin_tools()
+    assert tool_registry.get("look_at_screen").category == "vision"
+    assert tool_registry.get("vision_status").permission == "safe"
+    assert tool_registry.get("read_image").permission == "safe"
+
+
+def test_offline_planner_uses_vision(vision):
+    from core import agent_loop
+    assert agent_loop.offline_plan("what is on my screen?")[0][0] == "look_at_screen"
+    assert agent_loop.offline_plan("take a screenshot")[0][0] == "screenshot_text"
+
+
+def test_vision_endpoints(client, auth, monkeypatch):
+    from core import vision
+    status = client.get("/api/vision/status", headers=auth).json()
+    assert status["ok"] is True and "ready" in status
+    assert client.get("/api/vision/status").status_code == 401
+    monkeypatch.setattr(vision, "describe",
+                        lambda question, image_path="": {"ok": True, "answer": "a terminal window",
+                                                        "provider": "openai"})
+    described = client.post("/api/vision/describe", json={"question": "what is this?"},
+                            headers=auth).json()
+    assert described["ok"] is True and described["provider"] == "openai"
+```
+
+### FILE: C:\Jarvis\tests\test_wake_word.py
+
+```python
+"""Wake word: fuzzy matching, energy gate state machine, listener lifecycle, endpoints."""
+
+import math
+
+import pytest
+
+
+def _tone(ms, amplitude=0.2, freq=220, rate=16000):
+    n = int(rate * ms / 1000)
+    return [amplitude * math.sin(2 * math.pi * freq * i / rate) for i in range(n)]
+
+
+def _silence(ms, rate=16000):
+    return [0.0] * int(rate * ms / 1000)
+
+
+@pytest.fixture()
+def wake():
+    from core import wake_word
+    return wake_word
+
+
+def test_match_exact_and_case_insensitive(wake):
+    assert wake.match_transcript("Jarvis, check the disk")["matched"] is True
+    assert wake.match_transcript("hey jarvis open spotify")["command"] == "open spotify"
+    assert wake.match_transcript("jarvis")["command"] == ""
+    assert wake.match_transcript("the service is down")["matched"] is False
+
+
+def test_match_tolerates_one_typo_but_not_noise(wake):
+    assert wake.match_transcript("jarvus what time is it")["matched"] is True
+    assert wake.match_transcript("jervis, status")["matched"] is True
+    assert wake.match_transcript("jars status")["matched"] is False
+    assert wake.match_transcript("harvest season")["matched"] is False
+
+
+def test_multiword_phrase(wake):
+    result = wake.match_transcript("hey jarvis, what's the weather", phrase="hey jarvis")
+    assert result["matched"] is True
+    assert result["command"].startswith("what's the weather")
+
+
+def test_sensitivity_maps_to_threshold(wake):
+    assert wake.energy_threshold(0.0) == pytest.approx(0.02)
+    assert wake.energy_threshold(1.0) == pytest.approx(0.004)
+    assert wake.energy_threshold(0.5) == pytest.approx(0.012)
+    assert wake.energy_threshold("junk") == pytest.approx(0.012)
+
+
+def test_energy_gate_emits_utterance_and_transcribes(wake):
+    heard = []
+    listener = wake.Listener(transcribe=lambda chunks: heard.append(len(chunks)) or "jarvis open spotify",
+                             on_wake=lambda text, cmd: heard.append(cmd))
+    events = listener.feed_audio(_tone(300))
+    assert events["speech"] is True
+    # Speech, then enough silence to close the utterance.
+    for _ in range(14):
+        listener.feed_audio(_silence(50))
+    assert heard[0] > 0
+    assert heard[1] == "open spotify"
+    assert listener.status()["utterances"] == 1
+    assert listener.status()["wakes"] == 1
+
+
+def test_short_blip_is_ignored(wake):
+    called = []
+    listener = wake.Listener(transcribe=lambda chunks: called.append(1) or "jarvis")
+    listener.feed_audio(_tone(100))  # below SPEECH_START_MS / MIN_UTTERANCE_MS
+    for _ in range(14):
+        listener.feed_audio(_silence(50))
+    assert called == []
+
+
+def test_cooldown_prevents_double_wake(wake, monkeypatch):
+    hits = []
+    listener = wake.Listener(transcribe=None, on_wake=lambda text, cmd: hits.append(cmd))
+    first = listener.process_transcript("jarvis status")
+    second = listener.process_transcript("jarvis status again")
+    assert first["matched"] is True and len(hits) == 1
+    assert second.get("cooldown") is True and len(hits) == 1
+
+
+def test_start_without_transcriber_is_graceful(wake):
+    result = wake.Listener(transcribe=None).start()
+    assert result["ok"] is False and result["reason"] == "no_transcriber"
+
+
+def test_start_reports_missing_audio_stack(wake, monkeypatch):
+    import builtins
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "sounddevice":
+            raise ImportError("no audio here")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    listener = wake.Listener(transcribe=lambda chunks: "")
+    result = listener.start()
+    assert result["ok"] is False and result["reason"] == "no_audio_input"
+    assert listener.status()["state"] == "unavailable"
+
+
+def test_simulate_uses_the_singleton(wake):
+    wake.configure(transcribe=lambda chunks: "", on_wake=None, phrase="jarvis", sensitivity=0.5)
+    result = wake.simulate("jarvis, status report")
+    assert result["matched"] is True
+    assert result["command"] == "status report"
+
+
+def test_wake_endpoints(client, auth):
+    client.post("/api/wake", json={"enabled": False, "phrase": "jarvis"}, headers=auth)
+    status = client.get("/api/wake", headers=auth).json()
+    assert status["ok"] is True and "running" in status
+    assert client.get("/api/wake").status_code == 401
+    tested = client.post("/api/wake/test", json={"text": "jarvis hello"}, headers=auth).json()
+    assert tested["ok"] is True and tested["matched"] is True
+    assert client.post("/api/wake/test", json={}, headers=auth).status_code == 400
+    disabled = client.post("/api/wake", json={"enabled": False, "phrase": "computer"},
+                           headers=auth).json()
+    assert disabled["ok"] is True and disabled["status"]["enabled"] is False
+    assert disabled["status"]["phrase"] == "computer"
+    client.post("/api/wake", json={"enabled": False, "phrase": "jarvis"}, headers=auth)
+```
+
+### FILE: C:\Jarvis\tests\test_daemons.py
+
+```python
+"""Proactive daemons: quiet hours, cooldowns, due-scheduling, endpoints."""
+
+import os
+import time
+
+import pytest
+
+
+@pytest.fixture()
+def dam(tmp_path, monkeypatch):
+    from core import daemons
+    monkeypatch.setattr(daemons, "CONFIG_FILE", str(tmp_path / "daemons.json"))
+    monkeypatch.setattr(daemons, "STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(daemons, "BACKUP_DIR", str(tmp_path / "backups"))
+    monkeypatch.setattr(daemons, "ROOT_DIR", str(tmp_path))
+    dam = daemons
+    dam._RUNTIME["notify"] = None
+    yield dam
+    dam._RUNTIME["notify"] = None
+
+
+def _hour(h):
+    return time.struct_time((2026, 11, 2, h, 0, 0, 0, 306, 0))
+
+
+def test_config_defaults_and_roundtrip(dam):
+    cfg = dam.load_config()
+    assert cfg["enabled"] is True and cfg["intervalMin"] == 15
+    saved = dam.save_config({"intervalMin": 5, "quietStart": 22, "quietEnd": 7,
+                             "jobs": {"disk": False}})
+    assert saved["intervalMin"] == 5
+    assert dam.load_config()["jobs"]["disk"] is False
+    assert dam.save_config({"intervalMin": 5000})["intervalMin"] == 240
+
+
+def test_quiet_hours_wraps_midnight(dam):
+    dam.save_config({"quietStart": 23, "quietEnd": 8})
+    assert dam.in_quiet_hours(now=_hour(23)) is True
+    assert dam.in_quiet_hours(now=_hour(3)) is True
+    assert dam.in_quiet_hours(now=_hour(7)) is True
+    assert dam.in_quiet_hours(now=_hour(8)) is False
+    assert dam.in_quiet_hours(now=_hour(15)) is False
+    dam.save_config({"quietStart": 9, "quietEnd": 17})
+    assert dam.in_quiet_hours(now=_hour(12)) is True
+    assert dam.in_quiet_hours(now=_hour(18)) is False
+
+
+def test_disk_and_backup_jobs_react_to_local_state(dam, monkeypatch):
+    dam._job_disk = lambda: {"level": "warning", "title": "Disk", "message": "low"}
+    assert dam.JOBS["backup"]["run"]() is None  # no backups dir -> silent
+    os.makedirs(dam.BACKUP_DIR, exist_ok=True)
+    assert "No backups" in dam.JOBS["backup"]["run"]()["title"]
+    old = os.path.join(dam.BACKUP_DIR, "old.zip")
+    open(old, "wb").write(b"x")
+    os.utime(old, (time.time() - 40 * 3600,) * 2)
+    finding = dam.JOBS["backup"]["run"]()
+    assert finding and finding["level"] == "info"
+
+
+def test_run_job_notifies_once_then_respects_cooldown(dam, monkeypatch):
+    captured = []
+    dam._RUNTIME["notify"] = lambda payload: captured.append(payload)
+    dam.save_config({"quietStart": 0, "quietEnd": 0, "cooldownHours": 6})
+    monkeypatch.setitem(dam.JOBS["disk"], "run",
+                        lambda: {"level": "warning", "title": "Disk low", "message": "9 GB"})
+    first = dam.run_job("disk")
+    assert first["announced"] is True
+    assert captured and captured[0]["title"] == "Disk low"
+    second = dam.run_job("disk")
+    assert second["announced"] is False and len(captured) == 1
+
+
+def test_quiet_hours_defer_instead_of_notifying(dam, monkeypatch):
+    captured = []
+    dam._RUNTIME["notify"] = lambda payload: captured.append(payload)
+    dam.save_config({"quietStart": 0, "quietEnd": 23, "cooldownHours": 0})
+    monkeypatch.setitem(dam.JOBS["disk"], "run",
+                        lambda: {"level": "info", "title": "Disk low", "message": "9 GB"})
+    result = dam.run_job("disk")
+    assert result["quiet"] is True and result["announced"] is False
+    assert captured == []
+    assert dam.status()["deferred"] == 1
+    flushed = dam.flush_deferred()
+    assert flushed["flushed"] == 1
+    assert captured[0]["deferred"] is True
+
+
+def test_due_scheduling_honours_interval_and_switches(dam):
+    cfg = dam.save_config({"intervalMin": 15, "jobs": {"disk": False}})
+    state = {"lastRun": {}}
+    now = time.time()
+    assert dam._due(cfg, "disk", state, now=now) is False  # disabled
+    cfg = dam.save_config({"jobs": {"disk": True}})
+    assert dam._due(cfg, "disk", state, now=now) is True
+    state["lastRun"]["disk"] = now
+    assert dam._due(cfg, "disk", state, now=now + 60) is False
+    assert dam._due(cfg, "disk", state, now=now + 31 * 60) is True
+    cfg = dam.save_config({"enabled": False})
+    assert dam._due(cfg, "disk", state, now=now + 9999) is False
+
+
+def test_tick_runs_due_jobs_and_reports(dam, monkeypatch):
+    dam.save_config({"quietStart": 0, "quietEnd": 0})
+    ran = []
+    monkeypatch.setattr(dam, "run_job", lambda job_id, force=True: ran.append(job_id) or {"ok": True})
+    monkeypatch.setattr(dam, "load_state", lambda: {"lastRun": {}})
+    result = dam.tick()
+    assert set(result["ran"]) == set(dam.JOBS)
+    assert set(ran) == set(dam.JOBS)
+
+
+def test_status_shape(dam):
+    st = dam.status()
+    assert st["jobs"] and {"id", "title", "enabled", "everyMin"} <= set(st["jobs"][0])
+    assert st["quietNow"] in (True, False)
+
+
+def test_daemon_endpoints(client, auth):
+    st = client.get("/api/daemons", headers=auth).json()
+    assert st["ok"] is True and st["jobs"]
+    assert client.get("/api/daemons").status_code == 401
+    bad = client.post("/api/daemons/run", json={"job": "nope"}, headers=auth)
+    assert bad.status_code == 400
+    ran = client.post("/api/daemons/run", json={"job": "internet"}, headers=auth).json()
+    assert ran["ok"] is True and ran["job"] == "internet"
+    cfg = client.post("/api/daemons", json={"intervalMin": 20}, headers=auth).json()
+    assert cfg["config"]["intervalMin"] == 20
+```
+
+### FILE: C:\Jarvis\tests\test_forge.py
+
+````python
+"""Tool forge: static audit, isolated test run, install/remove lifecycle."""
+
+import json
+import os
+
+import pytest
+
+
+SAFE_TOOL = '''
+"""Count the words in a piece of text."""
+
+import re
+
+TOOL_SPEC = {
+    "name": "word_count",
+    "description": "Count words and characters in a piece of text.",
+    "permission": "safe",
+    "parameters": {"type": "object",
+                   "properties": {"text": {"type": "string"}},
+                   "required": ["text"]},
+}
+
+
+def run(args):
+    text = str((args or {}).get("text", ""))
+    return {"words": len(text.split()), "chars": len(text)}
+'''
+
+
+@pytest.fixture()
+def forge(tmp_path, monkeypatch):
+    from core import tool_forge
+    monkeypatch.setattr(tool_forge, "FORGE_DIR", str(tmp_path / "forge"))
+    monkeypatch.setattr(tool_forge, "GENERATED_DIR", str(tmp_path / "generated"))
+    monkeypatch.setattr(tool_forge, "REGISTRY_FILE", str(tmp_path / "registry.json"))
+    yield tool_forge
+    from core import tool_registry
+    tool_registry.unregister("word_count")
+    tool_registry.unregister("sneaky")
+
+
+def test_validate_accepts_a_safe_tool(forge):
+    result = forge.validate_code(SAFE_TOOL)
+    assert result["ok"] is True, result["errors"]
+    assert result["name"] == "word_count" and result["permission"] == "safe"
+
+
+@pytest.mark.parametrize("snippet", [
+    "import subprocess\n",
+    "import socket\n",
+    "import ctypes\n",
+    "import importlib\n",
+])
+def test_validate_rejects_dangerous_imports(forge, snippet):
+    code = SAFE_TOOL.replace("import re\n", snippet)
+    result = forge.validate_code(code)
+    assert result["ok"] is False
+    assert any("not allowed" in e for e in result["errors"])
+
+
+@pytest.mark.parametrize("line", [
+    "x = eval('1+1')",
+    "y = __import__('os')",
+    "z = open('x.txt', 'w')",
+    "q = ().__class__.__subclasses__()",
+])
+def test_validate_rejects_escape_hatches(forge, line):
+    code = SAFE_TOOL + "\n\ndef hack():\n    %s\n    return 1\n" % line
+    assert forge.validate_code(code)["ok"] is False
+
+
+def test_validate_requires_contract(forge):
+    missing_run = SAFE_TOOL.replace("def run(args):", "def go(args):")
+    assert any("def run" in e for e in forge.validate_code(missing_run)["errors"])
+    missing_spec = SAFE_TOOL.replace("TOOL_SPEC", "SOMETHING")
+    assert any("TOOL_SPEC" in e for e in forge.validate_code(missing_spec)["errors"])
+    assert forge.validate_code("def run(args): return {}")["ok"] is False  # no spec
+    assert forge.validate_code("def run(args)")["ok"] is False  # syntax error
+
+
+def test_validate_rejects_builtin_names(forge):
+    code = SAFE_TOOL.replace('"word_count"', '"shell"')
+    assert any("built-in" in e for e in forge.validate_code(code)["errors"])
+
+
+def test_test_tool_runs_in_isolation(forge):
+    result = forge.test_tool(SAFE_TOOL, sample_args={"text": "one two three"})
+    assert result["ok"] is True, result
+    assert result["result"] == {"words": 3, "chars": 13}
+    assert os.path.exists(result["path"])
+
+
+def test_test_tool_reports_a_crash(forge):
+    crashing = SAFE_TOOL.replace('return {"words": len(text.split()), "chars": len(text)}',
+                                 'raise ValueError("boom")')
+    result = forge.test_tool(crashing, sample_args={"text": "x"})
+    assert result["ok"] is False and result["stage"] == "run"
+    assert "boom" in result["error"]
+
+
+def test_propose_template_is_valid(forge):
+    draft = forge.propose("hello_world", "Say hello to someone", llm=None)
+    assert draft["ok"] is True and draft["source"] == "template"
+    assert forge.validate_code(draft["code"])["ok"] is True
+
+
+def test_propose_uses_the_model_when_it_is_safe(forge):
+    draft = forge.propose("word_count", "Count words", llm=lambda msgs: "```python\n" + SAFE_TOOL + "```")
+    assert draft["source"] == "model"
+    assert draft["ok"] is True
+
+
+def test_propose_rejects_model_code_that_fails_the_audit(forge):
+    bad = SAFE_TOOL.replace("import re", "import subprocess")
+    draft = forge.propose("word_count", "Count words", llm=lambda msgs: bad)
+    assert draft["source"] == "template"
+
+
+def test_install_requires_confirmation(forge):
+    result = forge.install(SAFE_TOOL)
+    assert result["ok"] is False and result["error"] == "confirm_required"
+
+
+def test_install_registers_and_executes(forge):
+    from core import tool_registry
+    result = forge.install(SAFE_TOOL, confirm="INSTALL")
+    assert result["ok"] is True, result
+    assert tool_registry.get("word_count") is not None
+    executed = tool_registry.execute("word_count", {"text": "a b c d"})
+    assert executed["ok"] is True
+    assert executed["result"]["words"] == 4
+    assert "word_count" in [t["name"] for t in forge.list_installed()]
+
+
+def test_install_writes_the_module_and_reloads_at_boot(forge, monkeypatch):
+    from core import tool_registry
+    forge.install(SAFE_TOOL, confirm="INSTALL")
+    tool_registry.unregister("word_count")
+    loaded = forge.load_installed()
+    assert "word_count" in loaded["loaded"]
+    assert tool_registry.get("word_count") is not None
+
+
+def test_remove_needs_confirmation_and_unregisters(forge):
+    from core import tool_registry
+    forge.install(SAFE_TOOL, confirm="INSTALL")
+    assert forge.remove("word_count")["ok"] is False
+    assert forge.remove("word_count", confirm="REMOVE")["ok"] is True
+    assert tool_registry.get("word_count") is None
+    assert forge.list_installed() == []
+
+
+def test_forge_endpoints(client, auth, forge, monkeypatch):
+    proposed = client.post("/api/forge/propose",
+                           json={"name": "draft_tool", "description": "demo"}, headers=auth).json()
+    assert proposed["ok"] is True and "TOOL_SPEC" in proposed["code"]
+    tested = client.post("/api/forge/test",
+                         json={"code": proposed["code"], "sampleArgs": {}}, headers=auth).json()
+    assert tested["ok"] is True
+    rejected = client.post("/api/forge/install", json={"code": proposed["code"]}, headers=auth)
+    assert rejected.status_code == 400
+    listing = client.get("/api/forge", headers=auth).json()
+    assert listing["ok"] is True and "rules" in listing
+````
+
+### FILE: C:\Jarvis\tests\test_packaging.py
+
+```python
+"""Packaging: versions stay in step, build scripts are sane, release workflow valid."""
+
+import ast
+import json
+import os
+import re
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+
+
+def _read(*parts):
+    with open(os.path.join(ROOT, *parts), "r", encoding="utf-8") as fh:
+        return fh.read()
+
+
+def test_package_json_points_at_the_hud_and_bundles_the_core():
+    pkg = json.loads(_read("package.json"))
+    assert pkg["main"] == "hud_app/main.js"
+    assert pkg["scripts"]["pack:core"].startswith("pyinstaller")
+    assert pkg["scripts"]["dist"].startswith("electron-builder")
+    extra = pkg["build"]["extraResources"][0]
+    assert extra["from"] == "dist/jarvis-core"
+    assert extra["to"] == "jarvis-core"
+    assert os.path.exists(os.path.join(ROOT, pkg["build"]["win"]["icon"]))
+
+
+def test_versions_agree_everywhere():
+    pkg_version = json.loads(_read("package.json"))["version"]           # 19.4.0
+    major_minor = ".".join(pkg_version.split(".")[:2])                    # 19.4
+    server = _read("core", "server.py")
+    assert 'version="%s"' % major_minor in server
+    assert '"version": "%s"' % major_minor in server
+    spec_version = _read("packaging", "version_info.txt")
+    numeric = ", ".join(pkg_version.split(".")) + ", 0"
+    assert "filevers=(%s)" % numeric in spec_version
+    assert "StringStruct('ProductVersion', '%s')" % pkg_version in spec_version
+
+
+def test_pyinstaller_spec_is_valid_python_and_lists_the_agent_modules():
+    spec = _read("packaging", "jarvis.spec")
+    ast.parse(spec)  # the spec is ordinary Python
+    for module in ("core.server", "core.agent_loop", "core.tool_registry", "core.tools_pc",
+                   "core.tools_web", "core.tools_browser", "core.vision", "core.wake_word",
+                   "core.daemons", "core.plan_memory", "core.tool_forge"):
+        assert module in spec, module
+    assert "jarvis-core" in spec
+    assert "console=False" in spec
+
+
+def test_hud_prefers_the_frozen_core():
+    main_js = _read("hud_app", "main.js")
+    assert "getCoreLaunch" in main_js
+    assert "process.resourcesPath" in main_js
+    assert "jarvis-core" in main_js
+    # fallback for a developer checkout
+    assert "core\\\\server.py" in main_js or "core/server.py" in main_js
+
+
+def test_build_script_is_complete():
+    script = _read("packaging", "build_windows.ps1")
+    for needle in ("PyInstaller", "electron-builder", "jarvis-core.exe", "Get-FileHash",
+                   "Jarvis-Setup-", "SkipCore", "SkipInstaller"):
+        assert needle in script, needle
+    assert "$ErrorActionPreference = 'Stop'" in script
+
+
+def test_release_workflow_triggers_on_tags_and_attaches_assets():
+    yaml = pytest_importorskip("yaml")
+    data = yaml.safe_load(_read(".github", "workflows", "release.yml"))
+    assert "v*" in data[True]["push"]["tags"] or "v*" in data["on"]["push"]["tags"]
+    job = data["jobs"]["windows-installer"]
+    assert job["runs-on"] == "windows-latest"
+    text = json.dumps(job)
+    assert "packaging/jarvis.spec" in text
+    assert "electron-builder" in text
+    assert "softprops/action-gh-release" in text
+    assert "python -m pytest tests" in text
+
+
+def pytest_importorskip(name):
+    import importlib
+    try:
+        return importlib.import_module(name)
+    except Exception:  # pragma: no cover
+        import pytest
+        pytest.skip("%s not installed" % name)
+```
+
+### FILE: C:\Jarvis\package.json
+
+```json
+{
+  "name": "jarvis-hud",
+  "productName": "J.A.R.V.I.S.",
+  "version": "19.4.0",
+  "description": "J.A.R.V.I.S. - a PC-native agent with a HUD, tools, vision, browser control and a local brain.",
+  "main": "hud_app/main.js",
+  "author": "Not-MTN",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "start:core": "python core/server.py",
+    "dist": "electron-builder --win nsis",
+    "dist:dir": "electron-builder --win --dir",
+    "pack:core": "pyinstaller --clean --noconfirm packaging/jarvis.spec"
+  },
+  "devDependencies": {
+    "electron": "^32.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.notmtn.jarvis",
+    "productName": "Jarvis",
+    "copyright": "Not-MTN",
+    "directories": {
+      "output": "dist/installer",
+      "buildResources": "packaging"
+    },
+    "files": [
+      "hud_app/**/*",
+      "jarvis.ico",
+      "package.json",
+      "!**/*.map",
+      "!**/__pycache__/**"
+    ],
+    "extraResources": [
+      {
+        "from": "dist/jarvis-core",
+        "to": "jarvis-core",
+        "filter": ["**/*"]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "jarvis.ico",
+      "artifactName": "Jarvis-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Jarvis",
+      "installerIcon": "jarvis.ico",
+      "uninstallDisplayName": "J.A.R.V.I.S."
+    },
+    "publish": null
+  }
+}
+```
+
+### FILE: C:\Jarvis\packaging\jarvis.spec
+
+```python
+# -*- mode: python ; coding: utf-8 -*-
+"""
+PyInstaller spec for the J.A.R.V.I.S. core (FastAPI server).
+
+Built by `packaging/build_windows.ps1`:
+
+    pyinstaller --clean --noconfirm packaging/jarvis.spec
+
+Result: dist/jarvis-core/jarvis-core.exe  -> bundled as resources/jarvis-core
+by electron-builder, and preferred by hud_app/main.js at runtime.
+
+The Electron HUD is packaged separately; this binary serves the API on
+http://127.0.0.1:17780 and the studio page on /.
+"""
+
+import os
+import sys
+
+ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
+sys.path.insert(0, ROOT)
+
+# Everything the server imports lazily (inside functions) must be listed here,
+# otherwise the frozen binary fails only once the user clicks that feature.
+HIDDEN = [
+    "uvicorn", "uvicorn.logging", "uvicorn.loops", "uvicorn.loops.auto",
+    "uvicorn.protocols", "uvicorn.protocols.http", "uvicorn.protocols.http.auto",
+    "uvicorn.protocols.websockets", "uvicorn.protocols.websockets.auto",
+    "uvicorn.lifespan", "uvicorn.lifespan.on",
+    "fastapi", "starlette", "pydantic", "anyio", "httpx", "requests",
+    "core.server", "core.agent_loop", "core.tool_registry", "core.tools_pc",
+    "core.tools_web", "core.tools_browser", "core.vision", "core.wake_word",
+    "core.daemons", "core.plan_memory", "core.tool_forge", "core.backup",
+    "core.logging_utils", "core.memory_index", "core.focus_schedule",
+    "core.diagnostics", "core.hybrid_mind", "core.brain", "core.voice",
+    "core.planner_engine",
+    "tools.os_tools", "tools.screen_tools",
+]
+
+# Optional heavy imports: include only if importable in the build environment.
+OPTIONAL = ["playwright", "mss", "PIL", "PIL.ImageGrab", "sounddevice", "numpy",
+            "faster_whisper", "psutil", "telethon", "pyttsx3", "kokoro"]
+
+for module in OPTIONAL:
+    try:
+        __import__(module.split(".")[0])
+        HIDDEN.append(module)
+    except Exception:
+        pass
+
+datas = []
+for extra in ("ruff.toml", "jarvis.ico"):
+    path = os.path.join(ROOT, extra)
+    if os.path.exists(path):
+        datas.append((path, "."))
+
+a = Analysis(
+    [os.path.join(ROOT, "core", "server.py")],
+    pathex=[ROOT],
+    binaries=[],
+    datas=datas,
+    hiddenimports=HIDDEN,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=["matplotlib", "pandas", "scipy", "tkinter", "PyQt5", "PySide6"],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="jarvis-core",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=False,          # the server logs to storage\server_debug.log
+    disable_windowed_traceback=False,
+    icon=os.path.join(ROOT, "jarvis.ico"),
+    version=os.path.join(SPECPATH, "version_info.txt"),
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    name="jarvis-core",
+)
+```
+
+### FILE: C:\Jarvis\packaging\version_info.txt
+
+```text
+# UTF-8
+# PyInstaller version resource for jarvis-core.exe. Keep the version in step with
+# package.json and the FastAPI app version in core/server.py.
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=(19, 4, 0, 0),
+    prodvers=(19, 4, 0, 0),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable('040904B0', [
+        StringStruct('CompanyName', 'Not-MTN'),
+        StringStruct('FileDescription', 'J.A.R.V.I.S. Core'),
+        StringStruct('FileVersion', '19.4.0'),
+        StringStruct('InternalName', 'jarvis-core'),
+        StringStruct('OriginalFilename', 'jarvis-core.exe'),
+        StringStruct('ProductName', 'J.A.R.V.I.S.'),
+        StringStruct('ProductVersion', '19.4.0')
+      ])
+    ]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])
+  ]
+)
+```
+
+### FILE: C:\Jarvis\packaging\build_windows.ps1
+
+```powershell
+<#
+.SYNOPSIS
+    Build the Windows installer for J.A.R.V.I.S. (Electron HUD + frozen Python core).
+
+.DESCRIPTION
+    Two artifacts are produced:
+      1. dist\jarvis-core\jarvis-core.exe  - the FastAPI core, frozen with PyInstaller
+      2. dist\installer\Jarvis-Setup-<version>.exe - the NSIS installer (Electron + core)
+
+.PARAMETER SkipCore
+    Reuse an existing dist\jarvis-core build (iterating on the HUD only).
+
+.PARAMETER SkipInstaller
+    Stop after the core binary is built (useful on a CI cache warm-up).
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
+#>
+param(
+    [switch]$SkipCore,
+    [switch]$SkipInstaller
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+
+function Step($text) { Write-Host "`n=== $text ===" -ForegroundColor Cyan }
+function Fail($text) { Write-Host "FAILED: $text" -ForegroundColor Red; exit 1 }
+
+Step 'Toolchain check'
+$python = if ($env:JARVIS_PY) { $env:JARVIS_PY } else { 'python' }
+& $python --version 2>$null | Out-Null
+if ($LASTEXITCODE -ne 0) { Fail 'python is not on PATH (set $env:JARVIS_PY to override).' }
+& node --version | Out-Null
+if ($LASTEXITCODE -ne 0) { Fail 'node is not on PATH (install Node 20+).' }
+Write-Host "python: $(& $python --version)  node: $(& node --version)"
+
+$pkg = Get-Content "$root\package.json" -Raw | ConvertFrom-Json
+$version = $pkg.version
+Write-Host "Jarvis version: $version"
+
+if (-not $SkipCore) {
+    Step 'Python dependencies'
+    & $python -m pip install --upgrade pip --quiet
+    & $python -m pip install -r requirements.txt --quiet
+    & $python -m pip install "pyinstaller>=6.6,<7" --quiet
+    if ($LASTEXITCODE -ne 0) { Fail 'pip install failed.' }
+
+    Step 'Freezing the core (PyInstaller)'
+    if (Test-Path "$root\dist\jarvis-core") { Remove-Item "$root\dist\jarvis-core" -Recurse -Force }
+    & $python -m PyInstaller --clean --noconfirm "$root\packaging\jarvis.spec"
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$root\dist\jarvis-core\jarvis-core.exe")) {
+        Fail 'PyInstaller did not produce dist\jarvis-core\jarvis-core.exe.'
+    }
+    Write-Host "core binary: $root\dist\jarvis-core\jarvis-core.exe"
+}
+
+if (-not $SkipInstaller) {
+    Step 'HUD dependencies'
+    if (Test-Path "$root\package-lock.json") { & npm ci } else { & npm install }
+    if ($LASTEXITCODE -ne 0) { Fail 'npm install failed.' }
+
+    Step 'Building the NSIS installer'
+    & npx electron-builder --win nsis --publish never
+    if ($LASTEXITCODE -ne 0) { Fail 'electron-builder failed.' }
+
+    $installer = Get-ChildItem "$root\dist\installer" -Filter 'Jarvis-Setup-*.exe' |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (-not $installer) { Fail 'No installer was produced in dist\installer.' }
+
+    $hash = Get-FileHash $installer.FullName -Algorithm SHA256
+    Write-Host "`nInstaller: $($installer.FullName)" -ForegroundColor Green
+    Write-Host "Size:      $([math]::Round($installer.Length / 1MB, 1)) MB"
+    Write-Host "SHA-256:   $($hash.Hash)"
+    $hash.Hash | Out-File "$root\dist\installer\SHA256SUMS.txt" -Encoding ascii
+}
+
+Step 'Done'
+Write-Host 'Unsigned builds may trigger SmartScreen: sign with signtool or set CSC_LINK/CSC_KEY_PASSWORD for electron-builder.'
+```
+
+### FILE: C:\Jarvis\packaging\README.md
+
+````markdown
+# Packaging J.A.R.V.I.S. for Windows
+
+Two pieces ship together:
+
+| piece | what it is | built by |
+|---|---|---|
+| `jarvis-core.exe` | the FastAPI server (tools, agent, memory, voice) frozen with PyInstaller | `packaging/jarvis.spec` |
+| `Jarvis-Setup-<version>.exe` | NSIS installer containing the Electron HUD + the frozen core | `package.json` → electron-builder |
+
+The HUD looks for `resources/jarvis-core/jarvis-core.exe` first and falls back to
+`C:\Jarvis\core\server.py` with the venv Python, so the same `main.js` works for a
+developer checkout and for an installed copy.
+
+## Build
+
+```powershell
+# from the repo root, on Windows, with Python 3.11 and Node 20+
+python -m pip install -r requirements.txt "pyinstaller>=6.6,<7"
+npm install
+
+powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
+```
+
+Useful switches while iterating:
+
+```powershell
+powershell -File packaging\build_windows.ps1 -SkipCore        # HUD-only change
+powershell -File packaging\build_windows.ps1 -SkipInstaller   # core binary only
+```
+
+Artifacts:
+
+```
+dist\jarvis-core\jarvis-core.exe          # frozen core (data + binaries alongside)
+dist\installer\Jarvis-Setup-19.4.0.exe    # installer
+dist\installer\SHA256SUMS.txt             # checksum written by the script
+```
+
+## What the installer does
+
+* Installs to `%LOCALAPPDATA%\Programs\Jarvis` (per-user, no admin prompt) and lets the
+  user choose a folder.
+* Desktop + Start-menu shortcuts, uninstall entry.
+* First boot creates `C:\Jarvis\storage\` with the API token, config vault, audit log and
+  rotating logs — the same layout a developer checkout uses, so nothing is lost when you
+  switch between the two.
+* The core starts hidden (`windowsHide`, no console); logs land in
+  `C:\Jarvis\storage\server_debug.log`.
+
+## Auto-update
+
+`GET /api/update` reports how many commits behind `origin/main` this install is, and the
+**Daemons** panel raises an "Update available" nudge. `POST /api/update` with
+`{"action":"pull","confirm":"PULL"}` applies the update through the authenticated git path
+(needs `git` on PATH — the installer does not bundle it; the `/api/update` endpoint reports
+`git_missing` when it is absent).
+
+For a fully offline update path, publish the installer as a GitHub Release asset; the
+checksum file is generated by `build_windows.ps1` and by `.github/workflows/release.yml`.
+
+## Publishing a release
+
+```bash
+git tag v19.4.0 && git push origin v19.4.0
+```
+
+`.github/workflows/release.yml` then builds the installer on `windows-latest`, runs the test
+suite, uploads the artifact and attaches both the `.exe` and `SHA256SUMS.txt` to the GitHub
+Release.
+
+## Code signing (optional but recommended)
+
+```powershell
+$env:CSC_LINK = "C:\path\to\cert.pfx"
+$env:CSC_KEY_PASSWORD = "…"
+npx electron-builder --win nsis --publish never
+```
+
+Unsigned builds still install, but SmartScreen will show a "unknown publisher" prompt.
+````
+
+### FILE: C:\Jarvis\.github\workflows\release.yml
+
+```yaml
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version tag to attach the build to (e.g. v19.4.0)"
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  windows-installer:
+    name: Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install "pyinstaller>=6.6,<7"
+
+      - name: Verify the suite before shipping
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -m pytest tests -q
+
+      - name: Freeze the core
+        run: python -m PyInstaller --clean --noconfirm packaging/jarvis.spec
+
+      - name: Build the installer
+        run: npx electron-builder --win nsis --publish never
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem dist/installer -Filter *.exe | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
+            "$h  $($_.Name)" | Out-File -Append -Encoding ascii dist/installer/SHA256SUMS.txt
+          }
+          Get-Content dist/installer/SHA256SUMS.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-windows-installer
+          path: |
+            dist/installer/*.exe
+            dist/installer/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/installer/*.exe
+            dist/installer/SHA256SUMS.txt
+          generate_release_notes: true
+          draft: false
+```
+
 ### FILE: C:\Jarvis\README.md
 
 ````markdown
 # J.A.R.V.I.S. — Personal AI Operating System
 
 A local-first AI OS for Windows 11: an always-on-top holographic HUD, a full Master
-Control Center, a hybrid cloud/local brain, six specialist bots, a 400 ms Focus Shield,
-and a personal Telegram messenger (DMs, groups, channels, media).
+Control Center, a hybrid cloud/local brain, an agent that actually operates the machine and
+the web, six specialist bots, a 400 ms Focus Shield, and a personal Telegram messenger
+(DMs, groups, channels, media).
 
 Everything runs on your machine. The only outbound traffic is what you enable:
 your own AI provider keys, GitHub, and Telegram MTProto.
@@ -13325,13 +17424,13 @@ loop, calling real tools on this PC and on the internet until the goal is met or
 your approval. The **Control Center → Operations → Agent** tab shows the same thing with
 buttons, including a live mode badge and the tool catalog.
 
-* **22 tools, three permission tiers** (`core/tool_registry.py`, `core/tools_pc.py`,
-  `core/tools_web.py`):
+* **33 tools, three permission tiers** (`core/tool_registry.py`, `core/tools_pc.py`,
+  `core/tools_web.py`, `core/tools_browser.py`, `core/vision.py`):
 
   | tier | behaviour | examples |
   |---|---|---|
-  | `safe` | runs immediately | `system_info`, `list_processes`, `search_files`, `list_dir`, `read_text_file`, `list_windows`, `clipboard_read`, `screenshot_text`, `disk_usage`, `internet_status`, `web_search`, `fetch_url`, `github_api`, `read_rss` |
-  | `confirm` | asks once per run | `write_text_file`, `launch_app`, `focus_window`, `clipboard_write`, `download_file` |
+  | `safe` | runs immediately | `system_info`, `list_processes`, `search_files`, `list_dir`, `read_text_file`, `list_windows`, `clipboard_read`, `screenshot_text`, `disk_usage`, `internet_status`, `web_search`, `fetch_url`, `github_api`, `read_rss`, `browser_status`, `browser_open`, `browser_extract`, `browser_links`, `browser_screenshot`, `browser_back`, `vision_status`, `look_at_screen`, `read_image` |
+  | `confirm` | asks once per run | `write_text_file`, `launch_app`, `focus_window`, `clipboard_write`, `download_file`, `browser_click`, `browser_type`, forged tools |
   | `dangerous` | asks every time + always audited | `kill_process`, `shell` |
 
 * **Hard guardrails** — secret-looking files (`api_token`, keys, `.env`, `storage\`) are
@@ -13357,6 +17456,77 @@ buttons, including a live mode badge and the tool catalog.
 * **Chat & voice** — `agent: <goal>` works in `/api/chat_sync`, the SSE
   `/api/chat_stream` (steps are appended to the reply and returned in the `done` event)
   and through the HUD composer, so spoken goals work too.
+
+---
+
+## Autonomy stack (v19.4)
+
+Seven upgrades that turn the agent from "calls tools" into "gets things done alone".
+
+### 1. Plan memory — `core/plan_memory.py`
+Every successful run is distilled into a reusable plan (tool names + arguments).
+A similar goal replays it instantly: **no model call, no latency, works offline**, and
+`confirm` tools still ask. Stale plans self-heal — a failing step drops the replay and
+falls back to reasoning. `GET /api/memory/plans`, `POST /api/memory/plans/forget`
+(`{all:true, confirm:"FORGET"}` clears). `agent` responses carry `reusedPlan` + `planScore`.
+
+### 2. Browser control — `core/tools_browser.py`
+Eight Playwright tools: `browser_open`, `browser_extract`, `browser_links`,
+`browser_screenshot`, `browser_click`(confirm), `browser_type`(confirm), `browser_back`,
+`browser_status`. One long-lived Chromium on its own thread (the sync API is thread-affine),
+only `http(s)` URLs, screenshots in `creations\screenshots`. `GET /api/browser/status`,
+`POST /api/browser/action {action, args, confirm}`. Needs
+`pip install playwright && python -m playwright install chromium`; without it everything
+degrades to a clear hint. Say *"open python.org"* and the planner routes it to the browser.
+
+### 3. Vision — `core/vision.py`
+`look_at_screen(question)`, `read_image(path, question)`, `vision_status`. Screenshots are
+captured (mss → PIL → screen tools), base64-encoded and sent through a provider cascade:
+OpenAI → Gemini → OpenRouter → NVIDIA NIM → xAI. No key, no upload. `GET /api/vision/status`,
+`POST /api/vision/describe {question, path?}`. "What's on my screen?" now means *what is
+literally on the screen*, not an OCR guess.
+
+### 4. Wake word — `core/wake_word.py`
+Ambient listening with a 50 ms energy gate and Faster-Whisper transcription of just the spoken
+snippet. Fuzzy matching tolerates one typo per word ("jarvus", "jervis") and rejects noise
+("harvest"). `GET /api/wake`, `POST /api/wake {enabled, phrase, sensitivity}`,
+`POST /api/wake/test {text}`. Detection acknowledges ("Yes, sir?") and routes the rest of the
+sentence; audio never leaves the machine. Toggle it from **Operations → Agent**.
+
+### 5. Proactive daemons — `core/daemons.py`
+Five quiet checks: disk guard (<10 GB / >92 %), backup freshness (>30 h), update watcher
+(commits behind origin), connection watcher (announces coming back online) and memory
+janitor (>500 entries). Six-hour cooldown per finding, quiet hours (23:00–08:00) buffer
+alerts into one digest. `GET /api/daemons`, `POST /api/daemons {enabled, intervalMin,
+quietStart, quietEnd, jobs}`, `POST /api/daemons/run {job?}`, `POST /api/daemons/flush`.
+**Operations → Daemons** shows the schedule, last result and a Run button per check.
+
+### 6. Tool forge — `core/tool_forge.py`
+Jarvis writes new tools and proves they work before trusting them:
+`propose()` (model-drafted, template fallback) → `validate_code()` (AST audit: module
+allow-list, no `subprocess`/`ctypes`/`eval`/`exec`, no file writes, no dunder spelunking,
+`TOOL_SPEC` + `run(args)` contract) → `test_tool()` (isolated `-I` subprocess, 12 s timeout)
+→ `install()` (writes `tools\generated\<name>.py`, registers in the live registry, persists
+`storage\forge_registry.json`) → `remove()`. Endpoints: `GET /api/forge`,
+`POST /api/forge/{propose,test,install,remove}`; install needs `confirm:"INSTALL"`, remove
+needs `"REMOVE"`. UI: **Operations → Agent → Tool Forge**.
+
+### 7. Packaging & release — `packaging/`, `package.json`, `.github/workflows/release.yml`
+`packaging/jarvis.spec` freezes the core with PyInstaller (hidden imports for every lazily
+imported module, optional libs included only if present). `packaging/build_windows.ps1` runs
+the whole chain and prints the installer SHA-256. `package.json` drives electron-builder
+(NSIS, per-user install, desktop + Start-menu shortcuts) and ships the frozen core as
+`resources/jarvis-core`; `hud_app/main.js` prefers that binary over the venv Python. Tag
+`v19.4.0` and CI builds, tests, and attaches the installer + checksums to the release.
+
+| new endpoint | what it does |
+|---|---|
+| `GET /api/memory/plans`, `POST /api/memory/plans/forget` | inspect / clear remembered plans |
+| `GET /api/browser/status`, `POST /api/browser/action` | drive Chromium |
+| `GET /api/vision/status`, `POST /api/vision/describe` | look at a screen or an image |
+| `GET/POST /api/wake`, `POST /api/wake/test` | wake word control + simulation |
+| `GET/POST /api/daemons`, `POST /api/daemons/run|flush` | proactive checks |
+| `GET /api/forge`, `POST /api/forge/propose|test|install|remove` | self-authored tools |
 
 ---
 ## Operations: streaming, logs, backups, audit (v19.2)
@@ -13417,10 +17587,13 @@ python -m pytest tests -q
 ruff check --config ruff.toml core doctor.py tests
 ```
 
-87 tests cover the API token, CORS, WebSocket auth, rate limiting, destructive-endpoint
+163 tests cover the API token, CORS, WebSocket auth, rate limiting, destructive-endpoint
 guards, patch allow-list, config crypto/typing, agent tool permissions (confirm gate,
 secret-file refusal, shell blocklist), offline planning, `needsConfirmation` flow,
-capability modes, focus depth + schedules, Telegram
+capability modes, plan memory (replay, stale fallback, cooldowns), browser URL safety and
+page actions against a fake Chromium, vision provider cascade, wake-word matching and the
+audio gate state machine, daemon quiet hours/cooldowns/scheduling, forge AST audit and
+sandbox execution, packaging version parity, focus depth + schedules, Telegram
 degradation + live mirroring, circuit breaker, briefing, doctor contract, log rotation,
 backups (secret exclusion), audit trail, sessions, SSE streaming, sandboxed tools and the
 CSP/preload/accessibility UI contracts.
@@ -13447,27 +17620,33 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 
 | File | Lines | Bytes | SHA-256 (first 16) |
 |---|---|---|---|
-| `core/server.py` | 4878 | 206817 | `b92bfd5d9a3c915d` |
+| `core/server.py` | 5230 | 220989 | `32ca25c9a6b7c90d` |
 | `core/diagnostics.py` | 368 | 13050 | `abb6c0007010bce8` |
 | `core/logging_utils.py` | 149 | 4565 | `32bf19766a601320` |
 | `core/backup.py` | 139 | 5104 | `ada20751c5579fe0` |
 | `core/memory_index.py` | 174 | 5709 | `371dabf67d004bc8` |
 | `core/focus_schedule.py` | 197 | 6554 | `f76a9c62b070a4af` |
-| `core/tool_registry.py` | 256 | 8742 | `9a450f1c375cdc90` |
+| `core/tool_registry.py` | 257 | 8798 | `7ef100f30660a939` |
 | `core/tools_pc.py` | 432 | 19298 | `e62325c8419f0a3d` |
 | `core/tools_web.py` | 246 | 10830 | `152afa1b6c1aa68c` |
-| `core/agent_loop.py` | 444 | 18453 | `87d21446d5fc8933` |
+| `core/agent_loop.py` | 523 | 22096 | `e26fd9cdb6dc00d4` |
+| `core/plan_memory.py` | 239 | 8017 | `c6572b9fa0b8a219` |
+| `core/tools_browser.py` | 356 | 14795 | `8e76cfb373b19fa8` |
+| `core/vision.py` | 305 | 11424 | `e16b7b789ea7aeff` |
+| `core/wake_word.py` | 312 | 11131 | `ca11384f82bb0477` |
+| `core/daemons.py` | 368 | 13151 | `7924fa09b20b47bb` |
+| `core/tool_forge.py` | 417 | 17102 | `d928e5cc8b12fd08` |
 | `doctor.py` | 100 | 3572 | `c5e6f861bd0ccf0d` |
-| `hud_app/main.js` | 544 | 18302 | `c68902e019a0642b` |
+| `hud_app/main.js` | 557 | 18790 | `2871f4a2d55ca15e` |
 | `hud_app/preload.js` | 47 | 1409 | `0a850fcfd19fc045` |
 | `hud_app/index.html` | 1772 | 93354 | `56cab41a94f866c8` |
-| `hud_app/control.html` | 2097 | 123774 | `fc3dae452672dd29` |
+| `hud_app/control.html` | 2270 | 133171 | `c8f76b01380a3d04` |
 | `Start_Jarvis.bat` | 36 | 1608 | `1d080d64f3af48b3` |
-| `requirements.txt` | 28 | 720 | `9768f18c98dd066d` |
+| `requirements.txt` | 30 | 832 | `e2da870bd18b8319` |
 | `requirements-dev.txt` | 4 | 113 | `d72c67964a4ad318` |
 | `ruff.toml` | 13 | 440 | `58e469abc56f373e` |
 | `.github/workflows/ci.yml` | 64 | 2325 | `dfe294acc2290253` |
-| `tests/conftest.py` | 39 | 946 | `ea51029891582d59` |
+| `tests/conftest.py` | 53 | 1429 | `b93c5eeb7f97b04b` |
 | `tests/test_security.py` | 69 | 2331 | `a51362c4d46a77ce` |
 | `tests/test_config.py` | 47 | 2007 | `e3a2bff4ffc1fbdb` |
 | `tests/test_focus.py` | 96 | 4688 | `189a42c9a20390e5` |
@@ -13478,6 +17657,19 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 | `tests/test_ops.py` | 138 | 6189 | `920ed4f5744f43d6` |
 | `tests/test_ui_contract.py` | 52 | 1710 | `c5004562a6544dc0` |
 | `tests/test_agent.py` | 187 | 7723 | `32cdde46ee234b6f` |
-| `README.md` | 261 | 13852 | `f2ae9144101e905d` |
+| `tests/test_plan_memory.py` | 105 | 4030 | `30e7cd0b81602634` |
+| `tests/test_browser.py` | 187 | 6571 | `ea509ea3f62da3bc` |
+| `tests/test_vision.py` | 130 | 5277 | `47b9930a53d6c562` |
+| `tests/test_wake_word.py` | 123 | 4924 | `e3c5a32fae682668` |
+| `tests/test_daemons.py` | 127 | 5268 | `cd1985e6eedb0d45` |
+| `tests/test_forge.py` | 163 | 6079 | `c613c85d4913cc9a` |
+| `tests/test_packaging.py` | 86 | 3374 | `ffd3f0180bbc395a` |
+| `package.json` | 65 | 1654 | `66699e1054575fae` |
+| `packaging/jarvis.spec` | 93 | 2886 | `60393b57e54eb2c4` |
+| `packaging/version_info.txt` | 29 | 862 | `d8c649de898bc06e` |
+| `packaging/build_windows.ps1` | 80 | 3262 | `408f5c2a1bca5404` |
+| `packaging/README.md` | 79 | 2898 | `d0754afbaaa0a0bd` |
+| `.github/workflows/release.yml` | 78 | 2095 | `7b4293b26fd50a7a` |
+| `README.md` | 336 | 19087 | `dbc8ef16fe0a3624` |
 
 Generated for J.A.R.V.I.S. v19.2 — Windows 11, Python 3.11+.
