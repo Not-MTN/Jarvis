@@ -1,0 +1,201 @@
+"""Static + jsdom-backed contracts for the Electron front end.
+
+The Python suite cannot open a browser, so this module checks the source-level
+contracts and then delegates to ``tests/frontend_smoke.js`` when Node/jsdom are
+installed. That companion test actually executes both renderer scripts, clicks
+every button, and validates the rendered Spotify/lyrics/voice UI.
+"""
+
+import collections
+import os
+import re
+import shutil
+import subprocess
+
+import pytest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+HUD = os.path.join(ROOT, "hud_app")
+PAGES = ("index.html", "control.html")
+
+
+def read_hud(name):
+    with open(os.path.join(HUD, name), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def read_root(name):
+    with open(os.path.join(ROOT, name), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def inline_script(html):
+    return "\n".join(re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S | re.I))
+
+
+# --------------------------------------------------------------- shared modules
+def test_both_pages_load_shared_and_voice_modules():
+    for page in PAGES:
+        html = read_hud(page)
+        assert '<script src="jarvis-shared.js"></script>' in html
+        assert '<script src="voice-engine.js"></script>' in html
+        assert "window.JarvisShared" in html
+        assert "SHARED.drawAvatar" in html
+        assert "new window.JarvisVoice.Engine" in html
+
+
+def test_classic_avatar_is_the_restorable_default_everywhere():
+    main = read_hud("main.js")
+    assert "require('./jarvis-shared.js')" in main
+    assert re.search(r"avatarSkin:\s*'classic'", main)
+    assert "skinSchemaVersion: 2" in main
+    assert "emptySongFill: 'status'" in main
+    for page in PAGES:
+        html = read_hud(page)
+        assert "'classic'" in html
+        assert "avatarSkin" in html
+    control = read_hud("control.html")
+    assert "ccRestoreClassicAvatar()" in control
+    assert "Restore classic avatar" in control
+    # The old separate 18-skin catalog is gone from the renderer.
+    assert "const SENTINEL_SKINS = SHARED" in control
+    assert "18 RECOGNIZABLE" not in control
+
+
+def test_preload_whitelists_spotify_status():
+    preload = read_hud("preload.js")
+    assert "get-spotify-status" in preload
+    assert "ALLOWED_INVOKE" in preload and "ALLOWED_SEND" in preload
+
+
+# --------------------------------------------------------------- settings / UI
+def test_no_duplicate_element_ids():
+    for page in PAGES:
+        ids = re.findall(r'\bid="([^"]+)"', read_hud(page))
+        duplicates = {key: count for key, count in collections.Counter(ids).items() if count > 1}
+        assert not duplicates, f"{page} has duplicate ids: {duplicates}"
+
+
+def test_empty_song_filler_is_one_setting_with_six_choices():
+    control = read_hud("control.html")
+    index = read_hud("index.html")
+    assert control.count('id="emptyFillSelect"') == 1
+    assert index.count('data-fill="') == 6
+    for fill in ("status", "quote", "focus", "agenda", "clock", "none"):
+        assert f'data-fill="{fill}"' in index
+        assert f'<option value="{fill}">' in control
+    assert "emptyFillText()" in index
+    assert "syncEmptyFillChips()" in index
+    assert "ccSyncGranularUi()" in control
+
+
+def test_animation_and_containment_css_exists():
+    index = read_hud("index.html")
+    assert index.count("@keyframes") >= 6
+    assert "body.reduce-motion" in index
+    assert "overflow: hidden" in index
+    assert "min-height: 290px" in index and "max-height: 410px" in index
+    assert "230px minmax(0, 1fr)" in index
+    assert "lyricPop" in index and "islandSheen" in index and "deckIn" in index
+    control = read_hud("control.html")
+    assert "overflow: hidden" in control
+    assert "min-width: 0" in control
+    assert "body.reduce-motion" in control
+
+
+def test_every_static_button_is_wired():
+    for page in PAGES:
+        html = read_hud(page)
+        script = inline_script(html)
+        unwired = []
+        for tag in re.findall(r"<button\b[^>]*>", html, re.S | re.I):
+            has_inline = re.search(r"\bonclick\s*=", tag, re.I) is not None
+            has_data = re.search(r"\bdata-[\w-]+\s*=", tag, re.I) is not None
+            match = re.search(r'\bid="([^"]+)"', tag)
+            identifier = match.group(1) if match else ""
+            if "${" in identifier:
+                continue
+            referenced = bool(identifier) and (
+                f"getElementById('{identifier}')" in script or
+                f"$id('{identifier}')" in script or
+                f"#{identifier}" in script or
+                f'"{identifier}"' in script or
+                f"'{identifier}'" in script
+            )
+            if not (has_inline or has_data or referenced):
+                unwired.append(tag[:120])
+        assert not unwired, f"{page} has unwired buttons: {unwired[:5]}"
+
+
+# ------------------------------------------------------------------- IPC / API
+def _allowed_channels(preload, name):
+    block = re.search(rf"const {name} = new Set\(\[(.*?)\]\);", preload, re.S)
+    assert block, f"missing {name} in preload.js"
+    return set(re.findall(r"'([^']+)'", block.group(1)))
+
+
+def test_all_renderer_ipc_channels_are_whitelisted():
+    preload = read_hud("preload.js")
+    allowed = _allowed_channels(preload, "ALLOWED_INVOKE") | _allowed_channels(preload, "ALLOWED_SEND")
+    for page in PAGES:
+        html = read_hud(page)
+        channels = set(re.findall(r"(?:ipc|ipcRenderer)\.(?:invoke|send)\(\s*['\"]([^'\"]+)", html))
+        assert channels
+        assert channels <= allowed, f"{page} uses unwhitelisted IPC: {channels - allowed}"
+
+
+def test_all_static_ui_api_paths_are_registered(server):
+    routes = {route.path for route in server.api.routes}
+    seen = set()
+    for relative in ("hud_app/index.html", "hud_app/control.html", "ui/island.html"):
+        html = read_root(relative)
+        # Paths appear as '/api/x', API + '/api/x', or inside template literals.
+        # Ignore external URLs such as https://lrclib.net/api/get — only the
+        # local core's API surface is being validated here.
+        for match in re.finditer(r"/api/[A-Za-z0-9_/?=&.\-${}]+", html):
+            prefix = html[max(0, match.start() - 60):match.start()]
+            if re.search(r"https?://(?!127\.0\.0\.1|localhost)[A-Za-z0-9.-]+$", prefix):
+                continue
+            base = match.group(0).split("?")[0].split("${")[0].split("`")[0].split("'")[0].split('"')[0]
+            if "$" in base or "{" in base or base.endswith("/"):
+                continue
+            seen.add(base)
+            assert base in routes, f"{relative} calls unregistered API route {base}"
+    assert len(seen) >= 60, f"expected the full UI API surface, found only {len(seen)} paths"
+
+
+def test_new_core_routes_exist(server):
+    routes = {route.path for route in server.api.routes}
+    for route in ("/api/voice/diagnose", "/api/media/status", "/api/island/resize"):
+        assert route in routes
+
+
+def test_windows_launchers_are_portable():
+    batch = read_root("Start_Jarvis.bat")
+    vbs = read_root("Launch_Jarvis.vbs")
+    assert r"C:\Jarvis" not in batch
+    assert r"C:\Jarvis" not in vbs
+    assert "%~dp0" in batch and "JARVIS_HOME" in batch
+    assert "ScriptFullName" in vbs and "JARVIS_HOME" in vbs
+    assert "get_storage_dir()" in read_root("core/diagnostics.py")
+
+
+# ------------------------------------------------------------ full DOM smoke test
+def test_frontend_dom_smoke():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node.js is not installed")
+    probe = subprocess.run(
+        [node, "-e", "require.resolve('jsdom')"],
+        cwd=ROOT, capture_output=True, text=True, timeout=20
+    )
+    if probe.returncode != 0:
+        pytest.skip("jsdom is not installed (run: npm install --ignore-scripts)")
+    result = subprocess.run(
+        [node, os.path.join("tests", "frontend_smoke.js")],
+        cwd=ROOT, capture_output=True, text=True, timeout=120
+    )
+    assert result.returncode == 0, (
+        "frontend DOM smoke test failed:\n" + result.stdout + "\n" + result.stderr
+    )
+    assert "frontend smoke:" in result.stdout

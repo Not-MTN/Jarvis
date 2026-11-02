@@ -1,0 +1,116 @@
+# J.A.R.V.I.S. — what changed, what to do, and what is still unverified
+
+> This is a troubleshooting report, not a “RequirementDone” checklist. Items are
+> separated into **implemented**, **verified here**, and **still requires your
+> Windows/microphone/Spotify runtime**.
+
+## 1. Why Jarvis could not hear you
+
+The old path had several independent blockers:
+
+- `wake_enabled` was saved as `False`. It now defaults to `True`; a one-time
+  `voice_setup_version: 2` repair upgrades old configs without overriding later
+  explicit toggles.
+- The Control Center “Hands-Free” button only flipped a core flag — it never
+  opened a microphone. Both HUD and Control Center now instantiate
+  `hud_app/voice-engine.js`, request permission, and start continuous capture.
+- `/api/conversation_mode` still only flips the flag; the renderer now starts /
+  stops the engine around it.
+- There was no actionable “why can’t I hear?” answer. `/api/voice/diagnose`
+  now reports the actual STT/TTS engines, microphone devices, wake-listener
+  capability, exact problems, and fixes.
+- The Windows launchers hard-coded `C:\Jarvis`, so the core and Spotify daemon
+  could silently fail to start from any other folder. They are now portable and
+  set `JARVIS_HOME` from their own location.
+
+### Exact prerequisites on your PC
+
+1. **Launch all three processes** with `Start_Jarvis.bat` (or
+   `Launch_Jarvis.vbs`). It now starts `core/server.py`,
+   `services/spotify/spotify_daemon.py`, and Electron from the repo folder.
+   Do not start only `electron.exe`.
+2. **Install voice dependencies**: `pip install -r requirements.txt`.
+   That includes `faster-whisper`, `sounddevice`, `soundfile`, and `edge-tts`.
+   If you prefer cloud STT, add a Groq or OpenAI key in the Vault instead.
+   Without any STT engine, audio cannot be transcribed; the diagnostic report
+   will say exactly that.
+3. **Windows microphone privacy**: Settings → Privacy & security →
+   Microphone → turn on *Let apps access your microphone* **and**
+   *Let desktop apps access your microphone*. Set a working default input
+   device and unmute it.
+4. **Browser/HUD microphone permission**: click **👂** or **🎚 Mic Check** in
+   the HUD, or **Fix microphone & wake word** in Control Center → Voice &
+   Speech. On macOS the app now calls `askForMediaAccess('microphone')` at
+   startup. The button also re-enables `wake_enabled`, queries
+   `/api/voice/diagnose`, and starts continuous listening.
+5. **Use it**: say **“Jarvis, status”** for wake word, press **F9** / **Speak**
+   for push-to-talk, or press **F8** / **Talk** / **Hands-Free** for
+   conversation mode. F8/F9 are delivered to the focused HUD/Control Center
+   window.
+6. **If it still does not answer**, read the diagnostic panel printed by the
+   button. It will name the missing piece (no STT engine, no host microphone,
+   wake listener dependencies, TTS missing, or browser permission blocked).
+   Spoken replies need a TTS engine; text replies work without one.
+
+## 2. Avatar, Spotify, lyrics, and the Dynamic Island
+
+- Both renderers now load `hud_app/jarvis-shared.js` — one catalog of 24 skins,
+  17 expressions, 6 empty-song fillers, one canvas avatar renderer, and one
+  canonical Spotify normalizer. `classic` is the default and has a
+  **Restore classic avatar** button in HUD Studio.
+- The Spotify daemon now writes one canonical status with legacy **and** HUD
+  keys (`track/title`, `playing/is_playing`, `current_lyric/currentLyric`,
+  cover, position, lyrics, freshness, reason, platform). It uses
+  `JARVIS_HOME`, no longer hard-codes `C:\Jarvis`, clears stale cover art, and
+  publishes an actionable reason instead of a blank “not connected”.
+- The Dynamic Island shows: avatar, spinning cover disk, flow bars, active
+  real-time lyric, and clock/date. It widens and grows taller in
+  `lyrics-active` mode. If no lyrics are available, it shows the song name.
+  If no song is playing, it shows the selected filler.
+- All six fillers are available from **Settings → Skins & HUD Studio → Empty
+  Island Fill** and from the HUD chips: `status`, `quote`, `focus`, `agenda`,
+  `clock`, `none`. You asked to keep them all selectable — they are.
+- Added containment/overflow CSS, clipped marquee/lyric-pop animations,
+  reduced-motion support, full-width filler chips, and removed the duplicated
+  18-skin catalog from the Control Center. Granular settings now sync back into
+  their controls instead of showing defaults.
+
+**Avatar caveat:** the local Git history is a single shallow commit, so the
+exact prior avatar cannot be recovered from history. `classic` is restored as
+the shared default, but I cannot honestly claim it is visually identical to
+your old avatar. Use the 24-skin gallery / Restore button to confirm; the live
+preview renders the current `classic` avatar.
+
+## 3. What was actually verified in this sandbox
+
+- `256 passed` Python tests (`pytest -q`), including new Spotify/voice/API,
+  portable-diagnostics, and launcher tests.
+- `130 checks passed` in `npm run test:frontend`: real jsdom execution of both
+  renderer scripts, **62 HUD + 153 Control Center static buttons clicked with
+  zero runtime errors**, lyrics/cover/link rendering, filler choices, voice
+  diagnostics, skin equip/restore, settings sync, CSS containment, IPC
+  whitelists, and all static UI `/api` paths resolving to registered routes.
+- `node --check` on all JS modules and both inline scripts; `py_compile` on
+  the modified Python files; `git diff --check`.
+- Linux Spotify daemon mock produced a canonical playing payload with
+  Sunflower / Post Malone, position 12.4 s, duration 158 s, active lyric
+  “Second line”, `hasLyrics: true`, and a cover URL.
+- A **live browser preview** is running on port 8080 (see the preview panel),
+  with `/control.html` for the Control Center. It uses an offline mock bridge;
+  it is for visual review only.
+
+## 4. What this sandbox cannot prove
+
+- Real Windows SMTC / `winsdk` capture from the desktop Spotify app.
+- Real microphone capture, wake-word recognition, Web Speech behavior, or
+  Windows microphone privacy settings.
+- Electron runtime, GPU compositing, 120 FPS canvas rendering, and pixel-perfect
+  layout at your desktop resolution.
+- That `classic` is the exact avatar you had before, for the Git-history reason
+  above.
+- `ui/island.html` is still a separate legacy renderer; the core now serves the
+  fields it needs and `/api/island/resize`, but the active Electron HUD is
+  `hud_app/index.html`. It was not turned into a third live window.
+
+If the diagnostic report on your PC shows a specific blocker, send me its text
+and I will fix that exact path rather than guessing.

@@ -81,8 +81,9 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    min-width: 620px;
-    max-width: 1060px;
+    width: min(920px, calc(100vw - 28px));
+    min-width: min(620px, calc(100vw - 28px));
+    max-width: calc(100vw - 28px);
     background: var(--bg-glass);
     border: var(--border-w) solid var(--border-col);
     border-radius: var(--pill-r);
@@ -91,21 +92,43 @@
       0 0 28px rgba(var(--accent-rgb), calc(var(--glow-alpha) * 0.55)),
       inset 0 1px 0 rgba(255, 255, 255, 0.12);
     backdrop-filter: blur(24px) saturate(165%);
-    transition: max-width 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    transition: width 0.34s cubic-bezier(0.16, 1, 0.3, 1),
+                height 0.28s cubic-bezier(0.16, 1, 0.3, 1),
                 border-radius 0.28s cubic-bezier(0.16, 1, 0.3, 1),
                 border-color 0.22s ease,
                 box-shadow 0.25s ease;
+    overflow: hidden;
   }
 
+  #islandShell::before {
+    content: '';
+    position: absolute; inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(100deg, transparent 20%, rgba(var(--accent-rgb), 0.09) 50%, transparent 80%);
+    transform: translateX(-100%);
+    animation: islandSheen 9s ease-in-out infinite;
+    pointer-events: none;
+  }
+  @keyframes islandSheen { 0%, 65% { transform: translateX(-100%); } 90%, 100% { transform: translateX(100%); } }
+
   #islandShell.expanded {
-    width: 900px;
-    max-width: 940px;
+    width: min(1040px, calc(100vw - 28px));
     border-radius: 24px;
     box-shadow:
       0 24px 68px rgba(0, 0, 0, 0.88),
       0 0 42px rgba(var(--accent-rgb), calc(var(--glow-alpha) * 0.7)),
       inset 0 1px 0 rgba(255, 255, 255, 0.16);
   }
+
+  #islandShell.lyrics-active {
+    width: min(1120px, calc(100vw - 28px));
+    --pill-h: 62px;
+    border-color: rgba(var(--accent-rgb), 0.72);
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.8),
+                0 0 34px rgba(var(--accent-rgb), calc(var(--glow-alpha) * 0.9)),
+                inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  }
+  #islandShell.lyrics-active.expanded { width: min(1120px, calc(100vw - 28px)); }
 
   #islandShell.listening-glow {
     border-color: rgba(16, 185, 129, 0.85);
@@ -124,6 +147,12 @@
     gap: 10px;
     padding: 0 12px 0 10px;
     min-width: 0;
+    transition: height 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  body.reduce-motion *, body.reduce-motion *::before, body.reduce-motion *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 
   /* Avatar Orb */
@@ -242,20 +271,31 @@
     letter-spacing: 0.3px; padding-top: 2px;
   }
 
-  /* Island line (lyric / song name / fill) with marquee when needed */
+  /* Island line: clipped marquee + lyric-change animation, never escapes the pill */
   .island-line {
+    position: relative;
     font-size: var(--lyric-size); font-weight: 600; color: var(--text-main);
-    white-space: nowrap; overflow: hidden; min-width: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
   }
-  .island-line.marquee { overflow: visible; display: inline-block; animation: islandMarquee 12s linear infinite; }
+  .island-line > span { display: inline-block; will-change: transform, opacity; }
+  .island-line.marquee > span {
+    padding-left: 100%;
+    animation: islandMarquee 13s linear infinite;
+  }
+  .island-line.lyric-pop > span { animation: lyricPop 0.42s cubic-bezier(0.16, 1, 0.3, 1); }
   @keyframes islandMarquee {
     0% { transform: translateX(0); }
-    100% { transform: translateX(calc(-100% - 44px)); }
+    100% { transform: translateX(-100%); }
   }
-
-  /* Island grows when real-time lyrics are active; shrinks back to song-name size otherwise */
-  #islandShell.lyrics-active { max-width: 1190px; }
-  #islandShell.lyrics-active.expanded { max-width: 1190px; width: 980px; }
+  @keyframes lyricPop {
+    0% { opacity: 0; transform: translateY(8px) scale(0.98); filter: blur(3px); }
+    100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+  }
+  #islandShell.lyrics-active .island-line {
+    font-size: calc(var(--lyric-size) + 1.4px);
+    color: #FFFFFF;
+    text-shadow: 0 0 14px rgba(var(--accent-rgb), 0.55);
+  }
 
   .status-col {
     flex: 1;
@@ -431,8 +471,14 @@
     box-shadow: 0 0 14px rgba(var(--accent-rgb), 0.22);
   }
 
-  .deck-pane { display: none; flex-direction: column; gap: 10px; min-height: 290px; max-height: 410px; }
+  .deck-pane {
+    display: none; flex-direction: column; gap: 10px;
+    min-height: 290px; max-height: 410px;
+    min-width: 0; overflow: hidden;
+    animation: deckIn 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+  }
   .deck-pane.active { display: flex; }
+  @keyframes deckIn { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
 
   /* Pane 1: Comms (Live Chat & Voice) */
   #hudChatFeed {
@@ -493,9 +539,12 @@
 
   .quick-chips {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
-    overflow-x: auto;
     padding-bottom: 2px;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
   }
   .chip {
     padding: 4px 10px;
@@ -506,8 +555,10 @@
     color: var(--text-dim);
     white-space: nowrap;
     cursor: pointer;
-    transition: all 0.14s ease;
+    flex-shrink: 0;
+    transition: transform 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
   }
+  .chip:hover { transform: translateY(-1px); }
   .chip:hover { border-color: var(--accent); color: #FFF; background: rgba(var(--accent-rgb), 0.14); }
   .chip.active { border-color: var(--accent); color: #FFF; background: rgba(var(--accent-rgb), 0.16); box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.35); }
 
@@ -533,12 +584,16 @@
   /* Pane 2: Music & Lyrics */
   .music-grid {
     display: grid;
-    grid-template-columns: 230px 1fr;
+    grid-template-columns: 230px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
     gap: 12px;
     flex: 1;
     min-height: 0;
+    min-width: 0;
+    overflow: hidden;
   }
   .music-card {
+    grid-column: 1; grid-row: 1;
     background: var(--bg-card);
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 16px;
@@ -564,18 +619,41 @@
   #deckArtist { font-size: 11.5px; color: var(--text-dim); max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .media-btns { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
   .lyrics-box {
+    grid-column: 2; grid-row: 1;
     background: rgba(3, 7, 18, 0.62);
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 16px;
     padding: 12px 14px;
     overflow-y: auto;
-    max-height: 265px;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 7px;
   }
-  .lyric-line { font-size: 12.5px; color: var(--text-muted); transition: all 0.2s ease; }
-  .lyric-line.active { color: var(--accent); font-weight: 700; font-size: 14px; }
+  .lyric-line { font-size: 12.5px; color: var(--text-muted); transition: all 0.24s ease; }
+  .lyric-line.active {
+    color: var(--accent); font-weight: 700; font-size: 14px;
+    text-shadow: 0 0 14px rgba(var(--accent-rgb), 0.55);
+    transform: translateX(4px);
+  }
+  #deckEmptyFill {
+    grid-column: 1 / -1; grid-row: 2;
+    display: none; flex-direction: column; gap: 8px;
+    padding: 10px 14px; background: rgba(3, 7, 18, 0.45);
+    border-radius: 12px; border: 1px dashed rgba(255, 255, 255, 0.1);
+    min-width: 0; overflow: hidden;
+  }
+  .sp-link {
+    width: 100%; display: flex; align-items: center; justify-content: center;
+    gap: 6px; font-size: 10.5px; font-weight: 700; line-height: 1.3;
+    padding: 4px 8px; border-radius: 99px; border: 1px solid rgba(255,255,255,0.1);
+    background: rgba(255,255,255,0.04); color: var(--text-dim);
+    text-align: center; min-width: 0;
+  }
+  .sp-link small { font-weight: 500; opacity: 0.8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sp-link.ok { color: #6EE7B7; border-color: rgba(16,185,129,0.4); background: rgba(16,185,129,0.1); }
+  .sp-link.warn { color: #FCD34D; border-color: rgba(245,158,11,0.4); background: rgba(245,158,11,0.1); }
+  .sp-link.err { color: #FCA5A5; border-color: rgba(239,68,68,0.4); background: rgba(239,68,68,0.1); }
 
   /* Pane 3: Telegram (Mute-Aware) */
   .tg-deck-grid {
@@ -749,7 +827,7 @@
             <div id="islandClock" class="island-clock">--:--</div>
             <div id="islandDate" class="island-date">--</div>
           </div>
-          <div id="lyricOrTitle" class="island-line">All systems online and standing by, sir.</div>
+          <div id="lyricOrTitle" class="island-line" aria-live="polite"><span id="lyricOrTitleText">All systems online and standing by, sir.</span></div>
           <div id="statusToast" aria-live="polite">Click 🎤 or press F9 to speak • F8 Hands-Free • Alt+J Studio</div>
         </div>
         <div class="mic-eq" id="micEqBars" title="Live Microphone Input">
@@ -767,6 +845,7 @@
         <button class="pill-btn" id="talkModeBtn" title="Toggle Hands-Free Continuous Talk Mode (F8)">
           <span>◎</span><span id="talkModeLabel">Talk</span>
         </button>
+        <button class="pill-btn icon-only" id="wakeBtn" title="Wake word / microphone diagnostics — click to fix voice">👂</button>
         <button class="pill-btn icon-only" id="dndBtn" title="Toggle Do Not Disturb (Silence all notifications)">🔔</button>
         <button class="pill-btn icon-only" id="openStudioBtn" title="Open Master Control Center (Alt+J)">⊞</button>
         <button class="pill-btn icon-only" id="drawerToggleBtn" title="Expand / Collapse Command Deck">▾</button>
@@ -803,6 +882,7 @@
         </div>
         <div class="chat-input-row">
           <button class="pill-btn" id="deckMicBtn" title="Speak now (F9)">🎤 Voice</button>
+          <button class="pill-btn" id="voiceFixBtn" title="Check microphone, wake word and speech engines">🎚 Mic Check</button>
           <input class="hud-input" id="hudChatInput" type="text" placeholder="Talk or type anything to J.A.R.V.I.S. (e.g. 'Remind me in 10 minutes to stretch')..." />
           <label style="display:flex;align-items:center;gap:4px;font-size:11px;color:var(--text-dim);cursor:pointer;" title="Speak replies out loud">
             <input type="checkbox" id="hudAutoSpeakChk" /> 🔊 Speak
@@ -818,6 +898,7 @@
             <div id="deckArt"></div>
             <div id="deckTrack">No Track Playing</div>
             <div id="deckArtist">Open Spotify to link live audio</div>
+            <div id="spLinkState" class="sp-link err">Spotify not connected <small>start / relink the daemon</small></div>
             <div class="media-btns">
               <button class="pill-btn icon-only" data-media="prev" title="Previous">⏮</button>
               <button class="pill-btn" data-media="toggle" id="deckPlayBtn" style="padding:0 14px;">⏯ Play</button>
@@ -833,14 +914,15 @@
             <div class="lyric-line active">Synced LRC lyrics stream automatically when music plays.</div>
           </div>
 
-          <!-- Empty-song fill: shown only when nothing is playing -->
-          <div id="deckEmptyFill" style="display:none;flex-direction:column;gap:8px;padding:10px 14px;background:rgba(3,7,18,0.45);border-radius:12px;border:1px dashed rgba(255,255,255,0.1);">
+          <!-- Empty-song fill: shown only when nothing is playing. Full-width row, never clipped. -->
+          <div id="deckEmptyFill">
             <div style="font-size:11.5px;color:var(--text-dim);font-weight:700;">Nothing is playing — what would you like here instead?</div>
             <div class="quick-chips">
               <span class="chip" data-fill="status">👋 Jarvis greeting &amp; status</span>
               <span class="chip" data-fill="quote">💬 Daily quote</span>
               <span class="chip" data-fill="focus">⏱ Next focus reminder</span>
               <span class="chip" data-fill="agenda">📅 Today's agenda line</span>
+              <span class="chip" data-fill="clock">🕒 Clock, date &amp; system pulse</span>
               <span class="chip" data-fill="none">➖ Minimal — nothing</span>
             </div>
             <div style="font-size:11px;color:var(--text-muted);">Your choice is saved in Settings → Skins &amp; HUD Studio.</div>
@@ -960,9 +1042,12 @@
   </div>
 </div>
 
+<script src="jarvis-shared.js"></script>
+<script src="voice-engine.js"></script>
 <script>
 (() => {
   const API = 'http://127.0.0.1:17780';
+  const SHARED = window.JarvisShared;
   const ipc = window.jarvisIpc || { invoke: async () => ({}), send: () => {}, on: () => () => {} };
 
   const THEME_PRESETS = {
@@ -974,49 +1059,21 @@
     minimal_frost: { accent: '#E2E8F0', rgb: '226, 232, 240' }
   };
 
-  const EXPRESSION_LIST = [
-    { id: 'neutral', label: 'Calm', icon: '◉', color: '#00F0FF' },
-    { id: 'happy', label: 'Happy', icon: '◠', color: '#38BDF8' },
-    { id: 'excited', label: 'Excited', icon: '✦', color: '#FACC15' },
-    { id: 'thinking', label: 'Thinking', icon: '◌', color: '#A855F7' },
-    { id: 'listening', label: 'Listening', icon: '◎', color: '#10B981' },
-    { id: 'speaking', label: 'Speaking', icon: '≋', color: '#00F0FF' },
-    { id: 'focused', label: 'Focused', icon: '⌖', color: '#10B981' },
-    { id: 'love', label: 'Love', icon: '♥', color: '#EC4899' },
-    { id: 'wink', label: 'Wink', icon: '😉', color: '#22D3EE' },
-    { id: 'surprised', label: 'Surprised', icon: '!', color: '#F59E0B' },
-    { id: 'sleepy', label: 'Sleepy', icon: '☾', color: '#818CF8' },
-    { id: 'angry', label: 'Alert', icon: '⚡', color: '#EF4444' },
-    { id: 'sad', label: 'Sorry', icon: '◡', color: '#60A5FA' },
-    { id: 'cool', label: 'Shades', icon: '🕶', color: '#06B6D4' },
-    { id: 'confused', label: 'Puzzled', icon: '?', color: '#FBBF24' },
-    { id: 'celebrating', label: 'Victory', icon: '★', color: '#34D399' }
-  ];
-
-  const SKIN_COLORS = {
-    stark_mk85: '#00F0FF', iron_patriot: '#3B82F6', stealth_ghost: '#94A3B8',
-    gold_emperor: '#FACC15', cyber_samurai: '#F43F5E', emerald_viper: '#10B981',
-    crimson_omega: '#EF4444', void_nebula: '#A855F7', frost_guardian: '#7DD3FC',
-    solar_flare: '#FB923C', neon_synth: '#EC4899', quantum_prism: '#2DD4BF',
-    samurai: '#F43F5E', ninja: '#A855F7', crown: '#FACC15', dj: '#22D3EE',
-    wizard: '#C084FC', astronaut: '#38BDF8', demon: '#DC2626', halo: '#FDE047',
-    pirate: '#EF4444', viking: '#F97316', detective: '#D97706', neko: '#EC4899',
-    pharaoh: '#FACC15', tophat: '#38BDF8', santa: '#EF4444', chef: '#FFFFFF',
-    classic: '#00F0FF', nova: '#7C3AED', void: '#334155', chronos: '#D97706',
-    spectre: '#94A3B8', forge: '#DC2626', prism: '#0891B2'
-  };
+  const EXPRESSION_LIST = SHARED.EXPRESSIONS;
+  const SKIN_COLORS = SHARED.SKIN_COLORS;
 
   let uiSettings = {
     hudOpacity: 0.95, glowIntensity: 0.38, pillHeight: 54, lyricFontSize: 13.2,
-    borderWidth: 1.5, vinylSpeed: 6.5, pillRadius: 999, avatarSkin: 'stark_mk85',
+    borderWidth: 1.5, vinylSpeed: 6.5, pillRadius: 999, avatarSkin: 'classic',
     themePreset: 'stark_cyan', customAccentHex: '#00F0FF', dndMode: false,
-    autoSpeakChat: false, micGain: 1.25, fontScale: 1, emptySongFill: 'status'
+    autoSpeakChat: false, micGain: 1.25, fontScale: 1, emptySongFill: 'status',
+    reducedMotion: false, skinSchemaVersion: 2
   };
 
   let wsState = {
     mode: 'idle', expression: 'neutral', reply: 'All systems online and standing by, sir.',
-    activePersona: 'jarvis', conversationMode: false, notificationsDnd: false,
-    telegramThreads: [], focus: {}
+    activePersona: 'jarvis', conversationMode: false, wakeEnabled: true,
+    notificationsDnd: false, telegramThreads: [], focus: {}
   };
 
   let lookTarget = { x: 0, y: 0 };
@@ -1040,10 +1097,28 @@
   let webSpeechRec = null;
 
   // Spotify & Lyrics State
-  let spData = { is_playing: false, title: '', artist: '', position: 0, duration: 0, cover_url: '' };
+  let spData = SHARED.normalizeSpotify(null, { fresh: false });
   let lrcLines = [];
   let lastLyricsKey = '';
+  let lastLyricsTrack = '';
   let lastLyricIdx = -1;
+  let lastIslandLine = '';
+
+  // Continuous voice: Hands-Free and wake word share one cross-window lease.
+  let voiceBootPending = false;
+  let lastWakeSync = 0;
+  let lastReplyShown = '';
+  const voiceEngine = window.JarvisVoice ? new window.JarvisVoice.Engine({
+    onStatus: (msg, tone) => setStatusToast((tone === 'err' ? '⚠ ' : tone === 'warn' ? '• ' : '') + msg),
+    onLevel: (rms) => updateMicEqualizer(rms),
+    onResult: (d, source) => {
+      if (d && d.reply) setStatusToast(d.reply);
+      if (d && d.heard) loadMainSessionHistory();
+      if (source) document.getElementById('wakeBtn').title = 'Voice capture: ' + source;
+    },
+    onHeard: (text) => setStatusToast(`Heard “${String(text).slice(0, 80)}” — say “Jarvis” or press Talk.`),
+    isSpeaking: () => wsState.mode === 'speaking'
+  }) : null;
 
   // Telegram & Notification State
   let wsBootSynced = false;
@@ -1347,19 +1422,37 @@
   }
 
   async function toggleHandsFreeMode() {
-    await ensureMicrophone();
+    const next = !Boolean(wsState.conversationMode);
+    if (next) {
+      if (!voiceEngine) { setStatusToast('Voice engine is unavailable in this window.'); return; }
+      const started = await voiceEngine.start('handsfree');
+      if (!started.ok) {
+        setStatusToast(started.detail || 'Could not open a microphone for Hands-Free.');
+        await runVoiceFix();
+        return;
+      }
+      setStatusToast('Microphone opened — ' + started.path + '. Speak freely.');
+    } else {
+      if (voiceEngine) voiceEngine.stop();
+    }
     try {
       const r = await fetch(API + '/api/conversation_mode', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({})
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enable: next })
       }).then(x => x.json());
       if (r && typeof r.conversationMode === 'boolean') {
         wsState.conversationMode = r.conversationMode;
+        if (!r.conversationMode && voiceEngine) voiceEngine.stop();
         syncTalkButtons();
         setStatusToast(r.reply || (r.conversationMode ? 'Hands-Free Talk ON' : 'Hands-Free Talk OFF'));
+      } else if (next && voiceEngine) {
+        voiceEngine.stop();
       }
-    } catch {}
+    } catch (e) {
+      if (next && voiceEngine) voiceEngine.stop();
+      setStatusToast('Could not reach the Jarvis voice core.');
+    }
+    syncVoiceMode(true);
   }
 
   function syncTalkButtons() {
@@ -1368,6 +1461,74 @@
     btn.classList.toggle('talk-active', Boolean(wsState.conversationMode));
     lbl.textContent = wsState.conversationMode ? 'Live' : 'Talk';
     islandShell.classList.toggle('listening-glow', Boolean(wsState.conversationMode || pttRecording));
+  }
+
+  async function syncVoiceMode(force) {
+    if (!voiceEngine || voiceBootPending) return;
+    const now = Date.now();
+    if (!force && now - lastWakeSync < 4000) return;
+    lastWakeSync = now;
+    const st = voiceEngine.status();
+    const wakeBtn = document.getElementById('wakeBtn');
+    wakeBtn.classList.toggle('talk-active', Boolean(wsState.wakeEnabled || st.mode === 'wake'));
+    wakeBtn.textContent = wsState.wakeEnabled ? '👂' : '🔇';
+    wakeBtn.title = wsState.wakeEnabled
+      ? 'Wake word enabled — click for microphone diagnostics'
+      : 'Wake word disabled — click to fix microphone & wake word';
+    if (wsState.conversationMode) {
+      if (st.mode === 'wake') voiceEngine.stop();
+      return;
+    }
+    if (!wsState.wakeEnabled) {
+      if (st.mode === 'wake') voiceEngine.stop();
+      return;
+    }
+    if (st.mode === 'wake') return;
+    voiceBootPending = true;
+    try {
+      // Prefer the core listener when it can actually hear; otherwise use the
+      // renderer fallback so wake word works even without faster-whisper.
+      const w = await fetch(API + '/api/wake').then(x => x.json()).catch(() => null);
+      if (w && w.canHear) return;
+      const started = await voiceEngine.start('wake');
+      if (!started.ok && started.reason !== 'another_window') {
+        setStatusToast(started.detail || 'Wake-word microphone fallback could not start.');
+      }
+    } finally {
+      voiceBootPending = false;
+    }
+  }
+
+  async function runVoiceFix() {
+    if (!voiceEngine) { setStatusToast('Voice engine unavailable.'); return; }
+    setStatusToast('Checking microphone, wake word and speech engines…');
+    const permission = await voiceEngine.requestPermission();
+    await fetch(API + '/api/options', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ wake_enabled: true, voice_setup_version: 2 })
+    }).catch(() => {});
+    const diag = await fetch(API + '/api/voice/diagnose').then(x => x.json()).catch(() => null);
+    const started = await voiceEngine.start(wsState.conversationMode ? 'handsfree' : 'wake');
+    wsState.wakeEnabled = true;
+    syncTalkButtons();
+    syncVoiceMode(true);
+    const lines = [
+      permission.ok ? '✓ Browser microphone permission granted.' : '✗ Browser microphone: ' + (permission.error || 'blocked') + '.',
+      started.ok ? '✓ Continuous listening active: ' + started.path + '.' : '✗ Continuous listening: ' + (started.detail || 'could not start') + '.',
+      diag && diag.sttReady ? '✓ A speech-to-text engine is available.' : '✗ No speech-to-text engine: install faster-whisper or add a Groq/OpenAI key.'
+    ];
+    (diag && Array.isArray(diag.fixes) ? diag.fixes : []).forEach(f => lines.push('→ ' + f));
+    const report = lines.map(l => `<div>${escapeHtml(l)}</div>`).join('');
+    // Expand first: setExpanded() refreshes the empty chat feed. Write the
+    // diagnostic report afterwards so it is not immediately replaced.
+    setExpanded(true, 'comms');
+    const feed = document.getElementById('hudChatFeed');
+    if (feed) {
+      feed.innerHTML = `<div class="chat-msg jarvis"><div class="chat-msg-meta"><span>VOICE DIAGNOSTICS</span></div>${report}</div>`;
+      feed.scrollTop = feed.scrollHeight;
+    }
+    renderedChatSig = 'voice-diagnostics';
+    setStatusToast(lines[1] + ' Press 🎚 Mic Check any time to re-run.');
   }
 
   // ==================== 16-EXPRESSION SENTINEL AVATAR ENGINE ====================
@@ -1384,171 +1545,17 @@
   }
 
   function drawAvatar(ts) {
-    const w = avatarCanvas.width;
-    const h = avatarCanvas.height;
-    ctx.clearRect(0, 0, w, h);
-
     lookCurr.x += (lookTarget.x - lookCurr.x) * 0.16;
     lookCurr.y += (lookTarget.y - lookCurr.y) * 0.16;
-
     const expr = getActiveExpression();
     const exprMeta = EXPRESSION_LIST.find(e => e.id === expr);
-    const skinHex = SKIN_COLORS[uiSettings.avatarSkin] || uiSettings.customAccentHex || '#00F0FF';
-    const col = (expr === 'angry' ? '#EF4444' : expr === 'love' ? '#EC4899' : expr === 'excited' ? '#FACC15' : skinHex);
-
-    const cx = w / 2;
-    const cy = h / 2;
-    const t = ts * 0.004;
-
-    // Outer Halo Pulse
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(cx, cy, 33 + Math.sin(t) * 1.5, 0, Math.PI * 2);
-    ctx.strokeStyle = col + '55';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Head Core Visor
-    const grad = ctx.createRadialGradient(cx, cy - 6, 4, cx, cy, 32);
-    grad.addColorStop(0, '#111C38');
-    grad.addColorStop(1, '#040814');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 30, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
-
-    const gx = lookCurr.x * 5.5;
-    const gy = lookCurr.y * 4.2;
-    const lx = cx - 10 + gx;
-    const rx = cx + 10 + gx;
-    const ey = cy - 3 + gy;
-
-    ctx.fillStyle = col;
-    ctx.strokeStyle = col;
-    ctx.shadowColor = col;
-    ctx.shadowBlur = 10;
-    ctx.lineCap = 'round';
-
-    const blink = (Math.sin(ts * 0.0018) > 0.985) && !['wink', 'sleepy', 'cool', 'surprised'].includes(expr);
-
-    if (blink) {
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.moveTo(lx - 5, ey); ctx.lineTo(lx + 5, ey);
-      ctx.moveTo(rx - 5, ey); ctx.lineTo(rx + 5, ey);
-      ctx.stroke();
-    } else if (expr === 'happy' || expr === 'celebrating') {
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(lx, ey + 2, 5.2, Math.PI, 0, false);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(rx, ey + 2, 5.2, Math.PI, 0, false);
-      ctx.stroke();
-    } else if (expr === 'wink') {
-      ctx.beginPath(); ctx.arc(lx, ey, 4.4, 0, Math.PI * 2); ctx.fill();
-      ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(rx, ey + 1, 5, Math.PI, 0, false); ctx.stroke();
-    } else if (expr === 'love') {
-      const drawHeart = (hx, hy, s) => {
-        ctx.beginPath();
-        ctx.moveTo(hx, hy + s * 0.6);
-        ctx.bezierCurveTo(hx - s, hy - s * 0.4, hx - s * 0.5, hy - s * 1.1, hx, hy - s * 0.4);
-        ctx.bezierCurveTo(hx + s * 0.5, hy - s * 1.1, hx + s, hy - s * 0.4, hx, hy + s * 0.6);
-        ctx.fill();
-      };
-      drawHeart(lx, ey, 6.2);
-      drawHeart(rx, ey, 6.2);
-    } else if (expr === 'cool') {
-      ctx.fillStyle = col;
-      ctx.fillRect(lx - 8, ey - 4, 14, 8);
-      ctx.fillRect(rx - 6, ey - 4, 14, 8);
-      ctx.lineWidth = 2.2;
-      ctx.beginPath(); ctx.moveTo(lx + 6, ey - 2); ctx.lineTo(rx - 6, ey - 2); ctx.stroke();
-    } else if (expr === 'angry' || expr === 'focused') {
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(lx - 6, ey - 3); ctx.lineTo(lx + 5, ey + 1);
-      ctx.moveTo(rx + 6, ey - 3); ctx.lineTo(rx - 5, ey + 1);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(lx, ey + 2, 3.3, 0, Math.PI * 2);
-      ctx.arc(rx, ey + 2, 3.3, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (expr === 'surprised') {
-      ctx.lineWidth = 2.6;
-      ctx.beginPath(); ctx.arc(lx, ey, 5.5, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.arc(rx, ey, 5.5, 0, Math.PI * 2); ctx.stroke();
-    } else if (expr === 'sleepy') {
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.arc(lx, ey - 1, 5, 0, Math.PI, false);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(rx, ey - 1, 5, 0, Math.PI, false);
-      ctx.stroke();
-    } else if (expr === 'sad') {
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.moveTo(lx - 5, ey + 1); ctx.lineTo(lx + 4, ey - 2);
-      ctx.moveTo(rx + 5, ey + 1); ctx.lineTo(rx - 4, ey - 2);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(lx, ey + 3, 3.4, 0, Math.PI * 2);
-      ctx.arc(rx, ey + 3, 3.4, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (expr === 'confused' || expr === 'thinking') {
-      ctx.beginPath(); ctx.arc(lx, ey + 1, 3.6, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(rx, ey - 1.5, 5.1, 0, Math.PI * 2); ctx.fill();
-    } else if (expr === 'dizzy') {
-      ctx.lineWidth = 2.2;
-      ctx.beginPath(); ctx.arc(lx, ey, 5, t * 2, t * 2 + 4.5); ctx.stroke();
-      ctx.beginPath(); ctx.arc(rx, ey, 5, -t * 2, -t * 2 + 4.5); ctx.stroke();
-    } else {
-      // neutral, excited, listening, speaking
-      const r = expr === 'excited' ? 5.2 + Math.sin(t * 3) * 0.8 : 4.4;
-      ctx.beginPath(); ctx.arc(lx, ey, r, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(rx, ey, r, 0, Math.PI * 2); ctx.fill();
-    }
-
-    // Mouth / Equalizer
-    const my = cy + 12 + gy * 0.5;
-    if (expr === 'speaking') {
-      for (let i = -2; i <= 2; i++) {
-        const bh = 3 + Math.abs(Math.sin(t * 4.2 + i * 1.1)) * 8;
-        ctx.fillRect(cx + i * 5 - 1.5 + gx * 0.4, my - bh / 2, 3, bh);
-      }
-    } else if (expr === 'listening') {
-      const pulse = 4 + Math.min(9, liveMicRms * 85 + Math.abs(Math.sin(t * 3)) * 3);
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(cx + gx * 0.4, my, pulse * 0.45, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (['happy', 'excited', 'love', 'cool', 'wink', 'celebrating'].includes(expr)) {
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.arc(cx + gx * 0.4, my - 2, 7, 0.15 * Math.PI, 0.85 * Math.PI, false);
-      ctx.stroke();
-    } else if (expr === 'sad') {
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.arc(cx + gx * 0.4, my + 5, 6, 1.15 * Math.PI, 1.85 * Math.PI, false);
-      ctx.stroke();
-    } else if (expr === 'surprised') {
-      ctx.lineWidth = 2.2;
-      ctx.beginPath(); ctx.arc(cx + gx * 0.4, my, 3.8, 0, Math.PI * 2); ctx.stroke();
-    } else {
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(cx - 6 + gx * 0.4, my);
-      ctx.lineTo(cx + 6 + gx * 0.4, my);
-      ctx.stroke();
-    }
-
-    ctx.restore();
+    const skin = SHARED.SKIN_BY_ID[uiSettings.avatarSkin] ? uiSettings.avatarSkin : 'classic';
+    SHARED.drawAvatar(ctx, {
+      width: avatarCanvas.width, height: avatarCanvas.height,
+      skin, color: SKIN_COLORS[skin] || uiSettings.customAccentHex || '#00F0FF',
+      expr, t: ts, gaze: lookCurr, level: liveMicRms,
+      reducedMotion: Boolean(uiSettings.reducedMotion)
+    });
     const dot = document.getElementById('exprBadgeDot');
     if (dot && exprMeta) dot.textContent = exprMeta.icon;
     requestAnimationFrame(drawAvatar);
@@ -1638,6 +1645,8 @@
     const items = Array.isArray(turns) ? turns : [];
     const sig = items.map(t => (t.role || '') + ':' + (t.text || '').slice(0, 40)).join('|');
     if (sig === renderedChatSig && items.length > 0) return;
+    // Keep the voice diagnostic report visible until the next real chat turn.
+    if (renderedChatSig === 'voice-diagnostics' && !items.length) return;
     renderedChatSig = sig;
     if (!items.length) {
       feed.innerHTML = `<div style="color:var(--text-muted);font-size:12px;margin:auto;text-align:center;">
@@ -1720,7 +1729,7 @@
   document.getElementById('hudChatInput').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') sendHudChat();
   });
-  document.querySelectorAll('.chip').forEach(c => {
+  document.querySelectorAll('.chip[data-cmd]').forEach(c => {
     c.onclick = () => sendHudChat(c.dataset.cmd);
   });
 
@@ -1970,6 +1979,8 @@
   document.getElementById('pttBtn').onclick = () => togglePushToTalk();
   document.getElementById('deckMicBtn').onclick = () => togglePushToTalk();
   document.getElementById('talkModeBtn').onclick = () => toggleHandsFreeMode();
+  document.getElementById('wakeBtn').onclick = () => runVoiceFix();
+  document.getElementById('voiceFixBtn').onclick = () => runVoiceFix();
   document.getElementById('openStudioBtn').onclick = () => ipc.send('open-control-app');
   document.getElementById('openFullAppBtn').onclick = () => ipc.send('open-control-app');
   document.getElementById('stopVoiceBtn').onclick = () => fetch(API + '/api/stop_speaking', { method: 'POST' }).catch(() => {});
@@ -2034,20 +2045,33 @@
   document.getElementById('deckVolSlider').oninput = (e) => {
     ipc.send('media-control', { action: 'volume', value: Number(e.target.value) });
   };
-  document.getElementById('relinkSpBtn').onclick = () => ipc.invoke('relink-spotify');
+  document.getElementById('relinkSpBtn').onclick = async () => {
+    setStatusToast('Restarting Spotify link…');
+    try {
+      const r = await ipc.invoke('relink-spotify');
+      if (r && r.spotify) updateSpotifyUi(r.spotify);
+      setStatusToast((r && r.message) || 'Spotify link refreshed.');
+    } catch {
+      setStatusToast('Could not relink Spotify — check the daemon log.');
+    }
+  };
 
+  function syncEmptyFillChips() {
+    document.querySelectorAll('#deckEmptyFill [data-fill]').forEach(x => {
+      x.classList.toggle('active', x.dataset.fill === (uiSettings.emptySongFill || 'status'));
+    });
+  }
   document.querySelectorAll('#deckEmptyFill [data-fill]').forEach(b => {
     b.onclick = () => {
-      const fill = b.dataset.fill;
+      const fill = SHARED.EMPTY_FILLS.some(f => f.id === b.dataset.fill) ? b.dataset.fill : 'status';
       uiSettings.emptySongFill = fill;
       ipc.invoke('save-ui-settings', { emptySongFill: fill }).catch(() => {});
-      document.getElementById('deckEmptyFill').querySelectorAll('.chip').forEach(x => {
-        x.classList.toggle('active', x === b);
-      });
+      syncEmptyFillChips();
       updateSpotifyUi(spData);
       setStatusToast('Empty island fill set to: ' + fill);
     };
   });
+  syncEmptyFillChips();
 
   async function fetchSyncedLyrics(title, artist) {
     const key = `${title}__${artist}`;
@@ -2068,7 +2092,7 @@
   }
 
   function emptyFillText() {
-    const fill = uiSettings.emptySongFill || 'status';
+    const fill = SHARED.EMPTY_FILLS.some(f => f.id === uiSettings.emptySongFill) ? uiSettings.emptySongFill : 'status';
     const reply = wsState.reply || 'All systems online and standing by, sir.';
     if (fill === 'status') return reply;
     if (fill === 'none') return '';
@@ -2082,8 +2106,7 @@
       "Speak, sir — I am listening.",
       "A smooth sea never made a skilled mariner."
     ];
-    const q = quotes[Math.floor(Date.now() / 86400000) % quotes.length];
-    if (fill === 'quote') return q;
+    if (fill === 'quote') return quotes[Math.floor(Date.now() / 86400000) % quotes.length];
     if (fill === 'focus') {
       const fc = wsState.focus || {};
       if (fc.active) {
@@ -2092,88 +2115,132 @@
       }
       return 'No focus session running — say “start focus for 25 minutes”.';
     }
-    if (fill === 'agenda') return "No agenda items for today, sir. Everything is clear.";
+    if (fill === 'agenda') return 'No agenda items for today, sir. Everything is clear.';
+    if (fill === 'clock') {
+      const now = new Date();
+      const time = now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+      const date = now.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+      return `${time} · ${date} · ${String(wsState.mode || 'idle').toUpperCase()} · core ${wsState.wakeEnabled ? 'listening' : 'standby'}`;
+    }
     return reply;
   }
 
-  function updateSpotifyUi(sp) {
-    spData = sp || {};
-    const playing = Boolean(spData.is_playing && spData.title);
-    const hasLyrics = lrcLines.length > 0;
-    const vinyl = document.getElementById('miniVinyl');
-    const flows = document.getElementById('islandFlows');
+  function setIslandLine(text, animate) {
     const lineEl = document.getElementById('lyricOrTitle');
-
-    vinyl.classList.toggle('active', Boolean(spData.title));
-    vinyl.classList.toggle('playing', playing);
-    flows.classList.toggle('on', playing);
-    islandShell.classList.toggle('lyrics-active', playing && hasLyrics);
-
-    if (spData.cover_url) {
-      vinyl.style.backgroundImage = `url("${spData.cover_url}")`;
-      document.getElementById('deckArt').style.backgroundImage = `url("${spData.cover_url}")`;
-    }
-    document.getElementById('deckTrack').textContent = spData.title || 'No Track Playing';
-    document.getElementById('deckArtist').textContent = spData.artist || 'Spotify Standby';
-    document.getElementById('deckPlayBtn').textContent = playing ? '⏸ Pause' : '▶ Play';
-
-    if (playing) {
-      fetchSyncedLyrics(spData.title, spData.artist || '');
-      const pos = Number(spData.position || 0);
-      let activeLine = `${spData.title} — ${spData.artist || ''}`;
-      let activeIdx = -1;
-      for (let i = 0; i < lrcLines.length; i++) {
-        if (pos >= lrcLines[i].t) { activeLine = '♪ ' + lrcLines[i].text; activeIdx = i; }
-      }
-
-      if (hasLyrics) {
-        // LYRICS TRIGGERED: avatar + moving cover + flows + real-time lyrics + clock/date
-        lineEl.textContent = activeLine;
-        lineEl.classList.toggle('marquee', measureMarquee(lineEl));
-        if (activePane === 'music') {
-          const box = document.getElementById('deckLyricsBox');
-          box.innerHTML = lrcLines.map((l, i) => `<div class="lyric-line ${i === activeIdx ? 'active' : ''}">${escapeHtml(l.text)}</div>`).join('');
-          if (activeIdx !== lastLyricIdx) {
-            lastLyricIdx = activeIdx;
-            const cur = box.querySelector('.lyric-line.active');
-            if (cur) cur.scrollIntoView({ block: 'center', behavior: 'smooth' });
-          }
-        }
-      } else {
-        // PLAYING BUT LYRICS NOT TRIGGERED: show song name; island back to normal size
-        lineEl.textContent = activeLine;
-        lineEl.classList.remove('marquee');
-        if (activePane === 'music') {
-          document.getElementById('deckLyricsBox').innerHTML =
-            `<div class="lyric-line" style="color:var(--text-muted);">No synced lyrics for this track — song name shown instead.</div>`;
-        }
-      }
-    } else {
-      // NO SONG: empty-song fill content instead of silence
-      flows.classList.remove('on');
-      islandShell.classList.remove('lyrics-active');
-      lineEl.classList.remove('marquee');
-      lineEl.textContent = emptyFillText() || '';
-      const box = document.getElementById('deckLyricsBox');
-      const ef = document.getElementById('deckEmptyFill');
-      if (activePane === 'music') {
-        box.style.display = 'none';
-        if (ef) ef.style.display = 'flex';
-      }
-    }
-    const box = document.getElementById('deckLyricsBox');
-    const ef = document.getElementById('deckEmptyFill');
-    if (activePane === 'music') {
-      if (playing) { box.style.display = 'flex'; if (ef) ef.style.display = 'none'; }
-      else { box.style.display = 'none'; if (ef) ef.style.display = 'flex'; }
-    }
+    const inner = document.getElementById('lyricOrTitleText');
+    if (!lineEl || !inner) return;
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    const changed = clean !== lastIslandLine;
+    lastIslandLine = clean;
+    inner.textContent = clean;
+    lineEl.classList.remove('marquee', 'lyric-pop');
+    // Force a reflow so consecutive lyric lines replay the entrance animation.
+    void lineEl.offsetWidth;
+    if (animate && changed && clean) lineEl.classList.add('lyric-pop');
+    if (measureMarquee(lineEl)) lineEl.classList.add('marquee');
   }
 
   function measureMarquee(el) {
     if (!el) return false;
-    const center = document.getElementById('islandExpandArea');
-    const avail = center ? Math.max(200, center.clientWidth - 150) : 300;
-    return el.scrollWidth > avail;
+    const inner = el.firstElementChild;
+    const avail = el.clientWidth || 300;
+    return Boolean(inner && inner.scrollWidth > avail + 8);
+  }
+
+  const SP_REASONS = {
+    daemon_not_running: 'Start / relink the Spotify daemon',
+    waiting_for_spotify: 'Open the desktop Spotify app and press play',
+    desktop_spotify_smtc_requires_windows: 'Windows desktop app + SMTC required',
+    winsdk_unavailable_window_title_fallback: 'Window-title mode — install winsdk for exact position',
+    paused: 'Playback paused'
+  };
+
+  function renderSpotifyLink(sp) {
+    const el = document.getElementById('spLinkState');
+    if (!el) return;
+    const label = SHARED.spotifyLabel(sp);
+    const detail = SP_REASONS[sp.reason] || label.detail || '';
+    el.className = 'sp-link ' + label.tone;
+    el.innerHTML = `${escapeHtml(label.text)}${detail ? ` <small>${escapeHtml(detail)}</small>` : ''}`;
+  }
+
+  function coverCss(url) {
+    if (!url) return '';
+    return `url("${String(url).replace(/"/g, '%22')}")`;
+  }
+
+  function updateSpotifyUi(sp) {
+    spData = SHARED.normalizeSpotify(sp || {});
+    const playing = Boolean(spData.is_playing && spData.title);
+    const hasTrack = Boolean(spData.title);
+    const vinyl = document.getElementById('miniVinyl');
+    const flows = document.getElementById('islandFlows');
+    const deckArt = document.getElementById('deckArt');
+    const box = document.getElementById('deckLyricsBox');
+    const ef = document.getElementById('deckEmptyFill');
+
+    // Always clear stale artwork: the old renderer kept the previous album forever.
+    const cover = coverCss(spData.cover_url);
+    vinyl.style.backgroundImage = cover;
+    deckArt.style.backgroundImage = cover;
+    vinyl.classList.toggle('active', hasTrack);
+    vinyl.classList.toggle('playing', playing);
+    flows.classList.toggle('on', playing);
+
+    document.getElementById('deckTrack').textContent = hasTrack ? spData.title : 'No Track Playing';
+    document.getElementById('deckArtist').textContent = hasTrack
+      ? (spData.artist || 'Unknown artist')
+      : (spData.state === 'offline' ? 'Spotify link offline' : 'Waiting for Spotify playback');
+    document.getElementById('deckPlayBtn').textContent = playing ? '⏸ Pause' : '▶ Play';
+    renderSpotifyLink(spData);
+
+    const trackKey = `${spData.title}__${spData.artist}`;
+    if (trackKey !== lastLyricsTrack) {
+      lastLyricsTrack = trackKey;
+      lastLyricsKey = '';
+      lastLyricIdx = -1;
+      lrcLines = [];
+    }
+    // Prefer daemon lyrics (already timed and cover-matched). LRCLib is only a fallback.
+    if (playing && !spData.hasLyrics) fetchSyncedLyrics(spData.title, spData.artist);
+    const lyrics = spData.hasLyrics ? spData.lyrics : lrcLines;
+    const hasLyrics = playing && lyrics.length > 0;
+    islandShell.classList.toggle('lyrics-active', hasLyrics);
+    islandShell.classList.toggle('music-active', hasTrack);
+
+    if (playing) {
+      const pos = Number(spData.position || 0);
+      let activeIdx = -1;
+      for (let i = 0; i < lyrics.length; i++) if (pos + 0.15 >= Number(lyrics[i].t ?? lyrics[i].time ?? 0)) activeIdx = i;
+      let line = hasLyrics
+        ? `♪ ${spData.current_lyric || (activeIdx >= 0 ? lyrics[activeIdx].text : lyrics[0].text)}`
+        : `${spData.title}${spData.artist ? ' — ' + spData.artist : ''}`;
+      setIslandLine(line, hasLyrics);
+
+      if (activePane === 'music') {
+        box.style.display = 'flex';
+        ef.style.display = 'none';
+        if (hasLyrics) {
+          box.innerHTML = lyrics.map((l, i) =>
+            `<div class="lyric-line ${i === activeIdx ? 'active' : ''}">${escapeHtml(l.text)}</div>`).join('');
+          if (activeIdx !== lastLyricIdx) {
+            lastLyricIdx = activeIdx;
+            const cur = box.querySelector('.lyric-line.active');
+            if (cur) box.scrollTop = Math.max(0, cur.offsetTop - box.clientHeight / 2 + cur.clientHeight / 2);
+          }
+        } else {
+          box.innerHTML = `<div class="lyric-line" style="color:var(--text-muted);">No synced lyrics for this track — song name shown instead.</div>`;
+        }
+      }
+    } else {
+      setIslandLine(emptyFillText(), false);
+      islandShell.classList.remove('lyrics-active');
+      if (activePane === 'music') {
+        box.style.display = 'none';
+        ef.style.display = 'flex';
+        syncEmptyFillChips();
+      }
+    }
   }
 
   function tickClock() {
@@ -2268,8 +2335,7 @@
     else if (hour < 17) g = 'Good afternoon, sir.';
     else if (hour < 22) g = 'Good evening, sir.';
     else g = 'Late night, sir. Still working?';
-    const el = document.getElementById('lyricOrTitle');
-    if (el && !spData.is_playing) el.textContent = g;
+    if (!spData.is_playing && !lastIslandLine) setIslandLine(g, false);
     return g;
   }
   bootGreeting();
@@ -2293,11 +2359,15 @@
     r.style.setProperty('--vinyl-speed', (uiSettings.vinylSpeed || 6.5) + 's');
     r.style.setProperty('--font-scale', String(uiSettings.fontScale || 1));
     document.body.classList.toggle('high-contrast', Boolean(uiSettings.highContrast));
+    document.body.classList.toggle('reduce-motion', Boolean(uiSettings.reducedMotion));
     document.getElementById('hudAutoSpeakChk').checked = Boolean(uiSettings.autoSpeakChat);
+    syncEmptyFillChips();
     syncDndButton();
+    if (!spData.is_playing) setIslandLine(emptyFillText(), false);
   }
 
   ipc.invoke('get-ui-settings').then(applyUiSettings).catch(() => {});
+  ipc.invoke('get-spotify-status').then(updateSpotifyUi).catch(() => {});
   ipc.on('ui-settings-update', (_e, s) => applyUiSettings(s));
   ipc.on('spotify-tick', (_e, sp) => updateSpotifyUi(sp));
   ipc.on('fast-tick', (_e, d) => {
@@ -2307,6 +2377,7 @@
   });
   ipc.on('f8-pressed', () => toggleHandsFreeMode());
   ipc.on('ptt-pressed', () => togglePushToTalk());
+  setTimeout(() => syncVoiceMode(true), 1600);
 
   document.getElementById('hudAutoSpeakChk').onchange = (e) => {
     ipc.invoke('save-ui-settings', { autoSpeakChat: e.target.checked }).catch(() => {});
@@ -2338,11 +2409,13 @@
         };
         document.getElementById('personaTag').textContent = pMap[wsState.activePersona] || 'JARVIS';
 
-        if (!spData.is_playing && wsState.reply) {
-          document.getElementById('lyricOrTitle').textContent = emptyFillText() || wsState.reply;
-        }
-        if (wsState.reply && !pttRecording) {
+        if (!spData.is_playing) setIslandLine(emptyFillText(), false);
+        if (wsState.reply && wsState.reply !== lastReplyShown && !pttRecording) {
+          lastReplyShown = wsState.reply;
           setStatusToast(wsState.reply);
+        }
+        if (typeof d.wakeEnabled === 'boolean' || typeof d.conversationMode === 'boolean') {
+          syncVoiceMode(false);
         }
 
         if (wsState.expression !== prevExpr) renderExpressionGrid();

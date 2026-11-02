@@ -18,10 +18,18 @@ import platform
 import subprocess
 import urllib.request
 
-ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-if not os.path.isdir(ROOT_DIR):
-    ROOT_DIR = r"C:\Jarvis"
-STORAGE_DIR = os.path.join(ROOT_DIR, "storage")
+try:
+    # Honour JARVIS_HOME / portable installs instead of assuming C:\Jarvis.
+    from core.paths import get_base_dir, get_storage_dir, get_creations_dir
+    ROOT_DIR = get_base_dir()
+    STORAGE_DIR = get_storage_dir()
+    CREATIONS_DIR = get_creations_dir()
+except Exception:
+    ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    if not os.path.isdir(ROOT_DIR):
+        ROOT_DIR = r"C:\Jarvis"
+    STORAGE_DIR = os.path.join(ROOT_DIR, "storage")
+    CREATIONS_DIR = os.path.join(ROOT_DIR, "creations")
 API_PORT = 17780
 
 REQUIRED_MODULES = [
@@ -115,7 +123,7 @@ def check_paths():
         ("project root", ROOT_DIR),
         ("storage", STORAGE_DIR),
         ("tts cache", os.path.join(STORAGE_DIR, "tts_cache")),
-        ("creations", os.path.join(ROOT_DIR, "creations")),
+        ("creations", CREATIONS_DIR),
     ]:
         exists = os.path.isdir(path)
         writable = False

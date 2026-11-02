@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { exec, execSync, spawn } = require('node:child_process');
 const http = require('node:http');
+const Shared = require('./jarvis-shared.js');
 
 process.on('uncaughtException', () => {});
 process.on('unhandledRejection', () => {});
@@ -140,7 +141,9 @@ let uiSettings = {
   chameleonSync: false,
   themePreset: 'stark_cyan',
   customAccentHex: '#00F0FF',
-  avatarSkin: 'stark_mk85',
+  avatarSkin: 'classic',
+  skinSchemaVersion: 2,
+  emptySongFill: 'status',
   defaultExpression: 'neutral',
   autoExpressions: true,
   eyeTracking: true,
@@ -165,6 +168,9 @@ function sanitizeSettings(raw) {
   s.micGain = Math.max(0.25, Math.min(4.0, Number(s.micGain) || 1.25));
   s.fontScale = Math.max(0.85, Math.min(1.25, Number(s.fontScale) || 1.0));
   s.hudDisplay = Math.max(0, Math.floor(Number(s.hudDisplay) || 0));
+  s.avatarSkin = Shared.SKIN_BY_ID[s.avatarSkin] ? s.avatarSkin : 'classic';
+  s.emptySongFill = Shared.EMPTY_FILLS.some(f => f.id === s.emptySongFill) ? s.emptySongFill : 'status';
+  s.skinSchemaVersion = 2;
   s.highContrast = Boolean(s.highContrast);
   s.reducedMotion = Boolean(s.reducedMotion);
   s.chameleonSync = Boolean(s.chameleonSync);
@@ -179,7 +185,17 @@ function sanitizeSettings(raw) {
 function loadUiSettings() {
   try {
     if (fs.existsSync(UI_SETTINGS_FILE)) {
-      uiSettings = sanitizeSettings(JSON.parse(fs.readFileSync(UI_SETTINGS_FILE, 'utf-8')));
+      const raw = JSON.parse(fs.readFileSync(UI_SETTINGS_FILE, 'utf-8'));
+      // One-time restore: the previous build replaced the classic reactor with
+      // the Mark LXXXV gallery default. Later explicit selections are preserved.
+      if (Number(raw && raw.skinSchemaVersion) < 2) {
+        raw.avatarSkin = 'classic';
+        raw.skinSchemaVersion = 2;
+        try {
+          fs.writeFileSync(UI_SETTINGS_FILE, JSON.stringify(raw, null, 2), 'utf-8');
+        } catch {}
+      }
+      uiSettings = sanitizeSettings(raw);
     }
   } catch {}
   uiSettings.hudVisible = true;
@@ -294,25 +310,51 @@ function spawnSpotifyDaemonNow() {
   try {
     const spDaemon = path.join(JARVIS_HOME, 'services', 'spotify', 'spotify_daemon.py');
     if (fs.existsSync(spDaemon)) {
-      spawn(getPythonwPath(), [spDaemon], { detached: true, stdio: 'ignore', windowsHide: true });
+      spawn(getPythonwPath(), [spDaemon], {
+        cwd: JARVIS_HOME,
+        env: { ...process.env, JARVIS_HOME },
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true
+      });
     }
   } catch {}
 }
 
+let lastSpotifySig = '';
+let lastSpotifyEmit = 0;
+
+async function readSpotifyStatus() {
+  try {
+    const [raw, stat] = await Promise.all([
+      fs.promises.readFile(SPOTIFY_STATUS_FILE, 'utf-8'),
+      fs.promises.stat(SPOTIFY_STATUS_FILE)
+    ]);
+    const parsed = JSON.parse(raw);
+    return Shared.normalizeSpotify(parsed, { mtimeMs: stat.mtimeMs });
+  } catch {
+    return Shared.normalizeSpotify(null, { fresh: false });
+  }
+}
+
+function sendSpotifyTick(payload) {
+  const sig = [payload.state, payload.title, payload.artist, payload.current_lyric,
+               payload.cover_url, payload.reason, payload.updatedAtMs].join('|');
+  const now = Date.now();
+  if (sig === lastSpotifySig && now - lastSpotifyEmit < 1000) return;
+  lastSpotifySig = sig;
+  lastSpotifyEmit = now;
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('spotify-tick', payload);
+  if (controlWindow && !controlWindow.isDestroyed()) controlWindow.webContents.send('spotify-tick', payload);
+}
+
 async function pollSpotifyFileAsync() {
   if (isQuittingApp) return;
-  try {
-    const raw = await fs.promises.readFile(SPOTIFY_STATUS_FILE, 'utf-8');
-    if (raw && raw.trim().startsWith('{')) {
-      const parsed = JSON.parse(raw);
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('spotify-tick', parsed);
-      }
-      if (controlWindow && !controlWindow.isDestroyed()) {
-        controlWindow.webContents.send('spotify-tick', parsed);
-      }
-    }
-  } catch {}
+  const payload = await readSpotifyStatus();
+  sendSpotifyTick(payload);
+  if (!payload.daemonFresh && Date.now() - lastSpotifySpawnTs > 6000) {
+    spawnSpotifyDaemonNow();
+  }
 }
 
 function ensureBackendDaemons() {
@@ -333,7 +375,13 @@ function ensureBackendDaemons() {
     if (isQuittingApp) return;
     try {
       const core = getCoreLaunch();
-      spawn(core.cmd, core.args, { detached: true, stdio: 'ignore', windowsHide: true });
+      spawn(core.cmd, core.args, {
+        cwd: JARVIS_HOME,
+        env: { ...process.env, JARVIS_HOME },
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true
+      });
     } catch {}
   });
 }
@@ -564,10 +612,21 @@ ipcMain.on('control-window-act', (_event, act) => {
 ipcMain.handle('get-ui-settings', async () => uiSettings);
 ipcMain.handle('save-ui-settings', async (_event, patch) => saveUiSettings(patch));
 
+ipcMain.handle('get-spotify-status', async () => readSpotifyStatus());
+
 ipcMain.handle('relink-spotify', async () => {
   spawnSpotifyDaemonNow();
   try { if (process.platform === 'win32') exec('start spotify:'); } catch {}
-  return { ok: true, message: 'Spotify Daemon restarted and linked!' };
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  const spotify = await readSpotifyStatus();
+  const label = Shared.spotifyLabel(spotify);
+  return {
+    ok: spotify.connected,
+    spotify,
+    connected: spotify.connected,
+    state: spotify.state,
+    message: label.text + (label.detail ? ' — ' + label.detail : '')
+  };
 });
 
 function safePostRequest(pathStr, payload, callback) {
@@ -653,6 +712,9 @@ app.whenReady().then(async () => {
   installMediaPermissions();
   installApiTokenInjector();
   refreshApiToken(true);
+  if (process.platform === 'darwin') {
+    try { await systemPreferences.askForMediaAccess('microphone'); } catch {}
+  }
   createHudWindow();
   if (process.argv.includes('--control-center')) {
     setTimeout(() => openControlCenterApp(), 400);

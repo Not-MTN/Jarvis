@@ -1,0 +1,644 @@
+/* eslint-disable no-console */
+/*
+ * Offline DOM smoke test for the Electron HUD and Control Center.
+ *
+ * This does NOT emulate a real GPU, microphone or Electron shell. It does run
+ * every renderer script against a jsdom DOM, clicks every static button, and
+ * verifies the data/UI contracts that were previously only claimed in prose:
+ * Shared avatar, Spotify/lyrics, empty-song filler, voice diagnostics,
+ * settings sync, CSS containment and IPC whitelisting.
+ *
+ * Run with: npm run test:frontend   (requires jsdom in devDependencies)
+ */
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const { JSDOM, ResourceLoader, VirtualConsole } = require('jsdom');
+
+const ROOT = path.resolve(__dirname, '..');
+const HUD = path.join(ROOT, 'hud_app');
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const results = [];
+
+function check(condition, message) {
+  assert.ok(condition, message);
+  results.push(message);
+}
+
+function includes(haystack, needle, message) {
+  check(String(haystack || '').includes(needle), `${message} (expected ${JSON.stringify(needle)}, got ${JSON.stringify(String(haystack || '').slice(0, 180))})`);
+}
+
+// ------------------------------------------------------------------ pure modules
+function testPureModules() {
+  const Shared = require(path.join(HUD, 'jarvis-shared.js'));
+  const Voice = require(path.join(HUD, 'voice-engine.js'));
+
+  check(Shared.SKINS.length === 24, 'Shared exposes 24 avatar skins');
+  check(Shared.EXPRESSIONS.length === 17, 'Shared exposes 17 expressions');
+  check(Shared.EMPTY_FILLS.length === 6, 'Shared exposes 6 empty-song fillers');
+  check(Shared.EMPTY_FILLS.some((f) => f.id === 'clock'), 'Clock/date is an empty-song filler option');
+  check(Boolean(Shared.SKIN_BY_ID.classic), 'Classic avatar is available');
+  check(Shared.skinColor('classic') === '#00F0FF', 'Classic avatar keeps its cyan visor');
+  includes(Shared.skinSvg('classic', '#00F0FF', 66), '<svg', 'Shared renders classic avatar SVG');
+
+  const now = Date.now();
+  const sp = Shared.normalizeSpotify({
+    track: 'Sunflower', artist: 'Post Malone', playing: true, active: true,
+    cover_url: 'data:image/jpeg;base64,AAA', position_sec: 12.4, duration_sec: 158,
+    lyrics: [{ t: 0, text: 'First line' }, { t: 8, text: 'Second line' }],
+    current_lyric: 'Second line', updatedAtMs: now, connected: true
+  });
+  check(sp.state === 'playing' && sp.title === 'Sunflower' && sp.is_playing === true, 'normalizeSpotify accepts the legacy daemon payload');
+  check(sp.current_lyric === 'Second line' && sp.hasLyrics === true, 'normalizeSpotify preserves synced lyrics');
+  check(sp.cover_url.startsWith('data:image'), 'normalizeSpotify preserves cover art');
+  check(Shared.spotifyLabel(sp).text === 'Spotify connected', 'Connected Spotify gets a connected label');
+  check(Shared.spotifyLabel(Shared.normalizeSpotify(null, { fresh: false })).text === 'Spotify not connected', 'Offline daemon gets an actionable not-connected label');
+
+  check(typeof Voice.Engine === 'function', 'Voice engine exports Engine');
+  check(typeof Voice.float32ToBase64(new Float32Array([0, 1, -1])) === 'string', 'PCM base64 helper works');
+  check(Voice.downsample(new Float32Array(48000), 48000).length === 16000, '48 kHz audio downsamples to 16 kHz');
+  const engine = new Voice.Engine({});
+  check(engine.status().mode === 'off', 'A fresh voice engine starts off');
+  engine.stop();
+  check(true, 'Voice engine can be stopped without a microphone');
+}
+
+// --------------------------------------------------------------------- jsdom rig
+function makeCtx(canvas) {
+  const store = { canvas };
+  return new Proxy(store, {
+    get(target, key) {
+      if (key in target) return target[key];
+      if (typeof key === 'symbol') return undefined;
+      if (key === 'measureText') return () => ({ width: 40 });
+      if (key === 'createLinearGradient' || key === 'createRadialGradient') return () => ({ addColorStop() {} });
+      if (key === 'createPattern') return () => ({});
+      if (key === 'getImageData' || key === 'createImageData') return () => ({ data: new Uint8ClampedArray(4), width: 1, height: 1 });
+      return () => {};
+    },
+    set(target, key, value) { target[key] = value; return true; }
+  });
+}
+
+class Param {
+  constructor(value) { this.value = value; }
+  setValueAtTime() {} linearRampToValueAtTime() {} exponentialRampToValueAtTime() {} setTargetAtTime() {}
+}
+class AudioNodeStub {
+  constructor() {
+    this.gain = new Param(1); this.frequency = new Param(440); this.Q = new Param(1);
+    this.pan = new Param(0); this.threshold = new Param(0); this.knee = new Param(0);
+    this.ratio = new Param(1); this.attack = new Param(0); this.release = new Param(0);
+    this.playbackRate = new Param(1); this.type = 'sine'; this.buffer = null; this.loop = false;
+    this.onaudioprocess = null; this.fftSize = 2048;
+  }
+  connect() {} disconnect() {} start() {} stop() {} getFloatTimeDomainData() {} getByteTimeDomainData() {}
+}
+class AudioContextStub {
+  constructor() { this.sampleRate = 48000; this.currentTime = 0; this.state = 'running'; this.destination = new AudioNodeStub(); }
+  createGain() { return new AudioNodeStub(); }
+  createOscillator() { return new AudioNodeStub(); }
+  createBufferSource() { return new AudioNodeStub(); }
+  createBiquadFilter() { return new AudioNodeStub(); }
+  createStereoPanner() { return new AudioNodeStub(); }
+  createDynamicsCompressor() { return new AudioNodeStub(); }
+  createAnalyser() { return new AudioNodeStub(); }
+  createMediaStreamSource() { return new AudioNodeStub(); }
+  createScriptProcessor() { return new AudioNodeStub(); }
+  createWaveShaper() { return new AudioNodeStub(); }
+  createDelay() { return new AudioNodeStub(); }
+  createConvolver() { return new AudioNodeStub(); }
+  createBuffer(_channels, length, rate) {
+    return { length, duration: length / rate, getChannelData: () => new Float32Array(length) };
+  }
+  resume() { return Promise.resolve(); } suspend() { return Promise.resolve(); } close() { return Promise.resolve(); }
+}
+
+class LocalLoader extends ResourceLoader {
+  fetch(url, options) {
+    if (/^(file|data):/i.test(url)) return super.fetch(url, options);
+    // Never touch the network in tests; external CDN scripts are irrelevant here.
+    return Promise.resolve(Buffer.from('/* external script skipped in offline DOM test */\n'));
+  }
+}
+
+function jsonResponse(data, status = 200) {
+  return {
+    ok: status >= 200 && status < 300, status,
+    headers: { get: () => 'application/json' },
+    json: async () => data,
+    text: async () => JSON.stringify(data),
+    blob: async () => new Blob([JSON.stringify(data)], { type: 'application/json' }),
+    arrayBuffer: async () => new ArrayBuffer(8),
+    clone() { return jsonResponse(data, status); }
+  };
+}
+
+function prepare(window, state) {
+  const storage = {};
+  Object.defineProperty(window, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (k) => (k in storage ? storage[k] : null),
+      setItem: (k, v) => { storage[k] = String(v); },
+      removeItem: (k) => { delete storage[k]; },
+      clear: () => Object.keys(storage).forEach((k) => delete storage[k])
+    }
+  });
+
+  window.HTMLCanvasElement.prototype.getContext = function getContext() {
+    if (!this.__ctx) this.__ctx = makeCtx(this);
+    return this.__ctx;
+  };
+  Object.defineProperty(window.HTMLElement.prototype, 'offsetParent', {
+    configurable: true,
+    get() { return this.ownerDocument.body; }
+  });
+  window.Element.prototype.scrollIntoView = function scrollIntoView() {};
+  window.Element.prototype.scrollTo = function scrollTo() {};
+  window.HTMLElement.prototype.scrollTo = function scrollTo() {};
+
+  let rafs = 0;
+  window.requestAnimationFrame = (cb) => {
+    if (rafs++ < 5) setTimeout(() => cb(window.performance.now()), 0);
+    return rafs;
+  };
+  window.cancelAnimationFrame = () => {};
+  window.requestIdleCallback = (cb) => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 10 }), 0);
+  window.cancelIdleCallback = () => {};
+  window.matchMedia = (q) => ({ matches: false, media: q, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+  window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  window.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+  window.Notification = class {
+    static permission = 'granted';
+    static requestPermission = async () => 'granted';
+    constructor() {} close() {}
+  };
+  window.alert = () => {};
+  window.confirm = () => true;
+  window.prompt = () => '';
+  window.open = () => null;
+  window.AudioContext = AudioContextStub;
+  window.webkitAudioContext = AudioContextStub;
+  window.HTMLMediaElement.prototype.play = () => Promise.resolve();
+  window.HTMLMediaElement.prototype.pause = () => {};
+  window.HTMLMediaElement.prototype.load = () => {};
+  Object.defineProperty(window.navigator, 'mediaDevices', {
+    configurable: true,
+    value: { getUserMedia: async () => { throw new Error('test: no real microphone'); }, enumerateDevices: async () => [] }
+  });
+  Object.defineProperty(window.navigator, 'permissions', {
+    configurable: true,
+    value: { query: async () => ({ state: 'granted' }) }
+  });
+  Object.defineProperty(window.navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async () => {}, readText: async () => '' }
+  });
+  window.SpeechRecognition = undefined;
+  window.webkitSpeechRecognition = undefined;
+  window.speechSynthesis = { getVoices: () => [], speak() {}, cancel() {}, speaking: false };
+  window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+  window.MediaRecorder = class { constructor() {} start() {} stop() {} };
+  if (typeof window.URL.createObjectURL !== 'function') window.URL.createObjectURL = () => 'blob:test';
+  if (typeof window.URL.revokeObjectURL !== 'function') window.URL.revokeObjectURL = () => {};
+
+  window.WebSocket = class MockWebSocket {
+    constructor(url) {
+      this.url = String(url); this.readyState = 1; this.OPEN = 1;
+      this.onopen = null; this.onmessage = null; this.onclose = null; this.onerror = null;
+      state.sockets.push(this);
+      setTimeout(() => { if (this.onopen) this.onopen({}); }, 0);
+    }
+    addEventListener() {} removeEventListener() {}
+    send(data) { state.wsSends.push(String(data)); }
+    close() { this.readyState = 3; }
+    emit(data) { if (this.onmessage) this.onmessage({ data: JSON.stringify(data) }); }
+  };
+  window.WebSocket.OPEN = 1;
+  window.EventSource = class { constructor() {} close() {} addEventListener() {} };
+
+  const uiSettings = {
+    avatarSkin: 'classic', skinSchemaVersion: 2, emptySongFill: 'status',
+    reducedMotion: false, hudPosition: 'top-center', hudOpacity: 0.95,
+    glowIntensity: 0.38, pillHeight: 54, lyricFontSize: 13.5,
+    borderWidth: 1.5, vinylSpeed: 6.5, floatingNotes: true,
+    chameleonSync: true, customAccentHex: '#00F0FF', fontScale: 1,
+    themePreset: 'stark_cyan', eyeTracking: true
+  };
+  const playingSpotify = () => ({
+    connected: true, state: 'playing', active: true, playing: true, is_playing: true,
+    title: 'Sunflower', track: 'Sunflower', artist: 'Post Malone',
+    cover_url: 'data:image/jpeg;base64,AAA', position: 12.4, position_sec: 12.4,
+    duration: 158, duration_sec: 158,
+    lyrics: [{ t: 0, text: 'First line' }, { t: 8, text: 'Second line' }],
+    current_lyric: 'Second line', hasLyrics: true,
+    updatedAtMs: Date.now(), source: 'test'
+  });
+
+  window.fetch = async (url, opts) => {
+    const method = (opts && opts.method) || 'GET';
+    let body = {};
+    try { body = opts && opts.body ? JSON.parse(opts.body) : {}; } catch (_) { body = {}; }
+    const entry = { url: String(url), method, body };
+    state.fetches.push(entry);
+    const u = entry.url;
+    if (u.includes('/api/status')) return jsonResponse({ ok: true, state: { mode: 'idle', wakeEnabled: true, conversationMode: false }, spotify: playingSpotify(), focus: {}, telegramAuth: false, progress: {} });
+    if (u.includes('/api/wake')) return jsonResponse({ ok: true, enabled: true, wakeEnabled: true, canHear: false, dependenciesReady: false, sttReady: false });
+    if (u.includes('/api/voice/diagnose')) return jsonResponse({ ok: false, sttReady: false, ttsReady: true, wakeEnabled: true, problems: ['No local STT engine'], fixes: ['Install faster-whisper or add a Groq/OpenAI key'], wake: { canHear: false }, micDevices: [] });
+    if (u.includes('/api/voice/status')) return jsonResponse({ ok: true, wakeEnabled: true, wakePhrase: 'jarvis', conversationMode: false, sttEngines: [], ttsEngines: [], micDevices: [], voices: [] });
+    if (u.includes('/api/conversation_mode')) return jsonResponse({ ok: true, conversationMode: Boolean(body.enable) });
+    if (u.includes('/api/options')) return jsonResponse({ ok: true, options: { ...body, persona_address: 'sir', response_verbosity: 'balanced' } });
+    if (u.includes('/api/expressions')) return jsonResponse({ ok: true, expressions: [{ id: 'neutral', label: 'Calm Standby', icon: '◉', color: '#00F0FF', description: 'Attentive visor.' }] });
+    if (u.includes('/api/lyrics')) return jsonResponse({ ok: true, lyrics: [] });
+    if (u.includes('/api/audio_phrase')) return jsonResponse({ ok: true, text: '', reply: '', heard: false });
+    if (u.includes('/api/voice/transcribe_text')) return jsonResponse({ ok: true, reply: 'At your service.' });
+    if (u.includes('/api/voice/listen_once')) return jsonResponse({ ok: true, text: '', reply: '' });
+    return jsonResponse({ ok: true });
+  };
+
+  const listeners = {};
+  window.jarvisIpc = {
+    invoke: async (channel, payload) => {
+      state.ipcCalls.push({ channel, payload });
+      if (channel === 'get-ui-settings') return { ...uiSettings };
+      if (channel === 'get-spotify-status') return playingSpotify();
+      if (channel === 'save-ui-settings') return { ...uiSettings, ...(payload || {}) };
+      if (channel === 'relink-spotify') return { ok: true, message: 'Spotify link refreshed.', spotify: playingSpotify() };
+      if (channel === 'jarvis-chat') return { ok: true, reply: 'At your service.' };
+      return null;
+    },
+    send: (channel, payload) => { state.ipcCalls.push({ channel, payload }); },
+    on: (channel, cb) => { (listeners[channel] = listeners[channel] || []).push(cb); },
+    once: (channel, cb) => { (listeners[channel] = listeners[channel] || []).push(cb); },
+    removeListener: () => {}
+  };
+  window.dispatchIpc = (channel, payload) => (listeners[channel] || []).forEach((cb) => cb({ sender: {} }, payload));
+
+  // External modules assign to window.JarvisShared / window.JarvisVoice. Intercept
+  // those assignments so we can count avatar draws and neutralize real mic capture.
+  Object.defineProperty(window, 'JarvisShared', {
+    configurable: true,
+    get() { return this.__JarvisShared; },
+    set(value) {
+      const original = value.drawAvatar;
+      value.drawAvatar = function countedDrawAvatar(...args) {
+        state.sharedDraws += 1;
+        return original.apply(this, args);
+      };
+      this.__JarvisShared = value;
+    }
+  });
+  Object.defineProperty(window, 'JarvisVoice', {
+    configurable: true,
+    get() { return this.__JarvisVoice; },
+    set(value) {
+      const proto = value.Engine.prototype;
+      const originalStop = proto.stop;
+      proto.requestPermission = async function requestPermission() {
+        state.permissionRequests += 1;
+        return { ok: true };
+      };
+      proto.start = async function start(mode) {
+        state.voiceStarts.push(mode);
+        return { ok: true, path: 'test_browser', mode, reason: 'test' };
+      };
+      proto.status = function status() { return { mode: 'idle', path: null, active: false }; };
+      proto.stop = function countedStop(...args) {
+        state.voiceStops += 1;
+        return originalStop.apply(this, args);
+      };
+      this.__JarvisVoice = value;
+    }
+  });
+
+  window.addEventListener('error', (event) => {
+    state.errors.push('error: ' + (event.message || (event.error && event.error.stack) || String(event.error)));
+  });
+  window.addEventListener('unhandledrejection', (event) => {
+    state.errors.push('rejection: ' + ((event.reason && (event.reason.stack || event.reason.message)) || String(event.reason)));
+  });
+}
+
+async function loadPage(relativePath) {
+  const state = {
+    errors: [], jsdomErrors: [], fetches: [], ipcCalls: [], wsSends: [], sockets: [],
+    sharedDraws: 0, voiceStarts: [], voiceStops: 0, permissionRequests: 0
+  };
+  const virtualConsole = new VirtualConsole();
+  virtualConsole.on('jsdomError', (err) => {
+    if (!/Could not load script/i.test(err.message)) state.jsdomErrors.push(err.message);
+  });
+  const file = path.join(ROOT, relativePath);
+  const dom = await JSDOM.fromFile(file, {
+    resources: new LocalLoader(),
+    runScripts: 'dangerously',
+    pretendToBeVisual: true,
+    url: 'file://' + file,
+    virtualConsole,
+    beforeParse(window) { prepare(window, state); }
+  });
+  await new Promise((resolve) => {
+    if (dom.window.document.readyState === 'complete') resolve();
+    else dom.window.addEventListener('load', resolve);
+  });
+  await sleep(260);
+  return { dom, state };
+}
+
+function buttonCoverage(document, inlineScript) {
+  const unwired = [];
+  for (const button of document.querySelectorAll('button')) {
+    const hasData = [...button.attributes].some((attr) => attr.name.startsWith('data-'));
+    const hasInline = button.hasAttribute('onclick');
+    const hasIdReference = button.id && (
+      inlineScript.includes(`getElementById('${button.id}')`) ||
+      inlineScript.includes(`$id('${button.id}')`) ||
+      inlineScript.includes(`#${button.id}`) ||
+      inlineScript.includes(`"${button.id}"`) ||
+      inlineScript.includes(`'${button.id}'`)
+    );
+    if (!hasData && !hasInline && !hasIdReference) {
+      unwired.push(button.id || button.textContent.trim().slice(0, 30) || button.outerHTML.slice(0, 80));
+    }
+  }
+  return unwired;
+}
+
+function cssContainmentChecks(window, document, pageName) {
+  const style = (selector) => window.getComputedStyle(document.querySelector(selector));
+  if (pageName === 'index.html') {
+    for (const selector of ['#islandShell', '.deck-pane', '.music-grid', '.quick-chips', '.island-line', '#deckEmptyFill']) {
+      const el = document.querySelector(selector);
+      check(Boolean(el), `${pageName}: ${selector} exists`);
+      const cs = style(selector);
+      check(cs.overflow === 'hidden', `${pageName}: ${selector} clips overflow`);
+      check(cs.boxSizing === 'border-box', `${pageName}: ${selector} includes padding in its box`);
+    }
+    if (process.env.JARVIS_DEBUG_CSS) {
+      for (const selector of ['.deck-pane', '.music-grid', '.quick-chips', '#lyricOrTitle']) {
+        const cs = style(selector);
+        console.log('CSS', selector, JSON.stringify({ minWidth: cs.minWidth, flexWrap: cs.flexWrap, textOverflow: cs.textOverflow, overflow: cs.overflow }));
+      }
+    }
+    check(['0px', '0', 'min(0px'].includes(style('.deck-pane').minWidth) || style('.deck-pane').minWidth.includes('0px'), 'HUD deck pane can shrink without overflowing');
+    check(['0px', '0', 'min(0px'].includes(style('.music-grid').minWidth) || style('.music-grid').minWidth.includes('0px'), 'HUD music grid can shrink without overflowing');
+    check(style('.quick-chips').flexWrap === 'wrap', 'HUD quick chips wrap instead of escaping their box');
+    check(style('#lyricOrTitle').textOverflow === 'ellipsis', 'Island lyric/title line clamps long text');
+  } else {
+    check(style('body').overflow === 'hidden', 'Control Center body does not scroll out of its window');
+    if (process.env.JARVIS_DEBUG_CSS) {
+      for (const selector of ['body', '#ccMain', '.row']) {
+        const cs = style(selector);
+        console.log('CSS', selector, JSON.stringify({ minWidth: cs.minWidth, overflow: cs.overflow, overflowY: cs.overflowY }));
+      }
+    }
+    check(['0px', '0'].includes(style('#ccMain').minWidth) || style('#ccMain').minWidth.includes('0px'), 'Control Center main viewport can shrink without overflow');
+    check(['0px', '0'].includes(style('.row').minWidth) || style('.row').minWidth.includes('0px'), 'Control Center rows can shrink without overflow');
+  }
+}
+
+async function clickAllButtons(window, document, state, pageName) {
+  let clicked = 0;
+  for (const button of document.querySelectorAll('button')) {
+    try { button.click(); clicked += 1; } catch (err) {
+      state.errors.push(`click ${button.id || button.textContent.trim().slice(0, 20)}: ${err.message}`);
+    }
+  }
+  await sleep(180);
+  check(clicked > 20, `${pageName}: clicked ${clicked} static buttons`);
+  check(state.errors.length === 0, `${pageName}: all button clicks are error-free (${state.errors.slice(0, 4).join(' | ')})`);
+}
+
+// ------------------------------------------------------------------------ HUD
+async function testHud() {
+  const { dom, state } = await loadPage('hud_app/index.html');
+  const { window } = dom;
+  const document = window.document;
+  const $ = (id) => document.getElementById(id);
+  const text = (id) => ($(id) ? $(id).textContent : '');
+  try {
+
+  check(Boolean(window.JarvisShared), 'HUD loads the Shared avatar/Spotify module');
+  check(Boolean(window.JarvisVoice), 'HUD loads the voice engine');
+  check(state.errors.length === 0 && state.jsdomErrors.length === 0, `HUD scripts load without runtime errors (${state.errors.concat(state.jsdomErrors).slice(0, 3).join(' | ')})`);
+  check(state.sharedDraws > 0, 'HUD draws the Shared avatar on canvas');
+  includes(text('personaTag'), 'JARVIS', 'HUD persona tag renders');
+
+  const inlineScript = [...document.querySelectorAll('script:not([src])')].map((s) => s.textContent).join('\n');
+  const unwired = buttonCoverage(document, inlineScript);
+  check(unwired.length === 0, `Every HUD button has a handler (${unwired.slice(0, 5).join(', ')})`);
+  cssContainmentChecks(window, document, 'index.html');
+
+  // Spotify: connected track with synced lyrics renders across island + deck.
+  window.dispatchIpc('spotify-tick', {
+    connected: true, state: 'playing', active: true, playing: true, is_playing: true,
+    title: 'Sunflower', track: 'Sunflower', artist: 'Post Malone',
+    cover_url: 'data:image/jpeg;base64,AAA', position: 12.4, position_sec: 12.4,
+    duration: 158, duration_sec: 158,
+    lyrics: [{ t: 0, text: 'First line' }, { t: 8, text: 'Second line' }],
+    current_lyric: 'Second line', hasLyrics: true, updatedAtMs: Date.now(), source: 'test'
+  });
+  await sleep(30);
+  includes(text('lyricOrTitleText'), 'Second line', 'Dynamic Island shows the active real-time lyric');
+  includes(text('deckTrack'), 'Sunflower', 'Music deck shows the song name');
+  includes(text('spLinkState'), 'Spotify connected', 'Music deck shows a connected Spotify link');
+  check($('islandShell').classList.contains('lyrics-active'), 'Dynamic Island enters lyrics-active mode');
+  check($('miniVinyl').classList.contains('playing'), 'Song cover becomes a spinning disk');
+  check($('islandFlows').classList.contains('on'), 'Flow bars animate while music plays');
+  includes($('miniVinyl').style.backgroundImage, 'data:image', 'Island vinyl uses the live cover art');
+  includes($('deckArt').style.backgroundImage, 'data:image', 'Deck art uses the live cover art');
+
+  const shellWidth = window.getComputedStyle($('islandShell')).width;
+  const pillHeight = window.getComputedStyle($('islandShell')).getPropertyValue('--pill-h').trim();
+  includes(shellWidth, '1120px', 'Dynamic Island widens when lyrics are active');
+  check(pillHeight === '62px', 'Dynamic Island grows taller when lyrics are active');
+
+  const musicTab = document.querySelector('.deck-tab[data-pane="music"]');
+  check(Boolean(musicTab), 'Music deck tab exists');
+  musicTab.click();
+  window.dispatchIpc('spotify-tick', {
+    connected: true, state: 'playing', active: true, playing: true, is_playing: true,
+    title: 'Sunflower', track: 'Sunflower', artist: 'Post Malone',
+    cover_url: 'data:image/jpeg;base64,AAA', position: 12.4, position_sec: 12.4,
+    duration: 158, duration_sec: 158,
+    lyrics: [{ t: 0, text: 'First line' }, { t: 8, text: 'Second line' }],
+    current_lyric: 'Second line', hasLyrics: true, updatedAtMs: Date.now(), source: 'test'
+  });
+  await sleep(30);
+  includes($('deckLyricsBox').textContent, 'Second line', 'Expanded music deck renders all synced lyric lines');
+
+  // No lyrics -> song name; empty track -> chosen filler.
+  window.dispatchIpc('spotify-tick', {
+    connected: true, state: 'playing', active: true, playing: true, is_playing: true,
+    title: 'No Lyrics Track', track: 'No Lyrics Track', artist: 'Test Artist',
+    position: 4, position_sec: 4, duration: 120, duration_sec: 120,
+    lyrics: [], hasLyrics: false, updatedAtMs: Date.now(), source: 'test'
+  });
+  await sleep(30);
+  includes(text('lyricOrTitleText'), 'No Lyrics Track', 'Without lyrics the Island shows the song name');
+  check(!$('islandShell').classList.contains('lyrics-active'), 'Island leaves lyrics-active mode when no lyrics exist');
+
+  window.dispatchIpc('spotify-tick', { connected: false, state: 'offline', reason: 'daemon_not_running', updatedAtMs: Date.now() });
+  window.dispatchIpc('ui-settings-update', { emptySongFill: 'clock', reducedMotion: true });
+  await sleep(30);
+  check(document.body.classList.contains('reduce-motion'), 'Reduced-motion setting applies to the HUD');
+  includes(text('lyricOrTitleText'), 'core listening', 'Clock/date/system-pulse filler fills the empty song space');
+  includes(text('spLinkState'), 'Spotify not connected', 'Offline Spotify link is reported honestly');
+
+  const clockChip = document.querySelector('.chip[data-fill="clock"]');
+  check(Boolean(clockChip), 'Clock empty-song filler chip exists');
+  clockChip.click();
+  await sleep(20);
+  check(state.ipcCalls.some((c) => c.channel === 'save-ui-settings' && c.payload && c.payload.emptySongFill === 'clock'), 'Clicking a filler chip saves that choice');
+  check(clockChip.classList.contains('active'), 'Selected filler chip is highlighted');
+  check(document.querySelectorAll('.chip[data-fill]').length === 6, 'HUD offers all six filler choices once');
+
+  const mediaButton = document.querySelector('[data-media="toggle"]');
+  check(Boolean(mediaButton), 'Play/pause media button exists');
+  mediaButton.click();
+  check(state.ipcCalls.some((c) => c.channel === 'media-control' && c.payload && c.payload.action === 'toggle'), 'Media buttons send their action over IPC');
+
+  $('relinkSpBtn').click();
+  await sleep(30);
+  check(state.ipcCalls.some((c) => c.channel === 'relink-spotify'), 'Relink button calls the Spotify daemon');
+  includes(text('spLinkState'), 'Spotify connected', 'Relink refreshes the visible Spotify status');
+
+  $('wakeBtn').click();
+  await sleep(80);
+  check(state.voiceStarts.includes('wake'), 'Wake button starts continuous listening');
+  includes($('hudChatFeed').textContent, 'VOICE DIAGNOSTICS', 'Wake button prints an actionable voice diagnostic report');
+  check(state.fetches.some((f) => f.url.includes('/api/options') && f.body && f.body.wake_enabled === true), 'Mic Check re-enables the wake word in core options');
+  check(state.fetches.some((f) => f.url.includes('/api/voice/diagnose')), 'Mic Check queries voice diagnostics');
+  check(state.permissionRequests > 0, 'Mic Check requests browser microphone permission');
+
+  $('talkModeBtn').click();
+  await sleep(60);
+  check(state.voiceStarts.includes('handsfree'), 'Talk button starts hands-free conversation');
+  check(state.fetches.some((f) => f.url.includes('/api/conversation_mode')), 'Talk button syncs conversation mode with the core');
+
+  await clickAllButtons(window, document, state, 'HUD');
+  } finally {
+    dom.window.close();
+  }
+}
+
+// ---------------------------------------------------------------- Control Center
+async function testControlCenter() {
+  const { dom, state } = await loadPage('hud_app/control.html');
+  const { window } = dom;
+  const document = window.document;
+  const $ = (id) => document.getElementById(id);
+  const text = (id) => ($(id) ? $(id).textContent : '');
+  try {
+
+  check(Boolean(window.JarvisShared), 'Control Center loads the Shared avatar/Spotify module');
+  check(Boolean(window.JarvisVoice), 'Control Center loads the voice engine');
+  check(state.errors.length === 0 && state.jsdomErrors.length === 0, `Control Center scripts load without runtime errors (${state.errors.concat(state.jsdomErrors).slice(0, 3).join(' | ')})`);
+  check(state.sharedDraws > 0, 'Control Center renders the equipped Shared avatar');
+
+  const inlineScript = [...document.querySelectorAll('script:not([src])')].map((s) => s.textContent).join('\n');
+  const unwired = buttonCoverage(document, inlineScript);
+  check(unwired.length === 0, `Every Control Center button has a handler (${unwired.slice(0, 5).join(', ')})`);
+  cssContainmentChecks(window, document, 'control.html');
+
+  check(typeof window.switchTab === 'function', 'Control Center exposes tab switching');
+  window.switchTab('ui');
+  await sleep(30);
+  const cards = document.querySelectorAll('#skinGalleryGrid .skin-card');
+  check(cards.length === 24, 'HUD Studio lists all 24 Shared skins');
+  check(document.querySelector('#skinGalleryGrid .skin-card.active'), 'Equipped avatar is highlighted');
+  check(cards[0].dataset.skin === 'classic', 'Classic avatar is first and available to restore');
+  includes(text('equippedSkinLbl'), 'classic', 'HUD Studio shows the equipped classic avatar');
+
+  cards[1].click();
+  await sleep(30);
+  check(state.ipcCalls.some((c) => c.channel === 'save-ui-settings' && c.payload && c.payload.avatarSkin === cards[1].dataset.skin), 'Equipping a skin saves it through Electron settings');
+  includes(text('equippedSkinLbl'), cards[1].dataset.skin, 'Equipped skin label updates immediately');
+
+  const restore = document.querySelector('button[onclick="ccRestoreClassicAvatar()"]');
+  check(Boolean(restore), 'Restore classic avatar button exists');
+  restore.click();
+  await sleep(30);
+  includes(text('equippedSkinLbl'), 'classic', 'Restore classic avatar button works');
+  check(state.ipcCalls.some((c) => c.channel === 'save-ui-settings' && c.payload && c.payload.avatarSkin === 'classic'), 'Restore classic avatar saves the setting');
+
+  const fillSelect = $('emptyFillSelect');
+  check(Boolean(fillSelect), 'Control Center has one empty-song filler selector');
+  check(document.querySelectorAll('#emptyFillSelect').length === 1, 'Empty-song filler setting is not duplicated');
+  check([...fillSelect.options].map((o) => o.value).join(',') === 'status,quote,focus,agenda,clock,none', 'Settings expose all six empty-song fillers');
+  const clockOption = [...fillSelect.options].find((o) => o.value === 'clock');
+  check(Boolean(clockOption), 'Control Center offers the clock/date filler');
+  fillSelect.value = 'clock';
+  fillSelect.dispatchEvent(new window.Event('change'));
+  await sleep(30);
+  check(state.ipcCalls.some((c) => c.channel === 'save-ui-settings' && c.payload && c.payload.emptySongFill === 'clock'), 'Changing the filler selector saves that choice');
+  check($('opSlider').value === '95' && $('glowSlider').value === '38', 'Granular settings sync from saved UI settings');
+
+  window.dispatchIpc('spotify-tick', {
+    connected: true, state: 'playing', title: 'Sunflower', artist: 'Post Malone',
+    playing: true, is_playing: true, updatedAtMs: Date.now()
+  });
+  await sleep(20);
+  includes(text('vSpotifyState'), 'Spotify connected', 'Control Center shows the canonical Spotify link state');
+
+  window.switchTab('voice');
+  await sleep(20);
+  const fixButton = document.querySelector('button[onclick="ccFixVoice()"]');
+  check(Boolean(fixButton), 'Fix microphone & wake word button exists');
+  fixButton.click();
+  await sleep(80);
+  check(state.voiceStarts.includes('wake'), 'Control Center Fix Voice starts continuous listening');
+  includes($('vVoiceDiag').textContent, 'Continuous listening', 'Control Center prints voice diagnostics');
+  check(state.fetches.some((f) => f.url.includes('/api/voice/diagnose')), 'Control Center queries voice diagnostics');
+  check(state.fetches.some((f) => f.url.includes('/api/options') && f.body && f.body.wake_enabled === true), 'Control Center re-enables wake word in core options');
+
+  const hands = $('vHandsBtn');
+  check(Boolean(hands), 'Hands-Free button exists');
+  hands.click();
+  await sleep(60);
+  check(state.voiceStarts.includes('handsfree'), 'Control Center Hands-Free starts the microphone engine');
+  check(state.fetches.some((f) => f.url.includes('/api/conversation_mode')), 'Control Center Hands-Free syncs conversation mode with core');
+  includes(hands.textContent, 'ON', 'Hands-Free button reflects its active state');
+
+  const relink = document.querySelector('button[onclick="ccRelinkSpotify()"]');
+  check(Boolean(relink), 'Control Center Spotify Relink button exists');
+  relink.click();
+  await sleep(30);
+  check(state.ipcCalls.some((c) => c.channel === 'relink-spotify'), 'Control Center Relink calls the Spotify daemon');
+
+  await clickAllButtons(window, document, state, 'Control Center');
+  } finally {
+    dom.window.close();
+  }
+}
+
+// ------------------------------------------------------------ static IPC contract
+function testStaticIpcContract() {
+  const preload = fs.readFileSync(path.join(HUD, 'preload.js'), 'utf8');
+  const allowedInvoke = new Set([...preload.matchAll(/'([a-z0-9-]+)'/g)].map((m) => m[1]));
+  for (const page of ['index.html', 'control.html']) {
+    const html = fs.readFileSync(path.join(HUD, page), 'utf8');
+    const invokes = new Set([...html.matchAll(/(?:ipc|ipcRenderer)\.invoke\(\s*['"]([^'"]+)/g)].map((m) => m[1]));
+    for (const channel of invokes) check(allowedInvoke.has(channel), `${page}: IPC invoke channel ${channel} is whitelisted`);
+    const sends = new Set([...html.matchAll(/(?:ipc|ipcRenderer)\.send\(\s*['"]([^'"]+)/g)].map((m) => m[1]));
+    for (const channel of sends) check(allowedInvoke.has(channel), `${page}: IPC send channel ${channel} is whitelisted`);
+  }
+}
+
+(async function main() {
+  try {
+    testPureModules();
+    testStaticIpcContract();
+    await testHud();
+    await testControlCenter();
+    console.log(`frontend smoke: ${results.length} checks passed`);
+    for (const line of results) console.log('  ✓ ' + line);
+  } catch (err) {
+    console.error('frontend smoke FAILED:', err && (err.stack || err.message || err));
+    process.exitCode = 1;
+  }
+})();
