@@ -3373,7 +3373,7 @@ def jarvis_auto_reply_telegram(thread_id: str, instruction: str = "") -> dict:
 # ============================================================================
 # 9. FASTAPI ENDPOINTS
 # ============================================================================
-api = FastAPI(title="J.A.R.V.I.S. Core", version="19.2",
+api = FastAPI(title="J.A.R.V.I.S. Core", version="19.3",
               docs_url=None, redoc_url=None, openapi_url=None)
 
 PUBLIC_PATHS = {"/", "/studio", "/api/health"}
@@ -3459,7 +3459,7 @@ def get_health():
         "ok": True, "mode": STATE["mode"], "aiBadge": STATE["aiProviderBadge"],
         "telegram": {"installed": HAS_TELETHON, "authorized": TG_AUTH_STATE.get("authorized", False)},
         "focusActive": FOCUS_STATE.get("active", False),
-        "version": "19.2",
+        "version": "19.3",
         "apiAuth": bool(API_TOKEN),
         "doctor": STATE.get("doctor"),
         "secretsEncrypted": bool(HAS_WIN32),
@@ -3732,6 +3732,133 @@ def post_tools_read_file(payload: dict = None):
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
     return JSONResponse({"ok": bool(result.get("success")), **result})
+
+
+def _agent_cloud_ready() -> tuple:
+    """(ready, label) - does the provider cascade actually have a usable key?"""
+    cfg = load_ai_config()
+    for prov, label in (("openrouter", "OPENROUTER"), ("groq", "GROQ"),
+                        ("gemini", "GEMINI"), ("nvidia_nim", "NVIDIA NIM"),
+                        ("openai", "OPENAI")):
+        if clean_api_key(cfg.get(f"{prov}_api_key", "")):
+            return True, label
+    return False, "HYBRID READY"
+
+
+def _agent_llm_callable():
+    """Bridge the agent loop to the existing multi-provider cascade."""
+    ready, _ = _agent_cloud_ready()
+    if not ready:
+        return None
+
+    def call(messages):
+        system = ""
+        parts = []
+        for message in messages:
+            role = message.get("role")
+            if role == "system":
+                system = message.get("content", "")
+            else:
+                parts.append("%s: %s" % (role.upper(), message.get("content", "")))
+        user = "\n\n".join(parts)
+        text, label = query_smart_hybrid_llm(user, system, [{"role": "user", "content": user}],
+                                             max_tokens=900)
+        if not text or text.startswith("At your service, sir. Add an API key"):
+            return ""
+        STATE["aiProviderBadge"] = label or STATE.get("aiProviderBadge", "")
+        return text
+
+    return call
+
+
+@api.get("/api/agent/tools")
+def get_agent_tools():
+    from core import agent_loop
+    return JSONResponse({"ok": True, "tools": agent_loop.list_tools(),
+                         "summary": agent_loop.tool_registry.summary()})
+
+
+@api.get("/api/agent/capabilities")
+def get_agent_capabilities():
+    from core import agent_loop
+    ready, label = _agent_cloud_ready()
+    caps = agent_loop.capabilities(cloud_ready=ready, cloud_label=label)
+    caps["ok"] = True
+    caps["agentRuns"] = STATE.get("agentLastRun") or {}
+    return JSONResponse(caps)
+
+
+AGENT_PREFIX_RE = re.compile(r"^(agent[:\s]+|use the agent to\s+|let the agent\s+|go agent[:\s]*)", re.I)
+
+
+def agent_goal_from_command(cmd: str) -> str:
+    """'agent: tidy my downloads' -> 'tidy my downloads' (or '' when not an agent ask)."""
+    text = str(cmd or "").strip()
+    if not AGENT_PREFIX_RE.match(text):
+        return ""
+    return AGENT_PREFIX_RE.sub("", text).strip()
+
+
+def run_agent_for_chat(goal: str, session_id: str = "main") -> dict:
+    """Shared agent execution for /api/chat_sync, /api/chat_stream and voice."""
+    from core import agent_loop
+    result = agent_loop.run_agent(goal, llm=_agent_llm_callable(), max_steps=6,
+                                  ctx={"audit": audit}, session_id=session_id)
+    answer = result.get("answer") or result.get("message") or "Agent finished, sir."
+    STATE["reply"] = answer
+    audit("agent.run", goal[:200], "ok" if result.get("ok") else "attention",
+          {"steps": len(result.get("steps") or []), "backend": result.get("backend"),
+           "needsConfirmation": [x.get("tool") for x in (result.get("needsConfirmation") or [])]})
+    result["reply"] = answer
+    return result
+
+
+@api.post("/api/agent/run")
+def post_agent_run(payload: dict = None):
+    """Run one autonomous goal with tool calls, approvals and an audit trail."""
+    from core import agent_loop
+    p = payload or {}
+    goal = str(p.get("goal") or p.get("command") or "").strip()
+    if not goal:
+        return JSONResponse({"ok": False, "error": "empty_goal"}, status_code=400)
+    try:
+        max_steps = max(1, min(12, int(p.get("maxSteps") or 6)))
+    except Exception:
+        max_steps = 6
+    confirmed = [str(x) for x in (p.get("confirmed") or [])]
+    allow_all = bool(p.get("allowConfirmation") or p.get("approveAll"))
+    if allow_all:
+        try:
+            confirmed = [t["name"] for t in agent_loop.list_tools()]
+        except Exception:
+            confirmed = []
+    session_id = str(p.get("sessionId") or "main")
+    mode = str(p.get("mode") or "auto").lower()
+
+    def _audit(action, target, result, detail=None):
+        audit(action, target, result, detail)
+
+    try:
+        result = agent_loop.run_agent(goal, llm=_agent_llm_callable(), max_steps=max_steps,
+                                      confirmed=confirmed, ctx={"audit": _audit},
+                                      session_id=session_id, mode=mode)
+    except Exception as e:
+        log_msg("Agent run error: %s" % e)
+        return JSONResponse({"ok": False, "error": str(e), "steps": []}, status_code=500)
+
+    audit("agent.run", goal[:200], "ok" if result.get("ok") else "attention",
+          {"steps": len(result.get("steps") or []), "backend": result.get("backend"),
+           "needsConfirmation": [x.get("tool") for x in (result.get("needsConfirmation") or [])]})
+    STATE["agentLastRun"] = {
+        "goal": goal[:200], "ok": bool(result.get("ok")),
+        "backend": result.get("backend"), "steps": len(result.get("steps") or []),
+        "at": int(time.time() * 1000),
+    }
+    if result.get("answer"):
+        STATE["reply"] = str(result["answer"])[:1000]
+        remember_turn(session_id, goal, result["answer"])
+    result["sessionId"] = session_id
+    return JSONResponse(result)
 
 
 @api.get("/api/logs")
@@ -4462,6 +4589,21 @@ def post_sessions_clear(payload: dict = None):
 
 @api.post("/api/chat_sync")
 def post_chat_sync(payload: dict):
+    raw_cmd = str((payload or {}).get("command") or "").strip()
+    session_for_agent = str((payload or {}).get("sessionId") or "main")
+    agent_goal = agent_goal_from_command(raw_cmd)
+    if agent_goal:
+        try:
+            result = run_agent_for_chat(agent_goal, session_for_agent)
+            remember_turn(session_for_agent, raw_cmd, result["reply"])
+            return JSONResponse({"ok": True, "reply": result["reply"], "agent": True,
+                                 "steps": result.get("steps") or [],
+                                 "needsConfirmation": result.get("needsConfirmation") or [],
+                                 "backend": result.get("backend"),
+                                 "sessionId": session_for_agent,
+                                 "activePersona": "jarvis", "botProgress": BOT_PROGRESS})
+        except Exception as e:
+            log_msg("Agent chat route error: %s" % e)
     cmd = ((payload or {}).get("command") or "").strip()
     if not cmd:
         return JSONResponse({"ok": False, "reply": ""})
@@ -4489,10 +4631,22 @@ def post_chat_stream(payload: dict = None):
             return
         yield sse({"type": "ack", "at": int(time.time() * 1000), "command": cmd})
         result = {}
+        agent_goal = agent_goal_from_command(cmd)
 
         def worker():
             try:
-                result["reply"] = route_jarvis_command(cmd, media_fn=trigger_media)
+                if agent_goal:
+                    agent_result = run_agent_for_chat(agent_goal,
+                                                      str((payload or {}).get("sessionId") or "main"))
+                    steps = agent_result.get("steps") or []
+                    summary = " ".join("[%s%s]" % (st.get("tool"), "" if st.get("ok") else " failed")
+                                       for st in steps[:6])
+                    reply = agent_result["reply"]
+                    result["reply"] = (reply + ("\n\nAgent steps: " + summary if summary else ""))
+                    result["agent"] = True
+                    result["steps"] = steps
+                else:
+                    result["reply"] = route_jarvis_command(cmd, media_fn=trigger_media)
             except Exception as e:
                 result["error"] = str(e)
 
@@ -4518,7 +4672,8 @@ def post_chat_stream(payload: dict = None):
         for index in range(0, len(reply), 90):
             yield sse({"type": "delta", "text": reply[index:index + 90]})
             time.sleep(0.012)
-        yield sse({"type": "done", "ok": True, "reply": reply,
+        yield sse({"type": "done", "ok": True, "reply": reply, "agent": bool(result.get("agent")),
+                   "steps": result.get("steps") or [],
                    "elapsedMs": int((time.time() - started) * 1000),
                    "sessionId": str((payload or {}).get("sessionId") or "main"),
                    "activePersona": STATE.get("activePersona", "jarvis"),

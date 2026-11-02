@@ -137,6 +137,48 @@ you can steer a running bot at any time and return to Jarvis while it keeps work
 
 ---
 
+## Agent mode: Jarvis actually does things (v19.3)
+
+Chat is no longer only a dispatcher. Prefix a request with `agent:` (or say
+*"use the agent to ..."*) and Jarvis runs an autonomous **plan → act → observe → answer**
+loop, calling real tools on this PC and on the internet until the goal is met or it needs
+your approval. The **Control Center → Operations → Agent** tab shows the same thing with
+buttons, including a live mode badge and the tool catalog.
+
+* **22 tools, three permission tiers** (`core/tool_registry.py`, `core/tools_pc.py`,
+  `core/tools_web.py`):
+
+  | tier | behaviour | examples |
+  |---|---|---|
+  | `safe` | runs immediately | `system_info`, `list_processes`, `search_files`, `list_dir`, `read_text_file`, `list_windows`, `clipboard_read`, `screenshot_text`, `disk_usage`, `internet_status`, `web_search`, `fetch_url`, `github_api`, `read_rss` |
+  | `confirm` | asks once per run | `write_text_file`, `launch_app`, `focus_window`, `clipboard_write`, `download_file` |
+  | `dangerous` | asks every time + always audited | `kill_process`, `shell` |
+
+* **Hard guardrails** — secret-looking files (`api_token`, keys, `.env`, `storage\`) are
+  refused by the read tools; `shell` blocks `format`, `del /f`, `shutdown`, `diskpart`,
+  `bcdedit`, `mkfs`, `dd if=`, `rm -rf /` and friends; downloads only land in
+  `creations\downloads`; every call has a timeout, truncated output and an audit row
+  (`tool.<name>`).
+* **Smart, and works offline** — `core/agent_loop.py` uses the best brain it can reach and
+  degrades cleanly. `GET /api/agent/capabilities` reports the mode:
+
+  | mode | needs | behaviour |
+  |---|---|---|
+  | `full` | an API key | cloud JSON tool-calling |
+  | `offline-llm` | Ollama on `127.0.0.1:11434` | local model, same tools, no internet |
+  | `tools-only` | internet only | deterministic planner for common goals |
+  | `degraded` | nothing | local tools + rule-based answers |
+
+* **Endpoints** — `GET /api/agent/tools` (catalog + `summary()`),
+  `GET /api/agent/capabilities`, `POST /api/agent/run`
+  (`{goal, maxSteps, confirmed[], allowConfirmation}`; `maxSteps` capped at 12).
+  A run that hits a `confirm` tool returns `needsConfirmation` **without acting** — re-run
+  with the tool names in `confirmed[]`, or press *Approve all + run*.
+* **Chat & voice** — `agent: <goal>` works in `/api/chat_sync`, the SSE
+  `/api/chat_stream` (steps are appended to the reply and returned in the `done` event)
+  and through the HUD composer, so spoken goals work too.
+
+---
 ## Operations: streaming, logs, backups, audit (v19.2)
 
 Everything below lives behind the token and is reachable from the Control Center's
@@ -195,8 +237,10 @@ python -m pytest tests -q
 ruff check --config ruff.toml core doctor.py tests
 ```
 
-67 tests cover the API token, CORS, WebSocket auth, rate limiting, destructive-endpoint
-guards, patch allow-list, config crypto/typing, focus depth + schedules, Telegram
+87 tests cover the API token, CORS, WebSocket auth, rate limiting, destructive-endpoint
+guards, patch allow-list, config crypto/typing, agent tool permissions (confirm gate,
+secret-file refusal, shell blocklist), offline planning, `needsConfirmation` flow,
+capability modes, focus depth + schedules, Telegram
 degradation + live mirroring, circuit breaker, briefing, doctor contract, log rotation,
 backups (secret exclusion), audit trail, sessions, SSE streaming, sandboxed tools and the
 CSP/preload/accessibility UI contracts.

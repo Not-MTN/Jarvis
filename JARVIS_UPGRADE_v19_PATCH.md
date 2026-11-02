@@ -1,10 +1,36 @@
-# J.A.R.V.I.S. v19.2 — Security · Reliability · Focus · Telegram · Intelligence · Operations
+# J.A.R.V.I.S. v19.3 — Agent · Security · Reliability · Focus · Telegram · Intelligence · Operations
 
 Complete drop-in bundle: every file below is the **whole** file. Copy each block over the
 same path under `C:\Jarvis` (or let the sync script apply the `### FILE:` headers). Nothing
 in `storage\` is replaced, so your keys, Telegram session and memory graph survive.
 
 ---
+
+## Wave 3 (v19.3) — Jarvis becomes an agent that acts
+
+- **`core/tool_registry.py`** — every capability declared once with a JSON-Schema, three
+  permission tiers (`safe` / `confirm` / `dangerous`), per-call timeout, truncated results
+  and an audit row for every invocation. `execute()` never raises: failures come back as data.
+- **`core/tools_pc.py` (16 tools)** — system info, processes, file search/list/read/write,
+  launch app, kill process, list/focus windows, clipboard read/write, desktop notification,
+  screen text, shell and disk usage. Reads refuse secret-looking paths; `shell` blocks
+  destructive commands (`format`, `del /f`, `shutdown`, `diskpart`, `bcdedit`, `mkfs`,
+  `dd if=`, `rm -rf /`, fork bombs).
+- **`core/tools_web.py` (6 tools)** — connectivity probe, DuckDuckGo search (Google News RSS
+  fallback), page fetch as text, download into `creations\downloads`, GitHub API and RSS.
+- **`core/agent_loop.py`** — plan → act → observe → answer with JSON tool calls. Backends in
+  order: cloud cascade → local Ollama (`qwen2.5:7b` by default) → deterministic planner.
+  Capability modes: `full`, `offline-llm`, `tools-only`, `degraded`.
+- **Approval gate** — a run that needs a `confirm`/`dangerous` tool returns
+  `needsConfirmation` **without acting**; re-run with `confirmed: [...]` (or
+  `allowConfirmation: true`) to proceed. Every action lands in `storage\audit.log`.
+- **API & UI** — `GET /api/agent/tools`, `GET /api/agent/capabilities`,
+  `POST /api/agent/run`; `agent: <goal>` works in chat and voice (both `/api/chat_sync` and
+  the SSE stream); Control Center gets an **Agent** tab with a mode badge, tool catalog and
+  Run / Approve-all buttons.
+- **Tests** — `tests/test_agent.py` covers registry shape, the confirm gate, secret-file
+  refusal, the shell blocklist, offline planning, the approval loop, capability modes and
+  the new endpoints.
 
 ## Wave 2 (v19.2) — what this bundle adds on top of v19.1
 
@@ -75,7 +101,7 @@ in `storage\` is replaced, so your keys, Telegram session and memory graph survi
 3. `python doctor.py` — expect exit code 0 (or a short, specific fix list).
 4. Start with `Start_Jarvis.bat`. The Electron shell injects the API token automatically;
    external scripts must send `X-Jarvis-Token` from `C:\Jarvis\storage\api_token.txt`.
-5. Optional: `pip install -r requirements-dev.txt && python -m pytest tests -q` (67 tests).
+5. Optional: `pip install -r requirements-dev.txt && python -m pytest tests -q` (87 tests).
 
 > Verify with `python doctor.py --json` and the manifest table at the very bottom of this
 > document (SHA-256 per file).
@@ -3458,7 +3484,7 @@ def jarvis_auto_reply_telegram(thread_id: str, instruction: str = "") -> dict:
 # ============================================================================
 # 9. FASTAPI ENDPOINTS
 # ============================================================================
-api = FastAPI(title="J.A.R.V.I.S. Core", version="19.2",
+api = FastAPI(title="J.A.R.V.I.S. Core", version="19.3",
               docs_url=None, redoc_url=None, openapi_url=None)
 
 PUBLIC_PATHS = {"/", "/studio", "/api/health"}
@@ -3544,7 +3570,7 @@ def get_health():
         "ok": True, "mode": STATE["mode"], "aiBadge": STATE["aiProviderBadge"],
         "telegram": {"installed": HAS_TELETHON, "authorized": TG_AUTH_STATE.get("authorized", False)},
         "focusActive": FOCUS_STATE.get("active", False),
-        "version": "19.2",
+        "version": "19.3",
         "apiAuth": bool(API_TOKEN),
         "doctor": STATE.get("doctor"),
         "secretsEncrypted": bool(HAS_WIN32),
@@ -3817,6 +3843,133 @@ def post_tools_read_file(payload: dict = None):
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
     return JSONResponse({"ok": bool(result.get("success")), **result})
+
+
+def _agent_cloud_ready() -> tuple:
+    """(ready, label) - does the provider cascade actually have a usable key?"""
+    cfg = load_ai_config()
+    for prov, label in (("openrouter", "OPENROUTER"), ("groq", "GROQ"),
+                        ("gemini", "GEMINI"), ("nvidia_nim", "NVIDIA NIM"),
+                        ("openai", "OPENAI")):
+        if clean_api_key(cfg.get(f"{prov}_api_key", "")):
+            return True, label
+    return False, "HYBRID READY"
+
+
+def _agent_llm_callable():
+    """Bridge the agent loop to the existing multi-provider cascade."""
+    ready, _ = _agent_cloud_ready()
+    if not ready:
+        return None
+
+    def call(messages):
+        system = ""
+        parts = []
+        for message in messages:
+            role = message.get("role")
+            if role == "system":
+                system = message.get("content", "")
+            else:
+                parts.append("%s: %s" % (role.upper(), message.get("content", "")))
+        user = "\n\n".join(parts)
+        text, label = query_smart_hybrid_llm(user, system, [{"role": "user", "content": user}],
+                                             max_tokens=900)
+        if not text or text.startswith("At your service, sir. Add an API key"):
+            return ""
+        STATE["aiProviderBadge"] = label or STATE.get("aiProviderBadge", "")
+        return text
+
+    return call
+
+
+@api.get("/api/agent/tools")
+def get_agent_tools():
+    from core import agent_loop
+    return JSONResponse({"ok": True, "tools": agent_loop.list_tools(),
+                         "summary": agent_loop.tool_registry.summary()})
+
+
+@api.get("/api/agent/capabilities")
+def get_agent_capabilities():
+    from core import agent_loop
+    ready, label = _agent_cloud_ready()
+    caps = agent_loop.capabilities(cloud_ready=ready, cloud_label=label)
+    caps["ok"] = True
+    caps["agentRuns"] = STATE.get("agentLastRun") or {}
+    return JSONResponse(caps)
+
+
+AGENT_PREFIX_RE = re.compile(r"^(agent[:\s]+|use the agent to\s+|let the agent\s+|go agent[:\s]*)", re.I)
+
+
+def agent_goal_from_command(cmd: str) -> str:
+    """'agent: tidy my downloads' -> 'tidy my downloads' (or '' when not an agent ask)."""
+    text = str(cmd or "").strip()
+    if not AGENT_PREFIX_RE.match(text):
+        return ""
+    return AGENT_PREFIX_RE.sub("", text).strip()
+
+
+def run_agent_for_chat(goal: str, session_id: str = "main") -> dict:
+    """Shared agent execution for /api/chat_sync, /api/chat_stream and voice."""
+    from core import agent_loop
+    result = agent_loop.run_agent(goal, llm=_agent_llm_callable(), max_steps=6,
+                                  ctx={"audit": audit}, session_id=session_id)
+    answer = result.get("answer") or result.get("message") or "Agent finished, sir."
+    STATE["reply"] = answer
+    audit("agent.run", goal[:200], "ok" if result.get("ok") else "attention",
+          {"steps": len(result.get("steps") or []), "backend": result.get("backend"),
+           "needsConfirmation": [x.get("tool") for x in (result.get("needsConfirmation") or [])]})
+    result["reply"] = answer
+    return result
+
+
+@api.post("/api/agent/run")
+def post_agent_run(payload: dict = None):
+    """Run one autonomous goal with tool calls, approvals and an audit trail."""
+    from core import agent_loop
+    p = payload or {}
+    goal = str(p.get("goal") or p.get("command") or "").strip()
+    if not goal:
+        return JSONResponse({"ok": False, "error": "empty_goal"}, status_code=400)
+    try:
+        max_steps = max(1, min(12, int(p.get("maxSteps") or 6)))
+    except Exception:
+        max_steps = 6
+    confirmed = [str(x) for x in (p.get("confirmed") or [])]
+    allow_all = bool(p.get("allowConfirmation") or p.get("approveAll"))
+    if allow_all:
+        try:
+            confirmed = [t["name"] for t in agent_loop.list_tools()]
+        except Exception:
+            confirmed = []
+    session_id = str(p.get("sessionId") or "main")
+    mode = str(p.get("mode") or "auto").lower()
+
+    def _audit(action, target, result, detail=None):
+        audit(action, target, result, detail)
+
+    try:
+        result = agent_loop.run_agent(goal, llm=_agent_llm_callable(), max_steps=max_steps,
+                                      confirmed=confirmed, ctx={"audit": _audit},
+                                      session_id=session_id, mode=mode)
+    except Exception as e:
+        log_msg("Agent run error: %s" % e)
+        return JSONResponse({"ok": False, "error": str(e), "steps": []}, status_code=500)
+
+    audit("agent.run", goal[:200], "ok" if result.get("ok") else "attention",
+          {"steps": len(result.get("steps") or []), "backend": result.get("backend"),
+           "needsConfirmation": [x.get("tool") for x in (result.get("needsConfirmation") or [])]})
+    STATE["agentLastRun"] = {
+        "goal": goal[:200], "ok": bool(result.get("ok")),
+        "backend": result.get("backend"), "steps": len(result.get("steps") or []),
+        "at": int(time.time() * 1000),
+    }
+    if result.get("answer"):
+        STATE["reply"] = str(result["answer"])[:1000]
+        remember_turn(session_id, goal, result["answer"])
+    result["sessionId"] = session_id
+    return JSONResponse(result)
 
 
 @api.get("/api/logs")
@@ -4547,6 +4700,21 @@ def post_sessions_clear(payload: dict = None):
 
 @api.post("/api/chat_sync")
 def post_chat_sync(payload: dict):
+    raw_cmd = str((payload or {}).get("command") or "").strip()
+    session_for_agent = str((payload or {}).get("sessionId") or "main")
+    agent_goal = agent_goal_from_command(raw_cmd)
+    if agent_goal:
+        try:
+            result = run_agent_for_chat(agent_goal, session_for_agent)
+            remember_turn(session_for_agent, raw_cmd, result["reply"])
+            return JSONResponse({"ok": True, "reply": result["reply"], "agent": True,
+                                 "steps": result.get("steps") or [],
+                                 "needsConfirmation": result.get("needsConfirmation") or [],
+                                 "backend": result.get("backend"),
+                                 "sessionId": session_for_agent,
+                                 "activePersona": "jarvis", "botProgress": BOT_PROGRESS})
+        except Exception as e:
+            log_msg("Agent chat route error: %s" % e)
     cmd = ((payload or {}).get("command") or "").strip()
     if not cmd:
         return JSONResponse({"ok": False, "reply": ""})
@@ -4574,10 +4742,22 @@ def post_chat_stream(payload: dict = None):
             return
         yield sse({"type": "ack", "at": int(time.time() * 1000), "command": cmd})
         result = {}
+        agent_goal = agent_goal_from_command(cmd)
 
         def worker():
             try:
-                result["reply"] = route_jarvis_command(cmd, media_fn=trigger_media)
+                if agent_goal:
+                    agent_result = run_agent_for_chat(agent_goal,
+                                                      str((payload or {}).get("sessionId") or "main"))
+                    steps = agent_result.get("steps") or []
+                    summary = " ".join("[%s%s]" % (st.get("tool"), "" if st.get("ok") else " failed")
+                                       for st in steps[:6])
+                    reply = agent_result["reply"]
+                    result["reply"] = (reply + ("\n\nAgent steps: " + summary if summary else ""))
+                    result["agent"] = True
+                    result["steps"] = steps
+                else:
+                    result["reply"] = route_jarvis_command(cmd, media_fn=trigger_media)
             except Exception as e:
                 result["error"] = str(e)
 
@@ -4603,7 +4783,8 @@ def post_chat_stream(payload: dict = None):
         for index in range(0, len(reply), 90):
             yield sse({"type": "delta", "text": reply[index:index + 90]})
             time.sleep(0.012)
-        yield sse({"type": "done", "ok": True, "reply": reply,
+        yield sse({"type": "done", "ok": True, "reply": reply, "agent": bool(result.get("agent")),
+                   "steps": result.get("steps") or [],
                    "elapsedMs": int((time.time() - started) * 1000),
                    "sessionId": str((payload or {}).get("sessionId") or "main"),
                    "activePersona": STATE.get("activePersona", "jarvis"),
@@ -5859,6 +6040,1404 @@ def upcoming(limit: int = 5) -> list:
     out.sort(key=lambda item: (item["date"], item["when"]))
     return out[:limit]
 ```
+
+### FILE: C:\Jarvis\core\tool_registry.py
+
+```python
+"""
+J.A.R.V.I.S. OS - tool registry
+===============================
+The single place where every capability Jarvis can *do* is declared, described to
+the language model and executed under a permission tier.
+
+Design rules
+------------
+* **Declarative schemas.** Each tool exposes a JSON-Schema `parameters` object, so
+  cloud providers (OpenAI-compatible `tools`) and Ollama can call it natively.
+* **Three permission tiers.**
+    - `safe`      runs without asking (reads, searches, lookups);
+    - `confirm`   needs an explicit approval for the step ("open this app", "write");
+    - `dangerous` always needs approval and is always audited.
+* **Bounded execution.** Every call has a timeout, results are truncated and every
+  failure is returned as data instead of an exception.
+* **Auditable.** The server passes an `audit` callback, so each invocation lands in
+  `storage\\audit.log` with its arguments and outcome.
+"""
+
+import json
+import time
+import inspect
+import threading
+
+PERMISSIONS = ("safe", "confirm", "dangerous")
+MAX_RESULT_CHARS = 6000
+
+_TOOLS = {}
+_LOCK = threading.Lock()
+
+
+class ToolSpec:
+    """A registered capability."""
+
+    def __init__(self, name, handler, description="", parameters=None,
+                 permission="safe", category="misc", timeout=30, confirm_hint=""):
+        self.name = name
+        self.handler = handler
+        self.description = description or (handler.__doc__ or "").strip().split("\n")[0]
+        self.parameters = parameters or {"type": "object", "properties": {}, "required": []}
+        self.permission = permission if permission in PERMISSIONS else "safe"
+        self.category = category
+        self.timeout = int(timeout)
+        self.confirm_hint = confirm_hint
+
+    def public(self) -> dict:
+        return {
+            "name": self.name,
+            "description": self.description,
+            "parameters": self.parameters,
+            "permission": self.permission,
+            "category": self.category,
+            "confirmHint": self.confirm_hint,
+        }
+
+    def openai_schema(self) -> dict:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            },
+        }
+
+    def __repr__(self):
+        return "<Tool %s [%s]>" % (self.name, self.permission)
+
+
+def tool(name=None, description="", parameters=None, permission="safe",
+         category="misc", timeout=30, confirm_hint=""):
+    """Decorator used by `core.tools_pc` / `core.tools_web`."""
+    def decorator(func):
+        spec = ToolSpec(name or func.__name__, func, description=description,
+                        parameters=parameters, permission=permission,
+                        category=category, timeout=timeout, confirm_hint=confirm_hint)
+        register(spec)
+        return func
+    return decorator
+
+
+def register(spec: ToolSpec) -> ToolSpec:
+    with _LOCK:
+        _TOOLS[spec.name] = spec
+    return spec
+
+
+_BUILTINS_LOADED = False
+
+
+def ensure_builtin_tools() -> int:
+    """Import the bundled tool modules once, so `execute()` works standalone.
+
+    The server imports `core.agent_loop` (which imports both suites) at startup,
+    but tests and scripts may reach the registry directly; this keeps the
+    registry self-sufficient without creating an import cycle.
+    """
+    global _BUILTINS_LOADED
+    if _BUILTINS_LOADED:
+        return len(_TOOLS)
+    _BUILTINS_LOADED = True
+    for module in ("core.tools_pc", "core.tools_web"):
+        try:
+            __import__(module)
+        except Exception:
+            pass
+    return len(_TOOLS)
+
+
+def unregister(name: str) -> bool:
+    with _LOCK:
+        return _TOOLS.pop(name, None) is not None
+
+
+def get(name: str):
+    ensure_builtin_tools()
+    return _TOOLS.get(str(name or "").strip())
+
+
+def names():
+    ensure_builtin_tools()
+    return sorted(_TOOLS)
+
+
+def list_tools(category=None, include_dangerous=True) -> list:
+    ensure_builtin_tools()
+    out = []
+    for spec in _TOOLS.values():
+        if category and spec.category != category:
+            continue
+        if not include_dangerous and spec.permission == "dangerous":
+            continue
+        out.append(spec.public())
+    return sorted(out, key=lambda item: (item["category"], item["name"]))
+
+
+def openai_tools(category=None) -> list:
+    return [spec.openai_schema() for spec in _TOOLS.values()
+            if spec.category == category or category is None]
+
+
+def _truncate(value, limit=MAX_RESULT_CHARS):
+    if isinstance(value, str):
+        return value if len(value) <= limit else value[:limit] + "\n...[truncated]"
+    try:
+        text = json.dumps(value, ensure_ascii=False, default=str)
+    except Exception:
+        text = str(value)
+    if len(text) <= limit:
+        return value
+    return text[:limit] + "\n...[truncated]"
+
+
+def _filter_args(spec: ToolSpec, args: dict) -> dict:
+    """Drop unknown keys and coerce obvious type mismatches before calling."""
+    props = (spec.parameters or {}).get("properties") or {}
+    clean = {}
+    for key, value in (args or {}).items():
+        if props and key not in props:
+            continue
+        expected = (props.get(key) or {}).get("type") if props else None
+        if expected == "integer":
+            try:
+                value = int(value)
+            except Exception:
+                continue
+        elif expected == "number":
+            try:
+                value = float(value)
+            except Exception:
+                continue
+        elif expected == "boolean":
+            value = bool(value)
+        elif expected == "string":
+            value = "" if value is None else str(value)
+        elif expected == "array" and isinstance(value, str):
+            value = [v.strip() for v in value.split(",") if v.strip()]
+        clean[key] = value
+    return clean
+
+
+def _call_with_timeout(spec: ToolSpec, args: dict, ctx: dict):
+    """Run the handler, enforcing the tool timeout even if it blocks on I/O."""
+    result = {}
+
+    def runner():
+        try:
+            kwargs = dict(args)
+            try:
+                signature = inspect.signature(spec.handler)
+                if "ctx" in signature.parameters:
+                    kwargs["ctx"] = ctx
+            except Exception:
+                pass
+            result["value"] = spec.handler(**kwargs)
+        except TypeError as e:
+            result["error"] = "bad arguments: %s" % e
+        except Exception as e:
+            result["error"] = "%s: %s" % (type(e).__name__, e)
+
+    thread = threading.Thread(target=runner, daemon=True)
+    thread.start()
+    thread.join(spec.timeout)
+    if thread.is_alive():
+        return None, "timeout after %ss" % spec.timeout
+    return result.get("value"), result.get("error")
+
+
+def execute(name: str, args: dict = None, ctx: dict = None, confirmed: bool = False) -> dict:
+    """Run a tool. Returns `{ok, tool, result|error, ms, permission, needsConfirm}`."""
+    ctx = ctx or {}
+    audit = ctx.get("audit")
+    ensure_builtin_tools()
+    spec = get(name)
+    if spec is None:
+        return {"ok": False, "tool": name, "error": "unknown tool", "available": names()}
+
+    args = _filter_args(spec, args or {})
+    started = time.time()
+
+    if spec.permission != "safe" and not confirmed:
+        if callable(audit):
+            try:
+                audit("tool.confirm_required", spec.name, "blocked", {"args": args})
+            except Exception:
+                pass
+        return {"ok": False, "tool": spec.name, "needsConfirm": True,
+                "permission": spec.permission,
+                "message": "Approve this step first: %s" % (spec.confirm_hint or spec.description),
+                "args": args}
+
+    value, error = _call_with_timeout(spec, args, ctx)
+    ms = int((time.time() - started) * 1000)
+
+    if callable(audit):
+        try:
+            audit("tool." + spec.name, str(value)[:200] if error is None else "error",
+                  "ok" if error is None else "error", {"args": args, "ms": ms})
+        except Exception:
+            pass
+
+    if error is not None:
+        return {"ok": False, "tool": spec.name, "error": error, "ms": ms,
+                "permission": spec.permission}
+    return {"ok": True, "tool": spec.name, "result": _truncate(value), "ms": ms,
+            "permission": spec.permission}
+
+
+def summary() -> dict:
+    counts = {}
+    for spec in _TOOLS.values():
+        counts[spec.category] = counts.get(spec.category, 0) + 1
+    return {"total": len(_TOOLS), "byCategory": counts,
+            "confirmRequired": [s.name for s in _TOOLS.values() if s.permission == "confirm"],
+            "dangerous": [s.name for s in _TOOLS.values() if s.permission == "dangerous"]}
+```
+
+### FILE: C:\Jarvis\core\tools_pc.py
+
+```python
+"""
+J.A.R.V.I.S. OS - PC tools
+==========================
+Everything Jarvis can do *on the machine*: inspect it, search it, read and write
+files, drive windows and processes, use the clipboard and speak through toasts.
+
+Every function here is a thin, defensive wrapper: no globals, no side effects at
+import time, and paths are validated before they are touched. Destructive powers
+are marked `confirm`/`dangerous` in the registry so the agent loop can pause.
+"""
+
+import os
+import re
+import sys
+import time
+import glob
+import json
+import shutil
+import platform
+import subprocess
+
+from core.tool_registry import tool
+
+try:
+    import psutil
+except Exception:
+    psutil = None
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+STORAGE_DIR = os.path.join(ROOT_DIR, "storage")
+MAX_READ_BYTES = 400_000
+SKIP_DIRS = {"node_modules", ".git", "__pycache__", "venv", ".venv", "AppData",
+             "Windows", "$Recycle.Bin", "System Volume Information", ".cache"}
+SECRET_HINTS = ("id_rsa", "id_ed25519", "credentials", "secrets", ".env", "api_token",
+                "ai_config.json", "login data", "cookies")
+
+
+def _is_windows() -> bool:
+    return sys.platform.startswith("win")
+
+
+def _looks_secret(path: str) -> bool:
+    low = str(path).lower()
+    return any(hint in low for hint in SECRET_HINTS)
+
+
+def _truncate(text: str, limit: int = 6000) -> str:
+    text = str(text or "")
+    return text if len(text) <= limit else text[:limit] + "\n...[truncated]"
+
+
+@tool(name="system_info", category="pc", permission="safe",
+      description="Report OS, CPU, memory, disks, uptime and battery state of this PC.",
+      parameters={"type": "object", "properties": {}, "required": []})
+def system_info():
+    info = {
+        "os": platform.platform(),
+        "machine": platform.machine(),
+        "python": platform.python_version(),
+        "hostname": platform.node(),
+        "cwd": os.getcwd(),
+        "jarvisRoot": ROOT_DIR,
+    }
+    if psutil is not None:
+        try:
+            mem = psutil.virtual_memory()
+            info["cpuPercent"] = psutil.cpu_percent(interval=0.2)
+            info["cpuCount"] = psutil.cpu_count(logical=True)
+            info["memory"] = {"totalGb": round(mem.total / 1e9, 1),
+                              "usedPercent": mem.percent}
+            info["uptimeHours"] = round((time.time() - psutil.boot_time()) / 3600, 1)
+            info["disks"] = [{"mount": p.mountpoint,
+                              "freeGb": round(psutil.disk_usage(p.mountpoint).free / 1e9, 1),
+                              "percent": psutil.disk_usage(p.mountpoint).percent}
+                             for p in psutil.disk_partitions(all=False)][:6]
+            battery = getattr(psutil, "sensors_battery", lambda: None)()
+            if battery:
+                info["battery"] = {"percent": battery.percent, "plugged": battery.power_plugged}
+        except Exception as e:
+            info["psutilError"] = str(e)
+    return info
+
+
+@tool(name="list_processes", category="pc", permission="safe",
+      description="List running processes with pid, name, CPU and memory usage.",
+      parameters={"type": "object", "properties": {
+          "limit": {"type": "integer", "description": "max rows (default 40)"},
+          "filter": {"type": "string", "description": "substring match on process name"}},
+          "required": []})
+def list_processes(limit=40, filter=""):
+    if psutil is None:
+        return {"ok": False, "error": "psutil is not installed"}
+    rows = []
+    needle = str(filter or "").lower()
+    for proc in psutil.process_iter(["pid", "name", "cpu_percent", "memory_percent"]):
+        try:
+            name = proc.info.get("name") or ""
+            if needle and needle not in name.lower():
+                continue
+            rows.append({"pid": proc.info.get("pid"), "name": name,
+                         "cpu": round(float(proc.info.get("cpu_percent") or 0), 1),
+                         "mem": round(float(proc.info.get("memory_percent") or 0), 1)})
+        except Exception:
+            continue
+    rows.sort(key=lambda r: (-r["cpu"], -r["mem"]))
+    return rows[:max(1, min(300, int(limit or 40)))]
+
+
+@tool(name="search_files", category="pc", permission="safe",
+      description="Search files by name fragment across the chosen folder (default: user home).",
+      parameters={"type": "object", "properties": {
+          "query": {"type": "string", "description": "part of the file name"},
+          "root": {"type": "string", "description": "folder to search (optional)"},
+          "limit": {"type": "integer", "description": "max results (default 40)"},
+          "extensions": {"type": "string", "description": "comma list, e.g. py,md,pdf"}},
+          "required": ["query"]})
+def search_files(query, root="", limit=40, extensions=""):
+    needle = str(query or "").strip().lower()
+    if not needle:
+        return {"ok": False, "error": "empty query"}
+    base = os.path.abspath(os.path.expanduser(root or os.path.expanduser("~")))
+    if not os.path.isdir(base):
+        return {"ok": False, "error": "folder not found: %s" % base}
+    exts = {("." + e.strip().lstrip(".")).lower() for e in str(extensions or "").split(",") if e.strip()}
+    hits = []
+    budget = 60000
+    for dirpath, dirnames, filenames in os.walk(base, topdown=True):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS and not d.startswith(".")]
+        budget -= len(filenames) + len(dirnames)
+        if budget <= 0:
+            break
+        for name in filenames:
+            if needle not in name.lower():
+                continue
+            if exts and os.path.splitext(name)[1].lower() not in exts:
+                continue
+            full = os.path.join(dirpath, name)
+            try:
+                stat = os.stat(full)
+                hits.append({"path": full, "sizeKb": round(stat.st_size / 1024, 1),
+                             "modified": time.strftime("%Y-%m-%d %H:%M", time.localtime(stat.st_mtime))})
+            except Exception:
+                continue
+            if len(hits) >= max(1, min(200, int(limit or 40))):
+                break
+        if len(hits) >= max(1, min(200, int(limit or 40))):
+            break
+    return {"root": base, "count": len(hits), "results": hits}
+
+
+@tool(name="list_dir", category="pc", permission="safe",
+      description="List the contents of a folder with sizes and types.",
+      parameters={"type": "object", "properties": {
+          "path": {"type": "string", "description": "folder path"},
+          "limit": {"type": "integer", "description": "max entries (default 60)"}},
+          "required": ["path"]})
+def list_dir(path=".", limit=60):
+    target = os.path.abspath(os.path.expanduser(str(path or ".")))
+    if not os.path.isdir(target):
+        return {"ok": False, "error": "not a folder: %s" % target}
+    entries = []
+    for name in sorted(os.listdir(target))[:max(1, min(500, int(limit or 60)))]:
+        full = os.path.join(target, name)
+        try:
+            is_dir = os.path.isdir(full)
+            size = 0 if is_dir else os.path.getsize(full)
+        except Exception:
+            is_dir, size = False, 0
+        entries.append({"name": name, "type": "dir" if is_dir else "file",
+                        "sizeKb": round(size / 1024, 1)})
+    return {"path": target, "count": len(entries), "entries": entries}
+
+
+@tool(name="read_text_file", category="pc", permission="safe",
+      description="Read a text/code file and return its contents (secrets are hidden unless allowed).",
+      parameters={"type": "object", "properties": {
+          "path": {"type": "string"},
+          "maxLines": {"type": "integer", "description": "default 200"},
+          "allowSecrets": {"type": "boolean", "description": "read key/credential files too"}},
+          "required": ["path"]})
+def read_text_file(path, maxLines=200, allowSecrets=False):
+    target = os.path.abspath(os.path.expanduser(str(path or "")))
+    if not os.path.isfile(target):
+        return {"ok": False, "error": "file not found: %s" % target}
+    if _looks_secret(target) and not allowSecrets:
+        return {"ok": False, "error": "refused: looks like a secret file (pass allowSecrets=true)",
+                "path": target}
+    try:
+        if os.path.getsize(target) > MAX_READ_BYTES:
+            return {"ok": False, "error": "file too large (>%d bytes)" % MAX_READ_BYTES}
+        with open(target, "r", encoding="utf-8", errors="replace") as handle:
+            lines = handle.readlines()
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    limit = max(1, min(4000, int(maxLines or 200)))
+    return {"path": target, "totalLines": len(lines), "shown": min(limit, len(lines)),
+            "text": _truncate("".join(lines[:limit]))}
+
+
+@tool(name="write_text_file", category="pc", permission="confirm",
+      confirm_hint="write or overwrite a file on disk",
+      description="Create or overwrite a text file. Requires approval.",
+      parameters={"type": "object", "properties": {
+          "path": {"type": "string"},
+          "content": {"type": "string"},
+          "append": {"type": "boolean", "description": "append instead of overwrite"}},
+          "required": ["path", "content"]})
+def write_text_file(path, content, append=False):
+    target = os.path.abspath(os.path.expanduser(str(path or "")))
+    os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+    mode = "a" if append else "w"
+    with open(target, mode, encoding="utf-8") as handle:
+        handle.write(str(content or ""))
+    return {"ok": True, "path": target, "bytes": os.path.getsize(target)}
+
+
+@tool(name="launch_app", category="pc", permission="confirm",
+      confirm_hint="start an application or open a file/URL",
+      description="Launch an application, open a document or a URL with the default handler.",
+      parameters={"type": "object", "properties": {
+          "target": {"type": "string", "description": "exe name, full path, or URL"},
+          "args": {"type": "string", "description": "optional arguments"}},
+          "required": ["target"]})
+def launch_app(target, args=""):
+    target = str(target or "").strip()
+    if not target:
+        return {"ok": False, "error": "empty target"}
+    if _is_windows():
+        cmd = 'start "" "%s" %s' % (target, args or "")
+        subprocess.Popen(cmd, shell=True)
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", target] + ([args] if args else []))
+    else:
+        subprocess.Popen(["xdg-open", target] + ([args] if args else []))
+    return {"ok": True, "launched": target}
+
+
+@tool(name="kill_process", category="pc", permission="dangerous",
+      confirm_hint="terminate a process (unsaved work may be lost)",
+      description="Terminate a process by pid or exact name.",
+      parameters={"type": "object", "properties": {
+          "pid": {"type": "integer"},
+          "name": {"type": "string"}}, "required": []})
+def kill_process(pid=None, name=""):
+    if psutil is None:
+        return {"ok": False, "error": "psutil is not installed"}
+    killed = []
+    for proc in psutil.process_iter(["pid", "name"]):
+        try:
+            if pid and proc.info.get("pid") != int(pid):
+                continue
+            if name and (proc.info.get("name") or "").lower() != str(name).lower():
+                continue
+            if not pid and not name:
+                continue
+            proc.terminate()
+            killed.append({"pid": proc.info.get("pid"), "name": proc.info.get("name")})
+        except Exception:
+            continue
+    return {"ok": bool(killed), "killed": killed}
+
+
+@tool(name="list_windows", category="pc", permission="safe",
+      description="List visible top-level windows (title + owning process).",
+      parameters={"type": "object", "properties": {
+          "limit": {"type": "integer", "description": "default 40"}}, "required": []})
+def list_windows(limit=40):
+    if not _is_windows():
+        return {"ok": False, "error": "windows_only", "platform": sys.platform}
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    items = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def _enum(hwnd, _lparam):
+        if not user32.IsWindowVisible(hwnd):
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return True
+        buf = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buf, length + 1)
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        name = ""
+        try:
+            import psutil as _ps
+            name = _ps.Process(pid.value).name()
+        except Exception:
+            pass
+        items.append({"hwnd": int(hwnd), "title": buf.value, "pid": pid.value, "process": name})
+        return True
+
+    user32.EnumWindows(_enum, 0)
+    return items[:max(1, min(200, int(limit or 40)))]
+
+
+@tool(name="focus_window", category="pc", permission="confirm",
+      confirm_hint="bring a window to the foreground",
+      description="Focus a window whose title contains the given text.",
+      parameters={"type": "object", "properties": {
+          "title": {"type": "string"}}, "required": ["title"]})
+def focus_window(title):
+    if not _is_windows():
+        return {"ok": False, "error": "windows_only"}
+    import ctypes
+    from ctypes import wintypes
+    needle = str(title or "").lower()
+    found = []
+    user32 = ctypes.windll.user32
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def _enum(hwnd, _lparam):
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length > 0:
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            if needle and needle in buf.value.lower():
+                found.append(hwnd)
+        return True
+
+    user32.EnumWindows(_enum, 0)
+    if not found:
+        return {"ok": False, "error": "no window matching %r" % title}
+    user32.ShowWindow(found[0], 9)      # SW_RESTORE
+    user32.SetForegroundWindow(found[0])
+    return {"ok": True, "focused": int(found[0])}
+
+
+@tool(name="clipboard_read", category="pc", permission="safe",
+      description="Read the current clipboard text.",
+      parameters={"type": "object", "properties": {}, "required": []})
+def clipboard_read():
+    try:
+        import pyperclip
+        return {"text": pyperclip.paste() or ""}
+    except Exception as e:
+        return {"ok": False, "error": "clipboard unavailable: %s" % e}
+
+
+@tool(name="clipboard_write", category="pc", permission="confirm",
+      confirm_hint="replace the clipboard contents",
+      description="Copy text into the clipboard.",
+      parameters={"type": "object", "properties": {
+          "text": {"type": "string"}}, "required": ["text"]})
+def clipboard_write(text):
+    try:
+        import pyperclip
+        pyperclip.copy(str(text or ""))
+        return {"ok": True, "length": len(str(text or ""))}
+    except Exception as e:
+        return {"ok": False, "error": "clipboard unavailable: %s" % e}
+
+
+@tool(name="notify", category="pc", permission="safe",
+      description="Show a desktop notification / toast for the user.",
+      parameters={"type": "object", "properties": {
+          "title": {"type": "string"}, "message": {"type": "string"}},
+          "required": ["title", "message"]})
+def notify(title, message):
+    title = str(title or "Jarvis")[:60]
+    message = str(message or "")[:400]
+    if not _is_windows():
+        return {"ok": False, "error": "notifications are Windows-only here", "title": title}
+    script = (
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null;"
+        "$template = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
+        "$texts = $template.GetElementsByTagName('text');"
+        "$texts.Item(0).AppendChild($template.CreateTextNode('%s')) | Out-Null;"
+        "$texts.Item(1).AppendChild($template.CreateTextNode('%s')) | Out-Null;"
+        "$toast = [Windows.UI.Notifications.ToastNotification]::new($template);"
+        "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Jarvis').Show($toast);"
+    ) % (title.replace("'", "''"), message.replace("'", "''"))
+    subprocess.Popen(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return {"ok": True, "title": title}
+
+
+@tool(name="screenshot_text", category="pc", permission="safe",
+      description="Capture the screen and extract any error text visible on it (needs mss+pillow).",
+      parameters={"type": "object", "properties": {}, "required": []})
+def screenshot_text():
+    try:
+        from tools.screen_tools import extract_error_from_screen
+    except Exception as e:
+        return {"ok": False, "error": "screen tools unavailable: %s" % e,
+                "hint": "pip install mss pillow"}
+    try:
+        return {"ok": True, "findings": _truncate(extract_error_from_screen())}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+@tool(name="shell", category="pc", permission="dangerous",
+      confirm_hint="run a shell command on this PC",
+      description="Execute a shell command and return stdout/stderr (destructive commands blocked).",
+      parameters={"type": "object", "properties": {
+          "command": {"type": "string"},
+          "timeout": {"type": "integer", "description": "seconds, default 30"}},
+          "required": ["command"]})
+def shell(command, timeout=30):
+    cmd = str(command or "").strip()
+    if not cmd:
+        return {"ok": False, "error": "empty command"}
+    blocked = ("format ", "del /f", "del /s", "rmdir /s", "rd /s", "shutdown", "diskpart",
+               "reg delete", "bcdedit", "cipher /w", "mkfs", "dd if=", "rm -rf /",
+               "rm -fr /", "chmod -r 777 /", "remove-item -recurse /", "> /dev/sd",
+               ":(){", "fork bomb")
+    low = cmd.lower()
+    if any(token in low for token in blocked) or re.search(r"\brm\s+-[rf]{1,2}\s+/(\s|\*|$)", low):
+        return {"ok": False, "error": "blocked: destructive command"}
+    started = time.time()
+    proc = subprocess.run(cmd, shell=True, capture_output=True, text=True,
+                          timeout=max(1, min(120, int(timeout or 30))))
+    return {"returncode": proc.returncode,
+            "stdout": _truncate((proc.stdout or "").strip()),
+            "stderr": _truncate((proc.stderr or "").strip()),
+            "ms": int((time.time() - started) * 1000)}
+
+
+@tool(name="disk_usage", category="pc", permission="safe",
+      description="Show free/total space for a drive or folder.",
+      parameters={"type": "object", "properties": {
+          "path": {"type": "string", "description": "default C:\\ on Windows"}},
+          "required": []})
+def disk_usage(path=""):
+    target = path or ("C:\\" if _is_windows() else "/")
+    usage = shutil.disk_usage(target)
+    return {"path": target, "totalGb": round(usage.total / 1e9, 1),
+            "freeGb": round(usage.free / 1e9, 1),
+            "usedPercent": round(100 * usage.used / max(1, usage.total), 1)}
+```
+
+### FILE: C:\Jarvis\core\tools_web.py
+
+```python
+"""
+J.A.R.V.I.S. OS - internet tools
+================================
+Give Jarvis reach beyond the machine: search, read pages, fetch files, query GitHub.
+
+No API keys are required for the core set, everything is plain HTTPS with a
+browser-like User-Agent, and each tool degrades to a clear `offline` error instead
+of hanging when the network is down.
+"""
+
+import io
+import os
+import re
+import json
+import socket
+import urllib.parse
+import urllib.request
+
+from core.tool_registry import tool
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+DOWNLOAD_DIR = os.path.join(ROOT_DIR, "creations", "downloads")
+USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
+
+try:
+    import requests
+except Exception:
+    requests = None
+
+
+def has_internet(timeout=1.2) -> bool:
+    """Fast connectivity probe used by capabilities + graceful offline handling."""
+    for host, port in (("1.1.1.1", 443), ("8.8.8.8", 53), ("api.github.com", 443)):
+        try:
+            with socket.create_connection((host, port), timeout=timeout):
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _http_get(url, timeout=12, headers=None):
+    request_headers = {"User-Agent": USER_AGENT, "Accept-Language": "en-US,en;q=0.8"}
+    request_headers.update(headers or {})
+    if requests is not None:
+        return requests.get(url, headers=request_headers, timeout=timeout)
+    req = urllib.request.Request(url, headers=request_headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        body = resp.read()
+        return type("MiniResponse", (), {
+            "status_code": getattr(resp, "status", 200),
+            "content": body,
+            "text": body.decode("utf-8", "replace"),
+            "headers": dict(resp.headers),
+        })()
+
+
+def html_to_text(html: str) -> str:
+    """Small readability pass: drop scripts/styles/tags, keep sentences."""
+    text = str(html or "")
+    text = re.sub(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", text)
+    text = re.sub(r"(?is)<!--.*?-->", " ", text)
+    text = re.sub(r"(?is)<br\s*/?>", "\n", text)
+    text = re.sub(r"(?is)</(p|div|li|h[1-6]|tr)>", "\n", text)
+    text = re.sub(r"(?is)<[^>]+>", " ", text)
+    for entity, char in (("&nbsp;", " "), ("&amp;", "&"), ("&lt;", "<"),
+                         ("&gt;", ">"), ("&quot;", '"'), ("&#39;", "'")):
+        text = text.replace(entity, char)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n\n", text)
+    return text.strip()
+
+
+@tool(name="internet_status", category="web", permission="safe",
+      description="Check whether this machine currently has internet access.",
+      parameters={"type": "object", "properties": {}, "required": []})
+def internet_status():
+    online = has_internet()
+    return {"online": online, "checkedAt": __import__("time").time(),
+            "hint": "" if online else "Offline: cloud models and web tools are unavailable; local Ollama still works."}
+
+
+@tool(name="web_search", category="web", permission="safe",
+      description="Search the web and return titles, URLs and snippets.",
+      parameters={"type": "object", "properties": {
+          "query": {"type": "string"},
+          "limit": {"type": "integer", "description": "default 5"}},
+          "required": ["query"]})
+def web_search(query, limit=5):
+    q = str(query or "").strip()
+    if not q:
+        return {"ok": False, "error": "empty query"}
+    if not has_internet(0.9):
+        return {"ok": False, "error": "offline"}
+    count = max(1, min(12, int(limit or 5)))
+    results = []
+
+    # 1) DuckDuckGo HTML endpoint (no key, no JS).
+    try:
+        resp = _http_get("https://html.duckduckgo.com/html/?q=" + urllib.parse.quote(q),
+                         timeout=10)
+        html = resp.text if hasattr(resp, "text") else ""
+        if not html and hasattr(resp, "content"):
+            html = resp.content.decode("utf-8", "replace")
+        pattern = re.compile(
+            r'<a[^>]+class="result__a"[^>]+href="(?P<url>[^"]+)"[^>]*>(?P<title>.*?)</a>'
+            r'(?:.*?class="result__snippet"[^>]*>(?P<snippet>.*?)</a>)?', re.S)
+        for match in pattern.finditer(html or ""):
+            url = urllib.parse.unquote(re.sub(r"^//duckduckgo\.com/l/\?uddg=", "",
+                                              match.group("url")))
+            if url.startswith("//"):
+                url = "https:" + url
+            results.append({"title": html_to_text(match.group("title"))[:160],
+                            "url": url,
+                            "snippet": html_to_text(match.group("snippet") or "")[:280]})
+            if len(results) >= count:
+                break
+    except Exception:
+        results = results or []
+
+    # 2) Google News RSS fallback - good for current events.
+    if not results:
+        try:
+            url = ("https://news.google.com/rss/search?q=%s&hl=en-US&gl=US&ceid=US:en"
+                   % urllib.parse.quote(q))
+            resp = _http_get(url, timeout=8)
+            body = getattr(resp, "text", "") or getattr(resp, "content", b"").decode("utf-8", "replace")
+            import xml.etree.ElementTree as ET
+            for item in ET.fromstring(body).findall(".//item")[:count]:
+                results.append({"title": (item.findtext("title") or "")[:160],
+                                "url": item.findtext("link") or "",
+                                "snippet": (item.findtext("pubDate") or "")[:80],
+                                "source": "news"})
+        except Exception:
+            pass
+
+    return {"query": q, "count": len(results), "results": results} if results else \
+        {"ok": False, "error": "no results", "query": q}
+
+
+@tool(name="fetch_url", category="web", permission="safe",
+      description="Download a web page and return its readable text.",
+      parameters={"type": "object", "properties": {
+          "url": {"type": "string"},
+          "maxChars": {"type": "integer", "description": "default 4000"}},
+          "required": ["url"]})
+def fetch_url(url, maxChars=4000):
+    target = str(url or "").strip()
+    if not re.match(r"^https?://", target):
+        return {"ok": False, "error": "url must start with http(s)://"}
+    if not has_internet(0.9):
+        return {"ok": False, "error": "offline"}
+    try:
+        resp = _http_get(target, timeout=15)
+        status = getattr(resp, "status_code", 200)
+        raw = getattr(resp, "text", None)
+        if raw is None:
+            raw = getattr(resp, "content", b"").decode("utf-8", "replace")
+        text = html_to_text(raw)
+        limit = max(200, min(20000, int(maxChars or 4000)))
+        return {"url": target, "status": status, "chars": len(text),
+                "text": text[:limit]}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+@tool(name="download_file", category="web", permission="confirm",
+      confirm_hint="download a file from the internet to creations/downloads",
+      description="Download a URL to creations/downloads and report the saved path.",
+      parameters={"type": "object", "properties": {
+          "url": {"type": "string"},
+          "filename": {"type": "string", "description": "optional file name"}},
+          "required": ["url"]})
+def download_file(url, filename=""):
+    target = str(url or "").strip()
+    if not re.match(r"^https?://", target):
+        return {"ok": False, "error": "url must start with http(s)://"}
+    if not has_internet(0.9):
+        return {"ok": False, "error": "offline"}
+    os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+    name = os.path.basename(filename or urllib.parse.urlparse(target).path) or "download.bin"
+    name = re.sub(r"[^A-Za-z0-9._-]", "_", name)[:120]
+    dest = os.path.join(DOWNLOAD_DIR, name)
+    try:
+        resp = _http_get(target, timeout=30)
+        content = getattr(resp, "content", None)
+        if content is None:
+            content = getattr(resp, "text", "").encode("utf-8")
+        with open(dest, "wb") as handle:
+            handle.write(content)
+        return {"ok": True, "path": dest, "bytes": os.path.getsize(dest)}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+@tool(name="github_api", category="web", permission="safe",
+      description="Query the public GitHub API (repo info, issues, releases, user).",
+      parameters={"type": "object", "properties": {
+          "path": {"type": "string", "description": "e.g. repos/Not-MTN/Jarvis"},
+          "token": {"type": "string", "description": "optional token for private data"}},
+          "required": ["path"]})
+def github_api(path, token=""):
+    if not has_internet(0.9):
+        return {"ok": False, "error": "offline"}
+    endpoint = str(path or "").strip().lstrip("/")
+    url = "https://api.github.com/" + endpoint
+    headers = {"Accept": "application/vnd.github+json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token.strip()
+    try:
+        resp = _http_get(url, timeout=12, headers=headers)
+        text = getattr(resp, "text", "") or getattr(resp, "content", b"").decode("utf-8", "replace")
+        data = json.loads(text)
+        if isinstance(data, dict):
+            keep = {k: data.get(k) for k in
+                    ("full_name", "description", "stargazers_count", "open_issues_count",
+                     "default_branch", "html_url", "updated_at", "language", "message")}
+            return {"ok": "message" not in data, "data": {k: v for k, v in keep.items() if v is not None}}
+        return {"ok": True, "data": data[:20] if isinstance(data, list) else data}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+@tool(name="read_rss", category="web", permission="safe",
+      description="Read an RSS/Atom feed and return its latest items.",
+      parameters={"type": "object", "properties": {
+          "url": {"type": "string"},
+          "limit": {"type": "integer", "description": "default 8"}},
+          "required": ["url"]})
+def read_rss(url, limit=8):
+    if not has_internet(0.9):
+        return {"ok": False, "error": "offline"}
+    try:
+        resp = _http_get(str(url), timeout=12)
+        body = getattr(resp, "text", "") or getattr(resp, "content", b"").decode("utf-8", "replace")
+        import xml.etree.ElementTree as ET
+        root = ET.fromstring(body)
+        items = []
+        for item in root.findall(".//item")[:max(1, min(50, int(limit or 8)))]:
+            items.append({"title": (item.findtext("title") or "")[:180],
+                          "link": item.findtext("link") or "",
+                          "published": item.findtext("pubDate") or ""})
+        return {"count": len(items), "items": items}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+```
+
+### FILE: C:\Jarvis\core\agent_loop.py
+
+````python
+"""
+J.A.R.V.I.S. OS - agent loop
+============================
+This is the part that makes Jarvis an agent instead of a command matcher.
+
+Loop:  goal  ->  think  ->  call one tool  ->  observe  ->  think  ->  ...  ->  answer
+
+Backends, tried in order:
+  1. **Cloud brain** (whatever the provider cascade already has keys for) - best reasoning;
+  2. **Ollama** on `127.0.0.1:11434` - fully offline, still a real LLM;
+  3. **Rule planner** - no model at all, still executes the obvious tools and reports.
+
+The model is asked for a single JSON decision per step (portable across OpenAI,
+Groq, Gemini, DeepSeek and local models), tool output is fed back verbatim, and
+anything that needs approval comes back as `needsConfirmation` instead of running.
+"""
+
+import json
+import os
+import re
+import time
+
+from core import tool_registry
+from core.tool_registry import execute, list_tools, openai_tools  # noqa: F401
+import core.tools_pc  # noqa: F401  (registers PC tools)
+import core.tools_web  # noqa: F401  (registers web tools)
+from core.tools_web import has_internet
+
+MAX_OBSERVATION_CHARS = 1800
+
+SYSTEM_PROMPT = """You are J.A.R.V.I.S., an autonomous desktop agent running on the user's own PC.
+
+You act by calling tools. Reply with EXACTLY ONE JSON object per turn, no prose, no markdown:
+  {"thought": "<one short sentence>", "tool": "<tool_name>", "args": { ... }}
+When the goal is complete, or no tool is needed, reply:
+  {"thought": "<one short sentence>", "final": "<your answer to the user>"}
+
+Rules:
+- One tool per turn. Read each observation before deciding the next step.
+- Prefer real tool calls over guessing; never invent file paths, app names or URLs.
+- Tools marked [confirm] or [dangerous] pause for the user's approval - ask for them only
+  when the goal clearly requires it.
+- If a tool fails, adapt (different path/query) instead of repeating it verbatim.
+- Be concise in "final": 1-4 sentences unless the user asked for detail.
+- Offline means web tools fail; keep working with local tools instead.
+"""
+
+
+def _tool_manual() -> str:
+    lines = ["AVAILABLE TOOLS (name [permission] - description - args):"]
+    for spec in list_tools():
+        props = (spec["parameters"] or {}).get("properties") or {}
+        required = set((spec["parameters"] or {}).get("required") or [])
+        arg_bits = []
+        for key, meta in props.items():
+            bit = key + ("" if key in required else "?")
+            if meta.get("type"):
+                bit += ":" + str(meta["type"])
+            arg_bits.append(bit)
+        perm = spec["permission"]
+        perm_label = "" if perm == "safe" else " [%s]" % perm
+        lines.append("- %s%s - %s - {%s}" % (spec["name"], perm_label,
+                                             spec["description"][:110], ", ".join(arg_bits)))
+    return "\n".join(lines)
+
+
+def build_system_prompt() -> str:
+    return SYSTEM_PROMPT + "\n\n" + _tool_manual()
+
+
+def _extract_json(text: str):
+    """Pull the first JSON object out of a model reply (tolerates fences/prose)."""
+    if not text:
+        return None
+    cleaned = re.sub(r"```(?:json)?", "", str(text)).strip()
+    depth, start = 0, None
+    for index, char in enumerate(cleaned):
+        if char == "{":
+            if depth == 0:
+                start = index
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0 and start is not None:
+                chunk = cleaned[start:index + 1]
+                for candidate in (chunk, chunk.replace("'", '"')):
+                    try:
+                        parsed = json.loads(candidate)
+                        if isinstance(parsed, dict):
+                            return parsed
+                    except Exception:
+                        continue
+                start = None
+    return None
+
+
+def _normalize_call(decision: dict):
+    tool_name = str(decision.get("tool") or decision.get("action") or "").strip()
+    args = decision.get("args") or decision.get("arguments") or {}
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except Exception:
+            args = {}
+    if not isinstance(args, dict):
+        args = {}
+    return tool_name, args
+
+
+OFFLINE_RULES = (
+    (("screenshot", "screen capture", "read the screen", "what's on my screen", "whats on my screen"),
+     "screenshot_text", lambda goal: {}),
+    (("system info", "system status", "cpu", "memory", "ram", "specs", "spec of this pc", "how much ram"),
+     "system_info", lambda goal: {}),
+    (("disk", "storage space", "free space", "hard drive"),
+     "disk_usage", lambda goal: {}),
+    (("running process", "processes", "task manager", "what is running"),
+     "list_processes", lambda goal: {"limit": 15}),
+    (("clipboard", "what did i copy", "copy that"),
+     "clipboard_read", lambda goal: {}),
+    (("list files", "ls ", "what's in", "whats in", "folder"),
+     "list_dir", lambda goal: {"path": _guess_path(goal) or "."}),
+    (("find file", "find the file", "where is", "search for file", "locate"),
+     "search_files", lambda goal: {"query": _guess_filename(goal)}),
+    (("read ", "open the file", "show me the file", "contents of"),
+     "read_text_file", lambda goal: {"path": _guess_path(goal) or ""}),
+    (("write a note", "write a file", "write to a file", "create a file", "create a note",
+      "save a note", "save the note", "make a note", "note down", "jot down", "save it to"),
+     "write_text_file", lambda goal: _write_args(goal)),
+    (("notify", "remind me", "pop up a message", "send a notification"),
+     "notify", lambda goal: {"title": "Jarvis", "message": goal[:180]}),
+    (("open ", "launch ", "start the app", "run the app"),
+     "launch_app", lambda goal: {"target": _guess_app(goal)}),
+    (("internet", "online status", "am i online", "connection"),
+     "internet_status", lambda goal: {}),
+    (("github",),
+     "github_api", lambda goal: {"path": _guess_github(goal)}),
+)
+
+
+def _guess_path(goal: str) -> str:
+    match = re.search(r"([A-Za-z]:\\\\[^\"'\\n]+|/[\\w./-]{3,})", goal or "")
+    return match.group(1).strip() if match else ""
+
+
+def _write_args(goal: str) -> dict:
+    """'save a note to notes.md saying hello' -> {path, content}."""
+    low = goal or ""
+    name = _guess_filename(low)
+    body = ""
+    match = re.search(r"(?:saying|that says|with the text|containing|content:?)\s+(.+)$", low, re.I)
+    if match:
+        body = match.group(1).strip().strip("'\"")
+    if not name or "." not in name:
+        name = "note-%s.md" % time.strftime("%Y%m%d-%H%M%S")
+    path = os.path.join("creations", "notes", name)
+    if not body:
+        body = re.sub(r"^(please\s+)?(save|write|create|make|jot down|note down)\s+"
+                      r"(a|the)?\s*(note|file)?\s*(to\s+\S+\s+)?(saying|that says|with)?\s*",
+                      "", low.strip(), flags=re.I).strip() or low.strip()
+    return {"path": path, "content": body[:4000]}
+
+
+def _guess_app(goal: str) -> str:
+    match = re.search(r"(?:open|launch|start|run)\s+(?:the\s+)?([\w .+-]{2,40}?)(?:\s+app)?$", goal or "", re.I)
+    return match.group(1).strip() if match else ""
+
+
+def _guess_github(goal: str) -> str:
+    match = re.search(r"([\w.-]+/[\w.-]+)", goal or "")
+    return match.group(1) if match else "repos/Not-MTN/Jarvis"
+
+
+def _guess_filename(goal: str) -> str:
+    match = re.search(r"([\w.-]+\.(?:py|js|ts|json|md|txt|pdf|csv|xlsx|html|tsx|yaml|yml|toml))", goal or "")
+    if match:
+        return match.group(1)
+    words = [w for w in re.findall(r"[A-Za-z0-9_.-]{3,}", goal or "")
+             if w.lower() not in ("find", "the", "file", "where", "search", "for", "locate", "jarvis")]
+    return words[-1] if words else ""
+
+
+def offline_plan(goal: str) -> list:
+    """Deterministic fallback when no model is reachable."""
+    low = (goal or "").lower()
+    for triggers, tool_name, arg_fn in OFFLINE_RULES:
+        if any(trigger in low for trigger in triggers):
+            try:
+                args = arg_fn(goal)
+            except Exception:
+                args = {}
+            if tool_name == "read_text_file" and not args.get("path"):
+                continue
+            return [(tool_name, args or {})]
+    lookup = re.match(r"^(search|look up|google|find out|what|who|when|where|why|how|news|latest|"
+                      r"price|weather|score|define|translate)\b", low.strip())
+    if not lookup and not any(word in low for word in ("search", "google", "news", "internet")):
+        # Not a lookup and not a known PC task: do not guess a random web query.
+        return []
+    if has_internet() is False:
+        return []
+    query = re.sub(r"^(search|look up|google)(\s+the)?(\s+web)?(\s+for)?\s+", "", goal, flags=re.I)
+    return [("web_search", {"query": query, "limit": 5})]
+
+
+def _ollama_available(model="qwen2.5:7b", timeout=1.0) -> bool:
+    try:
+        import requests
+        resp = requests.get("http://127.0.0.1:11434/api/tags", timeout=timeout)
+        return resp.status_code == 200
+    except Exception:
+        return False
+
+
+def _ollama_llm(messages, model="qwen2.5:7b", timeout=90) -> str:
+    try:
+        import requests
+        resp = requests.post("http://127.0.0.1:11434/api/chat",
+                             json={"model": model, "messages": messages, "stream": False,
+                                   "options": {"temperature": 0.2}},
+                             timeout=timeout)
+        if resp.status_code != 200:
+            return ""
+        return ((resp.json() or {}).get("message") or {}).get("content") or ""
+    except Exception:
+        return ""
+
+
+def capabilities(cloud_ready=False, cloud_label="") -> dict:
+    """What can Jarvis do right now, online and offline?"""
+    online = has_internet()
+    local_llm = _ollama_available()
+    summary = tool_registry.summary()
+    if cloud_ready:
+        mode = "full"
+    elif local_llm:
+        mode = "offline-llm"
+    elif online:
+        mode = "tools-only"
+    else:
+        mode = "degraded"
+    return {
+        "online": online,
+        "cloudBrain": bool(cloud_ready),
+        "cloudLabel": cloud_label or "",
+        "localBrain": bool(local_llm),
+        "mode": mode,
+        "modes": {"full": "cloud brain + internet + PC tools",
+                  "offline-llm": "local Ollama brain + PC tools (no internet)",
+                  "tools-only": "no brain reachable: deterministic tool planner",
+                  "degraded": "offline with no local model: PC tools only"},
+        "tools": summary,
+        "toolList": list_tools(),
+    }
+
+
+def _tool_ok(result: dict) -> bool:
+    """`execute()` wraps tool output; a nested `{"ok": false}` means the tool failed."""
+    if not result.get("ok"):
+        return False
+    inner = result.get("result")
+    if isinstance(inner, dict) and "ok" in inner:
+        return bool(inner.get("ok"))
+    return True
+
+
+def _observation(result: dict) -> str:
+    payload = result.get("result", result.get("error", ""))
+    if not isinstance(payload, str):
+        try:
+            payload = json.dumps(payload, ensure_ascii=False, default=str)
+        except Exception:
+            payload = str(payload)
+    if len(payload) > MAX_OBSERVATION_CHARS:
+        payload = payload[:MAX_OBSERVATION_CHARS] + "...[truncated]"
+    return payload
+
+
+def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=None,
+              session_id="main", mode="auto") -> dict:
+    """
+    Execute a goal with tools.
+
+    llm: optional callable `(messages, system_prompt) -> text`. The server passes its
+         provider cascade; without it the loop uses Ollama, then the rule planner.
+    confirmed: tool names the user already approved for this run.
+    emit: optional callback(step_dict) for live progress.
+    """
+    goal = str(goal or "").strip()
+    confirmed = set(confirmed or [])
+    ctx = ctx or {}
+    started = time.time()
+    if not goal:
+        return {"ok": False, "error": "empty goal", "steps": []}
+
+    messages = [{"role": "system", "content": build_system_prompt()},
+                {"role": "user", "content": "GOAL: " + goal}]
+    steps = []
+    pending = []
+    backend = "rules"
+
+    def note(event):
+        if callable(emit):
+            try:
+                emit(event)
+            except Exception:
+                pass
+
+    def finish(answer: str, ok=True) -> dict:
+        """Return a final payload, but never claim success while approvals are pending."""
+        if pending:
+            return {"ok": False, "needsConfirmation": pending, "steps": steps,
+                    "backend": backend, "mode": backend,
+                    "message": "Approve these steps and run the goal again with them confirmed.",
+                    "ms": int((time.time() - started) * 1000)}
+        return {"ok": bool(ok), "mode": backend, "backend": backend, "answer": answer,
+                "steps": steps, "ms": int((time.time() - started) * 1000)}
+
+    def think() -> str:
+        nonlocal backend
+        if llm is not None and mode in ("auto", "cloud"):
+            try:
+                text = llm(messages)
+                if text:
+                    backend = "cloud"
+                    return text
+            except Exception:
+                pass
+        if mode in ("auto", "local") and _ollama_available():
+            text = _ollama_llm(messages)
+            if text:
+                backend = "ollama"
+                return text
+        backend = "rules"
+        return ""
+
+    for step_index in range(max(1, min(12, int(max_steps or 6)))):
+        note({"type": "think", "step": step_index + 1, "backend": backend, "goal": goal})
+        reply = think()
+        decision = _extract_json(reply) if reply else None
+
+        if decision is None:
+            if backend == "rules":
+                plan = offline_plan(goal)
+                if step_index >= len(plan):
+                    observations = [s for s in steps if s.get("ok")]
+                    if not steps:
+                        return finish("I could not map that to a tool in offline mode, sir. "
+                                      "Try: system status, disk usage, list files in <path>, "
+                                      "read <file>, search the web for <topic>, or connect a "
+                                      "cloud key / Ollama for free-form goals.", ok=False)
+                    ok_all = all(s.get("ok") for s in steps)
+                    return finish(_rule_answer(goal, observations or steps), ok=ok_all)
+                tool_name, args = plan[step_index]
+                thought = "offline plan"
+            elif reply and not decision:
+                # Model answered in prose instead of JSON: treat it as final.
+                return finish(reply.strip()[:4000])
+            else:
+                break
+        else:
+            thought = str(decision.get("thought") or "")[:200]
+            if decision.get("final") is not None and not decision.get("tool"):
+                return finish(str(decision.get("final"))[:4000])
+            tool_name, args = _normalize_call(decision)
+
+        if not tool_name:
+            if decision and decision.get("final"):
+                return finish(str(decision.get("final"))[:4000])
+            break
+
+        spec = tool_registry.get(tool_name)
+        approved = tool_name in confirmed or (spec is not None and spec.permission == "safe")
+        result = execute(tool_name, args, ctx=ctx, confirmed=approved)
+        step = {"step": step_index + 1, "tool": tool_name, "args": args,
+                "thought": thought, "ok": _tool_ok(result),
+                "permission": result.get("permission", spec.permission if spec else "?"),
+                "ms": result.get("ms", 0)}
+        if result.get("needsConfirm"):
+            step["needsConfirm"] = True
+            pending.append({"tool": tool_name, "args": args,
+                            "permission": result.get("permission"),
+                            "message": result.get("message")})
+            step["message"] = result.get("message")
+        else:
+            step["observation"] = _observation(result)
+        steps.append(step)
+        note({"type": "step", **step})
+
+        messages.append({"role": "assistant", "content": reply or json.dumps(
+            {"thought": thought, "tool": tool_name, "args": args})})
+        messages.append({"role": "user", "content": "OBSERVATION for %s: %s" %
+                         (tool_name, _observation(result))})
+
+        if pending:
+            # Stop at the first approval requirement so the user is asked once.
+            break
+
+    answer = ""
+    if steps:
+        answer = _rule_answer(goal, [s for s in steps if s.get("ok")])
+    return finish(answer, ok=bool(answer))
+
+
+def _rule_answer(goal: str, steps: list) -> str:
+    """Deterministic, readable summary of what the tools returned."""
+    if not steps:
+        return ("No tool could be selected for that, sir. Say what you want done "
+                "(for example: find a file, read it, check system status, search the web).")
+    parts = []
+    for step in steps:
+        tool_name = step.get("tool")
+        obs = str(step.get("observation") or "")[:600]
+        if tool_name == "disk_usage":
+            try:
+                data = json.loads(obs)
+                parts.append("Disk %s: %s GB free of %s GB (%s%% used)." % (
+                    data.get("path", "/"), data.get("freeGb", "?"),
+                    data.get("totalGb", "?"), data.get("usedPercent", "?")))
+                continue
+            except Exception:
+                pass
+        if tool_name == "system_info":
+            try:
+                data = json.loads(obs)
+                parts.append("System: %s, CPU %s%%, memory %s%% used, %s GB free on the main disk." % (
+                    data.get("os", "unknown"), data.get("cpuPercent", "?"),
+                    (data.get("memory") or {}).get("usedPercent", "?"),
+                    ((data.get("disks") or [{}])[0] or {}).get("freeGb", "?")))
+                continue
+            except Exception:
+                pass
+        try:
+            payload = json.loads(obs)
+        except Exception:
+            payload = None
+        if isinstance(payload, dict) and payload.get("ok") is False:
+            parts.append("%s failed: %s" % (tool_name, payload.get("error") or "unknown error"))
+            continue
+        if len(steps) == 1:
+            parts.append(obs[:1200])
+            continue
+        parts.append("%s: %s" % (tool_name, obs))
+    return " | ".join(parts)[:3000]
+````
 
 ### FILE: C:\Jarvis\doctor.py
 
@@ -8914,6 +10493,7 @@ connectVoiceServerWS();
       <button class="btn" id="opsTabAudit" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('audit')">Audit</button>
       <button class="btn" id="opsTabBackups" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('backups')">Backups</button>
       <button class="btn" id="opsTabSchedule" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('schedule')">Schedule</button>
+      <button class="btn" id="opsTabAgent" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('agent')">Agent</button>
       <button class="btn" style="height:26px;padding:0 12px;border-color:#F43F5E;color:#FDA4AF;" onclick="toggleDoctorPanel()">Close</button>
     </div>
   </div>
@@ -9231,7 +10811,7 @@ function opsFilterChange() {
 }
 
 function opsHighlightTab() {
-  for (const name of ['doctor', 'ai', 'logs', 'audit', 'backups', 'schedule']) {
+  for (const name of ['doctor', 'ai', 'logs', 'audit', 'backups', 'schedule', 'agent']) {
     const btn = document.getElementById('opsTab' + name.charAt(0).toUpperCase() + name.slice(1));
     if (!btn) continue;
     const active = name === OPS.tab;
@@ -9258,6 +10838,67 @@ function opsTab(tab, silent) {
   if (tab === 'audit') return opsLoadAudit();
   if (tab === 'backups') return opsLoadBackups();
   if (tab === 'schedule') return opsLoadSchedule();
+  if (tab === 'agent') return opsLoadAgent();
+}
+
+async function opsLoadAgent() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  let caps = {}, tools = null;
+  try { caps = await (await fetch('http://127.0.0.1:17780/api/agent/capabilities')).json(); } catch {}
+  try { tools = await (await fetch('http://127.0.0.1:17780/api/agent/tools')).json(); } catch {}
+  const modeColors = { full: '#22C55E', 'offline-llm': '#38BDF8', 'tools-only': '#FACC15', degraded: '#F43F5E' };
+  const mode = caps.mode || 'unknown';
+  const color = modeColors[mode] || '#94A3B8';
+  const summary = (tools && tools.summary) || {};
+  OPS.cache.agent = { caps, tools };
+  body.innerHTML =
+    `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:10px;">
+      <span class="mono" style="font-size:11px;font-weight:900;color:${color};">MODE: ${esc(String(mode).toUpperCase())}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">internet: ${caps.online ? 'yes' : 'no'}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">local brain: ${caps.localBrain ? 'ollama' : 'off'}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">cloud brain: ${caps.cloudBrain ? 'ready' : 'no key'}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">tools: ${Number((tools && tools.tools || []).length)}</span>
+    </div>
+    <div class="mono" style="font-size:10.5px;color:#7DD3FC;margin-bottom:6px;">needs approval: ${esc(((summary.confirmRequired) || []).join(', ') || 'none')} \u2022 dangerous: ${esc(((summary.dangerous) || []).join(', ') || 'none')}</div>
+    <div style="display:flex;gap:8px;margin:10px 0;">
+      <input id="agentGoalInp" class="inp mono" style="flex:1;height:30px;font-size:11px;" placeholder="goal, e.g. find large files in my downloads and report disk usage" aria-label="Agent goal" />
+      <button class="btn btn-primary" style="height:30px;" onclick="opsRunAgent(false)">Run</button>
+      <button class="btn" style="height:30px;border-color:#F59E0B;color:#FCD34D;" onclick="opsRunAgent(true)">Approve all + run</button>
+    </div>
+    <div id="agentOut" style="white-space:pre-wrap;word-break:break-word;color:#CBD5E1;font-size:10.5px;line-height:1.5;"></div>`;
+  opsStatus('agent ready \u2022 ' + mode);
+}
+
+async function opsRunAgent(approveAll) {
+  const inp = document.getElementById('agentGoalInp');
+  const out = document.getElementById('agentOut');
+  const goal = ((inp && inp.value) || '').trim();
+  if (!goal) { opsStatus('type a goal first'); return; }
+  if (out) out.textContent = 'Working...';
+  opsStatus('agent running...');
+  try {
+    const res = await fetch('http://127.0.0.1:17780/api/agent/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ goal, allowConfirmation: !!approveAll, maxSteps: 6 })
+    });
+    const d = await res.json();
+    const steps = (d.steps || []).map((st, i) =>
+      `  ${i + 1}. ${st.tool}${st.ok ? '' : ' [failed]'} \u2192 ${String(st.observation || '').slice(0, 220)}`
+    ).join('\n');
+    let text = (d.answer || d.message || d.error || 'no answer') + '\n';
+    if (steps) text += '\nSTEPS\n' + steps + '\n';
+    if ((d.needsConfirmation || []).length) {
+      text += '\nNeeds approval: ' + d.needsConfirmation.map(x => x.tool).join(', ') +
+              ' — press "Approve all + run" to let Jarvis proceed.';
+    }
+    if (d.backend) text += '\nbackend: ' + d.backend + ' \u2022 ' + Number(d.ms || 0) + ' ms';
+    if (out) out.textContent = text;
+    opsStatus('agent done \u2022 ' + (d.backend || 'rules'));
+  } catch (e) {
+    if (out) out.textContent = 'Agent failed: ' + e;
+    opsStatus('agent error');
+  }
 }
 
 function opsMatches(line) {
@@ -11342,6 +12983,198 @@ def test_island_text_is_clamped():
     assert re.search(r"min-width: 0", html) is not None
 ```
 
+### FILE: C:\Jarvis\tests\test_agent.py
+
+````python
+"""Agent pack: tool registry, permission gates, offline planning and /api/agent/*."""
+
+import json
+import os
+
+
+# ---------------------------------------------------------------- registry
+
+
+def test_registry_exposes_pc_and_web_tools():
+    from core import agent_loop  # noqa: F401  (import registers every tool)
+    tools = agent_loop.list_tools()
+    names = {t["name"] for t in tools}
+    assert len(names) >= 20
+    assert {"system_info", "read_text_file", "web_search", "fetch_url"} <= names
+    assert all({"name", "category", "permission"} <= set(t) for t in tools)
+    summary = agent_loop.tool_registry.summary()
+    assert summary["total"] == len(names)
+    assert "write_text_file" in summary["confirmRequired"]
+    assert "shell" in summary["dangerous"]
+
+
+def test_execute_requires_confirmation_for_write(tmp_path):
+    from core.tool_registry import execute
+    target = str(tmp_path / "note.txt")
+    pending = execute("write_text_file", {"path": target, "content": "hi"})
+    assert pending.get("needsConfirm") is True
+    assert not os.path.exists(target)
+    done = execute("write_text_file", {"path": target, "content": "hi"}, confirmed=True)
+    assert done.get("ok") is True
+    assert open(target, encoding="utf-8").read() == "hi"
+
+
+def test_secret_files_are_never_read():
+    from core.tool_registry import execute
+    result = execute("read_text_file", {"path": "storage/api_token.txt"})
+    assert result["result"]["ok"] is False
+    assert "secret" in json.dumps(result).lower()
+
+
+def test_shell_blocklist_refuses_destructive_patterns():
+    from core.tool_registry import execute
+    for command in ("format c:", "rm -rf /", "shutdown -h now"):
+        result = execute("shell", {"command": command}, confirmed=True)
+        assert result["ok"] is False or result["result"].get("ok") is False, command
+        assert "blocked" in json.dumps(result).lower(), command
+
+
+def test_unknown_tool_and_bad_args_are_reported_not_raised():
+    from core.tool_registry import execute
+    assert execute("does_not_exist", {}).get("ok") is False
+    result = execute("read_text_file", {"nope": 1})
+    assert result.get("ok") is False or result["result"].get("ok") is False
+
+
+# ---------------------------------------------------------------- agent loop
+
+
+def test_offline_plan_answers_system_status_without_any_llm():
+    from core.agent_loop import run_agent
+    result = run_agent("check the system status", mode="rules")
+    assert result["ok"] is True
+    assert result["backend"] == "rules"
+    assert [step["tool"] for step in result["steps"]] == ["system_info"]
+    assert "memory" in result["answer"].lower()
+
+
+def test_offline_plan_writes_a_note_only_after_approval():
+    from core.agent_loop import run_agent
+    pending = run_agent("save a note saying buy milk", mode="rules")
+    assert pending["ok"] is False
+    assert pending["needsConfirmation"][0]["tool"] == "write_text_file"
+    args = pending["needsConfirmation"][0]["args"]
+    assert args["content"] == "buy milk"
+    assert args["path"].startswith(os.path.join("creations", "notes"))
+
+
+def test_offline_plan_does_not_invent_web_searches():
+    from core.agent_loop import offline_plan, run_agent
+    assert offline_plan("write a poem about the sea") == []
+    result = run_agent("write a poem about the sea", mode="rules")
+    assert result["ok"] is False
+    assert result["steps"] == []
+    assert "offline" in result["answer"].lower()
+
+
+def test_offline_plan_reports_tool_failures_honestly(monkeypatch):
+    from core import agent_loop
+    monkeypatch.setattr(agent_loop, "execute",
+                        lambda *a, **k: {"ok": True, "tool": "web_search",
+                                         "result": {"ok": False, "error": "no results"}})
+    result = agent_loop.run_agent("search the web for anything", mode="rules")
+    assert result["ok"] is False
+    assert "failed" in result["answer"].lower()
+
+
+def _write_llm(path):
+    def call(messages):
+        return json.dumps({"thought": "write it", "tool": "write_text_file",
+                           "args": {"path": path, "content": "hello sir"}})
+    return call
+
+
+def test_agent_stops_for_approval_before_writing(tmp_path):
+    from core.agent_loop import run_agent
+    target = str(tmp_path / "agent.txt")
+    result = run_agent("write a file", llm=_write_llm(target), mode="cloud")
+    assert result["ok"] is False
+    assert [p["tool"] for p in result["needsConfirmation"]] == ["write_text_file"]
+    assert not os.path.exists(target)
+
+
+def test_agent_executes_once_approved(tmp_path):
+    from core.agent_loop import run_agent
+    target = str(tmp_path / "agent.txt")
+    result = run_agent("write a file", llm=_write_llm(target), mode="cloud",
+                       confirmed=["write_text_file"])
+    assert result["ok"] is True
+    assert open(target, encoding="utf-8").read() == "hello sir"
+    assert result["steps"][0]["ok"] is True
+
+
+def test_extract_json_handles_fences_and_prose():
+    from core.agent_loop import _extract_json
+    assert _extract_json('```json\n{"final": "x"}\n```') == {"final": "x"}
+    assert _extract_json('Sure. {"tool": "system_info", "args": {}} done')["tool"] == "system_info"
+    assert _extract_json("no json here") is None
+
+
+def test_capabilities_modes(monkeypatch):
+    from core import agent_loop
+    monkeypatch.setattr(agent_loop, "has_internet", lambda: True)
+    monkeypatch.setattr(agent_loop, "_ollama_llm", lambda: None)
+    assert agent_loop.capabilities(cloud_ready=True)["mode"] == "full"
+    assert agent_loop.capabilities(cloud_ready=False)["mode"] == "tools-only"
+    monkeypatch.setattr(agent_loop, "has_internet", lambda: False)
+    assert agent_loop.capabilities(cloud_ready=False)["mode"] == "degraded"
+
+
+def test_agent_audit_callback_receives_every_tool(monkeypatch):
+    from core.agent_loop import run_agent
+    seen = []
+    run_agent("check the system status", mode="rules",
+              ctx={"audit": lambda action, target, result, detail=None: seen.append(action)})
+    assert "tool.system_info" in seen
+
+
+# ---------------------------------------------------------------- endpoints
+
+
+def test_agent_tools_endpoint(client, auth):
+    data = client.get("/api/agent/tools", headers=auth).json()
+    assert data["ok"] is True
+    assert data["summary"]["total"] == len(data["tools"])
+    assert {t["name"] for t in data["tools"]} >= {"system_info", "web_search"}
+    assert client.get("/api/agent/tools").status_code == 401
+
+
+def test_agent_capabilities_endpoint(client, auth):
+    data = client.get("/api/agent/capabilities", headers=auth).json()
+    assert data["mode"] in {"full", "offline-llm", "tools-only", "degraded"}
+
+
+def test_agent_run_endpoint_uses_rules_without_keys(client, auth):
+    data = client.post("/api/agent/run", json={"goal": "how much disk space is left"},
+                       headers=auth).json()
+    assert data["ok"] is True
+    assert data["steps"][0]["tool"] == "disk_usage"
+    assert data["sessionId"] == "main"
+
+
+def test_agent_run_rejects_empty_goal(client, auth):
+    assert client.post("/api/agent/run", json={"goal": "  "}, headers=auth).status_code == 400
+
+
+def test_chat_prefix_routes_to_agent(client, auth):
+    data = client.post("/api/chat_sync", json={"command": "agent: check the system status"},
+                       headers=auth).json()
+    assert data["agent"] is True
+    assert data["steps"][0]["tool"] == "system_info"
+
+
+def test_chat_prefix_ignores_plain_commands():
+    from core.server import agent_goal_from_command
+    assert agent_goal_from_command("agent: tidy downloads") == "tidy downloads"
+    assert agent_goal_from_command("Use the agent to index my notes") == "index my notes"
+    assert agent_goal_from_command("check my emails") == ""
+````
+
 ### FILE: C:\Jarvis\README.md
 
 ````markdown
@@ -11484,6 +13317,48 @@ you can steer a running bot at any time and return to Jarvis while it keeps work
 
 ---
 
+## Agent mode: Jarvis actually does things (v19.3)
+
+Chat is no longer only a dispatcher. Prefix a request with `agent:` (or say
+*"use the agent to ..."*) and Jarvis runs an autonomous **plan → act → observe → answer**
+loop, calling real tools on this PC and on the internet until the goal is met or it needs
+your approval. The **Control Center → Operations → Agent** tab shows the same thing with
+buttons, including a live mode badge and the tool catalog.
+
+* **22 tools, three permission tiers** (`core/tool_registry.py`, `core/tools_pc.py`,
+  `core/tools_web.py`):
+
+  | tier | behaviour | examples |
+  |---|---|---|
+  | `safe` | runs immediately | `system_info`, `list_processes`, `search_files`, `list_dir`, `read_text_file`, `list_windows`, `clipboard_read`, `screenshot_text`, `disk_usage`, `internet_status`, `web_search`, `fetch_url`, `github_api`, `read_rss` |
+  | `confirm` | asks once per run | `write_text_file`, `launch_app`, `focus_window`, `clipboard_write`, `download_file` |
+  | `dangerous` | asks every time + always audited | `kill_process`, `shell` |
+
+* **Hard guardrails** — secret-looking files (`api_token`, keys, `.env`, `storage\`) are
+  refused by the read tools; `shell` blocks `format`, `del /f`, `shutdown`, `diskpart`,
+  `bcdedit`, `mkfs`, `dd if=`, `rm -rf /` and friends; downloads only land in
+  `creations\downloads`; every call has a timeout, truncated output and an audit row
+  (`tool.<name>`).
+* **Smart, and works offline** — `core/agent_loop.py` uses the best brain it can reach and
+  degrades cleanly. `GET /api/agent/capabilities` reports the mode:
+
+  | mode | needs | behaviour |
+  |---|---|---|
+  | `full` | an API key | cloud JSON tool-calling |
+  | `offline-llm` | Ollama on `127.0.0.1:11434` | local model, same tools, no internet |
+  | `tools-only` | internet only | deterministic planner for common goals |
+  | `degraded` | nothing | local tools + rule-based answers |
+
+* **Endpoints** — `GET /api/agent/tools` (catalog + `summary()`),
+  `GET /api/agent/capabilities`, `POST /api/agent/run`
+  (`{goal, maxSteps, confirmed[], allowConfirmation}`; `maxSteps` capped at 12).
+  A run that hits a `confirm` tool returns `needsConfirmation` **without acting** — re-run
+  with the tool names in `confirmed[]`, or press *Approve all + run*.
+* **Chat & voice** — `agent: <goal>` works in `/api/chat_sync`, the SSE
+  `/api/chat_stream` (steps are appended to the reply and returned in the `done` event)
+  and through the HUD composer, so spoken goals work too.
+
+---
 ## Operations: streaming, logs, backups, audit (v19.2)
 
 Everything below lives behind the token and is reachable from the Control Center's
@@ -11542,8 +13417,10 @@ python -m pytest tests -q
 ruff check --config ruff.toml core doctor.py tests
 ```
 
-67 tests cover the API token, CORS, WebSocket auth, rate limiting, destructive-endpoint
-guards, patch allow-list, config crypto/typing, focus depth + schedules, Telegram
+87 tests cover the API token, CORS, WebSocket auth, rate limiting, destructive-endpoint
+guards, patch allow-list, config crypto/typing, agent tool permissions (confirm gate,
+secret-file refusal, shell blocklist), offline planning, `needsConfirmation` flow,
+capability modes, focus depth + schedules, Telegram
 degradation + live mirroring, circuit breaker, briefing, doctor contract, log rotation,
 backups (secret exclusion), audit trail, sessions, SSE streaming, sandboxed tools and the
 CSP/preload/accessibility UI contracts.
@@ -11570,17 +13447,21 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 
 | File | Lines | Bytes | SHA-256 (first 16) |
 |---|---|---|---|
-| `core/server.py` | 4723 | 199925 | `57e6ae8bdc17c313` |
+| `core/server.py` | 4878 | 206817 | `b92bfd5d9a3c915d` |
 | `core/diagnostics.py` | 368 | 13050 | `abb6c0007010bce8` |
 | `core/logging_utils.py` | 149 | 4565 | `32bf19766a601320` |
 | `core/backup.py` | 139 | 5104 | `ada20751c5579fe0` |
 | `core/memory_index.py` | 174 | 5709 | `371dabf67d004bc8` |
 | `core/focus_schedule.py` | 197 | 6554 | `f76a9c62b070a4af` |
+| `core/tool_registry.py` | 256 | 8742 | `9a450f1c375cdc90` |
+| `core/tools_pc.py` | 432 | 19298 | `e62325c8419f0a3d` |
+| `core/tools_web.py` | 246 | 10830 | `152afa1b6c1aa68c` |
+| `core/agent_loop.py` | 444 | 18453 | `87d21446d5fc8933` |
 | `doctor.py` | 100 | 3572 | `c5e6f861bd0ccf0d` |
 | `hud_app/main.js` | 544 | 18302 | `c68902e019a0642b` |
 | `hud_app/preload.js` | 47 | 1409 | `0a850fcfd19fc045` |
 | `hud_app/index.html` | 1772 | 93354 | `56cab41a94f866c8` |
-| `hud_app/control.html` | 2035 | 119902 | `bb53c8c4aa057d39` |
+| `hud_app/control.html` | 2097 | 123774 | `fc3dae452672dd29` |
 | `Start_Jarvis.bat` | 36 | 1608 | `1d080d64f3af48b3` |
 | `requirements.txt` | 28 | 720 | `9768f18c98dd066d` |
 | `requirements-dev.txt` | 4 | 113 | `d72c67964a4ad318` |
@@ -11596,6 +13477,7 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 | `tests/test_doctor.py` | 42 | 1574 | `cf8dc47f5a15c89b` |
 | `tests/test_ops.py` | 138 | 6189 | `920ed4f5744f43d6` |
 | `tests/test_ui_contract.py` | 52 | 1710 | `c5004562a6544dc0` |
-| `README.md` | 217 | 11191 | `64dd9fda7813429a` |
+| `tests/test_agent.py` | 187 | 7723 | `32cdde46ee234b6f` |
+| `README.md` | 261 | 13852 | `f2ae9144101e905d` |
 
 Generated for J.A.R.V.I.S. v19.2 — Windows 11, Python 3.11+.

@@ -566,6 +566,7 @@
       <button class="btn" id="opsTabAudit" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('audit')">Audit</button>
       <button class="btn" id="opsTabBackups" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('backups')">Backups</button>
       <button class="btn" id="opsTabSchedule" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('schedule')">Schedule</button>
+      <button class="btn" id="opsTabAgent" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('agent')">Agent</button>
       <button class="btn" style="height:26px;padding:0 12px;border-color:#F43F5E;color:#FDA4AF;" onclick="toggleDoctorPanel()">Close</button>
     </div>
   </div>
@@ -883,7 +884,7 @@ function opsFilterChange() {
 }
 
 function opsHighlightTab() {
-  for (const name of ['doctor', 'ai', 'logs', 'audit', 'backups', 'schedule']) {
+  for (const name of ['doctor', 'ai', 'logs', 'audit', 'backups', 'schedule', 'agent']) {
     const btn = document.getElementById('opsTab' + name.charAt(0).toUpperCase() + name.slice(1));
     if (!btn) continue;
     const active = name === OPS.tab;
@@ -910,6 +911,67 @@ function opsTab(tab, silent) {
   if (tab === 'audit') return opsLoadAudit();
   if (tab === 'backups') return opsLoadBackups();
   if (tab === 'schedule') return opsLoadSchedule();
+  if (tab === 'agent') return opsLoadAgent();
+}
+
+async function opsLoadAgent() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  let caps = {}, tools = null;
+  try { caps = await (await fetch('http://127.0.0.1:17780/api/agent/capabilities')).json(); } catch {}
+  try { tools = await (await fetch('http://127.0.0.1:17780/api/agent/tools')).json(); } catch {}
+  const modeColors = { full: '#22C55E', 'offline-llm': '#38BDF8', 'tools-only': '#FACC15', degraded: '#F43F5E' };
+  const mode = caps.mode || 'unknown';
+  const color = modeColors[mode] || '#94A3B8';
+  const summary = (tools && tools.summary) || {};
+  OPS.cache.agent = { caps, tools };
+  body.innerHTML =
+    `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:10px;">
+      <span class="mono" style="font-size:11px;font-weight:900;color:${color};">MODE: ${esc(String(mode).toUpperCase())}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">internet: ${caps.online ? 'yes' : 'no'}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">local brain: ${caps.localBrain ? 'ollama' : 'off'}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">cloud brain: ${caps.cloudBrain ? 'ready' : 'no key'}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">tools: ${Number((tools && tools.tools || []).length)}</span>
+    </div>
+    <div class="mono" style="font-size:10.5px;color:#7DD3FC;margin-bottom:6px;">needs approval: ${esc(((summary.confirmRequired) || []).join(', ') || 'none')} \u2022 dangerous: ${esc(((summary.dangerous) || []).join(', ') || 'none')}</div>
+    <div style="display:flex;gap:8px;margin:10px 0;">
+      <input id="agentGoalInp" class="inp mono" style="flex:1;height:30px;font-size:11px;" placeholder="goal, e.g. find large files in my downloads and report disk usage" aria-label="Agent goal" />
+      <button class="btn btn-primary" style="height:30px;" onclick="opsRunAgent(false)">Run</button>
+      <button class="btn" style="height:30px;border-color:#F59E0B;color:#FCD34D;" onclick="opsRunAgent(true)">Approve all + run</button>
+    </div>
+    <div id="agentOut" style="white-space:pre-wrap;word-break:break-word;color:#CBD5E1;font-size:10.5px;line-height:1.5;"></div>`;
+  opsStatus('agent ready \u2022 ' + mode);
+}
+
+async function opsRunAgent(approveAll) {
+  const inp = document.getElementById('agentGoalInp');
+  const out = document.getElementById('agentOut');
+  const goal = ((inp && inp.value) || '').trim();
+  if (!goal) { opsStatus('type a goal first'); return; }
+  if (out) out.textContent = 'Working...';
+  opsStatus('agent running...');
+  try {
+    const res = await fetch('http://127.0.0.1:17780/api/agent/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ goal, allowConfirmation: !!approveAll, maxSteps: 6 })
+    });
+    const d = await res.json();
+    const steps = (d.steps || []).map((st, i) =>
+      `  ${i + 1}. ${st.tool}${st.ok ? '' : ' [failed]'} \u2192 ${String(st.observation || '').slice(0, 220)}`
+    ).join('\n');
+    let text = (d.answer || d.message || d.error || 'no answer') + '\n';
+    if (steps) text += '\nSTEPS\n' + steps + '\n';
+    if ((d.needsConfirmation || []).length) {
+      text += '\nNeeds approval: ' + d.needsConfirmation.map(x => x.tool).join(', ') +
+              ' — press "Approve all + run" to let Jarvis proceed.';
+    }
+    if (d.backend) text += '\nbackend: ' + d.backend + ' \u2022 ' + Number(d.ms || 0) + ' ms';
+    if (out) out.textContent = text;
+    opsStatus('agent done \u2022 ' + (d.backend || 'rules'));
+  } catch (e) {
+    if (out) out.textContent = 'Agent failed: ' + e;
+    opsStatus('agent error');
+  }
 }
 
 function opsMatches(line) {
