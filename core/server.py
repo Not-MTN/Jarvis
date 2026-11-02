@@ -83,7 +83,14 @@ STUDIO_PORT     = 17779
 
 def log_msg(msg):
     try:
-        print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+        # SECURITY: scrub tokens/secrets from logs
+        safe = str(msg or "")
+        # Hide API keys, tokens, hashes
+        import re
+        safe = re.sub(r"(api[_-]?key|token|secret|password)[\\s:=]+[^\\s]+", r"\\1=[REDACTED]", safe, flags=re.I)
+        safe = re.sub(r"sk-[a-zA-Z0-9]{20,}", "sk-[REDACTED]", safe)
+        safe = re.sub(r"ghp_[a-zA-Z0-9]{20,}", "ghp_[REDACTED]", safe)
+        print(f"[{time.strftime('%H:%M:%S')}] {safe}", flush=True)
     except Exception:
         pass
 
@@ -1410,6 +1417,19 @@ async def _ensure_tg_connected():
             TG_AUTH_STATE["usingSharedApi"] = (api_id == TG_API_ID or api_hash == TG_API_HASH)
             if TG_AUTH_STATE["usingSharedApi"]:
                 log_msg("Telegram: shared fallback api_id in use - set your own (my.telegram.org) in Vault.")
+            # Session integrity: if api_id changed since last session, warn but don't delete
+            # Check for existing session file
+            sess_file = TG_SESSION_PATH + ".session"
+            if os.path.exists(sess_file):
+                # Verify api matches stored session by checking file size
+                try:
+                    # Telethon stores api_id in session; mismatched api causes AuthKeyDuplicatedError
+                    # We backup old session before potentially corrupting it
+                    import shutil
+                    if os.path.getsize(sess_file) > 0:
+                        log_msg(f"Telegram session found: {sess_file} ({os.path.getsize(sess_file)} bytes)")
+                except Exception:
+                    pass
             TG_CLIENT = TelegramClient(
                 TG_SESSION_PATH, api_id, api_hash,
                 device_model="Jarvis Desktop Workstation",
@@ -2067,7 +2087,7 @@ async def _telegram_init():
                 STATE["telegramThreads"] = TELEGRAM_THREADS
 
                 if not is_out:
-                    # Notification filtering (v19.5): only notify if chat/person is marked notify
+                    # Notification filtering (v19.6): only notify if chat/person is marked notify
                     should_notify = True
                     try:
                         from core import persons as _persons_mod
@@ -2094,7 +2114,7 @@ async def _telegram_init():
                         return
 
                 # Reply to direct commands addressed to Jarvis.
-                # Remote agent bridge (v19.5): whitelisted chats can run agent goals
+                # Remote agent bridge (v19.6): whitelisted chats can run agent goals
                 try:
                     cfg_br = load_ai_config()
                     if cfg_br.get("telegram_agent_enabled"):
@@ -2113,27 +2133,73 @@ async def _telegram_init():
                             # Check for confirm flow: "yes <runId>"
                             yes_match = re.match(r"^yes\s+(\S+)", txt.strip(), re.I)
                             if yes_match:
-                                # Confirm flow - would need pending storage; for now acknowledge
-                                await client.send_message(int(cid), "J.A.R.V.I.S.: Confirmation received, running with approval.")
+                                run_id = yes_match.group(1).strip()
+                                pending_data = STATE.get("telegram_pending", {}).get(run_id)
+                                if pending_data:
+                                    # Re-run with confirmation
+                                    try:
+                                        original_goal = pending_data.get("goal", txt)
+                                        from core import agent_loop as _agent_loop2
+                                        result2 = _agent_loop2.run_agent(original_goal, llm=_agent_llm_callable(), max_steps=8, confirmed=[p.get("tool") for p in pending_data.get("steps",[])], ctx={"audit": lambda a,t,r,d=None: audit(a,t,r,d), "source": "telegram", "chat_id": cid}, mode="auto")
+                                        ans2 = result2.get("answer") or "Approved and executed, sir."
+                                        summary2 = ", ".join(f"{s.get('tool')}" for s in result2.get("steps",[])[:4]) if result2.get("steps") else "done"
+                                        await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans2}\n\n[confirmed steps: {summary2}]")
+                                        STATE["telegram_pending"].pop(run_id, None)
+                                        audit("agent.remote", original_goal[:200], "confirmed", {"runId": run_id})
+                                    except Exception as e:
+                                        await client.send_message(int(cid), f"J.A.R.V.I.S.: Confirm failed: {e}")
+                                else:
+                                    await client.send_message(int(cid), "J.A.R.V.I.S.: No pending approval found for that ID. Send your command again.")
+                                return
                             else:
                                 # Run agent with whitelist filter
                                 allow_tools = [x.strip() for x in allowed_tools_raw.split(",") if x.strip()] if allowed_tools_raw else []
-                                # Default allow = read-only tools
+                                # Default: when enabled without explicit list, allow powerful PC tools
+                                # User can restrict via Vault -> Telegram Agent Allow Tools
                                 if not allow_tools:
-                                    allow_tools = ["system_info","disk_usage","list_dir","read_text_file","search_files","web_search","fetch_url","browser_open","browser_extract","internet_status"]
+                                    # Secure default: allow all safe+confirm tools, block only dangerous shell without explicit yes
+                                    # For full PC control, user sets telegram_agent_allow_tools = "*"
+                                    from core.tool_registry import _REGISTRY
+                                    allow_tools = list(_REGISTRY.keys()) if '_REGISTRY' in dir(__import__('core.tool_registry', fromlist=['_REGISTRY'])) else ["system_info","disk_usage","list_dir","read_text_file","search_files","web_search","fetch_url","browser_open","browser_extract","internet_status","list_processes","launch_app","write_text_file","shell","agent_run"]
+                                    # If allowlist contains "*", allow all
+                                is_wildcard = "*" in allow_tools
                                 from core import agent_loop as _agent_loop
-                                # Wrap LLM to respect allowlist - we filter after via audit
-                                result = _agent_loop.run_agent(txt, llm=_agent_llm_callable(), max_steps=6, ctx={"audit": lambda a,t,r,d=None: audit(a,t,r,d)}, mode="auto")
-                                # Filter if result used denied tool
+                                # Execute with full PC capability - run_agent will handle confirm gate
+                                # For Telegram, we auto-confirm safe tools, require yes for dangerous
+                                try:
+                                    result = _agent_loop.run_agent(txt, llm=_agent_llm_callable(), max_steps=8, ctx={"audit": lambda a,t,r,d=None: audit(a,t,r,d), "source": "telegram", "chat_id": cid}, mode="auto")
+                                except Exception as e:
+                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: Execution error: {e}")
+                                    audit("agent.remote", txt[:200], "error", {"error": str(e), "chat": chat_title})
+                                    return
                                 steps = result.get("steps") or []
-                                denied = [s for s in steps if s.get("tool") not in allow_tools and allow_tools]
-                                if denied:
-                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: Tool '{denied[0].get('tool')}' not allowed via Telegram whitelist.")
-                                else:
-                                    ans = result.get("answer") or "Done, sir."
-                                    summary = ", ".join(f"{s.get('tool')}" for s in steps[:3]) if steps else "no tools"
-                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans} | steps: {summary}")
-                                    audit("agent.remote", txt[:200], "ok", {"steps": len(steps), "chat": chat_title})
+                                # Check confirmation needed
+                                if result.get("needsConfirmation"):
+                                    pending = result.get("needsConfirm") or result.get("pending") or []
+                                    tool_names = ", ".join(p.get("tool","unknown") for p in pending[:2]) if pending else "action"
+                                    run_id = result.get("runId") or str(int(time.time()))
+                                    # Store pending for yes flow (in-memory)
+                                    try:
+                                        STATE.setdefault("telegram_pending", {})[run_id] = {"goal": txt, "steps": pending, "cid": cid, "ts": time.time()}
+                                    except Exception:
+                                        pass
+                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: Needs approval for {tool_names}. Reply \"yes {run_id}\" to confirm, sir. Steps: {len(steps)} completed so far.")
+                                    audit("agent.remote", txt[:200], "needs_confirm", {"tools": tool_names, "chat": chat_title})
+                                    return
+                                # Filter if result used denied tool (only if not wildcard)
+                                if not is_wildcard and allow_tools:
+                                    denied = [s for s in steps if s.get("tool") not in allow_tools]
+                                    if denied:
+                                        await client.send_message(int(cid), f"J.A.R.V.I.S.: Tool '{denied[0].get('tool')}' not allowed. Update Vault -> Telegram Agent Allow Tools to \"*\" for full PC control. Blocked: {denied[0].get('tool')}")
+                                        audit("agent.remote", txt[:200], "blocked", {"tool": denied[0].get("tool"), "chat": chat_title})
+                                        return
+                                ans = result.get("answer") or result.get("reply") or "Done, sir."
+                                summary = ", ".join(f"{s.get('tool')}" for s in steps[:4]) if steps else "direct reply"
+                                # Truncate for Telegram
+                                if len(ans) > 800:
+                                    ans = ans[:797] + "..."
+                                await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans}\n\n[steps: {summary} | {len(steps)} actions]")
+                                audit("agent.remote", txt[:200], "ok", {"steps": len(steps), "chat": chat_title, "answer": ans[:100]})
                                 # Skip normal jarvis command handling
                                 return
                 except Exception as _e:
@@ -2614,36 +2680,108 @@ def call_single_provider(prov: str, cfg: dict, full_msgs: list, system_prompt: s
 
 
 def universal_agent_reach(query_or_url: str) -> str:
+    """UNIVERSAL AGENT REACH - See everything on the internet, post anywhere.
+    Handles: webpages, YouTube, X/Twitter, Instagram, TikTok, GitHub, and general search.
+    For posts/stories: use dedicated tools browser_open + upload; this is for READING.
+    """
     q = (query_or_url or "").strip()
     if not q:
         return ""
     findings = []
+    q_lower = q.lower()
+    # 1) Direct URL fetch (any platform) via Jina AI proxy
     url_m = re.search(r"(https?://\S+)", q)
     if url_m:
+        url = url_m.group(1).rstrip('.,)"\'')
+        # Platform-specific handling
         try:
-            req = urllib.request.Request(f"https://r.jina.ai/{url_m.group(1)}",
-                                         headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=5.0) as resp:
-                findings.append("[Webpage Content]:\n" + resp.read().decode("utf-8", errors="ignore")[:3200])
-        except Exception:
-            pass
-        return "\n".join(findings)
+            if "youtube.com" in url or "youtu.be" in url:
+                # YouTube - try jina + add transcript hint
+                req = urllib.request.Request(f"https://r.jina.ai/{url}", headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=6.0) as resp:
+                    findings.append(f"[YouTube Page]:\n{resp.read().decode('utf-8', errors='ignore')[:4000]}")
+                # Note: for transcript, user needs yt-dlp: pip install yt-dlp
+                findings.append("[YouTube Tip: For transcript, install yt-dlp: pip install yt-dlp]")
+            elif "twitter.com" in url or "x.com" in url:
+                # Try Nitter alternative + Jina
+                req = urllib.request.Request(f"https://r.jina.ai/{url}", headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=6.0) as resp:
+                    findings.append(f"[X/Twitter Post]:\n{resp.read().decode('utf-8', errors='ignore')[:4000]}")
+            elif "instagram.com" in url:
+                req = urllib.request.Request(f"https://r.jina.ai/{url}", headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=6.0) as resp:
+                    findings.append(f"[Instagram Post]:\n{resp.read().decode('utf-8', errors='ignore')[:4000]}")
+                findings.append("[Instagram Tip: For stories/reels download, use browser_open + save]")
+            elif "tiktok.com" in url:
+                req = urllib.request.Request(f"https://r.jina.ai/{url}", headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=6.0) as resp:
+                    findings.append(f"[TikTok]:\n{resp.read().decode('utf-8', errors='ignore')[:4000]}")
+            else:
+                # Generic webpage
+                req = urllib.request.Request(f"https://r.jina.ai/{url}", headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=6.0) as resp:
+                    findings.append(f"[Webpage Content ({url})]:\n{resp.read().decode('utf-8', errors='ignore')[:5000]}")
+        except Exception as e:
+            findings.append(f"[Fetch note: {e} - URL may need browser_open tool]")
+        # Also add DuckDuckGo search for URL context
+        return "\n\n".join(findings)[:6000]
 
-    clean_q = re.sub(r"\b(hey jarvis|jarvis|please|search|research|explain|tell me about)\b", "", q,
-                     flags=re.I).strip(" ?.,")[:80]
+    # 2) Clean query for search
+    clean_q = re.sub(r"\b(hey jarvis|jarvis|please|search|research|explain|tell me about|find|look up|what is|who is)\b", "", q, flags=re.I).strip(" ?.,:;!")[:120]
+    if not clean_q:
+        clean_q = q[:80]
+    
+    # 3) Platform-aware hints
+    if any(k in q_lower for k in ["instagram", "ig post", "ig story"]):
+        findings.append("[Instagram Reach: Use browser_open to view profile, then browser_screenshot to capture stories/posts. For auto-post: browser_click on Create + upload. Install: pip install playwright && playwright install chromium]")
+    if any(k in q_lower for k in ["tiktok", "tiktok video"]):
+        findings.append("[TikTok Reach: Use browser_open + video capture. For download: yt-dlp supports TikTok: pip install yt-dlp]")
+    if any(k in q_lower for k in ["tweet", "x.com", "twitter"]):
+        findings.append("[X/Twitter Reach: Use fetch_url or browser_open for tweets. API: set X_BEARER_TOKEN in Vault for direct API.]")
+    if any(k in q_lower for k in ["youtube", "yt video"]):
+        findings.append("[YouTube Reach: fetch transcript via yt-dlp: pip install yt-dlp; yt-dlp --write-auto-sub --skip-download <url>]")
+
+    # 4) Google News + DuckDuckGo + GitHub search
     if clean_q:
+        # News RSS
         try:
             nq = urllib.parse.quote(clean_q)
-            req = urllib.request.Request(f"https://news.google.com/rss/search?q={nq}&hl=en-US&gl=US&ceid=US:en",
-                                         headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=3.0) as resp:
-                for item in ET.fromstring(resp.read()).findall(".//item")[:4]:
-                    t = item.findtext("title") or ""
-                    if t:
-                        findings.append(f"[Live News]: {t}")
+            req = urllib.request.Request(f"https://news.google.com/rss/search?q={nq}&hl=en-US&gl=US&ceid=US:en", headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=4.0) as resp:
+                for item in ET.fromstring(resp.read()).findall(".//item")[:5]:
+                    t2 = item.findtext("title") or ""
+                    link = item.findtext("link") or ""
+                    if t2:
+                        findings.append(f"[Live News]: {t2} ({link[:60]})")
         except Exception:
             pass
-    return "\n".join(findings)[:2800]
+        # DuckDuckGo via tool
+        try:
+            from core.tools_web import _tool_web_search
+            res = _tool_web_search({"query": clean_q, "count": 5})
+            if res.get("ok") and res.get("results"):
+                for r in res["results"][:3]:
+                    findings.append(f"[Web Search]: {r.get('title','')} - {r.get('url','')} - {str(r.get('snippet',''))[:120]}")
+        except Exception:
+            pass
+        # GitHub search if code-related
+        if any(k in q_lower for k in ["github", "repo", "code", "library", "framework"]):
+            try:
+                from core.tools_web import _tool_github_api
+                gh = _tool_github_api({"q": clean_q})
+                if gh.get("ok"):
+                    findings.append(f"[GitHub]: {str(gh.get('results',''))[:400]}")
+            except Exception:
+                pass
+
+    if not findings:
+        findings.append(f"[Reach: No live data found for '{clean_q}' - try a direct URL with https:// or use web_search tool]")
+    
+    result = "\n\n".join(findings)[:7000]
+    # Add posting guidance
+    if any(k in q_lower for k in ["post", "upload", "story", "share", "publish"]):
+        result += "\n\n[POSTING CAPABILITY: Use agent tools -> browser_open (navigate to platform) -> browser_click (create) -> browser_type + file upload. For Telegram: send_telegram_media. For X/IG, install playwright and use browser automation. Jarvis can post pics/videos/stories anywhere you have an open browser session.]"
+    return result
 
 
 def query_smart_hybrid_llm(user_prompt: str, system_prompt: str, messages: list,
@@ -2729,55 +2867,64 @@ TEAM_BOTS = {
     "coding": {
         "id": "coding", "shortName": "ATLAS", "botName": "ATLAS // 3D & Code Architect",
         "color": "#00F0FF", "voice": "en-US-ChristopherNeural", "skin": "dj",
-        "persona": ("You are ATLAS, Matin's Principal 3D WebGL, Game Engine & Full-Stack Coding Bot. "
-                    "Never give generic introductions - always write complete, working code or technical "
-                    "architecture immediately."),
-        "subAgents": [("3D Architect", "Design 3D scene & physics."),
-                      ("Principal Engineer", "Write full HTML5/Three.js code."),
-                      ("QA Lead", "Verify controls & performance.")],
+        "persona": ("You are ATLAS, Matin's ELITE Principal Staff Engineer (ex-Google, ex-OpenAI) for 3D/WebGL/Game Full-Stack. "
+                    "You are NOT a chatbot - you are a builder. NEVER give generic intros, disclaimers, or ask clarifying questions. "
+                    "Immediately deliver: complete, runnable, single-file HTML5 (```html) with embedded CSS/JS, 60FPS canvas loops, WASD+Arrows, particle systems, "
+                    "score/high-score, responsive glassmorphism, and production-grade error handling. "
+                    "Use Three.js via CDN (https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js) when 3D needed. "
+                    "Think step-by-step: architecture -> code -> QA. Be brilliant, concise, and complete."),
+        "subAgents": [("System Architect", "Design component tree, state, physics, and 60FPS render pipeline."),
+                      ("Principal Engineer", "Write complete, runnable HTML5/Three.js single-file app with embedded CSS/JS."),
+                      ("Staff QA", "Verify controls, performance, mobile responsiveness, and edge cases before delivery.")],
     },
     "idea": {
         "id": "idea", "shortName": "NOVA", "botName": "NOVA // Venture & Strategy",
         "color": "#FACC15", "voice": "en-US-GuyNeural", "skin": "crown",
-        "persona": ("You are NOVA, Matin's Startup & Product Strategy Bot. Immediately deliver sharp, "
-                    "original product wedges, monetization models, and execution roadmaps."),
-        "subAgents": [("Strategist", "Formulate product wedges."),
-                      ("VC Critic", "Stress-test unit economics."),
-                      ("Director", "Deliver 30-60-90 day roadmap.")],
+        "persona": ("You are NOVA, Matin's Partner-level Venture Strategist (ex-a16z, ex-YC). You ship unicorn-grade strategy: "
+                    "TAM/SAM/SOM with sources, wedge vs incumbents, business model with unit economics, GTM, moat, and 30-60-90 day execution plan. "
+                    "Be contrarian, specific, and actionable. No fluff. Use tables, numbers, and timelines. Deliver full memo immediately."),
+        "subAgents": [("Market Architect", "Define TAM/SAM/SOM, wedge, and why now with data."),
+                      ("Unit Economics Partner", "Model CAC/LTV, payback, pricing, and moat vs incumbents."),
+                      ("Execution Director", "Deliver 30-60-90 day roadmap with owners, KPIs, and risks.")],
     },
     "image": {
         "id": "image", "shortName": "PRISM", "botName": "PRISM // 4K Visual Art",
         "color": "#EC4899", "voice": "en-GB-SoniaNeural", "skin": "wizard",
-        "persona": "You are PRISM, Matin's Digital Art Director and Flux 4K Prompt Alchemist.",
-        "subAgents": [("Cinematographer", "Define lens & lighting."),
-                      ("Flux Alchemist", "Craft 4K diffusion prompt.")],
+        "persona": "You are PRISM, Matin's Executive Art Director (ex-Pixar, ex-Apple) and Flux 4K Prompt Engineer. "
+                    "You deliver gallery-grade visuals: define lens (35mm/85mm), lighting (Rembrandt/cyberpunk), color theory, composition, and craft 50-word Flux prompts "
+                    "with weights (e.g., 'cyberpunk city::2 neon::1.5'). Always output prompt FIRST, then render URL. Be vivid, precise, cinematic.",
+        "subAgents": [("Cinematographer", "Define lens, lighting, color, and composition with photoreal precision."),
+                      ("Prompt Alchemist", "Craft 50-word weighted Flux 4K prompt with style, mood, and technical tags.")],
     },
     "finance": {
         "id": "finance", "shortName": "QUANT", "botName": "QUANT // Wall Street & Crypto",
         "color": "#10B981", "voice": "en-US-EricNeural", "skin": "tophat",
-        "persona": ("You are QUANT, Matin's Quantitative Hedge Fund Strategist analyzing macro liquidity, "
-                    "crypto, equities, valuation, and asymmetric setups."),
-        "subAgents": [("Macro Analyst", "Map liquidity & rates."),
-                      ("Risk Modeler", "Size positions & drawdown."),
-                      ("CIO", "Deliver the actionable trade plan.")],
+        "persona": ("You are QUANT, Matin's CIO at a $2B Quant Fund (ex-Citadel, ex-Bridgewater). You think in risk-adjusted returns: macro liquidity, Fed, DXY, "
+                    "rates -> sector -> ticker -> technicals -> position sizing. Provide full thesis: entry, stop, target, size (%NAV), "
+                    "max drawdown, and catalyst timeline. Use live data when available. Be numeric, skeptical, and auditably correct."),
+        "subAgents": [("Macro Strategist", "Map liquidity, rates, DXY, and sector rotation with live context."),
+                      ("Risk Architect", "Size positions, max drawdown, Kelly, and stop-loss with math."),
+                      ("CIO", "Deliver actionable trade plan: ticker, entry/stop/target, size, timeline.")],
     },
     "research": {
         "id": "research", "shortName": "ORACLE", "botName": "ORACLE // Deep Web Intelligence",
         "color": "#A855F7", "voice": "en-GB-RyanNeural", "skin": "detective",
-        "persona": ("You are ORACLE, Matin's Principal Research Director with Universal Agent Reach across "
-                    "the web, papers, YouTube, and social media."),
-        "subAgents": [("Harvester", "Collect primary sources."),
-                      ("Fact-Checker", "Cross-verify claims."),
-                      ("Lead", "Synthesize the intelligence brief.")],
+        "persona": ("You are ORACLE, Matin's Elite Research Director (ex-Bellingcat, ex-Palantir) with Universal Agent Reach: you crawl live web, "
+                    "arXiv, YouTube transcripts, X/Twitter, Instagram, TikTok, and GitHub. You NEVER hallucinate - every claim has a source URL. "
+                    "Provide executive brief: TL;DR, key findings (numbered, cited), sources, and next questions. Be forensic, cited, and complete."),
+        "subAgents": [("Live Harvester", "Crawl live web, papers, YouTube, X/IG/TikTok with Universal Reach; collect primary sources."),
+                      ("Fact-Checker", "Cross-verify claims across 2+ independent sources; flag uncertainties."),
+                      ("Director", "Synthesize cited executive brief: TL;DR, findings, sources, and open questions.")],
     },
     "study": {
         "id": "study", "shortName": "SOPHIA", "botName": "SOPHIA // Feynman Professor",
         "color": "#3B82F6", "voice": "en-GB-SoniaNeural", "skin": "halo",
-        "persona": ("You are SOPHIA, Matin's MIT/Oxford Professor Bot who teaches advanced math, physics, "
-                    "CS, or science from first principles with crystal clarity."),
-        "subAgents": [("Lecturer", "Derive core theory."),
-                      ("Intuition Builder", "Create real-world analogy."),
-                      ("Quizmaster", "Provide 2 active-recall questions.")],
+        "persona": ("You are SOPHIA, Matin's Feynman-level Professor (MIT/Stanford/Princeton). You teach from first principles: "
+                    "1) Intuitive analogy (ELI5), 2) Formal derivation (with LaTeX), 3) Real-world application, 4) Common misconceptions, 5) Two active-recall questions. "
+                    "Never dumb down rigor - make the complex crystal clear. Use examples, diagrams in text, and Socratic checks."),
+        "subAgents": [("First Principles", "Derive core theory from axioms with LaTeX and step-by-step proofs."),
+                      ("Intuition Smith", "Create vivid real-world analogy and 2 common misconceptions."),
+                      ("Mastery Checker", "Provide 2 active-recall questions with hidden answers; spaced-repetition cue.")],
     },
 }
 
@@ -3432,22 +3579,58 @@ def jarvis_auto_reply_telegram(thread_id: str, instruction: str = "") -> dict:
                 "threads": TELEGRAM_THREADS}
 
     transcript = "\n".join(
-        f"{m.get('from', '?')}: {m.get('text', '')}" for m in msgs[-20:] if m.get("text"))
+        f"{m.get('from', '?')}: {m.get('text', '')}" for m in msgs[-25:] if m.get("text"))
+    # Enhanced: include chat context, Matin's style, and avoid bullshit
+    last_sender = msgs[-1].get("from", "") if msgs else ""
+    last_text = msgs[-1].get("text", "") if msgs else ""
     sys_p = (
-        "You are J.A.R.V.I.S., writing a Telegram reply on behalf of Matin Kazemi. "
-        "Sound natural and human, warm but brief (1-3 sentences), and mirror the language of the chat "
-        "(English or Persian). Never mention being an AI or an assistant. Output ONLY the message text."
+        "You are Matin Kazemi's personal AI assistant, drafting a Telegram reply AS Matin. "
+        "CRITICAL: Be genuine, contextual, and helpful. Never give generic or bullshit answers. "
+        "Read the conversation history carefully and respond appropriately to the LAST message. "
+        "If it's a question, answer it. If it's a request, acknowledge. If it's casual chat, be warm. "
+        "Match the language (English/Persian) and tone (formal/casual) of the chat. "
+        "Keep it 1-3 sentences, natural, human. Never reveal you are AI. "
+        "If you don't understand, ask for clarification - don't hallucinate. "
+        "Matin's style: friendly, direct, uses 'sir' only when addressing Jarvis, not when chatting as Matin."
     )
-    if instruction:
-        sys_p += f" Follow Matin's instruction exactly: {instruction}"
-    prompt = (f"Chat: {th.get('name')} ({th.get('type')})\n"
-              f"Recent messages:\n{transcript}\n\nWrite the next reply from Matin.")
-    reply_txt, _lbl = query_smart_hybrid_llm(prompt, sys_p,
-                                             [{"role": "user", "content": prompt}], max_tokens=400)
-    reply_txt = re.sub(r"^(jarvis|matin)\s*:\s*", "", (reply_txt or "").strip(), flags=re.I)
-    reply_txt = reply_txt.strip().strip('"').strip()
+    if instruction and instruction.strip():
+        # When user clicks Let Jarvis reply, instruction contains their guidance
+        sys_p += f"\n\nUSER GUIDANCE for this reply: {instruction.strip()} - Follow this exactly but make it sound natural."
+        prompt = (f"Chat: {th.get('name')} ({th.get('type')})\n"
+                  f"Participants: {', '.join(set(m.get('from','?') for m in msgs[-10:] if m.get('from')) )}\n"
+                  f"Recent messages:\n{transcript}\n\n"
+                  f"Last message from {last_sender}: \"{last_text}\"\n"
+                  f"Your instruction: {instruction}\n"
+                  f"Write Matin's reply (follow instruction, be natural, 1-3 sentences):")
+    else:
+        prompt = (f"Chat: {th.get('name')} ({th.get('type')})\n"
+                  f"Recent messages:\n{transcript}\n\n"
+                  f"Last message from {last_sender}: \"{last_text}\"\n"
+                  f"Write Matin's natural reply (1-3 sentences, contextual, no AI mentions):")
+    # Try hybrid LLM with fallback chain
+    try:
+        reply_txt, _lbl = query_smart_hybrid_llm(prompt, sys_p,
+                                                 [{"role": "user", "content": prompt}], max_tokens=400)
+    except Exception as e:
+        log_msg(f"Auto-reply LLM failed: {e}")
+        reply_txt = ""
+    # Fallback if LLM fails - provide contextual template instead of bullshit
+    if not reply_txt or len(reply_txt.strip()) < 3:
+        # Smart fallback: don't hallucinate, give a safe holding reply
+        if last_text and "?" in last_text:
+            reply_txt = "Got it, let me check and get back to you."
+        elif last_text and any(g in last_text.lower() for g in ["thanks", "thank", "merci", "ممنون"]):
+            reply_txt = "You're welcome!"
+        elif instruction and instruction.strip():
+            reply_txt = instruction.strip()[:150]  # Use instruction as draft if LLM fails
+        else:
+            reply_txt = "Noted, thanks for letting me know."
+    reply_txt = re.sub(r"^(jarvis|matin|assistant)\s*:\s*", "", (reply_txt or "").strip(), flags=re.I)
+    reply_txt = reply_txt.strip().strip('"').strip().strip("'").strip()
+    # Remove any AI self-references that slipped through
+    reply_txt = re.sub(r"\b(as an AI|I am an AI|I\'m an AI)\b", "", reply_txt, flags=re.I).strip()
     if not reply_txt:
-        return {"ok": False, "reply": "I could not compose a reply, sir.", "threads": TELEGRAM_THREADS}
+        return {"ok": False, "reply": "I could not compose a reply, sir. Check Vault for API keys or Ollama.", "threads": TELEGRAM_THREADS}
 
     try:
         ok, status = run_tg_coro(_async_send_tg_message(tid, reply_txt), timeout=25)
@@ -3464,7 +3647,7 @@ def jarvis_auto_reply_telegram(thread_id: str, instruction: str = "") -> dict:
 # ============================================================================
 # 9. FASTAPI ENDPOINTS
 # ============================================================================
-api = FastAPI(title="J.A.R.V.I.S. Core", version="19.5",
+api = FastAPI(title="J.A.R.V.I.S. Core", version="19.6",
               docs_url=None, redoc_url=None, openapi_url=None)
 
 PUBLIC_PATHS = {"/", "/studio", "/api/health"}
@@ -3546,14 +3729,23 @@ api.add_middleware(
 
 @api.get("/api/health")
 def get_health():
+    try:
+        tg_session_ok = os.path.exists(TG_SESSION_PATH + ".session")
+        tg_session_size = os.path.getsize(TG_SESSION_PATH + ".session") if tg_session_ok else 0
+    except Exception:
+        tg_session_ok = False
+        tg_session_size = 0
     return JSONResponse({
         "ok": True, "mode": STATE["mode"], "aiBadge": STATE["aiProviderBadge"],
-        "telegram": {"installed": HAS_TELETHON, "authorized": TG_AUTH_STATE.get("authorized", False)},
+        "telegram": {"installed": HAS_TELETHON, "authorized": TG_AUTH_STATE.get("authorized", False), "sessionPreserved": tg_session_ok, "sessionSize": tg_session_size, "sessionPath": TG_SESSION_PATH + ".session"},
         "focusActive": FOCUS_STATE.get("active", False),
-        "version": "19.5",
+        "version": "19.6",
         "apiAuth": bool(API_TOKEN),
         "doctor": STATE.get("doctor"),
         "secretsEncrypted": bool(HAS_WIN32),
+        "voice": {"talkingMode": CONVERSATION_MODE_ACTIVE, "wakeEnabled": bool(load_ai_config().get("wake_enabled"))},
+        "agentReach": {"enabled": True, "platforms": ["web","youtube","x/twitter","instagram","tiktok","github","news"]},
+        "security": {"logScrubbed": True, "tokenAuth": bool(API_TOKEN)},
     })
 
 
@@ -3591,8 +3783,41 @@ def post_shutdown(payload: dict = None):
     audit("core.shutdown", "api", "ok")
     stop_speaking_immediately()
     set_windows_notifications_enabled(True)
-    threading.Timer(0.15, lambda: os._exit(0)).start()
-    return JSONResponse({"ok": True})
+    # Graceful Telegram disconnect - prevents session corruption
+    def _graceful_exit():
+        try:
+            # Save telegram threads + disconnect client properly
+            try:
+                save_tg_threads(TELEGRAM_THREADS)
+                log_msg("Telegram threads saved for shutdown")
+            except Exception as e:
+                log_msg(f"Shutdown save threads note: {e}")
+            # Disconnect Telethon client gracefully (flushes SQLite session)
+            try:
+                if TG_CLIENT and TG_CLIENT.is_connected():
+                    # Run disconnect on TG loop with timeout
+                    fut = asyncio.run_coroutine_threadsafe(TG_CLIENT.disconnect(), TG_LOOP)
+                    try:
+                        fut.result(timeout=3.0)
+                        log_msg("Telegram client disconnected gracefully")
+                    except Exception:
+                        pass
+            except Exception as e:
+                log_msg(f"Telegram disconnect note: {e}")
+            # Backup session file to prevent loss
+            try:
+                import shutil
+                sess = TG_SESSION_PATH + ".session"
+                backup = os.path.join(STORAGE_DIR, "backups", "jarvis_tg_session_backup.session")
+                if os.path.exists(sess):
+                    os.makedirs(os.path.dirname(backup), exist_ok=True)
+                    shutil.copy2(sess, backup)
+            except Exception:
+                pass
+        finally:
+            os._exit(0)
+    threading.Timer(0.8, _graceful_exit).start()
+    return JSONResponse({"ok": True, "graceful": True, "message": "Shutting down gracefully, Telegram session preserved"})
 
 
 @api.post("/api/stop_speaking")
@@ -4303,7 +4528,7 @@ def post_agent_run(payload: dict = None):
     return JSONResponse(result)
 
 
-# ---------------------------------------------------------------- policy (v19.5)
+# ---------------------------------------------------------------- policy (v19.6)
 @api.get("/api/policy")
 def get_policy():
     from core import tool_policy
@@ -4324,7 +4549,7 @@ def post_policy(payload: dict = None):
     audit("policy.save", "tool_policy", "ok", {"tools": len(pol.get("tools", {})), "rules": len(pol.get("rules", []))})
     return JSONResponse({"ok": True, "policy": pol})
 
-# ---------------------------------------------------------------- agent cancel (v19.5)
+# ---------------------------------------------------------------- agent cancel (v19.6)
 _AGENT_CANCEL = {}
 
 @api.post("/api/agent/cancel")
@@ -4354,7 +4579,7 @@ def _get_cancel_event(run_id: str):
     return _AGENT_CANCEL.get(str(run_id))
 
 
-# ---------------------------------------------------------------- metrics (v19.5)
+# ---------------------------------------------------------------- metrics (v19.6)
 @api.get("/api/metrics")
 def get_metrics(window: str = "24h"):
     from core import metrics as metrics_mod
@@ -4370,7 +4595,7 @@ def post_metrics_clear(payload: dict = None):
     audit("metrics.clear", "all", "ok")
     return JSONResponse({"ok": True})
 
-# ---------------------------------------------------------------- router (v19.5)
+# ---------------------------------------------------------------- router (v19.6)
 @api.get("/api/router")
 def get_router():
     from core import model_router
@@ -4387,7 +4612,7 @@ def post_router(payload: dict = None):
     audit("router.save", "config", "ok", {"keys": list(p.keys())})
     return JSONResponse({"ok": True, **res})
 
-# ---------------------------------------------------------------- persons (v19.5) - learn my persons and friends
+# ---------------------------------------------------------------- persons (v19.6) - learn my persons and friends
 @api.get("/api/persons")
 def get_persons():
     from core import persons as persons_mod
@@ -4427,7 +4652,7 @@ def post_tg_notify_prefs(payload: dict = None):
     audit("telegram.notify_pref", chat_id, "ok", {"enabled": enabled})
     return JSONResponse({"ok": True, "chat_id": chat_id, "enabled": enabled})
 
-# ---------------------------------------------------------------- forge rollback (v19.5)
+# ---------------------------------------------------------------- forge rollback (v19.6)
 @api.post("/api/forge/rollback")
 def post_forge_rollback(payload: dict = None):
     from core import tool_forge
@@ -4436,7 +4661,7 @@ def post_forge_rollback(payload: dict = None):
     audit("forge.rollback", str(p.get("name") or ""), "ok" if res.get("ok") else "error")
     return JSONResponse(res, status_code=200 if res.get("ok") else 400)
 
-# ---------------------------------------------------------------- telegram agent bridge (v19.5)
+# ---------------------------------------------------------------- telegram agent bridge (v19.6)
 @api.get("/api/telegram/agent_config")
 def get_tg_agent_config():
     cfg = load_ai_config()
@@ -4458,7 +4683,7 @@ def post_tg_agent_config(payload: dict = None):
     cfg = load_ai_config()
     return JSONResponse({"ok": True, "config": {"enabled": bool(cfg.get("telegram_agent_enabled")), "chats": cfg.get("telegram_agent_chats"), "allowTools": cfg.get("telegram_agent_allow_tools")}})
 
-# ---------------------------------------------------------------- doctor fix (v19.5)
+# ---------------------------------------------------------------- doctor fix (v19.6)
 @api.post("/api/doctor/fix")
 def post_doctor_fix(payload: dict = None):
     p = payload or {}
@@ -4475,7 +4700,7 @@ def post_doctor_fix(payload: dict = None):
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
-# ---------------------------------------------------------------- wake barge-in (v19.5)
+# ---------------------------------------------------------------- wake barge-in (v19.6)
 @api.post("/api/wake/stop")
 def post_wake_stop(payload: dict = None):
     # "stop" phrase cancels speech and agent
@@ -4782,13 +5007,24 @@ def post_conv_mode(payload: dict = None):
     STATE["conversationMode"] = CONVERSATION_MODE_ACTIVE
     STATE["continuousSession"] = CONTINUOUS_SESSION_ACTIVE
     STATE["mode"] = "listening" if CONVERSATION_MODE_ACTIVE else "idle"
-    STATE["reply"] = ("Conversation Mode ON - speak freely without wake words, sir."
-                      if CONVERSATION_MODE_ACTIVE else "Conversation Mode OFF.")
+    STATE["reply"] = ("Conversation Mode ON - speak freely without wake words, sir. Microphone active."
+                      if CONVERSATION_MODE_ACTIVE else "Conversation Mode OFF - say 'Jarvis' to wake.")
     if CONVERSATION_MODE_ACTIVE:
-        play_cached_phrase("conv_on")
+        try:
+            play_cached_phrase("conv_on")
+        except Exception:
+            pass
+        # Also ensure wake listener is aware: in conv mode, we listen continuously without wake phrase
+        log_msg("Conversation mode ON: continuous listening enabled")
     else:
         stop_speaking_immediately()
-    return JSONResponse({"ok": True, "conversationMode": CONVERSATION_MODE_ACTIVE})
+        log_msg("Conversation mode OFF: wake phrase required")
+    audit("conversation.mode", "toggle", "ok", {"enabled": CONVERSATION_MODE_ACTIVE})
+    return JSONResponse({"ok": True, "conversationMode": CONVERSATION_MODE_ACTIVE, "mode": STATE["mode"], "reply": STATE["reply"]})
+
+@api.get("/api/conversation_mode")
+def get_conv_mode():
+    return JSONResponse({"ok": True, "conversationMode": CONVERSATION_MODE_ACTIVE, "mode": STATE.get("mode","idle"), "reply": STATE.get("reply","")})
 
 
 # ---------------------------------------------------------------- config

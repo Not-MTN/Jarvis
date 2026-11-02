@@ -55,6 +55,93 @@ Startup lock: `127.0.0.1:17777` (a second core exits instead of double-spawning)
 
 ---
 
+## 🔧 What to Install (Local + Online)
+
+Jarvis runs **locally** (your PC) + **online** (cloud APIs). For full power:
+
+### Required (already in `pip install -r requirements.txt`)
+```bat
+pip install -r requirements.txt
+# includes: fastapi, uvicorn, telethon, psutil, pillow, pyautogui, pyperclip, cryptography, playwright, edge-tts, sounddevice, soundfile, pygame, faster-whisper
+```
+
+### Recommended Add-ons (pick what you need)
+
+**1) Voice & Wake Word** — talk to Jarvis hands-free
+```bat
+pip install faster-whisper sounddevice soundfile edge-tts pygame
+# Optional offline TTS (local, no internet): 
+pip install kokoro-onnx
+# Download Kokoro models from https://huggingface.co/hexgrad/Kokoro-82M
+# Put kokoro-v0_19.onnx + voices-v1.0.bin in C:\Jarvis\core\
+# Optional GPU acceleration:
+pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
+```
+- Test: Control Center → Operations → Wake Word → Toggle ON → say "Jarvis, what time is it?"
+- If mic fails: check Windows Settings → Privacy → Microphone → allow Electron
+- Browser fallback: HUD mic button uses Web Speech API (no install needed)
+
+**2) Browser Automation** — let Jarvis click/type/post anywhere
+```bat
+pip install playwright
+python -m playwright install chromium
+```
+- Gives Jarvis `browser_open/click/type/extract` tools + encrypted login persistence
+- For Instagram/TikTok/X posting: log in once via Jarvis browser, it stays logged in
+
+**3) Local AI Brain** — private, offline, free (no API keys)
+```bat
+# Install Ollama from https://ollama.com/download
+ollama pull qwen2.5:7b
+ollama pull qwen2.5-coder:7b   # for coding tasks
+ollama pull nomic-embed-text   # for memory search
+```
+- Vault will show "LOCAL // QWEN" when using Ollama
+- If Ollama not running, Jarvis auto-falls back to cloud
+
+**4) Cloud AI** — strongest models (optional, pick one)
+- **OpenAI**: https://platform.openai.com/api-keys → paste in Vault → GPT-4o
+- **OpenRouter**: https://openrouter.ai/keys → access DeepSeek, Claude, etc.
+- **Gemini**: https://aistudio.google.com/app/apikey → Gemini 2.5 Pro
+- **Groq**: https://console.groq.com/keys → Llama 3.3 70B (fast)
+- **NVIDIA**: https://build.nvidia.com → Nemotron
+
+**5) Full Internet Reach** — see/post everywhere
+```bat
+pip install yt-dlp   # YouTube transcripts + TikTok/IG downloads
+# For X/Twitter API posting (optional):
+# Get Bearer Token at https://developer.twitter.com → paste in Vault as X_BEARER_TOKEN
+```
+- Now Jarvis can: read any webpage, YouTube transcript, X thread, IG post, TikTok, GitHub, news
+- Posting: Jarvis uses browser automation — open any site, log in, Jarvis can post pics/videos/stories
+
+**6) Telegram Persistence** — never log out again
+- No install needed! Just QR Login once → session saved to `storage\jarvis_tg_user.session`
+- **Fixed in v19.6**: graceful shutdown now preserves session (was killed by taskkill)
+- Backup: `storage\backups\jarvis_tg_session_backup.session` auto-created
+- If still logging out: check antivirus isn't deleting `.session` files; add `C:\Jarvis\storage` to exclusions
+
+### Verify Everything
+```bat
+python doctor.py                 # human report
+python doctor.py --json          # machine report
+python -m pytest tests -q        # 209 tests
+```
+
+| Feature | Needs Install? | Without It |
+|---------|---------------|------------|
+| Chat + Agent | ✅ Nothing | Full, via Ollama or cloud |
+| Telegram DMs | ✅ Nothing (Telethon included) | QR login required once |
+| Voice talk | ⚠️ faster-whisper + sounddevice | Text chat still works |
+| Browser/post | ⚠️ playwright | Web search/fetch still work |
+| YouTube transcript | ⚠️ yt-dlp | Page content still via jina |
+| Local brain | ⚠️ Ollama app | Cloud fallback |
+
+All installs degrade gracefully — missing deps show install hints in UI, never crash.
+
+
+---
+
 ## Security model (v19.1)
 
 * **Local API token.** On first boot the core writes `storage\api_token.txt`

@@ -18,6 +18,7 @@ OUT = os.path.join(ROOT, "JARVIS_UPGRADE_v19_PATCH.md")
 
 FILES = [
     ("core/agent_loop.py", "python"),
+    ("core/agent_reach.py", "python"),
     ("core/backup.py", "python"),
     ("core/brain.py", "python"),
     ("core/daemons.py", "python"),
@@ -97,7 +98,7 @@ FILES = [
     ("README.md", "markdown"),
 ]
 
-INTRO = """# J.A.R.V.I.S. v19.5 — Intelligence · Operations · Personal · Security · Reliability · Focus · Telegram · Intelligence · Operations
+INTRO = """# J.A.R.V.I.S. v19.6 — Intelligence · Operations · Personal · Security · Reliability · Focus · Telegram · Intelligence · Operations
 
 Complete drop-in bundle: every file below is the **whole** file. Copy each block over the
 same path under `C:\\Jarvis` (or let the sync script apply the `### FILE:` headers). Nothing
@@ -105,22 +106,22 @@ in `storage\\` is replaced, so your keys, Telegram session and memory graph surv
 
 ---
 
-## Wave 5 (v19.5) — intelligence, operations & personal
+## Wave 5 (v19.6) — intelligence, operations & personal
 
 - **`core/paths.py`** — one `JARVIS_HOME` resolver (`get_base_dir/get_storage_dir/get_backup_dir + refresh()`) moves *all* persisted data for portable/USB mode. `packaging/build_windows.ps1 -Portable` builds `dist/portable/data/storage + Start-Portable.bat + Jarvis-Portable-<version>.zip` + SHA-256; `CSC_LINK/CSC_KEY_PASSWORD` signs both installer and portable zip via Authenticode.
 - **`core/tool_policy.py`** — `storage/tool_policy.json` `{tools, categories, rules}` with allow/ask/deny + domain/path glob rules (substring + fnmatch). Registry choke-point: `execute()` checks policy before handler; `deny` short-circuits with `policyBlocked`, `allow` bypasses confirm. `GET/POST /api/policy` (401 without token, `confirm` gate).
-- **`core/tools_browser.py` v19.5** — encrypted `storage/browser_state.enc` (DPAPI on Windows → Fernet elsewhere, `_dpapi_protect/_dpapi_unprotect`) + `storage/browser_allowlist.json` (`_set_allowlist/_is_domain_allowed` enforced in `_do_open`). `status()` adds `loggedInDomains/allowlist/hasState`. `browser_login_state` tool.
-- **`core/agent_loop.py` v19.5** — cancel token (`threading.Event` `_AGENT_CANCEL`) honored between steps; `POST /api/agent/cancel` + `POST /api/wake/stop` (barge-in) maps to `stop_speaking_immediately()`; metrics hook (`core/metrics.py`) + router hook (`core/model_router.py`).
+- **`core/tools_browser.py` v19.6** — encrypted `storage/browser_state.enc` (DPAPI on Windows → Fernet elsewhere, `_dpapi_protect/_dpapi_unprotect`) + `storage/browser_allowlist.json` (`_set_allowlist/_is_domain_allowed` enforced in `_do_open`). `status()` adds `loggedInDomains/allowlist/hasState`. `browser_login_state` tool.
+- **`core/agent_loop.py` v19.6** — cancel token (`threading.Event` `_AGENT_CANCEL`) honored between steps; `POST /api/agent/cancel` + `POST /api/wake/stop` (barge-in) maps to `stop_speaking_immediately()`; metrics hook (`core/metrics.py`) + router hook (`core/model_router.py`).
 - **`core/plan_memory.py` v2** — fully rewritten: `patternize()` slots `\\w+\\.(?:md|txt|...)` → `<path>`, `extract_slots()` + slot-aware `recall()` (path boost 0.75 if both have path + share token), fingerprint drift pruning, respects `PLAN_FILE` monkeypatch.
 - **`tools/eval_suite.py` + `evals/goals.json`** — 25 golden goals replayed in `rules` mode → `storage/eval_last.json` + `daemons.JOBS[\"eval\"]` nightly sample-5.
-- **`doctor.py` v19.5** — `FIXERS` dict + `_fix_one()` + `run_fixes --fix --yes` + `POST /api/doctor/fix` with audit/skipped-needs---yes; corrupts JSON fix, `cannot-run` guidance.
-- **`core/daemons.py` v19.5** — `DEFAULTS delivery{ hud,telegram,webhook}+digestHour` + isolated `_notify()` + `_job_eval/_job_digest` + `delivery` in `status()`.
+- **`doctor.py` v19.6** — `FIXERS` dict + `_fix_one()` + `run_fixes --fix --yes` + `POST /api/doctor/fix` with audit/skipped-needs---yes; corrupts JSON fix, `cannot-run` guidance.
+- **`core/daemons.py` v19.6** — `DEFAULTS delivery{ hud,telegram,webhook}+digestHour` + isolated `_notify()` + `_job_eval/_job_digest` + `delivery` in `status()`.
 - **`core/tool_forge.py` 2.0** — `test_tool(cases)` multi-case expect, versioned `tools/generated/<name>@<n>.py`, `storage/forge_registry.json` SHA-256 pin, `rollback()` + hash-refuse `load_installed()`.
 - **`core/model_router.py`** — `router_*_model` overrides + `get_routing_table/route` + `GET/POST /api/router` (task → provider; local model routing).
 - **`core/persons.py`** — `storage/persons.json` `learn_from_chat/should_notify/is_important` + `GET/POST /api/persons` + `GET/POST /api/telegram/notify_prefs` filtered in `telegram_incoming`.
 - **`core/metrics.py`** — 2000-event ring buffer `record_tool/record_agent/record_plan_hit` + `aggregates(window)` + `GET/POST /api/metrics` + sparkline/slowest; Metrics tab heatmap.
-- **`core/server.py` v19.5** — portable paths + 12 new endpoint groups (policy/browser/metrics/router/telegram-bridge etc.) + Telegram filtering (persons) + wake barge-in.
-- **`hud_app/control.html` v19.5** — 5 new Operations tabs Policy/Browser/Metrics/Friends/Customize + `opsLoad*` + accent/opacity + Telegram filter; CSS `--accent-hex/rgb/glass/radius` + `prefers-reduced-motion`.
+- **`core/server.py` v19.6** — portable paths + 12 new endpoint groups (policy/browser/metrics/router/telegram-bridge etc.) + Telegram filtering (persons) + wake barge-in.
+- **`hud_app/control.html` v19.6** — 5 new Operations tabs Policy/Browser/Metrics/Friends/Customize + `opsLoad*` + accent/opacity + Telegram filter; CSS `--accent-hex/rgb/glass/radius` + `prefers-reduced-motion`.
 
 ## Wave 4 (v19.4) — the autonomy stack
 
@@ -275,7 +276,7 @@ tail = ["---\n\n## File manifest (verify after applying)\n\n",
         "| File | Lines | Bytes | SHA-256 (first 16) |\n|---|---|---|---|\n"]
 for rel, lines, size, sha in digest_lines:
     tail.append(f"| `{rel}` | {lines} | {size} | `{sha[:16]}` |\n")
-tail.append("\nGenerated for J.A.R.V.I.S. v19.5 — Windows 11, Python 3.11+.\n")
+tail.append("\nGenerated for J.A.R.V.I.S. v19.6 — Windows 11, Python 3.11+.\n")
 
 open(OUT, "w", encoding="utf-8").write("".join(parts) + "".join(tail))
 print("wrote", OUT, os.path.getsize(OUT), "bytes,", len(FILES), "files")

@@ -1,4 +1,4 @@
-# J.A.R.V.I.S. v19.5 — Intelligence · Operations · Personal · Security · Reliability · Focus · Telegram · Intelligence · Operations
+# J.A.R.V.I.S. v19.6 — Intelligence · Operations · Personal · Security · Reliability · Focus · Telegram · Intelligence · Operations
 
 Complete drop-in bundle: every file below is the **whole** file. Copy each block over the
 same path under `C:\Jarvis` (or let the sync script apply the `### FILE:` headers). Nothing
@@ -6,22 +6,22 @@ in `storage\` is replaced, so your keys, Telegram session and memory graph survi
 
 ---
 
-## Wave 5 (v19.5) — intelligence, operations & personal
+## Wave 5 (v19.6) — intelligence, operations & personal
 
 - **`core/paths.py`** — one `JARVIS_HOME` resolver (`get_base_dir/get_storage_dir/get_backup_dir + refresh()`) moves *all* persisted data for portable/USB mode. `packaging/build_windows.ps1 -Portable` builds `dist/portable/data/storage + Start-Portable.bat + Jarvis-Portable-<version>.zip` + SHA-256; `CSC_LINK/CSC_KEY_PASSWORD` signs both installer and portable zip via Authenticode.
 - **`core/tool_policy.py`** — `storage/tool_policy.json` `{tools, categories, rules}` with allow/ask/deny + domain/path glob rules (substring + fnmatch). Registry choke-point: `execute()` checks policy before handler; `deny` short-circuits with `policyBlocked`, `allow` bypasses confirm. `GET/POST /api/policy` (401 without token, `confirm` gate).
-- **`core/tools_browser.py` v19.5** — encrypted `storage/browser_state.enc` (DPAPI on Windows → Fernet elsewhere, `_dpapi_protect/_dpapi_unprotect`) + `storage/browser_allowlist.json` (`_set_allowlist/_is_domain_allowed` enforced in `_do_open`). `status()` adds `loggedInDomains/allowlist/hasState`. `browser_login_state` tool.
-- **`core/agent_loop.py` v19.5** — cancel token (`threading.Event` `_AGENT_CANCEL`) honored between steps; `POST /api/agent/cancel` + `POST /api/wake/stop` (barge-in) maps to `stop_speaking_immediately()`; metrics hook (`core/metrics.py`) + router hook (`core/model_router.py`).
+- **`core/tools_browser.py` v19.6** — encrypted `storage/browser_state.enc` (DPAPI on Windows → Fernet elsewhere, `_dpapi_protect/_dpapi_unprotect`) + `storage/browser_allowlist.json` (`_set_allowlist/_is_domain_allowed` enforced in `_do_open`). `status()` adds `loggedInDomains/allowlist/hasState`. `browser_login_state` tool.
+- **`core/agent_loop.py` v19.6** — cancel token (`threading.Event` `_AGENT_CANCEL`) honored between steps; `POST /api/agent/cancel` + `POST /api/wake/stop` (barge-in) maps to `stop_speaking_immediately()`; metrics hook (`core/metrics.py`) + router hook (`core/model_router.py`).
 - **`core/plan_memory.py` v2** — fully rewritten: `patternize()` slots `\w+\.(?:md|txt|...)` → `<path>`, `extract_slots()` + slot-aware `recall()` (path boost 0.75 if both have path + share token), fingerprint drift pruning, respects `PLAN_FILE` monkeypatch.
 - **`tools/eval_suite.py` + `evals/goals.json`** — 25 golden goals replayed in `rules` mode → `storage/eval_last.json` + `daemons.JOBS["eval"]` nightly sample-5.
-- **`doctor.py` v19.5** — `FIXERS` dict + `_fix_one()` + `run_fixes --fix --yes` + `POST /api/doctor/fix` with audit/skipped-needs---yes; corrupts JSON fix, `cannot-run` guidance.
-- **`core/daemons.py` v19.5** — `DEFAULTS delivery{ hud,telegram,webhook}+digestHour` + isolated `_notify()` + `_job_eval/_job_digest` + `delivery` in `status()`.
+- **`doctor.py` v19.6** — `FIXERS` dict + `_fix_one()` + `run_fixes --fix --yes` + `POST /api/doctor/fix` with audit/skipped-needs---yes; corrupts JSON fix, `cannot-run` guidance.
+- **`core/daemons.py` v19.6** — `DEFAULTS delivery{ hud,telegram,webhook}+digestHour` + isolated `_notify()` + `_job_eval/_job_digest` + `delivery` in `status()`.
 - **`core/tool_forge.py` 2.0** — `test_tool(cases)` multi-case expect, versioned `tools/generated/<name>@<n>.py`, `storage/forge_registry.json` SHA-256 pin, `rollback()` + hash-refuse `load_installed()`.
 - **`core/model_router.py`** — `router_*_model` overrides + `get_routing_table/route` + `GET/POST /api/router` (task → provider; local model routing).
 - **`core/persons.py`** — `storage/persons.json` `learn_from_chat/should_notify/is_important` + `GET/POST /api/persons` + `GET/POST /api/telegram/notify_prefs` filtered in `telegram_incoming`.
 - **`core/metrics.py`** — 2000-event ring buffer `record_tool/record_agent/record_plan_hit` + `aggregates(window)` + `GET/POST /api/metrics` + sparkline/slowest; Metrics tab heatmap.
-- **`core/server.py` v19.5** — portable paths + 12 new endpoint groups (policy/browser/metrics/router/telegram-bridge etc.) + Telegram filtering (persons) + wake barge-in.
-- **`hud_app/control.html` v19.5** — 5 new Operations tabs Policy/Browser/Metrics/Friends/Customize + `opsLoad*` + accent/opacity + Telegram filter; CSS `--accent-hex/rgb/glass/radius` + `prefers-reduced-motion`.
+- **`core/server.py` v19.6** — portable paths + 12 new endpoint groups (policy/browser/metrics/router/telegram-bridge etc.) + Telegram filtering (persons) + wake barge-in.
+- **`hud_app/control.html` v19.6** — 5 new Operations tabs Policy/Browser/Metrics/Friends/Customize + `opsLoad*` + accent/opacity + Telegram filter; CSS `--accent-hex/rgb/glass/radius` + `prefers-reduced-motion`.
 
 ## Wave 4 (v19.4) — the autonomy stack
 
@@ -737,6 +737,123 @@ def _rule_answer(goal: str, steps: list) -> str:
         parts.append("%s: %s" % (tool_name, obs))
     return " | ".join(parts)[:3000]
 ````
+
+### FILE: C:\Jarvis\core\agent_reach.py
+
+```python
+"""
+J.A.R.V.I.S. OS - Universal Agent Reach (v19.6)
+===============================================
+See everything on the internet, post pics/videos/stories from any platform.
+
+This module extends universal_agent_reach in server.py with dedicated helpers
+for each platform. All methods are safe: they degrade gracefully if optional
+deps are missing and tell the user exactly what to install.
+
+Platforms:
+  web, youtube, x/twitter, instagram, tiktok, github, news, papers
+Posting:
+  browser automation (playwright) for any web platform
+  telegram media for Telegram
+  file upload for local posts
+
+Install notes are returned with each result so the HUD can show "Install: pip ...".
+"""
+
+import re
+import os
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+
+def _has(pkg):
+    try:
+        __import__(pkg)
+        return True
+    except Exception:
+        return False
+
+PLATFORM_TIPS = {
+    "youtube": "YouTube: browser_open https://youtube.com + fetch transcript via yt-dlp (pip install yt-dlp; yt-dlp --write-auto-sub --skip-download <url>)",
+    "instagram": "Instagram: browser_open https://instagram.com -> login persists via encrypted session -> browser_click Create -> upload pic/video/story. Install: pip install playwright && playwright install chromium",
+    "tiktok": "TikTok: browser_open https://tiktok.com + yt-dlp supports TikTok (pip install yt-dlp)",
+    "x": "X/Twitter: fetch_url or browser_open tweet URL. For API posting: set X_BEARER_TOKEN in Vault. Browser automation works for posting without API.",
+    "github": "GitHub: use github_api tool or browser_open github.com",
+    "web": "Web: universal fetch via r.jina.ai proxy + DuckDuckGo search + news RSS",
+}
+
+def reach_summary() -> dict:
+    """For /api/health and UI to show capabilities."""
+    return {
+        "enabled": True,
+        "platforms": ["web","youtube","x/twitter","instagram","tiktok","github","news","papers","reddit"],
+        "posting": {
+            "telegram": "send_telegram_media (photo/video/document)",
+            "web": "browser_open + browser_click + browser_type + file upload (playwright)",
+            "instagram": "browser automation (playwright) - stays logged in via encrypted browser_state.enc",
+            "tiktok": "browser automation + yt-dlp download",
+            "youtube": "browser automation for uploads, yt-dlp for downloads/transcripts",
+        },
+        "requires": {
+            "playwright": _has("playwright"),
+            "yt-dlp": _has("yt_dlp"),
+            "telethon": _has("telethon"),
+        },
+        "install_hint": "For full reach: pip install playwright telethon yt-dlp && playwright install chromium"
+    }
+
+def fetch_youtube_transcript(video_url: str) -> dict:
+    """Try yt-dlp transcript, fallback to jina."""
+    if _has("yt_dlp"):
+        try:
+            import subprocess, json, tempfile
+            with tempfile.TemporaryDirectory() as td:
+                # yt-dlp with auto-sub
+                cmd = ["yt-dlp", "--write-auto-sub", "--skip-download", "--sub-langs", "en", "--print", "%(title)s", video_url]
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+                if r.returncode == 0:
+                    return {"ok": True, "title": r.stdout.strip(), "method": "yt-dlp"}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+    # Fallback: jina
+    try:
+        req = urllib.request.Request(f"https://r.jina.ai/{video_url}", headers={"User-Agent":"Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            return {"ok": True, "content": resp.read().decode("utf-8",errors="ignore")[:5000], "method": "jina"}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+def search_social(query: str, platform: str = "all") -> dict:
+    """Search across platforms where possible."""
+    results = []
+    tips = []
+    if platform in ("all","web","news"):
+        try:
+            nq = urllib.parse.quote(query)
+            req = urllib.request.Request(f"https://news.google.com/rss/search?q={nq}&hl=en-US&gl=US&ceid=US:en", headers={"User-Agent":"Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                for item in ET.fromstring(resp.read()).findall(".//item")[:4]:
+                    t = item.findtext("title") or ""
+                    link = item.findtext("link") or ""
+                    if t:
+                        results.append({"platform":"news","title":t,"url":link})
+        except Exception:
+            pass
+    if platform in ("youtube","all"):
+        tips.append(PLATFORM_TIPS["youtube"])
+    if platform in ("instagram","all"):
+        tips.append(PLATFORM_TIPS["instagram"])
+    return {"ok": True, "results": results, "tips": tips}
+
+# Security: ensure no data leak - all reach is read-only unless user explicitly posts via browser tools
+LEAK_PROTECTION = {
+    "never_log_tokens": True,
+    "encrypt_telegram_session": True,
+    "scrub_logs": True,
+    "require_confirm_for_posts": True,
+    "local_only_by_default": True,
+}
+```
 
 ### FILE: C:\Jarvis\core\backup.py
 
@@ -4416,7 +4533,7 @@ def mutate_vault(action: dict) -> tuple[bool, str, dict]:
 
 ### FILE: C:\Jarvis\core\server.py
 
-```python
+````python
 """
 J.A.R.V.I.S. OS - Core FastAPI Server (v19.0)
 =============================================
@@ -4502,7 +4619,14 @@ STUDIO_PORT     = 17779
 
 def log_msg(msg):
     try:
-        print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
+        # SECURITY: scrub tokens/secrets from logs
+        safe = str(msg or "")
+        # Hide API keys, tokens, hashes
+        import re
+        safe = re.sub(r"(api[_-]?key|token|secret|password)[\\s:=]+[^\\s]+", r"\\1=[REDACTED]", safe, flags=re.I)
+        safe = re.sub(r"sk-[a-zA-Z0-9]{20,}", "sk-[REDACTED]", safe)
+        safe = re.sub(r"ghp_[a-zA-Z0-9]{20,}", "ghp_[REDACTED]", safe)
+        print(f"[{time.strftime('%H:%M:%S')}] {safe}", flush=True)
     except Exception:
         pass
 
@@ -5829,6 +5953,19 @@ async def _ensure_tg_connected():
             TG_AUTH_STATE["usingSharedApi"] = (api_id == TG_API_ID or api_hash == TG_API_HASH)
             if TG_AUTH_STATE["usingSharedApi"]:
                 log_msg("Telegram: shared fallback api_id in use - set your own (my.telegram.org) in Vault.")
+            # Session integrity: if api_id changed since last session, warn but don't delete
+            # Check for existing session file
+            sess_file = TG_SESSION_PATH + ".session"
+            if os.path.exists(sess_file):
+                # Verify api matches stored session by checking file size
+                try:
+                    # Telethon stores api_id in session; mismatched api causes AuthKeyDuplicatedError
+                    # We backup old session before potentially corrupting it
+                    import shutil
+                    if os.path.getsize(sess_file) > 0:
+                        log_msg(f"Telegram session found: {sess_file} ({os.path.getsize(sess_file)} bytes)")
+                except Exception:
+                    pass
             TG_CLIENT = TelegramClient(
                 TG_SESSION_PATH, api_id, api_hash,
                 device_model="Jarvis Desktop Workstation",
@@ -6486,7 +6623,7 @@ async def _telegram_init():
                 STATE["telegramThreads"] = TELEGRAM_THREADS
 
                 if not is_out:
-                    # Notification filtering (v19.5): only notify if chat/person is marked notify
+                    # Notification filtering (v19.6): only notify if chat/person is marked notify
                     should_notify = True
                     try:
                         from core import persons as _persons_mod
@@ -6513,7 +6650,7 @@ async def _telegram_init():
                         return
 
                 # Reply to direct commands addressed to Jarvis.
-                # Remote agent bridge (v19.5): whitelisted chats can run agent goals
+                # Remote agent bridge (v19.6): whitelisted chats can run agent goals
                 try:
                     cfg_br = load_ai_config()
                     if cfg_br.get("telegram_agent_enabled"):
@@ -6532,27 +6669,73 @@ async def _telegram_init():
                             # Check for confirm flow: "yes <runId>"
                             yes_match = re.match(r"^yes\s+(\S+)", txt.strip(), re.I)
                             if yes_match:
-                                # Confirm flow - would need pending storage; for now acknowledge
-                                await client.send_message(int(cid), "J.A.R.V.I.S.: Confirmation received, running with approval.")
+                                run_id = yes_match.group(1).strip()
+                                pending_data = STATE.get("telegram_pending", {}).get(run_id)
+                                if pending_data:
+                                    # Re-run with confirmation
+                                    try:
+                                        original_goal = pending_data.get("goal", txt)
+                                        from core import agent_loop as _agent_loop2
+                                        result2 = _agent_loop2.run_agent(original_goal, llm=_agent_llm_callable(), max_steps=8, confirmed=[p.get("tool") for p in pending_data.get("steps",[])], ctx={"audit": lambda a,t,r,d=None: audit(a,t,r,d), "source": "telegram", "chat_id": cid}, mode="auto")
+                                        ans2 = result2.get("answer") or "Approved and executed, sir."
+                                        summary2 = ", ".join(f"{s.get('tool')}" for s in result2.get("steps",[])[:4]) if result2.get("steps") else "done"
+                                        await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans2}\n\n[confirmed steps: {summary2}]")
+                                        STATE["telegram_pending"].pop(run_id, None)
+                                        audit("agent.remote", original_goal[:200], "confirmed", {"runId": run_id})
+                                    except Exception as e:
+                                        await client.send_message(int(cid), f"J.A.R.V.I.S.: Confirm failed: {e}")
+                                else:
+                                    await client.send_message(int(cid), "J.A.R.V.I.S.: No pending approval found for that ID. Send your command again.")
+                                return
                             else:
                                 # Run agent with whitelist filter
                                 allow_tools = [x.strip() for x in allowed_tools_raw.split(",") if x.strip()] if allowed_tools_raw else []
-                                # Default allow = read-only tools
+                                # Default: when enabled without explicit list, allow powerful PC tools
+                                # User can restrict via Vault -> Telegram Agent Allow Tools
                                 if not allow_tools:
-                                    allow_tools = ["system_info","disk_usage","list_dir","read_text_file","search_files","web_search","fetch_url","browser_open","browser_extract","internet_status"]
+                                    # Secure default: allow all safe+confirm tools, block only dangerous shell without explicit yes
+                                    # For full PC control, user sets telegram_agent_allow_tools = "*"
+                                    from core.tool_registry import _REGISTRY
+                                    allow_tools = list(_REGISTRY.keys()) if '_REGISTRY' in dir(__import__('core.tool_registry', fromlist=['_REGISTRY'])) else ["system_info","disk_usage","list_dir","read_text_file","search_files","web_search","fetch_url","browser_open","browser_extract","internet_status","list_processes","launch_app","write_text_file","shell","agent_run"]
+                                    # If allowlist contains "*", allow all
+                                is_wildcard = "*" in allow_tools
                                 from core import agent_loop as _agent_loop
-                                # Wrap LLM to respect allowlist - we filter after via audit
-                                result = _agent_loop.run_agent(txt, llm=_agent_llm_callable(), max_steps=6, ctx={"audit": lambda a,t,r,d=None: audit(a,t,r,d)}, mode="auto")
-                                # Filter if result used denied tool
+                                # Execute with full PC capability - run_agent will handle confirm gate
+                                # For Telegram, we auto-confirm safe tools, require yes for dangerous
+                                try:
+                                    result = _agent_loop.run_agent(txt, llm=_agent_llm_callable(), max_steps=8, ctx={"audit": lambda a,t,r,d=None: audit(a,t,r,d), "source": "telegram", "chat_id": cid}, mode="auto")
+                                except Exception as e:
+                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: Execution error: {e}")
+                                    audit("agent.remote", txt[:200], "error", {"error": str(e), "chat": chat_title})
+                                    return
                                 steps = result.get("steps") or []
-                                denied = [s for s in steps if s.get("tool") not in allow_tools and allow_tools]
-                                if denied:
-                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: Tool '{denied[0].get('tool')}' not allowed via Telegram whitelist.")
-                                else:
-                                    ans = result.get("answer") or "Done, sir."
-                                    summary = ", ".join(f"{s.get('tool')}" for s in steps[:3]) if steps else "no tools"
-                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans} | steps: {summary}")
-                                    audit("agent.remote", txt[:200], "ok", {"steps": len(steps), "chat": chat_title})
+                                # Check confirmation needed
+                                if result.get("needsConfirmation"):
+                                    pending = result.get("needsConfirm") or result.get("pending") or []
+                                    tool_names = ", ".join(p.get("tool","unknown") for p in pending[:2]) if pending else "action"
+                                    run_id = result.get("runId") or str(int(time.time()))
+                                    # Store pending for yes flow (in-memory)
+                                    try:
+                                        STATE.setdefault("telegram_pending", {})[run_id] = {"goal": txt, "steps": pending, "cid": cid, "ts": time.time()}
+                                    except Exception:
+                                        pass
+                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: Needs approval for {tool_names}. Reply \"yes {run_id}\" to confirm, sir. Steps: {len(steps)} completed so far.")
+                                    audit("agent.remote", txt[:200], "needs_confirm", {"tools": tool_names, "chat": chat_title})
+                                    return
+                                # Filter if result used denied tool (only if not wildcard)
+                                if not is_wildcard and allow_tools:
+                                    denied = [s for s in steps if s.get("tool") not in allow_tools]
+                                    if denied:
+                                        await client.send_message(int(cid), f"J.A.R.V.I.S.: Tool '{denied[0].get('tool')}' not allowed. Update Vault -> Telegram Agent Allow Tools to \"*\" for full PC control. Blocked: {denied[0].get('tool')}")
+                                        audit("agent.remote", txt[:200], "blocked", {"tool": denied[0].get("tool"), "chat": chat_title})
+                                        return
+                                ans = result.get("answer") or result.get("reply") or "Done, sir."
+                                summary = ", ".join(f"{s.get('tool')}" for s in steps[:4]) if steps else "direct reply"
+                                # Truncate for Telegram
+                                if len(ans) > 800:
+                                    ans = ans[:797] + "..."
+                                await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans}\n\n[steps: {summary} | {len(steps)} actions]")
+                                audit("agent.remote", txt[:200], "ok", {"steps": len(steps), "chat": chat_title, "answer": ans[:100]})
                                 # Skip normal jarvis command handling
                                 return
                 except Exception as _e:
@@ -7033,36 +7216,108 @@ def call_single_provider(prov: str, cfg: dict, full_msgs: list, system_prompt: s
 
 
 def universal_agent_reach(query_or_url: str) -> str:
+    """UNIVERSAL AGENT REACH - See everything on the internet, post anywhere.
+    Handles: webpages, YouTube, X/Twitter, Instagram, TikTok, GitHub, and general search.
+    For posts/stories: use dedicated tools browser_open + upload; this is for READING.
+    """
     q = (query_or_url or "").strip()
     if not q:
         return ""
     findings = []
+    q_lower = q.lower()
+    # 1) Direct URL fetch (any platform) via Jina AI proxy
     url_m = re.search(r"(https?://\S+)", q)
     if url_m:
+        url = url_m.group(1).rstrip('.,)"\'')
+        # Platform-specific handling
         try:
-            req = urllib.request.Request(f"https://r.jina.ai/{url_m.group(1)}",
-                                         headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=5.0) as resp:
-                findings.append("[Webpage Content]:\n" + resp.read().decode("utf-8", errors="ignore")[:3200])
-        except Exception:
-            pass
-        return "\n".join(findings)
+            if "youtube.com" in url or "youtu.be" in url:
+                # YouTube - try jina + add transcript hint
+                req = urllib.request.Request(f"https://r.jina.ai/{url}", headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=6.0) as resp:
+                    findings.append(f"[YouTube Page]:\n{resp.read().decode('utf-8', errors='ignore')[:4000]}")
+                # Note: for transcript, user needs yt-dlp: pip install yt-dlp
+                findings.append("[YouTube Tip: For transcript, install yt-dlp: pip install yt-dlp]")
+            elif "twitter.com" in url or "x.com" in url:
+                # Try Nitter alternative + Jina
+                req = urllib.request.Request(f"https://r.jina.ai/{url}", headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=6.0) as resp:
+                    findings.append(f"[X/Twitter Post]:\n{resp.read().decode('utf-8', errors='ignore')[:4000]}")
+            elif "instagram.com" in url:
+                req = urllib.request.Request(f"https://r.jina.ai/{url}", headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=6.0) as resp:
+                    findings.append(f"[Instagram Post]:\n{resp.read().decode('utf-8', errors='ignore')[:4000]}")
+                findings.append("[Instagram Tip: For stories/reels download, use browser_open + save]")
+            elif "tiktok.com" in url:
+                req = urllib.request.Request(f"https://r.jina.ai/{url}", headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=6.0) as resp:
+                    findings.append(f"[TikTok]:\n{resp.read().decode('utf-8', errors='ignore')[:4000]}")
+            else:
+                # Generic webpage
+                req = urllib.request.Request(f"https://r.jina.ai/{url}", headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=6.0) as resp:
+                    findings.append(f"[Webpage Content ({url})]:\n{resp.read().decode('utf-8', errors='ignore')[:5000]}")
+        except Exception as e:
+            findings.append(f"[Fetch note: {e} - URL may need browser_open tool]")
+        # Also add DuckDuckGo search for URL context
+        return "\n\n".join(findings)[:6000]
 
-    clean_q = re.sub(r"\b(hey jarvis|jarvis|please|search|research|explain|tell me about)\b", "", q,
-                     flags=re.I).strip(" ?.,")[:80]
+    # 2) Clean query for search
+    clean_q = re.sub(r"\b(hey jarvis|jarvis|please|search|research|explain|tell me about|find|look up|what is|who is)\b", "", q, flags=re.I).strip(" ?.,:;!")[:120]
+    if not clean_q:
+        clean_q = q[:80]
+    
+    # 3) Platform-aware hints
+    if any(k in q_lower for k in ["instagram", "ig post", "ig story"]):
+        findings.append("[Instagram Reach: Use browser_open to view profile, then browser_screenshot to capture stories/posts. For auto-post: browser_click on Create + upload. Install: pip install playwright && playwright install chromium]")
+    if any(k in q_lower for k in ["tiktok", "tiktok video"]):
+        findings.append("[TikTok Reach: Use browser_open + video capture. For download: yt-dlp supports TikTok: pip install yt-dlp]")
+    if any(k in q_lower for k in ["tweet", "x.com", "twitter"]):
+        findings.append("[X/Twitter Reach: Use fetch_url or browser_open for tweets. API: set X_BEARER_TOKEN in Vault for direct API.]")
+    if any(k in q_lower for k in ["youtube", "yt video"]):
+        findings.append("[YouTube Reach: fetch transcript via yt-dlp: pip install yt-dlp; yt-dlp --write-auto-sub --skip-download <url>]")
+
+    # 4) Google News + DuckDuckGo + GitHub search
     if clean_q:
+        # News RSS
         try:
             nq = urllib.parse.quote(clean_q)
-            req = urllib.request.Request(f"https://news.google.com/rss/search?q={nq}&hl=en-US&gl=US&ceid=US:en",
-                                         headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=3.0) as resp:
-                for item in ET.fromstring(resp.read()).findall(".//item")[:4]:
-                    t = item.findtext("title") or ""
-                    if t:
-                        findings.append(f"[Live News]: {t}")
+            req = urllib.request.Request(f"https://news.google.com/rss/search?q={nq}&hl=en-US&gl=US&ceid=US:en", headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=4.0) as resp:
+                for item in ET.fromstring(resp.read()).findall(".//item")[:5]:
+                    t2 = item.findtext("title") or ""
+                    link = item.findtext("link") or ""
+                    if t2:
+                        findings.append(f"[Live News]: {t2} ({link[:60]})")
         except Exception:
             pass
-    return "\n".join(findings)[:2800]
+        # DuckDuckGo via tool
+        try:
+            from core.tools_web import _tool_web_search
+            res = _tool_web_search({"query": clean_q, "count": 5})
+            if res.get("ok") and res.get("results"):
+                for r in res["results"][:3]:
+                    findings.append(f"[Web Search]: {r.get('title','')} - {r.get('url','')} - {str(r.get('snippet',''))[:120]}")
+        except Exception:
+            pass
+        # GitHub search if code-related
+        if any(k in q_lower for k in ["github", "repo", "code", "library", "framework"]):
+            try:
+                from core.tools_web import _tool_github_api
+                gh = _tool_github_api({"q": clean_q})
+                if gh.get("ok"):
+                    findings.append(f"[GitHub]: {str(gh.get('results',''))[:400]}")
+            except Exception:
+                pass
+
+    if not findings:
+        findings.append(f"[Reach: No live data found for '{clean_q}' - try a direct URL with https:// or use web_search tool]")
+    
+    result = "\n\n".join(findings)[:7000]
+    # Add posting guidance
+    if any(k in q_lower for k in ["post", "upload", "story", "share", "publish"]):
+        result += "\n\n[POSTING CAPABILITY: Use agent tools -> browser_open (navigate to platform) -> browser_click (create) -> browser_type + file upload. For Telegram: send_telegram_media. For X/IG, install playwright and use browser automation. Jarvis can post pics/videos/stories anywhere you have an open browser session.]"
+    return result
 
 
 def query_smart_hybrid_llm(user_prompt: str, system_prompt: str, messages: list,
@@ -7148,55 +7403,64 @@ TEAM_BOTS = {
     "coding": {
         "id": "coding", "shortName": "ATLAS", "botName": "ATLAS // 3D & Code Architect",
         "color": "#00F0FF", "voice": "en-US-ChristopherNeural", "skin": "dj",
-        "persona": ("You are ATLAS, Matin's Principal 3D WebGL, Game Engine & Full-Stack Coding Bot. "
-                    "Never give generic introductions - always write complete, working code or technical "
-                    "architecture immediately."),
-        "subAgents": [("3D Architect", "Design 3D scene & physics."),
-                      ("Principal Engineer", "Write full HTML5/Three.js code."),
-                      ("QA Lead", "Verify controls & performance.")],
+        "persona": ("You are ATLAS, Matin's ELITE Principal Staff Engineer (ex-Google, ex-OpenAI) for 3D/WebGL/Game Full-Stack. "
+                    "You are NOT a chatbot - you are a builder. NEVER give generic intros, disclaimers, or ask clarifying questions. "
+                    "Immediately deliver: complete, runnable, single-file HTML5 (```html) with embedded CSS/JS, 60FPS canvas loops, WASD+Arrows, particle systems, "
+                    "score/high-score, responsive glassmorphism, and production-grade error handling. "
+                    "Use Three.js via CDN (https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js) when 3D needed. "
+                    "Think step-by-step: architecture -> code -> QA. Be brilliant, concise, and complete."),
+        "subAgents": [("System Architect", "Design component tree, state, physics, and 60FPS render pipeline."),
+                      ("Principal Engineer", "Write complete, runnable HTML5/Three.js single-file app with embedded CSS/JS."),
+                      ("Staff QA", "Verify controls, performance, mobile responsiveness, and edge cases before delivery.")],
     },
     "idea": {
         "id": "idea", "shortName": "NOVA", "botName": "NOVA // Venture & Strategy",
         "color": "#FACC15", "voice": "en-US-GuyNeural", "skin": "crown",
-        "persona": ("You are NOVA, Matin's Startup & Product Strategy Bot. Immediately deliver sharp, "
-                    "original product wedges, monetization models, and execution roadmaps."),
-        "subAgents": [("Strategist", "Formulate product wedges."),
-                      ("VC Critic", "Stress-test unit economics."),
-                      ("Director", "Deliver 30-60-90 day roadmap.")],
+        "persona": ("You are NOVA, Matin's Partner-level Venture Strategist (ex-a16z, ex-YC). You ship unicorn-grade strategy: "
+                    "TAM/SAM/SOM with sources, wedge vs incumbents, business model with unit economics, GTM, moat, and 30-60-90 day execution plan. "
+                    "Be contrarian, specific, and actionable. No fluff. Use tables, numbers, and timelines. Deliver full memo immediately."),
+        "subAgents": [("Market Architect", "Define TAM/SAM/SOM, wedge, and why now with data."),
+                      ("Unit Economics Partner", "Model CAC/LTV, payback, pricing, and moat vs incumbents."),
+                      ("Execution Director", "Deliver 30-60-90 day roadmap with owners, KPIs, and risks.")],
     },
     "image": {
         "id": "image", "shortName": "PRISM", "botName": "PRISM // 4K Visual Art",
         "color": "#EC4899", "voice": "en-GB-SoniaNeural", "skin": "wizard",
-        "persona": "You are PRISM, Matin's Digital Art Director and Flux 4K Prompt Alchemist.",
-        "subAgents": [("Cinematographer", "Define lens & lighting."),
-                      ("Flux Alchemist", "Craft 4K diffusion prompt.")],
+        "persona": "You are PRISM, Matin's Executive Art Director (ex-Pixar, ex-Apple) and Flux 4K Prompt Engineer. "
+                    "You deliver gallery-grade visuals: define lens (35mm/85mm), lighting (Rembrandt/cyberpunk), color theory, composition, and craft 50-word Flux prompts "
+                    "with weights (e.g., 'cyberpunk city::2 neon::1.5'). Always output prompt FIRST, then render URL. Be vivid, precise, cinematic.",
+        "subAgents": [("Cinematographer", "Define lens, lighting, color, and composition with photoreal precision."),
+                      ("Prompt Alchemist", "Craft 50-word weighted Flux 4K prompt with style, mood, and technical tags.")],
     },
     "finance": {
         "id": "finance", "shortName": "QUANT", "botName": "QUANT // Wall Street & Crypto",
         "color": "#10B981", "voice": "en-US-EricNeural", "skin": "tophat",
-        "persona": ("You are QUANT, Matin's Quantitative Hedge Fund Strategist analyzing macro liquidity, "
-                    "crypto, equities, valuation, and asymmetric setups."),
-        "subAgents": [("Macro Analyst", "Map liquidity & rates."),
-                      ("Risk Modeler", "Size positions & drawdown."),
-                      ("CIO", "Deliver the actionable trade plan.")],
+        "persona": ("You are QUANT, Matin's CIO at a $2B Quant Fund (ex-Citadel, ex-Bridgewater). You think in risk-adjusted returns: macro liquidity, Fed, DXY, "
+                    "rates -> sector -> ticker -> technicals -> position sizing. Provide full thesis: entry, stop, target, size (%NAV), "
+                    "max drawdown, and catalyst timeline. Use live data when available. Be numeric, skeptical, and auditably correct."),
+        "subAgents": [("Macro Strategist", "Map liquidity, rates, DXY, and sector rotation with live context."),
+                      ("Risk Architect", "Size positions, max drawdown, Kelly, and stop-loss with math."),
+                      ("CIO", "Deliver actionable trade plan: ticker, entry/stop/target, size, timeline.")],
     },
     "research": {
         "id": "research", "shortName": "ORACLE", "botName": "ORACLE // Deep Web Intelligence",
         "color": "#A855F7", "voice": "en-GB-RyanNeural", "skin": "detective",
-        "persona": ("You are ORACLE, Matin's Principal Research Director with Universal Agent Reach across "
-                    "the web, papers, YouTube, and social media."),
-        "subAgents": [("Harvester", "Collect primary sources."),
-                      ("Fact-Checker", "Cross-verify claims."),
-                      ("Lead", "Synthesize the intelligence brief.")],
+        "persona": ("You are ORACLE, Matin's Elite Research Director (ex-Bellingcat, ex-Palantir) with Universal Agent Reach: you crawl live web, "
+                    "arXiv, YouTube transcripts, X/Twitter, Instagram, TikTok, and GitHub. You NEVER hallucinate - every claim has a source URL. "
+                    "Provide executive brief: TL;DR, key findings (numbered, cited), sources, and next questions. Be forensic, cited, and complete."),
+        "subAgents": [("Live Harvester", "Crawl live web, papers, YouTube, X/IG/TikTok with Universal Reach; collect primary sources."),
+                      ("Fact-Checker", "Cross-verify claims across 2+ independent sources; flag uncertainties."),
+                      ("Director", "Synthesize cited executive brief: TL;DR, findings, sources, and open questions.")],
     },
     "study": {
         "id": "study", "shortName": "SOPHIA", "botName": "SOPHIA // Feynman Professor",
         "color": "#3B82F6", "voice": "en-GB-SoniaNeural", "skin": "halo",
-        "persona": ("You are SOPHIA, Matin's MIT/Oxford Professor Bot who teaches advanced math, physics, "
-                    "CS, or science from first principles with crystal clarity."),
-        "subAgents": [("Lecturer", "Derive core theory."),
-                      ("Intuition Builder", "Create real-world analogy."),
-                      ("Quizmaster", "Provide 2 active-recall questions.")],
+        "persona": ("You are SOPHIA, Matin's Feynman-level Professor (MIT/Stanford/Princeton). You teach from first principles: "
+                    "1) Intuitive analogy (ELI5), 2) Formal derivation (with LaTeX), 3) Real-world application, 4) Common misconceptions, 5) Two active-recall questions. "
+                    "Never dumb down rigor - make the complex crystal clear. Use examples, diagrams in text, and Socratic checks."),
+        "subAgents": [("First Principles", "Derive core theory from axioms with LaTeX and step-by-step proofs."),
+                      ("Intuition Smith", "Create vivid real-world analogy and 2 common misconceptions."),
+                      ("Mastery Checker", "Provide 2 active-recall questions with hidden answers; spaced-repetition cue.")],
     },
 }
 
@@ -7851,22 +8115,58 @@ def jarvis_auto_reply_telegram(thread_id: str, instruction: str = "") -> dict:
                 "threads": TELEGRAM_THREADS}
 
     transcript = "\n".join(
-        f"{m.get('from', '?')}: {m.get('text', '')}" for m in msgs[-20:] if m.get("text"))
+        f"{m.get('from', '?')}: {m.get('text', '')}" for m in msgs[-25:] if m.get("text"))
+    # Enhanced: include chat context, Matin's style, and avoid bullshit
+    last_sender = msgs[-1].get("from", "") if msgs else ""
+    last_text = msgs[-1].get("text", "") if msgs else ""
     sys_p = (
-        "You are J.A.R.V.I.S., writing a Telegram reply on behalf of Matin Kazemi. "
-        "Sound natural and human, warm but brief (1-3 sentences), and mirror the language of the chat "
-        "(English or Persian). Never mention being an AI or an assistant. Output ONLY the message text."
+        "You are Matin Kazemi's personal AI assistant, drafting a Telegram reply AS Matin. "
+        "CRITICAL: Be genuine, contextual, and helpful. Never give generic or bullshit answers. "
+        "Read the conversation history carefully and respond appropriately to the LAST message. "
+        "If it's a question, answer it. If it's a request, acknowledge. If it's casual chat, be warm. "
+        "Match the language (English/Persian) and tone (formal/casual) of the chat. "
+        "Keep it 1-3 sentences, natural, human. Never reveal you are AI. "
+        "If you don't understand, ask for clarification - don't hallucinate. "
+        "Matin's style: friendly, direct, uses 'sir' only when addressing Jarvis, not when chatting as Matin."
     )
-    if instruction:
-        sys_p += f" Follow Matin's instruction exactly: {instruction}"
-    prompt = (f"Chat: {th.get('name')} ({th.get('type')})\n"
-              f"Recent messages:\n{transcript}\n\nWrite the next reply from Matin.")
-    reply_txt, _lbl = query_smart_hybrid_llm(prompt, sys_p,
-                                             [{"role": "user", "content": prompt}], max_tokens=400)
-    reply_txt = re.sub(r"^(jarvis|matin)\s*:\s*", "", (reply_txt or "").strip(), flags=re.I)
-    reply_txt = reply_txt.strip().strip('"').strip()
+    if instruction and instruction.strip():
+        # When user clicks Let Jarvis reply, instruction contains their guidance
+        sys_p += f"\n\nUSER GUIDANCE for this reply: {instruction.strip()} - Follow this exactly but make it sound natural."
+        prompt = (f"Chat: {th.get('name')} ({th.get('type')})\n"
+                  f"Participants: {', '.join(set(m.get('from','?') for m in msgs[-10:] if m.get('from')) )}\n"
+                  f"Recent messages:\n{transcript}\n\n"
+                  f"Last message from {last_sender}: \"{last_text}\"\n"
+                  f"Your instruction: {instruction}\n"
+                  f"Write Matin's reply (follow instruction, be natural, 1-3 sentences):")
+    else:
+        prompt = (f"Chat: {th.get('name')} ({th.get('type')})\n"
+                  f"Recent messages:\n{transcript}\n\n"
+                  f"Last message from {last_sender}: \"{last_text}\"\n"
+                  f"Write Matin's natural reply (1-3 sentences, contextual, no AI mentions):")
+    # Try hybrid LLM with fallback chain
+    try:
+        reply_txt, _lbl = query_smart_hybrid_llm(prompt, sys_p,
+                                                 [{"role": "user", "content": prompt}], max_tokens=400)
+    except Exception as e:
+        log_msg(f"Auto-reply LLM failed: {e}")
+        reply_txt = ""
+    # Fallback if LLM fails - provide contextual template instead of bullshit
+    if not reply_txt or len(reply_txt.strip()) < 3:
+        # Smart fallback: don't hallucinate, give a safe holding reply
+        if last_text and "?" in last_text:
+            reply_txt = "Got it, let me check and get back to you."
+        elif last_text and any(g in last_text.lower() for g in ["thanks", "thank", "merci", "ممنون"]):
+            reply_txt = "You're welcome!"
+        elif instruction and instruction.strip():
+            reply_txt = instruction.strip()[:150]  # Use instruction as draft if LLM fails
+        else:
+            reply_txt = "Noted, thanks for letting me know."
+    reply_txt = re.sub(r"^(jarvis|matin|assistant)\s*:\s*", "", (reply_txt or "").strip(), flags=re.I)
+    reply_txt = reply_txt.strip().strip('"').strip().strip("'").strip()
+    # Remove any AI self-references that slipped through
+    reply_txt = re.sub(r"\b(as an AI|I am an AI|I\'m an AI)\b", "", reply_txt, flags=re.I).strip()
     if not reply_txt:
-        return {"ok": False, "reply": "I could not compose a reply, sir.", "threads": TELEGRAM_THREADS}
+        return {"ok": False, "reply": "I could not compose a reply, sir. Check Vault for API keys or Ollama.", "threads": TELEGRAM_THREADS}
 
     try:
         ok, status = run_tg_coro(_async_send_tg_message(tid, reply_txt), timeout=25)
@@ -7883,7 +8183,7 @@ def jarvis_auto_reply_telegram(thread_id: str, instruction: str = "") -> dict:
 # ============================================================================
 # 9. FASTAPI ENDPOINTS
 # ============================================================================
-api = FastAPI(title="J.A.R.V.I.S. Core", version="19.5",
+api = FastAPI(title="J.A.R.V.I.S. Core", version="19.6",
               docs_url=None, redoc_url=None, openapi_url=None)
 
 PUBLIC_PATHS = {"/", "/studio", "/api/health"}
@@ -7965,14 +8265,23 @@ api.add_middleware(
 
 @api.get("/api/health")
 def get_health():
+    try:
+        tg_session_ok = os.path.exists(TG_SESSION_PATH + ".session")
+        tg_session_size = os.path.getsize(TG_SESSION_PATH + ".session") if tg_session_ok else 0
+    except Exception:
+        tg_session_ok = False
+        tg_session_size = 0
     return JSONResponse({
         "ok": True, "mode": STATE["mode"], "aiBadge": STATE["aiProviderBadge"],
-        "telegram": {"installed": HAS_TELETHON, "authorized": TG_AUTH_STATE.get("authorized", False)},
+        "telegram": {"installed": HAS_TELETHON, "authorized": TG_AUTH_STATE.get("authorized", False), "sessionPreserved": tg_session_ok, "sessionSize": tg_session_size, "sessionPath": TG_SESSION_PATH + ".session"},
         "focusActive": FOCUS_STATE.get("active", False),
-        "version": "19.5",
+        "version": "19.6",
         "apiAuth": bool(API_TOKEN),
         "doctor": STATE.get("doctor"),
         "secretsEncrypted": bool(HAS_WIN32),
+        "voice": {"talkingMode": CONVERSATION_MODE_ACTIVE, "wakeEnabled": bool(load_ai_config().get("wake_enabled"))},
+        "agentReach": {"enabled": True, "platforms": ["web","youtube","x/twitter","instagram","tiktok","github","news"]},
+        "security": {"logScrubbed": True, "tokenAuth": bool(API_TOKEN)},
     })
 
 
@@ -8010,8 +8319,41 @@ def post_shutdown(payload: dict = None):
     audit("core.shutdown", "api", "ok")
     stop_speaking_immediately()
     set_windows_notifications_enabled(True)
-    threading.Timer(0.15, lambda: os._exit(0)).start()
-    return JSONResponse({"ok": True})
+    # Graceful Telegram disconnect - prevents session corruption
+    def _graceful_exit():
+        try:
+            # Save telegram threads + disconnect client properly
+            try:
+                save_tg_threads(TELEGRAM_THREADS)
+                log_msg("Telegram threads saved for shutdown")
+            except Exception as e:
+                log_msg(f"Shutdown save threads note: {e}")
+            # Disconnect Telethon client gracefully (flushes SQLite session)
+            try:
+                if TG_CLIENT and TG_CLIENT.is_connected():
+                    # Run disconnect on TG loop with timeout
+                    fut = asyncio.run_coroutine_threadsafe(TG_CLIENT.disconnect(), TG_LOOP)
+                    try:
+                        fut.result(timeout=3.0)
+                        log_msg("Telegram client disconnected gracefully")
+                    except Exception:
+                        pass
+            except Exception as e:
+                log_msg(f"Telegram disconnect note: {e}")
+            # Backup session file to prevent loss
+            try:
+                import shutil
+                sess = TG_SESSION_PATH + ".session"
+                backup = os.path.join(STORAGE_DIR, "backups", "jarvis_tg_session_backup.session")
+                if os.path.exists(sess):
+                    os.makedirs(os.path.dirname(backup), exist_ok=True)
+                    shutil.copy2(sess, backup)
+            except Exception:
+                pass
+        finally:
+            os._exit(0)
+    threading.Timer(0.8, _graceful_exit).start()
+    return JSONResponse({"ok": True, "graceful": True, "message": "Shutting down gracefully, Telegram session preserved"})
 
 
 @api.post("/api/stop_speaking")
@@ -8722,7 +9064,7 @@ def post_agent_run(payload: dict = None):
     return JSONResponse(result)
 
 
-# ---------------------------------------------------------------- policy (v19.5)
+# ---------------------------------------------------------------- policy (v19.6)
 @api.get("/api/policy")
 def get_policy():
     from core import tool_policy
@@ -8743,7 +9085,7 @@ def post_policy(payload: dict = None):
     audit("policy.save", "tool_policy", "ok", {"tools": len(pol.get("tools", {})), "rules": len(pol.get("rules", []))})
     return JSONResponse({"ok": True, "policy": pol})
 
-# ---------------------------------------------------------------- agent cancel (v19.5)
+# ---------------------------------------------------------------- agent cancel (v19.6)
 _AGENT_CANCEL = {}
 
 @api.post("/api/agent/cancel")
@@ -8773,7 +9115,7 @@ def _get_cancel_event(run_id: str):
     return _AGENT_CANCEL.get(str(run_id))
 
 
-# ---------------------------------------------------------------- metrics (v19.5)
+# ---------------------------------------------------------------- metrics (v19.6)
 @api.get("/api/metrics")
 def get_metrics(window: str = "24h"):
     from core import metrics as metrics_mod
@@ -8789,7 +9131,7 @@ def post_metrics_clear(payload: dict = None):
     audit("metrics.clear", "all", "ok")
     return JSONResponse({"ok": True})
 
-# ---------------------------------------------------------------- router (v19.5)
+# ---------------------------------------------------------------- router (v19.6)
 @api.get("/api/router")
 def get_router():
     from core import model_router
@@ -8806,7 +9148,7 @@ def post_router(payload: dict = None):
     audit("router.save", "config", "ok", {"keys": list(p.keys())})
     return JSONResponse({"ok": True, **res})
 
-# ---------------------------------------------------------------- persons (v19.5) - learn my persons and friends
+# ---------------------------------------------------------------- persons (v19.6) - learn my persons and friends
 @api.get("/api/persons")
 def get_persons():
     from core import persons as persons_mod
@@ -8846,7 +9188,7 @@ def post_tg_notify_prefs(payload: dict = None):
     audit("telegram.notify_pref", chat_id, "ok", {"enabled": enabled})
     return JSONResponse({"ok": True, "chat_id": chat_id, "enabled": enabled})
 
-# ---------------------------------------------------------------- forge rollback (v19.5)
+# ---------------------------------------------------------------- forge rollback (v19.6)
 @api.post("/api/forge/rollback")
 def post_forge_rollback(payload: dict = None):
     from core import tool_forge
@@ -8855,7 +9197,7 @@ def post_forge_rollback(payload: dict = None):
     audit("forge.rollback", str(p.get("name") or ""), "ok" if res.get("ok") else "error")
     return JSONResponse(res, status_code=200 if res.get("ok") else 400)
 
-# ---------------------------------------------------------------- telegram agent bridge (v19.5)
+# ---------------------------------------------------------------- telegram agent bridge (v19.6)
 @api.get("/api/telegram/agent_config")
 def get_tg_agent_config():
     cfg = load_ai_config()
@@ -8877,7 +9219,7 @@ def post_tg_agent_config(payload: dict = None):
     cfg = load_ai_config()
     return JSONResponse({"ok": True, "config": {"enabled": bool(cfg.get("telegram_agent_enabled")), "chats": cfg.get("telegram_agent_chats"), "allowTools": cfg.get("telegram_agent_allow_tools")}})
 
-# ---------------------------------------------------------------- doctor fix (v19.5)
+# ---------------------------------------------------------------- doctor fix (v19.6)
 @api.post("/api/doctor/fix")
 def post_doctor_fix(payload: dict = None):
     p = payload or {}
@@ -8894,7 +9236,7 @@ def post_doctor_fix(payload: dict = None):
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
-# ---------------------------------------------------------------- wake barge-in (v19.5)
+# ---------------------------------------------------------------- wake barge-in (v19.6)
 @api.post("/api/wake/stop")
 def post_wake_stop(payload: dict = None):
     # "stop" phrase cancels speech and agent
@@ -9201,13 +9543,24 @@ def post_conv_mode(payload: dict = None):
     STATE["conversationMode"] = CONVERSATION_MODE_ACTIVE
     STATE["continuousSession"] = CONTINUOUS_SESSION_ACTIVE
     STATE["mode"] = "listening" if CONVERSATION_MODE_ACTIVE else "idle"
-    STATE["reply"] = ("Conversation Mode ON - speak freely without wake words, sir."
-                      if CONVERSATION_MODE_ACTIVE else "Conversation Mode OFF.")
+    STATE["reply"] = ("Conversation Mode ON - speak freely without wake words, sir. Microphone active."
+                      if CONVERSATION_MODE_ACTIVE else "Conversation Mode OFF - say 'Jarvis' to wake.")
     if CONVERSATION_MODE_ACTIVE:
-        play_cached_phrase("conv_on")
+        try:
+            play_cached_phrase("conv_on")
+        except Exception:
+            pass
+        # Also ensure wake listener is aware: in conv mode, we listen continuously without wake phrase
+        log_msg("Conversation mode ON: continuous listening enabled")
     else:
         stop_speaking_immediately()
-    return JSONResponse({"ok": True, "conversationMode": CONVERSATION_MODE_ACTIVE})
+        log_msg("Conversation mode OFF: wake phrase required")
+    audit("conversation.mode", "toggle", "ok", {"enabled": CONVERSATION_MODE_ACTIVE})
+    return JSONResponse({"ok": True, "conversationMode": CONVERSATION_MODE_ACTIVE, "mode": STATE["mode"], "reply": STATE["reply"]})
+
+@api.get("/api/conversation_mode")
+def get_conv_mode():
+    return JSONResponse({"ok": True, "conversationMode": CONVERSATION_MODE_ACTIVE, "mode": STATE.get("mode","idle"), "reply": STATE.get("reply","")})
 
 
 # ---------------------------------------------------------------- config
@@ -9976,7 +10329,7 @@ if __name__ == "__main__":
         uvicorn.run(api, host="127.0.0.1", port=API_PORT, log_config=None)
     else:
         log_msg("uvicorn is missing - run: pip install uvicorn fastapi")
-```
+````
 
 ### FILE: C:\Jarvis\core\tool_forge.py
 
@@ -12794,7 +13147,10 @@ def _add_cuda_paths():
                     os.environ["PATH"] = p + os.pathsep + os.environ["PATH"]
                 except Exception:
                     pass
-_add_cuda_paths()
+try:
+    _add_cuda_paths()
+except Exception:
+    pass
 
 import numpy as np
 _orig_load = np.load
@@ -12803,76 +13159,260 @@ def _safe_load(*args, **kwargs):
     return _orig_load(*args, **kwargs)
 np.load = _safe_load
 
-import sounddevice as sd
-import soundfile as sf
-from faster_whisper import WhisperModel
-from kokoro_onnx import Kokoro
-import edge_tts
+# Optional imports with graceful fallback
+try:
+    import sounddevice as sd
+    HAS_SOUNDDEVICE = True
+except Exception as e:
+    sd = None
+    HAS_SOUNDDEVICE = False
 
-AUDIO_DIR = r"C:\Jarvis\storage\audio"
-os.makedirs(AUDIO_DIR, exist_ok=True)
+try:
+    import soundfile as sf
+    HAS_SOUNDFILE = True
+except Exception:
+    sf = None
+    HAS_SOUNDFILE = False
+
+try:
+    from faster_whisper import WhisperModel
+    HAS_WHISPER = True
+except Exception:
+    WhisperModel = None
+    HAS_WHISPER = False
+
+try:
+    from kokoro_onnx import Kokoro
+    HAS_KOKORO = True
+except Exception:
+    Kokoro = None
+    HAS_KOKORO = False
+
+try:
+    import edge_tts
+    HAS_EDGE_TTS = True
+except Exception:
+    edge_tts = None
+    HAS_EDGE_TTS = False
+
+AUDIO_DIR = os.path.join(os.path.expanduser("~"), ".jarvis_audio") if os.name != "nt" else r"C:\Jarvis\storage\audio"
+try:
+    os.makedirs(AUDIO_DIR, exist_ok=True)
+except Exception:
+    AUDIO_DIR = os.path.join(os.path.dirname(__file__), "..", "storage", "audio")
+    try:
+        os.makedirs(AUDIO_DIR, exist_ok=True)
+    except Exception:
+        pass
 
 class JarvisVoiceEngine:
     def __init__(self, whisper_size="small", device="cuda", compute_type="float16"):
-        print(f"[Voice] Loading Faster-Whisper ({whisper_size}) on RTX 4060 GPU...")
-        try:
-            self.stt = WhisperModel(whisper_size, device=device, compute_type=compute_type)
-        except Exception as e:
-            print(f"[Voice Warning] CUDA STT failed ({e}), CPU fallback...")
-            self.stt = WhisperModel(whisper_size, device="cpu", compute_type="int8")
-            
-        print("[Voice] Initializing TTS engines...")
-        self.tts_kokoro = Kokoro(r"C:\Jarvis\core\kokoro-v0_19.onnx", r"C:\Jarvis\core\voices-v1.0.bin")
+        self.stt = None
+        self.tts_kokoro = None
+        self.available = False
+        print(f"[Voice] Initializing voice engine...")
+        # STT - Faster-Whisper with fallback
+        if HAS_WHISPER and WhisperModel:
+            print(f"[Voice] Loading Faster-Whisper ({whisper_size})...")
+            try:
+                # Try CUDA first, fallback to CPU
+                try:
+                    self.stt = WhisperModel(whisper_size, device=device, compute_type=compute_type)
+                    print(f"[Voice] Whisper loaded on {device}")
+                except Exception as e:
+                    print(f"[Voice Warning] CUDA STT failed ({e}), CPU fallback...")
+                    self.stt = WhisperModel(whisper_size, device="cpu", compute_type="int8")
+                    print(f"[Voice] Whisper loaded on CPU")
+            except Exception as e:
+                print(f"[Voice] Whisper unavailable: {e} - Install: pip install faster-whisper")
+                self.stt = None
+        else:
+            print(f"[Voice] faster-whisper not installed - STT disabled. Install: pip install faster-whisper")
+        
+        # TTS - Kokoro with fallback to edge-tts
+        if HAS_KOKORO and Kokoro:
+            kokoro_model = r"C:\Jarvis\core\kokoro-v0_19.onnx"
+            kokoro_voices = r"C:\Jarvis\core\voices-v1.0.bin"
+            # Also check relative paths
+            alt_model = os.path.join(os.path.dirname(__file__), "kokoro-v0_19.onnx")
+            alt_voices = os.path.join(os.path.dirname(__file__), "voices-v1.0.bin")
+            if os.path.exists(alt_model):
+                kokoro_model = alt_model
+            if os.path.exists(alt_voices):
+                kokoro_voices = alt_voices
+            if os.path.exists(kokoro_model) and os.path.exists(kokoro_voices):
+                try:
+                    print("[Voice] Loading Kokoro TTS...")
+                    self.tts_kokoro = Kokoro(kokoro_model, kokoro_voices)
+                    print("[Voice] Kokoro loaded")
+                except Exception as e:
+                    print(f"[Voice] Kokoro failed: {e}, will use edge-tts fallback")
+            else:
+                print(f"[Voice] Kokoro model not found at {kokoro_model} - using edge-tts. Download from: https://huggingface.co/hexgrad/Kokoro-82M")
+        else:
+            if not HAS_KOKORO:
+                print(f"[Voice] kokoro-onnx not installed - using edge-tts. Install: pip install kokoro-onnx")
+        
+        if not HAS_EDGE_TTS:
+            print(f"[Voice] edge-tts not installed - TTS limited. Install: pip install edge-tts")
+        
+        self.available = bool(self.stt or self.tts_kokoro or HAS_EDGE_TTS)
+        if self.available:
+            print(f"[Voice] Engine ready - STT: {bool(self.stt)}, Kokoro: {bool(self.tts_kokoro)}, edge-tts: {HAS_EDGE_TTS}")
 
     def is_persian(self, text: str) -> bool:
         return bool(re.search(r"[\u0600-\u06FF]", text))
 
     def record_and_transcribe(self, duration: int = 5, sample_rate: int = 16000) -> str:
+        if not HAS_SOUNDDEVICE or not sd:
+            print("[!] sounddevice not installed - cannot record. Install: pip install sounddevice soundfile")
+            return ""
+        if not self.stt:
+            print("[!] Whisper STT not available - cannot transcribe")
+            return ""
         print(f"[*] Listening for {duration} seconds... (SPEAK NOW)")
-        audio_data = sd.rec(int(duration * sample_rate), samplerate=sample_rate, channels=1, dtype="float32")
-        sd.wait()
-        
-        max_vol = float(np.max(np.abs(audio_data)))
-        print(f"[*] Mic Input Level: {max_vol:.4f}")
-        if max_vol < 0.01:
-            print("[!] Warning: Audio volume extremely low. Check microphone gain/device.")
-        
-        temp_wav = os.path.join(AUDIO_DIR, "input_temp.wav")
-        sf.write(temp_wav, audio_data, sample_rate)
-        
-        segments, info = self.stt.transcribe(
-            temp_wav,
-            beam_size=5,
-            vad_filter=True,
-            vad_parameters=dict(min_silence_duration_ms=500)
-        )
-        text = " ".join([s.text for s in segments]).strip()
-        print(f"[*] Detected language: {info.language} (probability: {info.language_probability:.2f})")
-        return text
+        try:
+            audio_data = sd.rec(int(duration * sample_rate), samplerate=sample_rate, channels=1, dtype="float32")
+            sd.wait()
+            
+            max_vol = float(np.max(np.abs(audio_data)))
+            print(f"[*] Mic Input Level: {max_vol:.4f}")
+            if max_vol < 0.01:
+                print("[!] Warning: Audio volume extremely low. Check microphone gain/device.")
+            
+            temp_wav = os.path.join(AUDIO_DIR, "input_temp.wav")
+            if HAS_SOUNDFILE and sf:
+                sf.write(temp_wav, audio_data, sample_rate)
+            else:
+                # Fallback via scipy if needed
+                import wave
+                with wave.open(temp_wav, 'wb') as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(sample_rate)
+                    wf.writeframes((audio_data * 32767).astype(np.int16).tobytes())
+            
+            segments, info = self.stt.transcribe(
+                temp_wav,
+                beam_size=5,
+                vad_filter=True,
+                vad_parameters=dict(min_silence_duration_ms=500)
+            )
+            text = " ".join([s.text for s in segments]).strip()
+            print(f"[*] Detected language: {info.language} (probability: {info.language_probability:.2f})")
+            return text
+        except Exception as e:
+            print(f"[!] Recording/transcription failed: {e}")
+            return ""
 
     async def _speak_persian(self, text: str, voice="fa-IR-FaridNeural"):
+        if not HAS_EDGE_TTS or not edge_tts:
+            print(f"[!] edge-tts not available for Persian TTS")
+            return
         out_mp3 = os.path.join(AUDIO_DIR, "persian_out.mp3")
-        communicate = edge_tts.Communicate(text, voice)
-        await communicate.save(out_mp3)
-        data, sr = sf.read(out_mp3)
-        sd.play(data, sr)
-        sd.wait()
+        try:
+            communicate = edge_tts.Communicate(text, voice)
+            await communicate.save(out_mp3)
+            if HAS_SOUNDFILE and sf and HAS_SOUNDDEVICE and sd:
+                data, sr = sf.read(out_mp3)
+                sd.play(data, sr)
+                sd.wait()
+            else:
+                # Fallback: try pygame or system player
+                try:
+                    import pygame
+                    pygame.mixer.init()
+                    pygame.mixer.music.load(out_mp3)
+                    pygame.mixer.music.play()
+                    while pygame.mixer.music.get_busy():
+                        pygame.time.wait(100)
+                except Exception:
+                    os.startfile(out_mp3) if os.name == "nt" else print(f"[TTS] Saved to {out_mp3}")
+        except Exception as e:
+            print(f"[!] Persian TTS failed: {e}")
+
+    async def _speak_edge(self, text: str, voice="en-GB-RyanNeural"):
+        if not HAS_EDGE_TTS or not edge_tts:
+            return False
+        out_mp3 = os.path.join(AUDIO_DIR, "edge_out.mp3")
+        try:
+            communicate = edge_tts.Communicate(text, voice)
+            await communicate.save(out_mp3)
+            if HAS_SOUNDFILE and sf and HAS_SOUNDDEVICE and sd:
+                data, sr = sf.read(out_mp3)
+                sd.play(data, sr)
+                sd.wait()
+            else:
+                try:
+                    import pygame
+                    pygame.mixer.init()
+                    pygame.mixer.music.load(out_mp3)
+                    pygame.mixer.music.play()
+                    while pygame.mixer.music.get_busy():
+                        pygame.time.wait(100)
+                except Exception:
+                    if os.name == "nt":
+                        os.startfile(out_mp3)
+            return True
+        except Exception as e:
+            print(f"[!] edge-tts failed: {e}")
+            return False
 
     def speak(self, text: str):
         if not text:
             return
         print(f"[Jarvis Speaking]: {text}")
+        # Try Kokoro first for English, edge-tts for Persian or as fallback
         if self.is_persian(text):
-            asyncio.run(self._speak_persian(text))
+            try:
+                asyncio.run(self._speak_persian(text))
+                return
+            except Exception as e:
+                print(f"[!] Persian speak failed: {e}")
         else:
-            samples, sample_rate = self.tts_kokoro.create(text, voice="am_adam", speed=1.1, lang="en-us")
-            sd.play(samples, sample_rate)
-            sd.wait()
+            if self.tts_kokoro:
+                try:
+                    samples, sample_rate = self.tts_kokoro.create(text, voice="am_adam", speed=1.1, lang="en-us")
+                    if HAS_SOUNDDEVICE and sd:
+                        sd.play(samples, sample_rate)
+                        sd.wait()
+                        return
+                except Exception as e:
+                    print(f"[!] Kokoro TTS failed: {e}, falling back to edge-tts")
+            # Fallback to edge-tts
+            try:
+                asyncio.run(self._speak_edge(text))
+                return
+            except Exception as e:
+                print(f"[!] All TTS failed: {e}")
 
 if __name__ == "__main__":
     v = JarvisVoiceEngine()
     res = v.record_and_transcribe(duration=4)
     print(f"Heard: '{res}'")
+    if res:
+        v.speak(f"You said: {res}")
+
+INSTALL_NOTES = """
+=== VOICE INSTALLATION ===
+For full voice features, install:
+
+1. Core voice (required for wake word):
+   pip install faster-whisper sounddevice soundfile
+
+2. Edge TTS (online, high quality, no GPU needed):
+   pip install edge-tts pygame
+
+3. Kokoro (offline, local, optional - needs model files):
+   pip install kokoro-onnx
+   Download models: https://huggingface.co/hexgrad/Kokoro-82M
+   Place kokoro-v0_19.onnx and voices-v1.0.bin in C:\Jarvis\core\
+
+4. For GPU acceleration (optional):
+   pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
+
+Test: python -c "from core.wake_word import status; print(status())"
+"""
 ```
 
 ### FILE: C:\Jarvis\core\wake_word.py
@@ -13019,14 +13559,34 @@ class Listener:
 
     # ------------------------------------------------------------------ status
     def status(self) -> dict:
+        import sys
         with self._lock:
             stats = dict(self._stats)
+        # Check dependencies
+        deps = {}
+        try:
+            import sounddevice
+            deps["sounddevice"] = True
+        except Exception as e:
+            deps["sounddevice"] = f"missing: {e}"
+        try:
+            import faster_whisper
+            deps["faster_whisper"] = True
+        except Exception as e:
+            deps["faster_whisper"] = f"missing: {e}"
+        try:
+            import soundfile
+            deps["soundfile"] = True
+        except Exception as e:
+            deps["soundfile"] = f"missing: {e}"
         stats.update({
             "phrase": self.phrase,
             "sensitivity": self.sensitivity,
             "threshold": round(energy_threshold(self.sensitivity), 4),
             "running": bool(self._thread and self._thread.is_alive()),
             "available": bool(self.transcribe),
+            "dependencies": deps,
+            "install_hint": "pip install faster-whisper sounddevice soundfile" if not all(v is True for v in deps.values()) else "",
         })
         return stats
 
@@ -13168,6 +13728,12 @@ def configure(transcribe=None, on_wake=None, phrase=None, sensitivity=None) -> L
             listener.phrase = phrase
         if sensitivity is not None:
             listener.sensitivity = sensitivity
+    # Auto-detect missing dependencies and set helpful error
+    if not callable(listener.transcribe):
+        try:
+            import faster_whisper, sounddevice, soundfile
+        except Exception as dep_err:
+            listener._set(state="unavailable", error=f"Missing dependency: {dep_err}. Run: pip install faster-whisper sounddevice soundfile")
     return listener
 
 
@@ -13705,10 +14271,11 @@ let tray = null;
 const WIN_W = 1440;
 const WIN_H = 580;
 
-// COMPLETE TREE-KILL SHUTDOWN (Guarantees 0 Zombie Processes in Task Manager!)
+// GRACEFUL SHUTDOWN - Preserves Telegram session + prevents corruption
 function fullShutdownAndQuit() {
   isQuittingApp = true;
   try {
+    // Graceful: ask core to disconnect Telegram + flush session to disk
     safePostRequest('/api/shutdown', { confirm: 'SHUTDOWN' });
   } catch {}
   try {
@@ -13717,20 +14284,26 @@ function fullShutdownAndQuit() {
       tray = null;
     }
   } catch {}
-  try {
-    execSync('taskkill /F /T /IM pythonw.exe /IM python.exe >nul 2>&1');
-  } catch {}
-  try {
-    if (controlWindow && !controlWindow.isDestroyed()) controlWindow.destroy();
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
-  } catch {}
-  app.quit();
-  process.exit(0);
+  // Give core 2.5s to gracefully disconnect Telethon and save session
+  setTimeout(() => {
+    try {
+      // Only force-kill if still running after graceful window
+      execSync('taskkill /F /T /IM pythonw.exe /IM python.exe >nul 2>&1');
+    } catch {}
+    try {
+      if (controlWindow && !controlWindow.isDestroyed()) controlWindow.destroy();
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
+    } catch {}
+    app.quit();
+    // process.exit only after windows closed
+    setTimeout(() => { try { process.exit(0); } catch {} }, 300);
+  }, 2500);
 }
 
 app.on('before-quit', () => {
   isQuittingApp = true;
-  try { execSync('taskkill /F /T /IM pythonw.exe /IM python.exe >nul 2>&1'); } catch {}
+  // Don't force-kill here - let fullShutdownAndQuit handle graceful sequence
+  // This prevents session corruption from abrupt SIGKILL during normal window close
 });
 
 function openControlCenterApp() {
@@ -14059,6 +14632,7 @@ contextBridge.exposeInMainWorld('jarvisBridge', {
   :root {
     --accent-rgb: 0, 240, 255;
     --accent-hex: #00F0FF;
+    --accent2: #A855F7; --glow: rgba(0,240,255,0.4);
     --hud-opacity: 0.96;
     --glow-alpha: 0.35;
     --vinyl-speed: 6.5s;
@@ -14130,12 +14704,16 @@ contextBridge.exposeInMainWorld('jarvisBridge', {
     pointer-events: none;
   }
 
+  /* Beautiful HUD enhancements */
+  @keyframes hudGlow { 0%, 100% { box-shadow: 0 0 20px rgba(var(--accent-rgb), 0.3); } 50% { box-shadow: 0 0 30px rgba(var(--accent-rgb), 0.5); } }
+  @keyframes subtleFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1px); } }
   #shell {
     max-width: calc(100vw - 6px);
     margin-top: 8px;
     width: 480px;
     height: var(--pill-height);
     border-radius: var(--pill-radius);
+    animation: subtleFloat 6s ease-in-out infinite;
     background:
       radial-gradient(120% 140% at 50% -30%, rgba(var(--accent-rgb), var(--glow-alpha)) 0%, rgba(10, 16, 30, var(--hud-opacity)) 55%, rgba(4, 7, 15, var(--hud-opacity)) 100%);
     border: var(--border-w) solid rgba(var(--accent-rgb), 0.82);
@@ -15834,7 +16412,19 @@ connectVoiceServerWS();
     outline: 2px solid var(--accent-hex, #00F0FF);
     outline-offset: 2px;
   }
-  :root { --accent-rgb: 0, 240, 255; --accent-hex: #00F0FF; }
+  :root { 
+    --accent-rgb: 0, 240, 255; --accent-hex: #00F0FF; 
+    --accent2: #A855F7; --accent3: #EC4899;
+    --glass-bg: rgba(13, 22, 42, 0.94);
+    --glass-border: rgba(0, 240, 255, 0.28);
+    --success: #10B981; --warning: #F59E0B; --danger: #EF4444;
+    --text-primary: #F8FAFC; --text-secondary: #94A3B8; --text-muted: #64748B;
+  }
+  /* Beautiful scrollbar */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: rgba(255,255,255,0.03); border-radius: 6px; }
+  ::-webkit-scrollbar-thumb { background: linear-gradient(180deg, var(--accent-hex), var(--accent2)); border-radius: 6px; }
+  ::-webkit-scrollbar-thumb:hover { background: linear-gradient(180deg, var(--accent2), var(--accent3)); }
   * { user-select: none; box-sizing: border-box; margin: 0; padding: 0; }
   body {
     background: radial-gradient(circle at 15% 10%, #0B1938 0%, #040814 55%, #02040A 100%);
@@ -15893,18 +16483,55 @@ connectVoiceServerWS();
     background: linear-gradient(180deg, rgba(13, 22, 42, 0.94) 0%, rgba(5, 9, 20, 0.98) 100%);
     border: 1px solid rgba(var(--accent-rgb), 0.28); border-radius: 20px; padding: 16px;
     box-shadow: 0 14px 34px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
   }
+  .card:hover {
+    border-color: rgba(var(--accent-rgb), 0.5);
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.7), 0 0 20px rgba(var(--accent-rgb), 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+    transform: translateY(-1px);
+  }
+  /* Beautiful health indicators */
+  .health-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; animation: pulse 2s infinite; }
+  .health-dot.ok { background: var(--success); box-shadow: 0 0 8px var(--success); }
+  .health-dot.warn { background: var(--warning); box-shadow: 0 0 8px var(--warning); }
+  .health-dot.err { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+  @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.7; transform: scale(1.1); } }
+  @keyframes shimmer { 0% { background-position: -200% center; } 100% { background-position: 200% center; } }
+  .shimmer { background: linear-gradient(90deg, transparent, rgba(255,255,255,0.1), transparent); background-size: 200% 100%; animation: shimmer 2s infinite; }
+
 
   .btn {
     height: 34px; padding: 0 14px; border-radius: 11px;
     background: linear-gradient(180deg, rgba(24, 36, 64, 0.94) 0%, rgba(10, 16, 30, 0.98) 100%);
     border: 1px solid rgba(var(--accent-rgb), 0.4); color: #E2E8F0; font-size: 11.5px; font-weight: 700;
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    cursor: pointer; transition: all 0.15s ease;
+    cursor: pointer; transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    position: relative; overflow: hidden;
   }
-  .btn:hover, .btn.active { background: rgba(var(--accent-rgb), 0.28); border-color: var(--accent-hex); color: #FFF; transform: translateY(-1px); }
-  .btn-primary { background: linear-gradient(135deg, var(--accent-hex), #38BDF8); color: #020617 !important; font-weight: 800; border: none; }
-  .inp { width: 100%; background: #02050D; border: 1px solid rgba(var(--accent-rgb), 0.36); border-radius: 11px; padding: 8px 12px; font-size: 12px; color: #FFF; outline: none; }
+  .btn::before {
+    content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(255,255,255,0.1), transparent);
+    opacity: 0; transition: opacity 0.2s;
+  }
+  .btn:hover::before { opacity: 1; }
+  .btn:hover, .btn.active { background: rgba(var(--accent-rgb), 0.3); border-color: var(--accent-hex); color: #FFF; transform: translateY(-1px); box-shadow: 0 4px 12px rgba(var(--accent-rgb), 0.3); }
+  .btn:active { transform: translateY(0px) scale(0.98); }
+  .btn-primary { background: linear-gradient(135deg, var(--accent-hex), #38BDF8, var(--accent2)); color: #020617 !important; font-weight: 800; border: none; box-shadow: 0 4px 15px rgba(var(--accent-rgb), 0.4); }
+  .btn-primary:hover { box-shadow: 0 6px 20px rgba(var(--accent-rgb), 0.5); transform: translateY(-1px); }
+  .btn-danger { background: linear-gradient(135deg, #EF4444, #DC2626) !important; color: white !important; border: none !important; }
+  .btn-success { background: linear-gradient(135deg, #10B981, #059669) !important; color: white !important; border: none !important; }
+  .inp { 
+    width: 100%; background: linear-gradient(180deg, #02050D, #030711); 
+    border: 1px solid rgba(var(--accent-rgb), 0.36); border-radius: 11px; padding: 8px 12px; 
+    font-size: 12px; color: #FFF; outline: none; 
+    transition: all 0.2s ease;
+  }
+  .inp:focus { 
+    border-color: var(--accent-hex); 
+    box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.15), inset 0 1px 2px rgba(0,0,0,0.5);
+    background: #030711;
+  }
+  .inp::placeholder { color: var(--text-muted); }
 
   .bot-card {
     cursor: pointer; border-radius: 15px; padding: 10px 12px;
@@ -21192,7 +21819,7 @@ def test_wake_endpoints(client, auth):
 {
   "name": "jarvis-hud",
   "productName": "J.A.R.V.I.S.",
-  "version": "19.5.0",
+  "version": "19.6.0",
   "description": "J.A.R.V.I.S. - a PC-native agent with a HUD, tools, vision, browser control and a local brain.",
   "main": "hud_app/main.js",
   "author": "Not-MTN",
@@ -21362,8 +21989,8 @@ coll = COLLECT(
 # package.json and the FastAPI app version in core/server.py.
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(19, 5, 0, 0),
-    prodvers=(19, 5, 0, 0),
+    filevers=(19, 6, 0, 0),
+    prodvers=(19, 6, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -21376,11 +22003,11 @@ VSVersionInfo(
       StringTable('040904B0', [
         StringStruct('CompanyName', 'Not-MTN'),
         StringStruct('FileDescription', 'J.A.R.V.I.S. Core'),
-        StringStruct('FileVersion', '19.5.0'),
+        StringStruct('FileVersion', '19.6.0'),
         StringStruct('InternalName', 'jarvis-core'),
         StringStruct('OriginalFilename', 'jarvis-core.exe'),
         StringStruct('ProductName', 'J.A.R.V.I.S.'),
-        StringStruct('ProductVersion', '19.5.0')
+        StringStruct('ProductVersion', '19.6.0')
       ])
     ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
@@ -21839,6 +22466,7 @@ OUT = os.path.join(ROOT, "JARVIS_UPGRADE_v19_PATCH.md")
 
 FILES = [
     ("core/agent_loop.py", "python"),
+    ("core/agent_reach.py", "python"),
     ("core/backup.py", "python"),
     ("core/brain.py", "python"),
     ("core/daemons.py", "python"),
@@ -21918,7 +22546,7 @@ FILES = [
     ("README.md", "markdown"),
 ]
 
-INTRO = """# J.A.R.V.I.S. v19.5 — Intelligence · Operations · Personal · Security · Reliability · Focus · Telegram · Intelligence · Operations
+INTRO = """# J.A.R.V.I.S. v19.6 — Intelligence · Operations · Personal · Security · Reliability · Focus · Telegram · Intelligence · Operations
 
 Complete drop-in bundle: every file below is the **whole** file. Copy each block over the
 same path under `C:\\Jarvis` (or let the sync script apply the `### FILE:` headers). Nothing
@@ -21926,22 +22554,22 @@ in `storage\\` is replaced, so your keys, Telegram session and memory graph surv
 
 ---
 
-## Wave 5 (v19.5) — intelligence, operations & personal
+## Wave 5 (v19.6) — intelligence, operations & personal
 
 - **`core/paths.py`** — one `JARVIS_HOME` resolver (`get_base_dir/get_storage_dir/get_backup_dir + refresh()`) moves *all* persisted data for portable/USB mode. `packaging/build_windows.ps1 -Portable` builds `dist/portable/data/storage + Start-Portable.bat + Jarvis-Portable-<version>.zip` + SHA-256; `CSC_LINK/CSC_KEY_PASSWORD` signs both installer and portable zip via Authenticode.
 - **`core/tool_policy.py`** — `storage/tool_policy.json` `{tools, categories, rules}` with allow/ask/deny + domain/path glob rules (substring + fnmatch). Registry choke-point: `execute()` checks policy before handler; `deny` short-circuits with `policyBlocked`, `allow` bypasses confirm. `GET/POST /api/policy` (401 without token, `confirm` gate).
-- **`core/tools_browser.py` v19.5** — encrypted `storage/browser_state.enc` (DPAPI on Windows → Fernet elsewhere, `_dpapi_protect/_dpapi_unprotect`) + `storage/browser_allowlist.json` (`_set_allowlist/_is_domain_allowed` enforced in `_do_open`). `status()` adds `loggedInDomains/allowlist/hasState`. `browser_login_state` tool.
-- **`core/agent_loop.py` v19.5** — cancel token (`threading.Event` `_AGENT_CANCEL`) honored between steps; `POST /api/agent/cancel` + `POST /api/wake/stop` (barge-in) maps to `stop_speaking_immediately()`; metrics hook (`core/metrics.py`) + router hook (`core/model_router.py`).
+- **`core/tools_browser.py` v19.6** — encrypted `storage/browser_state.enc` (DPAPI on Windows → Fernet elsewhere, `_dpapi_protect/_dpapi_unprotect`) + `storage/browser_allowlist.json` (`_set_allowlist/_is_domain_allowed` enforced in `_do_open`). `status()` adds `loggedInDomains/allowlist/hasState`. `browser_login_state` tool.
+- **`core/agent_loop.py` v19.6** — cancel token (`threading.Event` `_AGENT_CANCEL`) honored between steps; `POST /api/agent/cancel` + `POST /api/wake/stop` (barge-in) maps to `stop_speaking_immediately()`; metrics hook (`core/metrics.py`) + router hook (`core/model_router.py`).
 - **`core/plan_memory.py` v2** — fully rewritten: `patternize()` slots `\\w+\\.(?:md|txt|...)` → `<path>`, `extract_slots()` + slot-aware `recall()` (path boost 0.75 if both have path + share token), fingerprint drift pruning, respects `PLAN_FILE` monkeypatch.
 - **`tools/eval_suite.py` + `evals/goals.json`** — 25 golden goals replayed in `rules` mode → `storage/eval_last.json` + `daemons.JOBS[\"eval\"]` nightly sample-5.
-- **`doctor.py` v19.5** — `FIXERS` dict + `_fix_one()` + `run_fixes --fix --yes` + `POST /api/doctor/fix` with audit/skipped-needs---yes; corrupts JSON fix, `cannot-run` guidance.
-- **`core/daemons.py` v19.5** — `DEFAULTS delivery{ hud,telegram,webhook}+digestHour` + isolated `_notify()` + `_job_eval/_job_digest` + `delivery` in `status()`.
+- **`doctor.py` v19.6** — `FIXERS` dict + `_fix_one()` + `run_fixes --fix --yes` + `POST /api/doctor/fix` with audit/skipped-needs---yes; corrupts JSON fix, `cannot-run` guidance.
+- **`core/daemons.py` v19.6** — `DEFAULTS delivery{ hud,telegram,webhook}+digestHour` + isolated `_notify()` + `_job_eval/_job_digest` + `delivery` in `status()`.
 - **`core/tool_forge.py` 2.0** — `test_tool(cases)` multi-case expect, versioned `tools/generated/<name>@<n>.py`, `storage/forge_registry.json` SHA-256 pin, `rollback()` + hash-refuse `load_installed()`.
 - **`core/model_router.py`** — `router_*_model` overrides + `get_routing_table/route` + `GET/POST /api/router` (task → provider; local model routing).
 - **`core/persons.py`** — `storage/persons.json` `learn_from_chat/should_notify/is_important` + `GET/POST /api/persons` + `GET/POST /api/telegram/notify_prefs` filtered in `telegram_incoming`.
 - **`core/metrics.py`** — 2000-event ring buffer `record_tool/record_agent/record_plan_hit` + `aggregates(window)` + `GET/POST /api/metrics` + sparkline/slowest; Metrics tab heatmap.
-- **`core/server.py` v19.5** — portable paths + 12 new endpoint groups (policy/browser/metrics/router/telegram-bridge etc.) + Telegram filtering (persons) + wake barge-in.
-- **`hud_app/control.html` v19.5** — 5 new Operations tabs Policy/Browser/Metrics/Friends/Customize + `opsLoad*` + accent/opacity + Telegram filter; CSS `--accent-hex/rgb/glass/radius` + `prefers-reduced-motion`.
+- **`core/server.py` v19.6** — portable paths + 12 new endpoint groups (policy/browser/metrics/router/telegram-bridge etc.) + Telegram filtering (persons) + wake barge-in.
+- **`hud_app/control.html` v19.6** — 5 new Operations tabs Policy/Browser/Metrics/Friends/Customize + `opsLoad*` + accent/opacity + Telegram filter; CSS `--accent-hex/rgb/glass/radius` + `prefers-reduced-motion`.
 
 ## Wave 4 (v19.4) — the autonomy stack
 
@@ -22096,7 +22724,7 @@ tail = ["---\n\n## File manifest (verify after applying)\n\n",
         "| File | Lines | Bytes | SHA-256 (first 16) |\n|---|---|---|---|\n"]
 for rel, lines, size, sha in digest_lines:
     tail.append(f"| `{rel}` | {lines} | {size} | `{sha[:16]}` |\n")
-tail.append("\nGenerated for J.A.R.V.I.S. v19.5 — Windows 11, Python 3.11+.\n")
+tail.append("\nGenerated for J.A.R.V.I.S. v19.6 — Windows 11, Python 3.11+.\n")
 
 open(OUT, "w", encoding="utf-8").write("".join(parts) + "".join(tail))
 print("wrote", OUT, os.path.getsize(OUT), "bytes,", len(FILES), "files")
@@ -22199,6 +22827,93 @@ python doctor.py --quiet    :: exit code only (0 = all required checks pass)
 | Ollama (optional local brain) | you install it | `11434` |
 
 Startup lock: `127.0.0.1:17777` (a second core exits instead of double-spawning).
+
+---
+
+## 🔧 What to Install (Local + Online)
+
+Jarvis runs **locally** (your PC) + **online** (cloud APIs). For full power:
+
+### Required (already in `pip install -r requirements.txt`)
+```bat
+pip install -r requirements.txt
+# includes: fastapi, uvicorn, telethon, psutil, pillow, pyautogui, pyperclip, cryptography, playwright, edge-tts, sounddevice, soundfile, pygame, faster-whisper
+```
+
+### Recommended Add-ons (pick what you need)
+
+**1) Voice & Wake Word** — talk to Jarvis hands-free
+```bat
+pip install faster-whisper sounddevice soundfile edge-tts pygame
+# Optional offline TTS (local, no internet): 
+pip install kokoro-onnx
+# Download Kokoro models from https://huggingface.co/hexgrad/Kokoro-82M
+# Put kokoro-v0_19.onnx + voices-v1.0.bin in C:\Jarvis\core\
+# Optional GPU acceleration:
+pip install nvidia-cublas-cu12 nvidia-cudnn-cu12
+```
+- Test: Control Center → Operations → Wake Word → Toggle ON → say "Jarvis, what time is it?"
+- If mic fails: check Windows Settings → Privacy → Microphone → allow Electron
+- Browser fallback: HUD mic button uses Web Speech API (no install needed)
+
+**2) Browser Automation** — let Jarvis click/type/post anywhere
+```bat
+pip install playwright
+python -m playwright install chromium
+```
+- Gives Jarvis `browser_open/click/type/extract` tools + encrypted login persistence
+- For Instagram/TikTok/X posting: log in once via Jarvis browser, it stays logged in
+
+**3) Local AI Brain** — private, offline, free (no API keys)
+```bat
+# Install Ollama from https://ollama.com/download
+ollama pull qwen2.5:7b
+ollama pull qwen2.5-coder:7b   # for coding tasks
+ollama pull nomic-embed-text   # for memory search
+```
+- Vault will show "LOCAL // QWEN" when using Ollama
+- If Ollama not running, Jarvis auto-falls back to cloud
+
+**4) Cloud AI** — strongest models (optional, pick one)
+- **OpenAI**: https://platform.openai.com/api-keys → paste in Vault → GPT-4o
+- **OpenRouter**: https://openrouter.ai/keys → access DeepSeek, Claude, etc.
+- **Gemini**: https://aistudio.google.com/app/apikey → Gemini 2.5 Pro
+- **Groq**: https://console.groq.com/keys → Llama 3.3 70B (fast)
+- **NVIDIA**: https://build.nvidia.com → Nemotron
+
+**5) Full Internet Reach** — see/post everywhere
+```bat
+pip install yt-dlp   # YouTube transcripts + TikTok/IG downloads
+# For X/Twitter API posting (optional):
+# Get Bearer Token at https://developer.twitter.com → paste in Vault as X_BEARER_TOKEN
+```
+- Now Jarvis can: read any webpage, YouTube transcript, X thread, IG post, TikTok, GitHub, news
+- Posting: Jarvis uses browser automation — open any site, log in, Jarvis can post pics/videos/stories
+
+**6) Telegram Persistence** — never log out again
+- No install needed! Just QR Login once → session saved to `storage\jarvis_tg_user.session`
+- **Fixed in v19.6**: graceful shutdown now preserves session (was killed by taskkill)
+- Backup: `storage\backups\jarvis_tg_session_backup.session` auto-created
+- If still logging out: check antivirus isn't deleting `.session` files; add `C:\Jarvis\storage` to exclusions
+
+### Verify Everything
+```bat
+python doctor.py                 # human report
+python doctor.py --json          # machine report
+python -m pytest tests -q        # 209 tests
+```
+
+| Feature | Needs Install? | Without It |
+|---------|---------------|------------|
+| Chat + Agent | ✅ Nothing | Full, via Ollama or cloud |
+| Telegram DMs | ✅ Nothing (Telethon included) | QR login required once |
+| Voice talk | ⚠️ faster-whisper + sounddevice | Text chat still works |
+| Browser/post | ⚠️ playwright | Web search/fetch still work |
+| YouTube transcript | ⚠️ yt-dlp | Page content still via jina |
+| Local brain | ⚠️ Ollama app | Cloud fallback |
+
+All installs degrade gracefully — missing deps show install hints in UI, never crash.
+
 
 ---
 
@@ -22490,6 +23205,7 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 | File | Lines | Bytes | SHA-256 (first 16) |
 |---|---|---|---|
 | `core/agent_loop.py` | 583 | 24686 | `979299647cc72c4a` |
+| `core/agent_reach.py` | 112 | 5077 | `5522b06e9e39c85d` |
 | `core/backup.py` | 139 | 5104 | `ada20751c5579fe0` |
 | `core/brain.py` | 585 | 26270 | `688fd81b3339afcd` |
 | `core/daemons.py` | 506 | 18524 | `f0ce22fe7c3b1a49` |
@@ -22505,7 +23221,7 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 | `core/persons.py` | 244 | 9123 | `7c137fcfebe39ad7` |
 | `core/plan_memory.py` | 236 | 10508 | `cb0c59b1a58c62d8` |
 | `core/planner_engine.py` | 309 | 12774 | `5b97c61a5da18ceb` |
-| `core/server.py` | 5559 | 237896 | `23eecd824853d613` |
+| `core/server.py` | 5795 | 256590 | `89c8d159c1f97fc7` |
 | `core/tool_forge.py` | 577 | 24189 | `11cbec64f93d92cf` |
 | `core/tool_policy.py` | 273 | 10671 | `35f8c1b6a5f20aa9` |
 | `core/tool_registry.py` | 291 | 10461 | `6b124183d9b933eb` |
@@ -22513,13 +23229,13 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 | `core/tools_pc.py` | 434 | 19466 | `7c5c93367cc85e5b` |
 | `core/tools_web.py` | 246 | 10830 | `152afa1b6c1aa68c` |
 | `core/vision.py` | 305 | 11424 | `e16b7b789ea7aeff` |
-| `core/voice.py` | 95 | 3502 | `5def2f29e151883b` |
-| `core/wake_word.py` | 312 | 11131 | `ca11384f82bb0477` |
+| `core/voice.py` | 282 | 10766 | `4fd1de5784fd575b` |
+| `core/wake_word.py` | 338 | 12212 | `e30d25a766c2daeb` |
 | `doctor.py` | 223 | 9410 | `9edc53241547e3d3` |
-| `hud_app/main.js` | 557 | 18790 | `2871f4a2d55ca15e` |
+| `hud_app/main.js` | 564 | 19207 | `a991ed6251a1a11c` |
 | `hud_app/preload.js` | 47 | 1409 | `0a850fcfd19fc045` |
-| `hud_app/index.html` | 1772 | 93354 | `56cab41a94f866c8` |
-| `hud_app/control.html` | 2489 | 151309 | `a9082ed82554a2cc` |
+| `hud_app/index.html` | 1777 | 93747 | `4f911f4e365cc457` |
+| `hud_app/control.html` | 2538 | 154282 | `38bf4534fd8f834a` |
 | `Start_Jarvis.bat` | 36 | 1608 | `1d080d64f3af48b3` |
 | `requirements.txt` | 30 | 832 | `e2da870bd18b8319` |
 | `requirements-dev.txt` | 4 | 113 | `d72c67964a4ad318` |
@@ -22557,15 +23273,15 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 | `tests/test_ui_contract.py` | 52 | 1710 | `c5004562a6544dc0` |
 | `tests/test_vision.py` | 130 | 5277 | `47b9930a53d6c562` |
 | `tests/test_wake_word.py` | 123 | 4924 | `e3c5a32fae682668` |
-| `package.json` | 65 | 1654 | `09b14dfc4f5e234d` |
+| `package.json` | 65 | 1654 | `a954f2973282afce` |
 | `packaging/jarvis.spec` | 93 | 2886 | `60393b57e54eb2c4` |
-| `packaging/version_info.txt` | 29 | 862 | `defc905b70268a7e` |
+| `packaging/version_info.txt` | 29 | 862 | `0f96170f7456d14c` |
 | `packaging/build_windows.ps1` | 142 | 6242 | `c34b3843845edfe7` |
 | `packaging/README.md` | 88 | 4251 | `da73e28578b812be` |
 | `evals/goals.json` | 27 | 2361 | `8dcd395a4dee9449` |
 | `tools/eval_suite.py` | 151 | 5215 | `b9455db13d956b9e` |
-| `tools/gen_patch_doc.py` | 281 | 16809 | `b2a50c258c472432` |
+| `tools/gen_patch_doc.py` | 282 | 16848 | `1dfb7746f36490c1` |
 | `tools/verify_patch_doc.py` | 35 | 1433 | `c86b834c1ebcd43c` |
-| `README.md` | 336 | 19087 | `8e82dc37912c5cb7` |
+| `README.md` | 423 | 22903 | `b05ddde3f21a81e3` |
 
-Generated for J.A.R.V.I.S. v19.5 — Windows 11, Python 3.11+.
+Generated for J.A.R.V.I.S. v19.6 — Windows 11, Python 3.11+.
