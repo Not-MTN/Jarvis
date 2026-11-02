@@ -180,11 +180,13 @@ def list_dir(path=".", limit=60):
           "required": ["path"]})
 def read_text_file(path, maxLines=200, allowSecrets=False):
     target = os.path.abspath(os.path.expanduser(str(path or "")))
-    if not os.path.isfile(target):
-        return {"ok": False, "error": "file not found: %s" % target}
+    # Check the secret guard *before* touching the disk: a refused path must never
+    # reveal whether the file exists (and a fresh install has no storage files yet).
     if _looks_secret(target) and not allowSecrets:
         return {"ok": False, "error": "refused: looks like a secret file (pass allowSecrets=true)",
                 "path": target}
+    if not os.path.isfile(target):
+        return {"ok": False, "error": "file not found: %s" % target}
     try:
         if os.path.getsize(target) > MAX_READ_BYTES:
             return {"ok": False, "error": "file too large (>%d bytes)" % MAX_READ_BYTES}

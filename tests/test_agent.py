@@ -38,6 +38,16 @@ def test_secret_files_are_never_read():
     assert "secret" in json.dumps(result).lower()
 
 
+def test_secret_refusal_does_not_depend_on_the_file_existing():
+    """A fresh install has no storage files; refusal must come first."""
+    from core.tool_registry import execute
+    for path in ("storage/api_token.txt", "storage/id_rsa", "C:/Jarvis/storage/.env"):
+        result = execute("read_text_file", {"path": path})
+        assert result["result"]["ok"] is False, path
+        assert "secret" in json.dumps(result).lower(), path
+        assert "not found" not in json.dumps(result).lower(), path
+
+
 def test_shell_blocklist_refuses_destructive_patterns():
     from core.tool_registry import execute
     for command in ("format c:", "rm -rf /", "shutdown -h now"):

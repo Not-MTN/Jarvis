@@ -200,7 +200,7 @@ in `storage\\` is replaced, so your keys, Telegram session and memory graph surv
 3. `python doctor.py` — expect exit code 0 (or a short, specific fix list).
 4. Start with `Start_Jarvis.bat`. The Electron shell injects the API token automatically;
    external scripts must send `X-Jarvis-Token` from `C:\\Jarvis\\storage\\api_token.txt`.
-5. Optional: `pip install -r requirements-dev.txt && python -m pytest tests -q` (163 tests).
+5. Optional: `pip install -r requirements-dev.txt && python -m pytest tests -q` (165 tests).
 6. Optional, for browser control: `pip install playwright && python -m playwright install chromium`.
 7. Optional, to build the installer on Windows: `powershell -File packaging\\build_windows.ps1`.
 

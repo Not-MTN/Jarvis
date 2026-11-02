@@ -74,6 +74,18 @@ def test_block_events_and_stats(client, auth, server, clean_focus):
     assert stats["today"]["blocked"] >= 2
 
 
+def test_block_events_survive_a_reload(client, auth, server, clean_focus):
+    """Blocked counts are persisted per day, not just kept in memory."""
+    import time
+    today = time.strftime("%Y-%m-%d")
+    before = int((server.load_focus_stats().get(today) or {}).get("blocked", 0))
+    server.push_focus_block_event("App: discord.exe")
+    after = int((server.load_focus_stats().get(today) or {}).get("blocked", 0))
+    assert after == before + 1
+    # A fresh read from disk (what the endpoint does) sees the same number.
+    assert client.get("/api/focus/stats", headers=auth).json()["today"]["blocked"] >= after
+
+
 def test_focus_flag_and_crash_recovery(client, auth, server, clean_focus):
     client.post("/api/focus", json={"action": "start", "minutes": 5, "label": "Crash Test"}, headers=auth)
     flag = server.read_json(server.FOCUS_FLAG_FILE, {})

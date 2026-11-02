@@ -881,6 +881,22 @@ def push_focus_block_event(item_name: str):
         entry = {"ts": time.strftime("%H:%M:%S"), "at": int(time.time() * 1000), "item": item_name}
         FOCUS_STATE["blockedLog"] = ([entry] + list(FOCUS_STATE.get("blockedLog", [])))[:40]
         STATE["focus"] = dict(FOCUS_STATE)
+        # Persist the block in today's stats so /api/focus/stats (and the streak
+        # history) survive a restart, not just the in-memory counters.
+        try:
+            stats = read_json(FOCUS_STATS_FILE, {})
+            if not isinstance(stats, dict):
+                stats = {}
+            today = time.strftime("%Y-%m-%d")
+            day = stats.get(today) if isinstance(stats.get(today), dict) else {}
+            day["blocked"] = int(day.get("blocked", 0)) + 1
+            day.setdefault("minutes", 0)
+            day.setdefault("sessions", 0)
+            stats[today] = day
+            os.makedirs(os.path.dirname(FOCUS_STATS_FILE) or ".", exist_ok=True)
+            write_json(FOCUS_STATS_FILE, stats)
+        except Exception as e:
+            log_msg("Focus stats write failed: %s" % e)
 
 
 def load_focus_stats() -> dict:

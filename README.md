@@ -309,7 +309,7 @@ python -m pytest tests -q
 ruff check --config ruff.toml core doctor.py tests
 ```
 
-163 tests cover the API token, CORS, WebSocket auth, rate limiting, destructive-endpoint
+165 tests cover the API token, CORS, WebSocket auth, rate limiting, destructive-endpoint
 guards, patch allow-list, config crypto/typing, agent tool permissions (confirm gate,
 secret-file refusal, shell blocklist), offline planning, `needsConfirmation` flow,
 capability modes, plan memory (replay, stale fallback, cooldowns), browser URL safety and

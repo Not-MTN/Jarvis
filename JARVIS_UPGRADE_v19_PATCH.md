@@ -126,7 +126,7 @@ in `storage\` is replaced, so your keys, Telegram session and memory graph survi
 3. `python doctor.py` — expect exit code 0 (or a short, specific fix list).
 4. Start with `Start_Jarvis.bat`. The Electron shell injects the API token automatically;
    external scripts must send `X-Jarvis-Token` from `C:\Jarvis\storage\api_token.txt`.
-5. Optional: `pip install -r requirements-dev.txt && python -m pytest tests -q` (163 tests).
+5. Optional: `pip install -r requirements-dev.txt && python -m pytest tests -q` (165 tests).
 6. Optional, for browser control: `pip install playwright && python -m playwright install chromium`.
 7. Optional, to build the installer on Windows: `powershell -File packaging\build_windows.ps1`.
 
@@ -1019,6 +1019,22 @@ def push_focus_block_event(item_name: str):
         entry = {"ts": time.strftime("%H:%M:%S"), "at": int(time.time() * 1000), "item": item_name}
         FOCUS_STATE["blockedLog"] = ([entry] + list(FOCUS_STATE.get("blockedLog", [])))[:40]
         STATE["focus"] = dict(FOCUS_STATE)
+        # Persist the block in today's stats so /api/focus/stats (and the streak
+        # history) survive a restart, not just the in-memory counters.
+        try:
+            stats = read_json(FOCUS_STATS_FILE, {})
+            if not isinstance(stats, dict):
+                stats = {}
+            today = time.strftime("%Y-%m-%d")
+            day = stats.get(today) if isinstance(stats.get(today), dict) else {}
+            day["blocked"] = int(day.get("blocked", 0)) + 1
+            day.setdefault("minutes", 0)
+            day.setdefault("sessions", 0)
+            stats[today] = day
+            os.makedirs(os.path.dirname(FOCUS_STATS_FILE) or ".", exist_ok=True)
+            write_json(FOCUS_STATS_FILE, stats)
+        except Exception as e:
+            log_msg("Focus stats write failed: %s" % e)
 
 
 def load_focus_stats() -> dict:
@@ -6867,11 +6883,13 @@ def list_dir(path=".", limit=60):
           "required": ["path"]})
 def read_text_file(path, maxLines=200, allowSecrets=False):
     target = os.path.abspath(os.path.expanduser(str(path or "")))
-    if not os.path.isfile(target):
-        return {"ok": False, "error": "file not found: %s" % target}
+    # Check the secret guard *before* touching the disk: a refused path must never
+    # reveal whether the file exists (and a fresh install has no storage files yet).
     if _looks_secret(target) and not allowSecrets:
         return {"ok": False, "error": "refused: looks like a secret file (pass allowSecrets=true)",
                 "path": target}
+    if not os.path.isfile(target):
+        return {"ok": False, "error": "file not found: %s" % target}
     try:
         if os.path.getsize(target) > MAX_READ_BYTES:
             return {"ok": False, "error": "file too large (>%d bytes)" % MAX_READ_BYTES}
@@ -15131,6 +15149,18 @@ def test_block_events_and_stats(client, auth, server, clean_focus):
     assert stats["today"]["blocked"] >= 2
 
 
+def test_block_events_survive_a_reload(client, auth, server, clean_focus):
+    """Blocked counts are persisted per day, not just kept in memory."""
+    import time
+    today = time.strftime("%Y-%m-%d")
+    before = int((server.load_focus_stats().get(today) or {}).get("blocked", 0))
+    server.push_focus_block_event("App: discord.exe")
+    after = int((server.load_focus_stats().get(today) or {}).get("blocked", 0))
+    assert after == before + 1
+    # A fresh read from disk (what the endpoint does) sees the same number.
+    assert client.get("/api/focus/stats", headers=auth).json()["today"]["blocked"] >= after
+
+
 def test_focus_flag_and_crash_recovery(client, auth, server, clean_focus):
     client.post("/api/focus", json={"action": "start", "minutes": 5, "label": "Crash Test"}, headers=auth)
     flag = server.read_json(server.FOCUS_FLAG_FILE, {})
@@ -15712,6 +15742,16 @@ def test_secret_files_are_never_read():
     result = execute("read_text_file", {"path": "storage/api_token.txt"})
     assert result["result"]["ok"] is False
     assert "secret" in json.dumps(result).lower()
+
+
+def test_secret_refusal_does_not_depend_on_the_file_existing():
+    """A fresh install has no storage files; refusal must come first."""
+    from core.tool_registry import execute
+    for path in ("storage/api_token.txt", "storage/id_rsa", "C:/Jarvis/storage/.env"):
+        result = execute("read_text_file", {"path": path})
+        assert result["result"]["ok"] is False, path
+        assert "secret" in json.dumps(result).lower(), path
+        assert "not found" not in json.dumps(result).lower(), path
 
 
 def test_shell_blocklist_refuses_destructive_patterns():
@@ -17478,7 +17518,7 @@ in `storage\\` is replaced, so your keys, Telegram session and memory graph surv
 3. `python doctor.py` — expect exit code 0 (or a short, specific fix list).
 4. Start with `Start_Jarvis.bat`. The Electron shell injects the API token automatically;
    external scripts must send `X-Jarvis-Token` from `C:\\Jarvis\\storage\\api_token.txt`.
-5. Optional: `pip install -r requirements-dev.txt && python -m pytest tests -q` (163 tests).
+5. Optional: `pip install -r requirements-dev.txt && python -m pytest tests -q` (165 tests).
 6. Optional, for browser control: `pip install playwright && python -m playwright install chromium`.
 7. Optional, to build the installer on Windows: `powershell -File packaging\\build_windows.ps1`.
 
@@ -17871,7 +17911,7 @@ python -m pytest tests -q
 ruff check --config ruff.toml core doctor.py tests
 ```
 
-163 tests cover the API token, CORS, WebSocket auth, rate limiting, destructive-endpoint
+165 tests cover the API token, CORS, WebSocket auth, rate limiting, destructive-endpoint
 guards, patch allow-list, config crypto/typing, agent tool permissions (confirm gate,
 secret-file refusal, shell blocklist), offline planning, `needsConfirmation` flow,
 capability modes, plan memory (replay, stale fallback, cooldowns), browser URL safety and
@@ -17904,14 +17944,14 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 
 | File | Lines | Bytes | SHA-256 (first 16) |
 |---|---|---|---|
-| `core/server.py` | 5230 | 220989 | `32ca25c9a6b7c90d` |
+| `core/server.py` | 5246 | 221794 | `c31dc53227cedb8c` |
 | `core/diagnostics.py` | 368 | 13050 | `abb6c0007010bce8` |
 | `core/logging_utils.py` | 149 | 4565 | `32bf19766a601320` |
 | `core/backup.py` | 139 | 5104 | `ada20751c5579fe0` |
 | `core/memory_index.py` | 174 | 5709 | `371dabf67d004bc8` |
 | `core/focus_schedule.py` | 197 | 6554 | `f76a9c62b070a4af` |
 | `core/tool_registry.py` | 257 | 8798 | `7ef100f30660a939` |
-| `core/tools_pc.py` | 432 | 19298 | `e62325c8419f0a3d` |
+| `core/tools_pc.py` | 434 | 19466 | `7c5c93367cc85e5b` |
 | `core/tools_web.py` | 246 | 10830 | `152afa1b6c1aa68c` |
 | `core/agent_loop.py` | 523 | 22096 | `e26fd9cdb6dc00d4` |
 | `core/plan_memory.py` | 239 | 8017 | `c6572b9fa0b8a219` |
@@ -17933,14 +17973,14 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 | `tests/conftest.py` | 53 | 1429 | `b93c5eeb7f97b04b` |
 | `tests/test_security.py` | 69 | 2331 | `a51362c4d46a77ce` |
 | `tests/test_config.py` | 47 | 2007 | `e3a2bff4ffc1fbdb` |
-| `tests/test_focus.py` | 96 | 4688 | `189a42c9a20390e5` |
+| `tests/test_focus.py` | 108 | 5306 | `26bfe54bf12e74e6` |
 | `tests/test_schedule.py` | 79 | 3621 | `f06f8831ef2bbc2b` |
 | `tests/test_intelligence.py` | 95 | 4183 | `d4c1e5cc212727b6` |
 | `tests/test_telegram.py` | 82 | 3517 | `430c7f72c538aa52` |
 | `tests/test_doctor.py` | 42 | 1574 | `cf8dc47f5a15c89b` |
 | `tests/test_ops.py` | 138 | 6189 | `920ed4f5744f43d6` |
 | `tests/test_ui_contract.py` | 52 | 1710 | `c5004562a6544dc0` |
-| `tests/test_agent.py` | 187 | 7723 | `32cdde46ee234b6f` |
+| `tests/test_agent.py` | 197 | 8231 | `313b0e2140d7f651` |
 | `tests/test_plan_memory.py` | 105 | 4030 | `30e7cd0b81602634` |
 | `tests/test_browser.py` | 187 | 6571 | `ea509ea3f62da3bc` |
 | `tests/test_vision.py` | 130 | 5277 | `47b9930a53d6c562` |
@@ -17954,8 +17994,8 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 | `packaging/build_windows.ps1` | 80 | 3262 | `408f5c2a1bca5404` |
 | `packaging/README.md` | 79 | 2898 | `d0754afbaaa0a0bd` |
 | `.github/workflows/release.yml` | 78 | 2095 | `7b4293b26fd50a7a` |
-| `tools/gen_patch_doc.py` | 239 | 12470 | `83b1084153429f9b` |
+| `tools/gen_patch_doc.py` | 239 | 12470 | `81c658e0b65242db` |
 | `tools/verify_patch_doc.py` | 35 | 1433 | `c86b834c1ebcd43c` |
-| `README.md` | 336 | 19087 | `dbc8ef16fe0a3624` |
+| `README.md` | 336 | 19087 | `8e82dc37912c5cb7` |
 
 Generated for J.A.R.V.I.S. v19.2 — Windows 11, Python 3.11+.
