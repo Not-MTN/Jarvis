@@ -328,6 +328,9 @@ DEFAULT_AI_CONFIG = {
     "ollama_embed_model": "nomic-embed-text",
     "ai_provider_order": "openrouter,groq,gemini,nvidia_nim,openai,ollama",
     "focus_autostart_minutes": "",
+    "wake_enabled": False,
+    "wake_phrase": "jarvis",
+    "wake_sensitivity": 0.5,
 }
 
 
@@ -3830,6 +3833,118 @@ def post_daemons_flush():
     return JSONResponse({"ok": True, **daemons.flush_deferred()})
 
 
+def _wake_transcribe(chunks):
+    """Faster-Whisper transcription for the ambient listener."""
+    try:
+        import numpy as _np
+        flat = []
+        for chunk in chunks:
+            if isinstance(chunk, (list, tuple)):
+                flat.extend(float(x) for x in chunk)
+            else:
+                flat.append(float(chunk))
+        audio = _np.asarray(flat, dtype=_np.float32)
+        if audio.size < 1600:
+            return ""
+        with WHISPER_LOCK:
+            if WHISPER_MODEL is None:
+                load_whisper_background()
+            model = WHISPER_MODEL
+        if model is None:
+            return ""
+        segments, _info = model.transcribe(audio, beam_size=1, vad_filter=True,
+                                          vad_parameters=dict(min_silence_duration_ms=300))
+        return " ".join(seg.text for seg in segments).strip()
+    except Exception as e:
+        log_msg("Wake transcription failed: %s" % e)
+        return ""
+
+
+def _on_wake(transcript, command):
+    """Wake phrase heard: acknowledge, then execute whatever followed it."""
+    try:
+        STATE["wake"] = {"heard": transcript[:240], "command": command[:240],
+                         "at": int(time.time() * 1000)}
+        log_msg("Wake word: %s" % transcript[:120])
+        audit("wake.detected", command[:120] or transcript[:120], "ok")
+        if not command:
+            speak_async("Yes, sir?", _voice_for_persona(STATE.get("activePersona", "jarvis")))
+            return
+        reply = route_jarvis_command(command, media_fn=trigger_media)
+        STATE["reply"] = reply
+        speak_async(reply, _voice_for_persona(STATE.get("activePersona", "jarvis")))
+    except Exception as e:
+        log_msg("Wake handler failed: %s" % e)
+
+
+def _wake_listener():
+    from core import wake_word
+    cfg = load_ai_config()
+    try:
+        sensitivity = float(cfg.get("wake_sensitivity", 0.5))
+    except Exception:
+        sensitivity = 0.5
+    return wake_word.configure(transcribe=_wake_transcribe, on_wake=_on_wake,
+                               phrase=str(cfg.get("wake_phrase") or "jarvis"),
+                               sensitivity=sensitivity)
+
+
+@api.get("/api/wake")
+def get_wake():
+    try:
+        status = _wake_listener().status()
+    except Exception as e:
+        status = {"state": "unavailable", "error": str(e), "running": False}
+    cfg = load_ai_config()
+    status["enabled"] = bool(cfg.get("wake_enabled"))
+    status["ok"] = True
+    return JSONResponse(status)
+
+
+@api.post("/api/wake")
+def post_wake(payload: dict = None):
+    """Enable/disable ambient listening, or change the phrase and sensitivity."""
+    from core import wake_word
+    p = payload or {}
+    cfg = load_ai_config()
+    if "phrase" in p and str(p["phrase"]).strip():
+        cfg["wake_phrase"] = str(p["phrase"]).strip()[:40]
+    if "sensitivity" in p:
+        try:
+            cfg["wake_sensitivity"] = max(0.0, min(1.0, float(p["sensitivity"])))
+        except Exception:
+            pass
+    wants_enabled = p.get("enabled")
+    if wants_enabled is not None:
+        cfg["wake_enabled"] = bool(wants_enabled)
+    # Persist first: the listener is rebuilt from the saved config.
+    save_ai_config({"wake_enabled": cfg["wake_enabled"],
+                    "wake_phrase": cfg["wake_phrase"],
+                    "wake_sensitivity": cfg["wake_sensitivity"]})
+    listener = _wake_listener()
+    result = {"ok": True}
+    if wants_enabled is not None:
+        if wants_enabled:
+            result.update(listener.start())
+        else:
+            result.update(listener.stop())
+    audit("wake.configure", "enabled" if cfg["wake_enabled"] else "disabled", "ok",
+          {"phrase": cfg["wake_phrase"], "sensitivity": cfg["wake_sensitivity"]})
+    result["status"] = listener.status()
+    result["status"]["enabled"] = bool(cfg["wake_enabled"])
+    return JSONResponse(result)
+
+
+@api.post("/api/wake/test")
+def post_wake_test(payload: dict = None):
+    """Feed a phrase as if the microphone heard it (also used by the HUD)."""
+    text = str((payload or {}).get("text") or "").strip()
+    if not text:
+        return JSONResponse({"ok": False, "error": "text_required"}, status_code=400)
+    result = _wake_listener().process_transcript(text)
+    return JSONResponse({"ok": True, **result})
+
+
 def _init_vision_bridge():
     """Let core.vision decrypt API keys through the server's own config loader."""
     try:
@@ -5010,6 +5125,15 @@ def _startup_doctor_probe():
 
 def _start_background_services():
     _init_vision_bridge()
+    try:
+        from core import wake_word  # noqa: F401
+        cfg = load_ai_config()
+        if bool(cfg.get("wake_enabled")):
+            started = _wake_listener().start()
+            log_msg("Wake word: %s" % ("listening" if started.get("ok") else
+                                       "not started (%s)" % started.get("reason")))
+    except Exception as e:
+        log_msg("Wake word init failed: %s" % e)
     try:
         from core import daemons as daemon_core
         daemon_core.start(notify=_daemon_notify)
