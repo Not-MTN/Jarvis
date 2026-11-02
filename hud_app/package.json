@@ -1,0 +1,14 @@
+{
+  "name": "jarvis-stark-hud",
+  "version": "2.0.0",
+  "description": "J.A.R.V.I.S. 120FPS TypeScript + Electron Holographic HUD",
+  "main": "main.js",
+  "scripts": {
+    "build": "esbuild main.ts --bundle --platform=node --external:electron --outfile=main.js",
+    "start": "npm run build && electron ."
+  },
+  "devDependencies": {
+    "electron": "^45.0.0",
+    "esbuild": "^0.28.2"
+  }
+}

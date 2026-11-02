@@ -1,0 +1,1218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>J.A.R.V.I.S. // Master Control Center</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+  :root { --accent-rgb: 0, 240, 255; --accent-hex: #00F0FF; }
+  * { user-select: none; box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 15% 10%, #0B1938 0%, #040814 55%, #02040A 100%);
+    color: #F8FAFC;
+    font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid rgba(var(--accent-rgb), 0.48);
+    position: relative;
+  }
+  .mono { font-family: 'JetBrains Mono', 'Consolas', monospace; }
+  .hidden { display: none !important; }
+  .w-full { width: 100%; }
+  .flex-1 { flex: 1; }
+
+  @keyframes tabSlideIn {
+    0% { opacity: 0; transform: translate3d(0, 10px, 0); }
+    100% { opacity: 1; transform: translate3d(0, 0, 0); }
+  }
+  .tab-pane { animation: tabSlideIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards; position: relative; z-index: 2; }
+
+  @keyframes dashFlow { to { stroke-dashoffset: -24; } }
+  .schema-cable { stroke-dasharray: 8 6; animation: dashFlow 0.8s linear infinite; }
+
+  .titlebar {
+    -webkit-app-region: drag;
+    height: 48px;
+    background: linear-gradient(90deg, rgba(2, 5, 14, 0.96), rgba(8, 16, 34, 0.96));
+    border-bottom: 1px solid rgba(var(--accent-rgb), 0.3);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 18px;
+    position: relative;
+    z-index: 10;
+  }
+  .no-drag { -webkit-app-region: no-drag; }
+
+  .sidebar-btn {
+    width: 100%; height: 40px; padding: 0 13px; border-radius: 12px;
+    background: transparent; border: 1px solid transparent; color: #94A3B8;
+    font-size: 12px; font-weight: 700; display: flex; align-items: center; gap: 10px;
+    cursor: pointer; transition: all 0.16s ease; text-align: left;
+  }
+  .sidebar-btn svg { width: 15px; height: 15px; stroke: currentColor; stroke-width: 2; fill: none; flex-shrink: 0; }
+  .sidebar-btn:hover { background: rgba(255, 255, 255, 0.06); color: #FFF; transform: translateX(3px); }
+  .sidebar-btn.active {
+    background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.24), rgba(56, 189, 248, 0.06));
+    border-color: rgba(var(--accent-rgb), 0.6); color: #FFFFFF;
+    box-shadow: 0 0 20px rgba(var(--accent-rgb), 0.2);
+  }
+
+  .card {
+    background: linear-gradient(180deg, rgba(13, 22, 42, 0.94) 0%, rgba(5, 9, 20, 0.98) 100%);
+    border: 1px solid rgba(var(--accent-rgb), 0.28); border-radius: 20px; padding: 16px;
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  }
+
+  .btn {
+    height: 34px; padding: 0 14px; border-radius: 11px;
+    background: linear-gradient(180deg, rgba(24, 36, 64, 0.94) 0%, rgba(10, 16, 30, 0.98) 100%);
+    border: 1px solid rgba(var(--accent-rgb), 0.4); color: #E2E8F0; font-size: 11.5px; font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    cursor: pointer; transition: all 0.15s ease;
+  }
+  .btn:hover, .btn.active { background: rgba(var(--accent-rgb), 0.28); border-color: var(--accent-hex); color: #FFF; transform: translateY(-1px); }
+  .btn-primary { background: linear-gradient(135deg, var(--accent-hex), #38BDF8); color: #020617 !important; font-weight: 800; border: none; }
+  .inp { width: 100%; background: #02050D; border: 1px solid rgba(var(--accent-rgb), 0.36); border-radius: 11px; padding: 8px 12px; font-size: 12px; color: #FFF; outline: none; }
+
+  .bot-card {
+    cursor: pointer; border-radius: 15px; padding: 10px 12px;
+    background: linear-gradient(90deg, rgba(10, 18, 36, 0.95), rgba(6, 11, 22, 0.95));
+    border: 1.5px solid rgba(255, 255, 255, 0.08); transition: all 0.18s ease;
+    display: flex; align-items: center; gap: 12px;
+  }
+  .bot-card:hover, .bot-card.active { transform: translateX(4px); background: linear-gradient(90deg, rgba(18, 32, 60, 0.98), rgba(10, 18, 36, 0.98)); }
+
+  @keyframes skinFloat {
+    0%, 100% { transform: translateY(0px) rotate(0deg); }
+    50% { transform: translateY(-5px) rotate(4deg); }
+  }
+  .skin-card {
+    cursor: pointer; border-radius: 16px; padding: 10px 8px;
+    background: rgba(8, 14, 28, 0.94); border: 1.5px solid rgba(255, 255, 255, 0.08);
+    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    display: flex; flex-direction: column; align-items: center; text-align: center; gap: 5px;
+  }
+  .skin-card:hover {
+    transform: translateY(-4px) scale(1.03);
+    border-color: var(--accent-hex);
+    box-shadow: 0 12px 26px rgba(0, 240, 255, 0.25);
+  }
+  .skin-card:hover .skin-svg-bot { animation: skinFloat 0.9s ease-in-out infinite; }
+  .skin-card:hover .skin-eye { transform: scaleY(0.25); transform-origin: center; }
+
+  .holo-label-3d {
+    position: absolute;
+    pointer-events: none;
+    transform: translate(-50%, -50%);
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(3, 7, 18, 0.88);
+    border: 1px solid #00F0FF;
+    color: #FFFFFF;
+    font-size: 10.5px;
+    font-weight: 800;
+    white-space: nowrap;
+    box-shadow: 0 0 12px rgba(0, 240, 255, 0.35);
+    z-index: 4;
+  }
+
+  input[type=range] { -webkit-appearance: none; width: 100%; height: 5px; background: rgba(255,255,255,0.14); border-radius: 99px; cursor: pointer; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #FFF; border: 2px solid var(--accent-hex); }
+  ::-webkit-scrollbar { width: 5px; }
+  ::-webkit-scrollbar-thumb { background: rgba(var(--accent-rgb), 0.35); border-radius: 99px; }
+</style>
+</head>
+<body>
+
+  <!-- TITLEBAR -->
+  <div class="titlebar">
+    <div style="display:flex;align-items:center;gap:12px;">
+      <span style="width:10px;height:10px;border-radius:50%;background:var(--accent-hex);box-shadow:0 0 12px var(--accent-hex);"></span>
+      <span class="mono" style="font-size:13.5px;font-weight:900;letter-spacing:0.18em;color:#FFF;">J.A.R.V.I.S. // STARK OS COMMAND CENTER</span>
+      <span id="appAiBadge" class="mono" style="font-size:10px;padding:3px 10px;border-radius:99px;background:rgba(16,185,129,0.18);color:#34D399;border:1px solid rgba(16,185,129,0.45);">FRONTIER CLOUD CASCADE</span>
+    </div>
+    <div class="no-drag" style="display:flex;align-items:center;gap:8px;">
+      <button class="btn" style="height:28px;padding:0 10px;border-color:#F43F5E;color:#FDA4AF;" onclick="fetch('http://127.0.0.1:17780/api/stop_speaking',{method:'POST'})">Stop Speech (Esc)</button>
+      <button class="btn" style="height:28px;width:32px;padding:0;" onclick="winAct('min')">-</button>
+      <button class="btn" style="height:28px;width:32px;padding:0;" onclick="winAct('max')">[]</button>
+      <button class="btn" style="height:28px;width:32px;padding:0;border-color:#F43F5E;color:#FDA4AF;" onclick="winAct('close')">X</button>
+    </div>
+  </div>
+
+  <!-- MAIN BODY -->
+  <div style="flex:1;display:grid;grid-template-columns:245px 1fr;overflow:hidden;position:relative;z-index:2;">
+
+    <!-- SIDEBAR -->
+    <aside style="background:rgba(2,5,12,0.92);border-right:1px solid rgba(var(--accent-rgb),0.22);padding:14px;display:flex;flex-direction:column;justify-content:space-between;">
+      <div style="display:flex;flex-direction:column;gap:5px;">
+        <button id="nav_bots" class="sidebar-btn active" onclick="switchTab('bots')">
+          <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/></svg>
+          <span>6 Specialist Bots (ATLAS..)</span>
+        </button>
+        <button id="nav_focus" class="sidebar-btn" onclick="switchTab('focus')">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span>Focus Shield &amp; Study Timer</span>
+        </button>
+        <button id="nav_apps" class="sidebar-btn" onclick="switchTab('apps')">
+          <svg viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          <span>Telegram Split-Pane Chat</span>
+        </button>
+        <button id="nav_workflow" class="sidebar-btn" onclick="switchTab('workflow')">
+          <svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>Animated Workflow Schema</span>
+        </button>
+        <button id="nav_ui" class="sidebar-btn" onclick="switchTab('ui')">
+          <svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+          <span>18 Skins &amp; UI Studio</span>
+        </button>
+        <button id="nav_image" class="sidebar-btn" onclick="switchTab('image')">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+          <span>PRISM 4K Picture Lab</span>
+        </button>
+        <button id="nav_memory" class="sidebar-btn" onclick="switchTab('memory')">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+          <span>3D Iron Man Memory Graph</span>
+        </button>
+        <button id="nav_vault" class="sidebar-btn" onclick="switchTab('vault')">
+          <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <span>Hybrid AI Cascade Vault</span>
+        </button>
+      </div>
+      <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px;display:flex;flex-direction:column;gap:6px;">
+        <button class="btn w-full" onclick="toggleHudVisibility()">Show / Hide Top HUD</button>
+        <button class="btn btn-primary w-full" onclick="ipcRenderer.invoke('relink-spotify')">Relink Spotify</button>
+      </div>
+    </aside>
+
+    <!-- MAIN VIEWPORT -->
+    <main style="padding:16px;overflow-y:auto;height:100%;">
+
+      <!-- TAB 1: 6 SHORT-NAMED MASTER BOTS & LIVE STREAMING CHAT -->
+      <div id="view_bots" class="tab-pane" style="display:grid;grid-template-columns:335px 1fr;gap:14px;height:calc(100vh - 82px);">
+        <div class="card" style="display:flex;flex-direction:column;gap:8px;overflow-y:auto;">
+          <div class="mono" style="font-size:11px;font-weight:800;color:var(--accent-hex);">6 SPECIALIST BOTS (CLICK TO LINK)</div>
+          <div id="botSelectorList" style="display:flex;flex-direction:column;gap:8px;"></div>
+
+          <div style="margin-top:auto;border-top:1px solid rgba(255,255,255,0.08);padding-top:8px;display:flex;flex-direction:column;gap:6px;font-size:11px;">
+            <label style="color:#CBD5E1;">Quick 3D / Game Presets for ATLAS:</label>
+            <button class="btn w-full" onclick="quickBotPrompt('coding', 'Build an interactive 3D Three.js Cyberpunk AI SaaS Landing Page with rotating 3D geometry, mouse parallax, and pricing cards')">Build 3D Three.js Landing Page</button>
+            <button class="btn w-full" onclick="quickBotPrompt('coding', 'Build a 60FPS playable Neon Space Shooter game with WASD controls, laser particles, enemy waves, and score HUD')">Build 60FPS Space Game</button>
+            <select id="botExecMode" class="inp" style="margin-top:2px;">
+              <option value="smart">Frontier Cloud Cascade (DeepSeek / Claude / Gemini)</option>
+              <option value="ollama">Local RTX 4060 Ollama</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;overflow:hidden;">
+          <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,0.08);padding-bottom:8px;">
+            <div style="display:flex;align-items:center;gap:12px;">
+              <div id="activeBotHeaderSvg" style="width:52px;height:52px;"></div>
+              <div>
+                <div id="activeBotTitle" style="font-size:15px;font-weight:800;color:#FFF;">ATLAS // 3D &amp; Code Architect</div>
+                <div id="activeBotSub" class="mono" style="font-size:10px;color:#00F0FF;">Connected to Jarvis &bull; Ask Progress or Steer Live Mid-Flight</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button id="btnToggle3DPreview" class="btn hidden" onclick="toggleBotPreviewPane()">Toggle 3D/Game Preview</button>
+              <button class="btn" onclick="ipcRenderer.send('system-action', 'studio')">Fullscreen Studio (Port 17779)</button>
+            </div>
+          </div>
+
+          <div style="flex:1;display:grid;grid-template-columns:1fr 300px;gap:12px;overflow:hidden;">
+            <div style="display:flex;flex-direction:column;gap:8px;overflow:hidden;">
+              <iframe id="botLiveIframe" class="hidden" style="width:100%;height:300px;border-radius:14px;border:1.5px solid var(--accent-hex);background:#02050D;"></iframe>
+              <div id="botChatFeed" style="flex:1;background:#02050D;border:1px solid rgba(255,255,255,0.08);border-radius:14px;padding:12px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;font-size:12.5px;"></div>
+            </div>
+            <div style="background:#02050D;border:1px solid rgba(var(--accent-rgb),0.26);border-radius:14px;padding:10px;display:flex;flex-direction:column;overflow:hidden;">
+              <div class="mono" style="font-size:10px;font-weight:800;color:var(--accent-hex);margin-bottom:6px;">LIVE BOT EXECUTION STREAM</div>
+              <div id="agentCommsFeed" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;font-size:11px;"></div>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;">
+            <input id="botChatInp" class="inp" placeholder="Give a task, ask 'How much is done?', or type live changes while the bot works..." onkeydown="if(event.key==='Enter') sendToTeamBot()" />
+            <button id="btnSendBot" class="btn btn-primary" style="height:36px;padding:0 18px;" onclick="sendToTeamBot()">Send / Steer Live</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: UPGRADED FOCUS SHIELD & POMODORO STUDY STUDIO -->
+      <div id="view_focus" class="tab-pane hidden" style="display:grid;grid-template-columns:430px 1fr;gap:14px;height:calc(100vh - 82px);">
+        <div class="card" style="display:flex;flex-direction:column;gap:11px;overflow-y:auto;">
+          <div class="mono" style="font-size:12px;font-weight:800;color:#10B981;">FOCUS SHIELD // 400ms ALL-WINDOW BLOCKER</div>
+          <p style="font-size:11px;color:#94A3B8;line-height:1.45;">
+            Scans every open window on Windows every 0.4s: automatically closes blocked browser tabs (`Ctrl+W`), minimizes offending windows, force-kills distracting apps (`Discord`, `Steam`, games), and silences Windows Toast Notifications.
+          </p>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <button class="btn btn-primary" onclick="startFocusApp(25, 'study', 'Pomodoro Study')">25m Pomodoro Study</button>
+            <button class="btn btn-primary" onclick="startFocusApp(50, 'work', 'Deep Work Block')">50m Deep Work</button>
+            <button class="btn btn-primary" onclick="startFocusApp(90, 'study', 'Exam Lock-In')">90m Exam Lock-In</button>
+            <button class="btn" onclick="startFocusApp(10, 'break', 'Recharge Break')">10m Recharge Break</button>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 95px;gap:8px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);">
+            <input id="customFocusLbl" class="inp" value="Deep Study & Coding" placeholder="Session Goal..." />
+            <input id="customFocusMins" type="number" class="inp" value="45" min="1" max="240" />
+          </div>
+
+          <div>
+            <label style="font-size:10.5px;color:#CBD5E1;display:block;margin-bottom:3px;">Blocked Sites &amp; App Keywords (comma-separated):</label>
+            <input id="focusKeywordsInp" class="inp mono" value="youtube, tiktok, instagram, reddit, twitter, x.com, netflix, twitch, discord, steam" />
+          </div>
+
+          <label style="display:flex;align-items:center;gap:8px;font-size:11.5px;cursor:pointer;">
+            <input id="chkFocusBlockApps" type="checkbox" checked />
+            <span>Auto-Close Blocked Browser Tabs &amp; Kill Distracting Apps</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:11.5px;cursor:pointer;">
+            <input id="chkFocusBlockNotifs" type="checkbox" checked />
+            <span>Silence Windows Toast Notifications During Session</span>
+          </label>
+
+          <div style="display:flex;gap:6px;margin-top:auto;">
+            <button class="btn btn-primary flex-1" onclick="startCustomFocusApp()">Start Custom Focus</button>
+            <button class="btn" onclick="controlFocusApp('pause')">Pause</button>
+            <button class="btn" onclick="controlFocusApp('add_time')">+5m</button>
+            <button class="btn" style="border-color:#F43F5E;color:#FDA4AF;" onclick="controlFocusApp('stop')">Stop</button>
+          </div>
+        </div>
+
+        <div class="card" style="display:flex;flex-direction:column;align-items:center;justify-content:space-between;text-align:center;background:radial-gradient(circle at center, rgba(16,185,129,0.14) 0%, rgba(4,8,18,0.98) 70%);">
+          <div style="width:100%;display:flex;justify-content:space-between;align-items:center;">
+            <span class="mono" style="font-size:11.5px;font-weight:800;color:#10B981;">ACTIVE FOCUS CHRONOMETER</span>
+            <span id="appFocusStats" class="mono" style="font-size:11px;color:#FACC15;">120 FOCUS XP &bull; 0 BLOCKED</span>
+          </div>
+
+          <div style="position:relative;display:flex;align-items:center;justify-content:center;margin:10px 0;">
+            <svg width="230" height="230" viewBox="0 0 230 230">
+              <circle cx="115" cy="115" r="98" fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="10"/>
+              <circle id="appFocusRingCircle" cx="115" cy="115" r="98" fill="none" stroke="#10B981" stroke-width="10" stroke-linecap="round"
+                stroke-dasharray="615.75" stroke-dashoffset="0" transform="rotate(-90 115 115)" style="transition:stroke-dashoffset 0.5s ease;"/>
+            </svg>
+            <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;">
+              <div id="appFocusClock" class="mono" style="font-size:52px;font-weight:900;color:#FFFFFF;text-shadow:0 0 28px rgba(16,185,129,0.5);">25:00</div>
+              <div id="appFocusStatus" class="mono" style="font-size:11px;color:#6EE7B7;margin-top:4px;">STANDBY &bull; READY TO LOCK IN</div>
+            </div>
+          </div>
+
+          <div id="appFocusBlockedLog" class="mono" style="width:100%;height:125px;background:#02050D;border:1px solid rgba(244,63,94,0.28);border-radius:12px;padding:10px;text-align:left;font-size:11px;color:#FDA4AF;overflow-y:auto;">
+            [SHIELD READY] Any attempt to open YouTube, Instagram, TikTok, Reddit, Discord, or Steam during an active session will be closed and logged here.
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: ANIMATED SVG WORKFLOW SCHEMA -->
+      <div id="view_workflow" class="tab-pane hidden" style="display:grid;grid-template-columns:390px 1fr;gap:14px;">
+        <div class="card" style="display:flex;flex-direction:column;gap:11px;">
+          <div class="mono" style="font-size:12px;font-weight:800;color:var(--accent-hex);">VISUAL MULTI-BOT WORKFLOW ARCHITECT</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">
+            <button class="btn" onclick="addWfStep('idea')">+ NOVA (Ideas)</button>
+            <button class="btn" onclick="addWfStep('research')">+ ORACLE (Web)</button>
+            <button class="btn" onclick="addWfStep('finance')">+ QUANT (Finance)</button>
+            <button class="btn" onclick="addWfStep('coding')">+ ATLAS (3D/Code)</button>
+            <button class="btn" onclick="addWfStep('study')">+ SOPHIA (Study)</button>
+            <button class="btn" style="color:#FDA4AF;" onclick="clearWfSteps()">Clear</button>
+          </div>
+          <input id="wfStepsInp" class="inp mono" value="idea, coding" oninput="renderVisualWfChain()" />
+          <textarea id="wfGoalInp" rows="3" class="inp" placeholder="Describe the end-to-end mission for this schema..."></textarea>
+          <button id="btnRunWf" class="btn btn-primary" style="height:36px;" onclick="runWorkflowUI()">Execute Animated Schema</button>
+        </div>
+
+        <div class="card" style="display:flex;flex-direction:column;gap:12px;">
+          <div class="mono" style="font-size:12px;font-weight:800;color:var(--accent-hex);">INTERACTIVE ANIMATED PIPELINE SCHEMA</div>
+          <div id="wfSchemaBox" style="height:175px;background:#02050D;border-radius:16px;border:1px solid rgba(var(--accent-rgb),0.28);position:relative;overflow:hidden;">
+            <svg id="wfSchemaSvg" width="100%" height="100%" viewBox="0 0 760 175"></svg>
+          </div>
+          <iframe id="wfLiveIframe" class="hidden" style="width:100%;height:250px;border-radius:12px;border:1px solid var(--accent-hex);background:#02050D;"></iframe>
+          <div id="wfOutputBox" style="flex:1;background:#02050D;border-radius:14px;padding:14px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;min-height:240px;font-size:12px;"></div>
+        </div>
+      </div>
+
+      <!-- TAB 4: 18 PURE SVG SENTINEL SKINS & DEEP UI / ACCESSIBILITY STUDIO -->
+      <div id="view_ui" class="tab-pane hidden" style="display:grid;grid-template-columns:1fr 380px;gap:14px;">
+        <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+          <span class="mono" style="font-size:12px;font-weight:800;color:var(--accent-hex);">18 RECOGNIZABLE SENTINEL SKINS (HOVER TO ANIMATE &bull; CLICK TO EQUIP)</span>
+          <div id="skinGalleryGrid" style="display:grid;grid-template-columns:repeat(6,1fr);gap:10px;"></div>
+        </div>
+
+        <div class="card" style="display:flex;flex-direction:column;gap:9px;font-size:11.5px;">
+          <div class="mono" style="font-size:12px;font-weight:800;color:var(--accent-hex);">MASTER UI, VOICE &amp; ACCESSIBILITY STUDIO</div>
+          <div>
+            <div style="display:flex;justify-content:space-between;margin-bottom:3px;"><span>HUD Screen Position:</span></div>
+            <select id="posSelect" class="inp" onchange="saveGranularUI()">
+              <option value="top-center">Top Center (Default)</option>
+              <option value="top-left">Top Left Corner</option>
+              <option value="top-right">Top Right Corner</option>
+              <option value="bottom-center">Bottom Dock</option>
+            </select>
+          </div>
+          <div><div style="display:flex;justify-content:space-between;"><span>Jarvis &amp; Bot Voice Speed:</span><span id="voiceSpdLbl" class="mono">+8%</span></div><input id="voiceSpdSlider" type="range" min="-20" max="35" value="8" oninput="saveGranularUI()" /></div>
+          <div><div style="display:flex;justify-content:space-between;"><span>HUD Glass Opacity:</span><span id="opValLbl" class="mono">95%</span></div><input id="opSlider" type="range" min="65" max="100" value="95" oninput="saveGranularUI()" /></div>
+          <div><div style="display:flex;justify-content:space-between;"><span>Aura Neon Glow:</span><span id="glowValLbl" class="mono">38%</span></div><input id="glowSlider" type="range" min="10" max="85" value="38" oninput="saveGranularUI()" /></div>
+          <div><div style="display:flex;justify-content:space-between;"><span>Dynamic Island Height:</span><span id="heightLbl" class="mono">52px</span></div><input id="heightSlider" type="range" min="44" max="64" value="52" oninput="saveGranularUI()" /></div>
+          <div><div style="display:flex;justify-content:space-between;"><span>Lyrics Font Size:</span><span id="fontLbl" class="mono">13.5px</span></div><input id="fontSlider" type="range" min="11" max="17" step="0.5" value="13.5" oninput="saveGranularUI()" /></div>
+          <div><div style="display:flex;justify-content:space-between;"><span>Neon Border Width:</span><span id="borderLbl" class="mono">1.5px</span></div><input id="borderSlider" type="range" min="1" max="3.5" step="0.5" value="1.5" oninput="saveGranularUI()" /></div>
+          <div><div style="display:flex;justify-content:space-between;"><span>Vinyl Spin Speed:</span><span id="vinylSpeedLbl" class="mono">6.5s</span></div><input id="vinylSlider" type="range" min="2" max="14" step="0.5" value="6.5" oninput="saveGranularUI()" /></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;"><span>Sync with Wallpaper Engine:</span><input id="chkChameleon" type="checkbox" checked onchange="saveGranularUI()" /></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;"><span>Custom Visor Color:</span><input id="colorPicker" type="color" value="#00F0FF" onchange="saveGranularUI()" style="width:44px;height:24px;background:transparent;border:none;" /></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;"><span>Floating Music Notes:</span><input id="chkNotes" type="checkbox" checked onchange="saveGranularUI()" /></div>
+        </div>
+      </div>
+
+      <!-- TAB 5: TRUE SPLIT-PANE TELEGRAM MESSENGER (ALL CHATS + FULL HISTORY + DIRECT SEND) -->
+      <div id="view_apps" class="tab-pane hidden" style="display:flex;flex-direction:column;gap:12px;height:calc(100vh - 82px);">
+        <div class="card" style="padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span id="tgAuthDot" style="width:10px;height:10px;border-radius:50%;background:#10B981;box-shadow:0 0 10px #10B981;"></span>
+            <span id="tgAuthStatusLbl" class="mono" style="font-size:11px;font-weight:800;color:#FFF;">TELEGRAM MESSENGER READY (OPTIONAL: LINK PHONE FOR LIVE CLOUD SYNC)</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <input id="tgPhoneInp" class="inp" style="width:140px;height:30px;" placeholder="Phone (+989...)" />
+            <button class="btn btn-primary" style="height:30px;" onclick="tgSendLoginCode()">1. Send Code</button>
+            <input id="tgCodeInp" class="inp" style="width:95px;height:30px;" placeholder="5-Digit Code" />
+            <input id="tg2faInp" type="password" class="inp" style="width:115px;height:30px;" placeholder="2FA Pass (Opt)" />
+            <button class="btn btn-primary" style="height:30px;" onclick="tgVerifyLoginCode()">2. Verify</button>
+            <button class="btn" style="height:30px;" onclick="testTelegramConn()">Sync</button>
+          </div>
+        </div>
+
+        <div style="flex:1;display:grid;grid-template-columns:320px 1fr;gap:14px;overflow:hidden;">
+          <!-- Left: All Personal & Group Chats -->
+          <div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px;overflow:hidden;">
+            <input id="appTgSearch" class="inp" placeholder="Search all 20+ personal &amp; group chats..." oninput="renderAppTelegramUI()" />
+            <div id="appTgChatList" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:4px;"></div>
+          </div>
+
+          <!-- Right: Selected Conversation Thread + Send + AI Reply -->
+          <div class="card" style="padding:14px;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;">
+            <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,0.08);padding-bottom:10px;">
+              <div>
+                <div id="appTgActiveName" style="font-size:15px;font-weight:900;color:#FFF;">Shayan Gaga</div>
+                <div id="appTgActiveType" class="mono" style="font-size:10px;color:#38BDF8;">Personal DM &bull; Two-Way Messaging Active</div>
+              </div>
+              <button class="btn btn-primary" onclick="jarvisAutoReplyApp()">Let Jarvis Read &amp; Reply</button>
+            </div>
+
+            <div id="appTgMessagesBox" style="flex:1;overflow-y:auto;padding:12px 6px;display:flex;flex-direction:column;gap:8px;"></div>
+
+            <div style="display:flex;gap:8px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);">
+              <input id="tgMsgInp" class="inp" style="flex:1;" placeholder="Write a message to this chat (or instructions for Jarvis Reply)..." onkeydown="if(event.key==='Enter') queueOrSendTg()" />
+              <button class="btn btn-primary" style="height:36px;padding:0 20px;" onclick="queueOrSendTg()">Send Message</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 6: PRISM 4K PICTURE LAB -->
+      <div id="view_image" class="tab-pane hidden" style="display:grid;grid-template-columns:360px 1fr;gap:14px;">
+        <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+          <div class="mono" style="font-size:12px;font-weight:800;color:var(--accent-hex);">PRISM // 4K DIFFUSION &amp; COLOR LAB</div>
+          <textarea id="imgPromptInp" rows="3" class="inp" placeholder="Describe the artwork, UI mockup, or wallpaper to synthesize..."></textarea>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <select id="imgQuality" class="inp"><option value="draft">Fast (512x512)</option><option value="hd" selected>HD (1024x1024)</option><option value="ultra">Ultra 4K (1536x1536)</option></select>
+            <select id="imgStyle" class="inp"><option value="Cyberpunk Neon">Cyberpunk Neon</option><option value="Photorealistic 8K">Photorealistic 8K</option><option value="Anime Studio Ghibli">Anime Masterpiece</option><option value="3D Octane Render">3D Octane Render</option></select>
+          </div>
+          <button id="btnGenImg" class="btn btn-primary" style="height:36px;" onclick="generateImageTeam()">Synthesize Artwork</button>
+          <div style="border-top:1px solid rgba(255,255,255,0.1);padding-top:8px;display:flex;flex-direction:column;gap:6px;font-size:11px;">
+            <div><span>Brightness:</span><input id="fltBright" type="range" min="50" max="160" value="100" oninput="applyImgFilters()" /></div>
+            <div><span>Contrast:</span><input id="fltContrast" type="range" min="50" max="180" value="100" oninput="applyImgFilters()" /></div>
+            <div><span>Saturation:</span><input id="fltSat" type="range" min="0" max="220" value="100" oninput="applyImgFilters()" /></div>
+            <div><span>Hue Shift:</span><input id="fltHue" type="range" min="0" max="360" value="0" oninput="applyImgFilters()" /></div>
+          </div>
+        </div>
+        <div class="card" style="display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;min-height:480px;">
+          <div id="imgPromptLog" class="mono" style="position:absolute;top:12px;left:14px;right:14px;font-size:10.5px;color:#94A3B8;">PRISM Standby</div>
+          <img id="generatedImgView" src="" class="hidden" style="max-height:410px;max-width:100%;border-radius:14px;border:1.5px solid rgba(var(--accent-rgb),0.45);" />
+        </div>
+      </div>
+
+      <!-- TAB 7: 3D IRON MAN MEMORY GRAPH (WITH CRISP HTML LABELS & 3D NODE DRAGGING) -->
+      <div id="view_memory" class="tab-pane hidden" style="display:grid;grid-template-columns:310px 1fr;gap:14px;height:calc(100vh - 82px);">
+        <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+          <div>
+            <div class="mono" style="font-size:12px;font-weight:800;color:var(--accent-hex);">3D HOLOGRAPHIC CORE MEMORY</div>
+            <p style="font-size:10.5px;color:#94A3B8;margin-top:4px;">Grab &amp; drag any 3D sphere to move it in 3D space! Drag empty space to orbit 360&deg;, or scroll to zoom.</p>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <input id="memLabelInp" class="inp" placeholder="High-Importance Node Title..." />
+            <input id="memDetailInp" class="inp" placeholder="Key Fact / Architecture Detail..." />
+            <input id="memConnectInp" class="inp" value="matin, jarvis" placeholder="Link to IDs (matin, jarvis)" />
+            <select id="memGroupInp" class="inp"><option value="fact">Core Fact</option><option value="project">Active Project</option><option value="work">Work / Hardware</option></select>
+            <button class="btn btn-primary" onclick="addMemoryNodeUI()">+ Add 3D Neural Node</button>
+          </div>
+          <div id="memInspector" class="mono" style="background:#02050D;border:1px solid rgba(var(--accent-rgb),0.35);border-radius:12px;padding:11px;font-size:11px;color:#67E8F9;min-height:130px;">
+            <b>SELECTED 3D NODE:</b> Matin Kazemi<br>Click or grab any 3D sphere in the hologram to inspect or reposition it.
+          </div>
+        </div>
+        <div class="card" style="padding:0;overflow:hidden;position:relative;background:radial-gradient(circle at center, #08152E 0%, #02040A 100%);">
+          <button class="btn" style="position:absolute;top:12px;right:14px;z-index:10;height:28px;" onclick="reset3DGraphCamera()">Recenter 3D Core</button>
+          <div id="threeMemoryLabels" style="position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:5;"></div>
+          <div id="threeMemoryStage" style="width:100%;height:100%;cursor:grab;"></div>
+        </div>
+      </div>
+
+      <!-- TAB 8: HYBRID AI CASCADE VAULT -->
+      <div id="view_vault" class="tab-pane hidden">
+        <div class="card" style="max-width:820px;display:flex;flex-direction:column;gap:14px;">
+          <div class="mono" style="font-size:13px;font-weight:800;color:var(--accent-hex);">MULTI-AI HYBRID MIND CASCADE VAULT</div>
+          <div style="display:grid;grid-template-columns:210px 1fr;gap:9px;align-items:center;font-size:12px;">
+            <label>1. OpenRouter API Key:</label>
+            <input id="cfgOpenrouter" type="password" class="inp" placeholder="sk-or-v1-..." />
+            <label>2. Groq Cloud Key (70B):</label>
+            <input id="cfgGroq" type="password" class="inp" placeholder="gsk_..." />
+            <label>3. Google Gemini Key:</label>
+            <input id="cfgGemini" type="password" class="inp" placeholder="AIzaSy..." />
+            <label>4. NVIDIA NIM Key:</label>
+            <input id="cfgNvidiaNim" type="password" class="inp" placeholder="nvapi-..." />
+            <label>5. OpenAI API Key:</label>
+            <input id="cfgOpenai" type="password" class="inp" placeholder="sk-..." />
+            <label>6. Telegram Bot Token (Opt):</label>
+            <input id="cfgTgBotToken" type="password" class="inp" placeholder="123456:AAH..." />
+            <label>7. Local Ollama Model:</label>
+            <input id="cfgOllamaModel" class="inp" value="qwen2.5:7b" />
+          </div>
+          <div style="display:flex;justify-content:flex-end;padding-top:8px;">
+            <button class="btn btn-primary" onclick="saveVaultConfig()">Save Full Hybrid Cascade Vault</button>
+          </div>
+        </div>
+      </div>
+
+    </main>
+  </div>
+
+<script>
+const { ipcRenderer } = require('electron');
+
+const SENTINEL_SKINS = [
+  { id: 'stark_mk85', name: 'Mark LXXXV',     desc: 'Gold/Red Arc Visor',  color: '#00F0FF' },
+  { id: 'samurai',    name: 'Cyber Ronin',    desc: 'Plasma Kabuto Crest', color: '#F43F5E' },
+  { id: 'ninja',      name: 'Shadow Shinobi', desc: 'Stealth Headband',    color: '#A855F7' },
+  { id: 'crown',      name: 'Sovereign King', desc: 'Levitating Crown',    color: '#FACC15' },
+  { id: 'dj',         name: 'Neon Bass DJ',   desc: 'Reactive Headphones', color: '#22D3EE' },
+  { id: 'wizard',     name: 'Chronomancer',   desc: 'Starlight Spire Hat', color: '#C084FC' },
+  { id: 'astronaut',  name: 'Orbital Dome',   desc: 'Zero-G Space Helmet', color: '#38BDF8' },
+  { id: 'demon',      name: 'Crimson Oni',    desc: 'Overclocked Horns',   color: '#DC2626' },
+  { id: 'halo',       name: 'Seraphim Halo',  desc: 'Golden Angel Ring',   color: '#FDE047' },
+  { id: 'pirate',     name: 'Corsair Capt.',  desc: 'Laser Eyepatch',      color: '#EF4444' },
+  { id: 'viking',     name: 'Valhalla',       desc: 'Nordic Frost Horns',  color: '#F97316' },
+  { id: 'detective',  name: 'Noir Sleuth',    desc: 'Cyber Fedora',        color: '#D97706' },
+  { id: 'neko',       name: 'Phantom Neko',   desc: 'Neon Cat Headset',    color: '#EC4899' },
+  { id: 'pharaoh',    name: 'Solar Pharaoh',  desc: 'Golden Nemes Crest',  color: '#FACC15' },
+  { id: 'tophat',     name: 'Victorian Lord', desc: 'Top Hat & Monocle',   color: '#38BDF8' },
+  { id: 'santa',      name: 'Winter Ops',     desc: 'Festive Cryo Cap',    color: '#EF4444' },
+  { id: 'chef',       name: 'Chef Supreme',   desc: 'Culinary Toque',      color: '#FFFFFF' },
+  { id: 'classic',    name: 'Sentinel Prime', desc: 'Pure Titanium Core',  color: '#00F0FF' }
+];
+
+function getSentinelSkinSVG(skinId, color, size = 68) {
+  const headgear = {
+    stark_mk85: `<polygon points="22,12 42,12 37,24 27,24" fill="#FACC15" stroke="#EF4444" stroke-width="1.5"/><circle cx="32" cy="18" r="2.5" fill="#00F0FF"/>`,
+    samurai: `<path d="M12,19 Q32,8 52,19 Z" fill="#991B1B" stroke="#FACC15" stroke-width="1.5"/><polygon points="32,14 14,2 25,14" fill="#FACC15"/><polygon points="32,14 50,2 39,14" fill="#FACC15"/>`,
+    ninja: `<rect x="13" y="15" width="38" height="6" rx="3" fill="#1E1B4B" stroke="#A855F7" stroke-width="1.5"/><rect x="25" y="16" width="14" height="4" rx="1.5" fill="#E2E8F0"/>`,
+    crown: `<polygon points="17,16 14,4 24,11 32,2 40,11 50,4 47,16" fill="#FACC15" stroke="#FEF08A" stroke-width="1.5"/>`,
+    dj: `<path d="M11,34 A21,21 0 0,1 53,34" fill="none" stroke="#EC4899" stroke-width="3.5"/><rect x="7" y="25" width="7" height="16" rx="3.5" fill="#0F172A" stroke="#22D3EE" stroke-width="1.5"/><rect x="50" y="25" width="7" height="16" rx="3.5" fill="#0F172A" stroke="#22D3EE" stroke-width="1.5"/>`,
+    wizard: `<ellipse cx="32" cy="16" rx="22" ry="4.5" fill="#2E1065" stroke="#C084FC" stroke-width="1.5"/><polygon points="19,16 35,1 45,16" fill="#2E1065" stroke="#C084FC" stroke-width="1.5"/>`,
+    astronaut: `<circle cx="32" cy="35" r="25" fill="none" stroke="#38BDF8" stroke-width="2" stroke-dasharray="6 3"/>`,
+    demon: `<path d="M22,16 Q10,4 16,2 Q24,10 27,15 Z" fill="#DC2626"/><path d="M42,16 Q54,4 48,2 Q40,10 37,15 Z" fill="#DC2626"/>`,
+    halo: `<ellipse cx="32" cy="7" rx="16" ry="4" fill="none" stroke="#FDE047" stroke-width="2.8"/>`,
+    pirate: `<path d="M11,17 Q32,1 53,17 Z" fill="#1E1B4B" stroke="#EF4444" stroke-width="1.5"/><circle cx="25" cy="34" r="4.5" fill="#EF4444"/>`,
+    viking: `<path d="M18,19 Q5,12 10,2 Q16,13 23,16 Z" fill="#F8FAFC" stroke="#F97316" stroke-width="1.3"/><path d="M46,19 Q59,12 54,2 Q48,13 41,16 Z" fill="#F8FAFC" stroke="#F97316" stroke-width="1.3"/>`,
+    detective: `<ellipse cx="32" cy="16" rx="21" ry="4" fill="#451A03" stroke="#F59E0B" stroke-width="1.5"/><rect x="20" y="5" width="24" height="11" rx="4" fill="#451A03" stroke="#F59E0B" stroke-width="1.5"/>`,
+    neko: `<polygon points="16,18 14,4 26,14" fill="#0F172A" stroke="#EC4899" stroke-width="1.8"/><polygon points="48,18 50,4 38,14" fill="#0F172A" stroke="#EC4899" stroke-width="1.8"/>`,
+    pharaoh: `<polygon points="15,17 32,3 49,17" fill="#FACC15" stroke="#0284C7" stroke-width="1.8"/>`,
+    tophat: `<rect x="13" y="14" width="38" height="4" rx="2" fill="#0F172A" stroke="#38BDF8" stroke-width="1.4"/><rect x="21" y="2" width="22" height="13" rx="2" fill="#0F172A" stroke="#38BDF8" stroke-width="1.4"/>`,
+    santa: `<path d="M16,16 Q32,1 48,19 Z" fill="#DC2626"/><rect x="14" y="14" width="36" height="5" rx="2.5" fill="#FFFFFF"/><circle cx="49" cy="19" r="3.5" fill="#FFFFFF"/>`,
+    chef: `<circle cx="25" cy="8" r="6" fill="#FFFFFF"/><circle cx="32" cy="6" r="7" fill="#FFFFFF"/><circle cx="39" cy="8" r="6" fill="#FFFFFF"/><rect x="20" y="11" width="24" height="6" rx="2" fill="#FFFFFF" stroke="#38BDF8" stroke-width="1.2"/>`,
+    classic: `<circle cx="32" cy="12" r="2.5" fill="${color}"/>`
+  }[skinId] || '';
+
+  return `<svg class="skin-svg-bot" width="${size}" height="${size}" viewBox="0 0 64 60" style="overflow:visible;">
+    <defs>
+      <radialGradient id="g_${skinId}" cx="35%" cy="30%" r="70%">
+        <stop offset="0%" stop-color="#FFFFFF"/>
+        <stop offset="50%" stop-color="#CBD5E1"/>
+        <stop offset="100%" stop-color="#0F172A"/>
+      </radialGradient>
+    </defs>
+    <circle cx="32" cy="35" r="20" fill="url(#g_${skinId})" stroke="${color}" stroke-width="2.2"/>
+    <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="${color}" stroke-width="1.6"/>
+    ${skinId !== 'pirate' ? `<rect class="skin-eye" x="22.5" y="30" width="5" height="7" rx="2.5" fill="${color}"/>` : ''}
+    <rect class="skin-eye" x="36.5" y="30" width="5" height="7" rx="2.5" fill="${color}"/>
+    <path d="M29,40 Q32,42.5 35,40" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round"/>
+    ${headgear}
+  </svg>`;
+}
+
+let botsSpec = {
+  coding:   { shortName: "ATLAS",  botName: "ATLAS // 3D & Code Architect",   color: "#00F0FF", skin: "dj",        subAgents: [["3D Architect"],["Principal Engineer"],["QA Lead"]] },
+  idea:     { shortName: "NOVA",   botName: "NOVA // Venture & Strategy",     color: "#FACC15", skin: "crown",     subAgents: [["Strategist"],["VC Critic"],["Director"]] },
+  image:    { shortName: "PRISM",  botName: "PRISM // 4K Visual Art",         color: "#EC4899", skin: "wizard",    subAgents: [["Cinematographer"],["Flux Alchemist"]] },
+  finance:  { shortName: "QUANT",  botName: "QUANT // Wall Street & Crypto",  color: "#10B981", skin: "tophat",    subAgents: [["Macro Analyst"],["Risk Modeler"],["CIO"]] },
+  research: { shortName: "ORACLE", botName: "ORACLE // Deep Web Intelligence",color: "#A855F7", skin: "detective", subAgents: [["Harvester"],["Fact-Checker"],["Lead"]] },
+  study:    { shortName: "SOPHIA", botName: "SOPHIA // Feynman Professor",    color: "#3B82F6", skin: "halo",      subAgents: [["Lecturer"],["Intuition Builder"],["Quizmaster"]] }
+}, botHistories = {}, botProgress = {}, activeBotId = 'coding';
+
+let appTgThreads = [], appSelectedThreadId = 'shayan_gaga';
+
+function winAct(a) { ipcRenderer.send('control-window-act', a); }
+
+function switchTab(tab) {
+  ['bots', 'focus', 'workflow', 'ui', 'apps', 'image', 'memory', 'vault'].forEach(t => {
+    document.getElementById('view_' + t).classList.toggle('hidden', t !== tab);
+    document.getElementById('nav_' + t).classList.toggle('active', t === tab);
+  });
+  if (tab === 'memory') initOrRefresh3DMemory();
+  if (tab === 'apps') refreshTelegramInbox();
+  if (tab === 'ui') buildSkinGallery();
+  if (tab === 'workflow') renderVisualWfChain();
+  if (tab === 'vault') loadVaultConfig();
+}
+
+function renderBotSelector() {
+  const list = document.getElementById('botSelectorList'); list.innerHTML = '';
+  const skinMap = { coding: 'dj', idea: 'crown', image: 'wizard', finance: 'tophat', research: 'detective', study: 'halo' };
+  Object.keys(botsSpec).forEach(tid => {
+    const b = botsSpec[tid];
+    const pr = botProgress[tid] || { busy: false, pct: 0, stage: 'Standby' };
+    const div = document.createElement('div');
+    div.className = 'bot-card' + (tid === activeBotId ? ' active' : '');
+    div.style.borderColor = tid === activeBotId ? b.color : 'rgba(255,255,255,0.08)';
+    div.onclick = () => selectBot(tid);
+    div.innerHTML = `
+      <div style="width:48px;height:48px;flex-shrink:0;display:flex;align-items:center;justify-content:center;">
+        ${getSentinelSkinSVG(skinMap[tid] || 'stark_mk85', b.color, 46)}
+      </div>
+      <div style="overflow:hidden;flex:1;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-size:12.5px;font-weight:900;color:#FFF;">${b.shortName || b.botName.split(' ')[0]}</span>
+          <span class="mono" style="font-size:9.5px;color:${b.color};">${pr.busy ? pr.pct + '% BUSY' : 'READY'}</span>
+        </div>
+        <div style="font-size:10.5px;color:#94A3B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${b.botName}</div>
+      </div>`;
+    list.appendChild(div);
+  });
+}
+
+function selectBot(tid) {
+  activeBotId = tid;
+  const b = botsSpec[tid]; if (!b) return;
+  const skinMap = { coding: 'dj', idea: 'crown', image: 'wizard', finance: 'tophat', research: 'detective', study: 'halo' };
+  renderBotSelector();
+  document.getElementById('activeBotTitle').textContent = b.botName;
+  document.getElementById('activeBotSub').style.color = b.color;
+  document.getElementById('activeBotSub').textContent = (b.subAgents || []).map(x => x[0]).join(' \u2022 ');
+  document.getElementById('activeBotHeaderSvg').innerHTML = getSentinelSkinSVG(skinMap[tid] || 'stark_mk85', b.color, 50);
+  renderBotChatHistory();
+  fetch('http://127.0.0.1:17780/api/switch_persona', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ persona: tid })
+  }).catch(() => {});
+}
+
+renderBotSelector();
+selectBot('coding');
+
+async function initTeamBots() {
+  try {
+    const res = await fetch('http://127.0.0.1:17780/api/team_bots');
+    const data = await res.json();
+    if (data.bots) botsSpec = data.bots;
+    if (data.histories) botHistories = data.histories;
+    if (data.progress) botProgress = data.progress;
+    renderBotSelector();
+    if (data.comms) renderCommsFeed(data.comms);
+  } catch {
+    setTimeout(initTeamBots, 1500);
+  }
+}
+initTeamBots();
+
+function quickBotPrompt(tid, promptText) {
+  selectBot(tid);
+  document.getElementById('botChatInp').value = promptText;
+  sendToTeamBot();
+}
+function toggleBotPreviewPane() { document.getElementById('botLiveIframe').classList.toggle('hidden'); }
+
+function renderBotChatHistory() {
+  const feed = document.getElementById('botChatFeed');
+  const hist = botHistories[activeBotId] || [];
+  const b = botsSpec[activeBotId] || { botName: 'Bot', color: '#00F0FF' };
+  if (!hist.length) {
+    feed.innerHTML = `<div style="color:#94A3B8;margin:auto;text-align:center;">Connected to <b style="color:${b.color};">${b.botName}</b>. Give any mission, ask progress while it works, or steer it live!</div>`;
+    return;
+  }
+  feed.innerHTML = '';
+  hist.forEach(m => {
+    const d = document.createElement('div');
+    if (m.role === 'user') {
+      d.style.cssText = 'align-self:flex-end;background:rgba(0,240,255,0.16);border:1px solid rgba(0,240,255,0.4);padding:8px 12px;border-radius:12px;max-width:80%;color:#FFF;';
+      d.textContent = m.content;
+    } else {
+      d.style.cssText = `align-self:flex-start;background:rgba(15,23,42,0.95);border-left:3px solid ${b.color};padding:10px 12px;border-radius:12px;max-width:92%;color:#E2E8F0;white-space:pre-wrap;line-height:1.45;`;
+      d.innerHTML = `<b style="color:${b.color};font-size:10.5px;display:block;margin-bottom:4px;">${m.agent || b.botName} <span class="mono" style="color:#34D399;font-size:9.5px;">[${m.model || 'CLOUD'}]</span></b>${m.content}` + (m.imageUrl ? `<img src="${m.imageUrl}" style="max-width:100%;border-radius:10px;margin-top:8px;" />` : '');
+    }
+    feed.appendChild(d);
+    if (m.htmlPreview) {
+      const ifr = document.getElementById('botLiveIframe');
+      ifr.srcdoc = m.htmlPreview;
+      ifr.classList.remove('hidden');
+      document.getElementById('btnToggle3DPreview').classList.remove('hidden');
+    }
+  });
+  feed.scrollTop = feed.scrollHeight;
+}
+
+async function sendToTeamBot() {
+  const inp = document.getElementById('botChatInp');
+  const prompt = inp.value.trim(); if (!prompt) return; inp.value = '';
+  const mode = document.getElementById('botExecMode').value;
+  await fetch('http://127.0.0.1:17780/api/team_dispatch', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ team: activeBotId, prompt, mode, swarm: false, asyncStream: true })
+  });
+}
+
+function renderCommsFeed(comms) {
+  const feed = document.getElementById('agentCommsFeed'); if (!feed || !comms) return;
+  feed.innerHTML = '';
+  comms.forEach(c => {
+    const d = document.createElement('div');
+    d.style.cssText = `background:rgba(15,23,42,0.9);border-left:2.5px solid ${c.color || '#00F0FF'};border-radius:8px;padding:7px;`;
+    d.innerHTML = `<div style="display:flex;justify-content:space-between;font-size:9.5px;margin-bottom:3px;"><b style="color:${c.color || '#00F0FF'};">${c.agent}</b><span class="mono" style="color:#34D399;">${c.model}</span></div><div style="color:#CBD5E1;white-space:pre-wrap;">${c.text}</div>`;
+    feed.appendChild(d);
+  });
+  feed.scrollTop = feed.scrollHeight;
+}
+
+async function startFocusApp(minutes, mode, label) {
+  const blockApps = document.getElementById('chkFocusBlockApps').checked;
+  const blockNotifs = document.getElementById('chkFocusBlockNotifs').checked;
+  const customKeywords = document.getElementById('focusKeywordsInp').value.trim();
+  const goal = document.getElementById('customFocusLbl').value.trim() || label;
+  await fetch('http://127.0.0.1:17780/api/focus', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'start', minutes, mode, label, goal, blockDistractions: blockApps, blockNotifications: blockNotifs, customKeywords })
+  });
+}
+function startCustomFocusApp() {
+  const mins = Number(document.getElementById('customFocusMins').value) || 45;
+  const lbl = document.getElementById('customFocusLbl').value.trim() || 'Focus Sprint';
+  startFocusApp(mins, 'work', lbl);
+}
+async function controlFocusApp(action) {
+  await fetch('http://127.0.0.1:17780/api/focus', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, extraMinutes: 5 })
+  });
+}
+
+// ============================================================================
+// SPLIT-PANE TELEGRAM MESSENGER LOGIC (CONTROL APP)
+// ============================================================================
+async function tgSendLoginCode() {
+  const phone = document.getElementById('tgPhoneInp').value.trim();
+  if (!phone) { alert('Enter your phone number with country code (e.g. +98912...)'); return; }
+  document.getElementById('tgAuthStatusLbl').textContent = 'Sending 5-digit code to your Telegram app...';
+  const r = await fetch('http://127.0.0.1:17780/api/telegram_auth', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'send_code', phone })
+  });
+  const d = await r.json();
+  document.getElementById('tgAuthStatusLbl').textContent = d.status || 'Code sent!';
+  alert(d.status);
+}
+
+async function tgVerifyLoginCode() {
+  const phone = document.getElementById('tgPhoneInp').value.trim();
+  const code = document.getElementById('tgCodeInp').value.trim();
+  const password = document.getElementById('tg2faInp').value.trim();
+  document.getElementById('tgAuthStatusLbl').textContent = 'Verifying & loading all chats...';
+  const r = await fetch('http://127.0.0.1:17780/api/telegram_auth', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'verify_code', phone, code, password })
+  });
+  const d = await r.json();
+  alert(d.status);
+  if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+  refreshTelegramInbox();
+}
+
+async function testTelegramConn() {
+  const r = await fetch('http://127.0.0.1:17780/api/telegram_test', { method: 'POST' });
+  const d = await r.json();
+  if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+  document.getElementById('tgAuthStatusLbl').textContent = d.status || 'Synced!';
+}
+
+async function refreshTelegramInbox() {
+  try {
+    const data = await (await fetch('http://127.0.0.1:17780/api/telegram_inbox')).json();
+    if (data.authorized) {
+      document.getElementById('tgAuthDot').style.background = '#10B981';
+      document.getElementById('tgAuthStatusLbl').textContent = `CONNECTED: ${data.user?.name || 'Personal Account'} (@${data.user?.username || 'Online'})`;
+    }
+    if (data.threads && data.threads.length) {
+      appTgThreads = data.threads;
+      if (!appSelectedThreadId) appSelectedThreadId = appTgThreads[0].id;
+      renderAppTelegramUI();
+    }
+  } catch {}
+}
+
+function renderAppTelegramUI() {
+  const listEl = document.getElementById('appTgChatList');
+  const msgBox = document.getElementById('appTgMessagesBox');
+  if (!listEl || !msgBox) return;
+  const q = (document.getElementById('appTgSearch')?.value || '').toLowerCase();
+  const filtered = appTgThreads.filter(t => !q || (t.name || '').toLowerCase().includes(q) || (t.lastText || '').toLowerCase().includes(q));
+
+  listEl.innerHTML = filtered.map(t => {
+    const isSel = String(t.id) === String(appSelectedThreadId);
+    const initials = (t.name || 'T').slice(0, 1).toUpperCase();
+    const preview = t.lastText || ((t.messages && t.messages.length) ? t.messages[t.messages.length - 1].text : '');
+    return `<div class="bot-card ${isSel ? 'active' : ''}" style="padding:8px 10px;border-color:${isSel ? '#38BDF8' : 'rgba(255,255,255,0.06)'};" onclick="selectAppTgThread('${t.id}')">
+      <div style="width:38px;height:38px;border-radius:50%;background:${t.avatarColor || '#38BDF8'};display:flex;align-items:center;justify-content:center;font-weight:900;color:#FFF;flex-shrink:0;">${initials}</div>
+      <div style="flex:1;min-width:0;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-size:12px;font-weight:800;color:#FFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${t.name}</span>
+          <span class="mono" style="font-size:9px;color:#94A3B8;">${t.time || ''}</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;">
+          <span style="font-size:11px;color:#94A3B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" dir="auto">${preview}</span>
+          ${t.unread ? `<span class="mono" style="font-size:9.5px;background:#38BDF8;color:#020617;font-weight:900;padding:1px 6px;border-radius:99px;">${t.unread}</span>` : ''}
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+
+  const activeT = appTgThreads.find(t => String(t.id) === String(appSelectedThreadId)) || appTgThreads[0];
+  if (activeT) {
+    appSelectedThreadId = activeT.id;
+    document.getElementById('appTgActiveName').textContent = activeT.name;
+    document.getElementById('appTgActiveType').textContent = `${activeT.type || 'Personal DM'} \u2022 ${(activeT.messages || []).length} messages loaded`;
+    msgBox.innerHTML = (activeT.messages || []).map(m =>
+      `<div style="align-self:${m.direction === 'out' ? 'flex-end' : 'flex-start'};background:${m.direction === 'out' ? 'rgba(0,240,255,0.18)' : 'rgba(15,23,42,0.95)'};border:1px solid ${m.direction === 'out' ? 'rgba(0,240,255,0.45)' : 'rgba(56,189,248,0.25)'};padding:8px 12px;border-radius:12px;max-width:78%;font-size:12.5px;color:#FFF;" dir="auto">
+        ${m.direction === 'in' ? `<div style="font-size:10px;font-weight:800;color:#38BDF8;margin-bottom:2px;">${m.from}</div>` : ''}
+        <div style="white-space:pre-wrap;">${m.text}</div>
+        <div class="mono" style="font-size:9px;color:#94A3B8;text-align:right;margin-top:3px;">${m.ts || ''} ${m.direction === 'out' ? '\u2713\u2713' : ''}</div>
+      </div>`
+    ).join('');
+    msgBox.scrollTop = msgBox.scrollHeight;
+  }
+}
+
+async function selectAppTgThread(tid) {
+  appSelectedThreadId = String(tid);
+  renderAppTelegramUI();
+  const r = await fetch('http://127.0.0.1:17780/api/telegram_select', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ threadId: String(tid) })
+  });
+  const d = await r.json();
+  if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+}
+
+async function queueOrSendTg() {
+  const msg = document.getElementById('tgMsgInp').value.trim();
+  if (!msg || !appSelectedThreadId) return;
+  document.getElementById('tgMsgInp').value = '';
+  const r = await fetch('http://127.0.0.1:17780/api/telegram', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ recipient: String(appSelectedThreadId), message: msg })
+  });
+  const d = await r.json();
+  if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+}
+
+async function jarvisAutoReplyApp() {
+  if (!appSelectedThreadId) return;
+  const instr = document.getElementById('tgMsgInp').value.trim();
+  document.getElementById('tgMsgInp').value = '';
+  const r = await fetch('http://127.0.0.1:17780/api/telegram_ai_reply', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ threadId: String(appSelectedThreadId), instruction: instr })
+  });
+  const d = await r.json();
+  if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+}
+
+function connectControlWebSocket() {
+  try {
+    const ws = new WebSocket('ws://127.0.0.1:17780/ws');
+    let lastCommsCount = 0, lastHistLen = 0, lastTgSig = '';
+    ws.onmessage = (ev) => {
+      try {
+        const st = JSON.parse(ev.data);
+        if (st.aiProviderBadge) document.getElementById('appAiBadge').textContent = st.aiProviderBadge;
+        if (st.botProgress) {
+          botProgress = st.botProgress;
+          renderBotSelector();
+        }
+        if (st.focus) {
+          const m = String(Math.floor(st.focus.remainingSec / 60)).padStart(2, '0');
+          const s = String(st.focus.remainingSec % 60).padStart(2, '0');
+          document.getElementById('appFocusClock').textContent = `${m}:${s}`;
+          const tot = Math.max(1, st.focus.totalSec || 1500);
+          const offset = 615.75 * (1 - (st.focus.remainingSec / tot));
+          const ring = document.getElementById('appFocusRingCircle');
+          if (ring) ring.style.strokeDashoffset = String(Math.max(0, Math.min(615.75, offset)));
+
+          document.getElementById('appFocusStatus').textContent = st.focus.active
+            ? `${st.focus.label.toUpperCase()} ACTIVE \u2022 CYCLE ${st.focus.cycle || 1}/4`
+            : 'STANDBY \u2022 READY TO LOCK IN';
+          document.getElementById('appFocusStats').textContent = `${st.focus.xp || 120} FOCUS XP \u2022 ${st.focus.blockedCount || 0} BLOCKED`;
+
+          if (st.focus.blockedLog && st.focus.blockedLog.length > 0) {
+            document.getElementById('appFocusBlockedLog').innerHTML = st.focus.blockedLog.map(b =>
+              `<div>[${b.ts}] SHIELD BLOCKED: <b>${b.item}</b></div>`
+            ).join('');
+          }
+        }
+        if (st.telegramThreads) {
+          const sig = st.telegramThreads.map(t => `${t.id}:${t.time}:${t.unread}:${(t.messages||[]).length}`).join('|');
+          if (sig !== lastTgSig) {
+            lastTgSig = sig;
+            appTgThreads = st.telegramThreads;
+            renderAppTelegramUI();
+          }
+        }
+        if (st.agentComms && st.agentComms.length !== lastCommsCount) {
+          lastCommsCount = st.agentComms.length;
+          renderCommsFeed(st.agentComms);
+        }
+        if (st.botHistories) {
+          botHistories = st.botHistories;
+          const curLen = (botHistories[activeBotId] || []).length;
+          if (curLen !== lastHistLen) { lastHistLen = curLen; renderBotChatHistory(); }
+        }
+      } catch {}
+    };
+    ws.onclose = () => setTimeout(connectControlWebSocket, 1500);
+  } catch {}
+}
+connectControlWebSocket();
+refreshTelegramInbox();
+
+function addWfStep(stepName) {
+  const inp = document.getElementById('wfStepsInp');
+  const cur = inp.value.split(',').map(s => s.trim()).filter(Boolean);
+  cur.push(stepName); inp.value = cur.join(', ');
+  renderVisualWfChain();
+}
+function clearWfSteps() { document.getElementById('wfStepsInp').value = ''; renderVisualWfChain(); }
+function renderVisualWfChain() {
+  const svg = document.getElementById('wfSchemaSvg'); if (!svg) return;
+  const steps = document.getElementById('wfStepsInp').value.split(',').map(s => s.trim()).filter(Boolean);
+  let html = '';
+  const spacing = Math.min(180, Math.floor(700 / Math.max(1, steps.length)));
+  steps.forEach((st, i) => {
+    const x = 35 + i * spacing, y = 55;
+    if (i < steps.length - 1) {
+      html += `<path class="schema-cable" d="M ${x + 115} ${y + 32} L ${35 + (i + 1) * spacing} ${y + 32}" stroke="#00F0FF" stroke-width="2.5" fill="none"/>`;
+    }
+    html += `<g transform="translate(${x}, ${y})"><rect width="115" height="64" rx="14" fill="#0B1324" stroke="#00F0FF" stroke-width="2"/><text x="57" y="28" fill="#00F0FF" font-size="10" font-weight="bold" text-anchor="middle">STAGE ${i + 1}</text><text x="57" y="46" fill="#FFFFFF" font-size="11" font-weight="bold" text-anchor="middle">${st.toUpperCase()}</text></g>`;
+  });
+  svg.innerHTML = html;
+}
+async function runWorkflowUI() {
+  const steps = document.getElementById('wfStepsInp').value.split(',').map(s => s.trim()).filter(Boolean);
+  const goal = document.getElementById('wfGoalInp').value.trim();
+  if (!goal || !steps.length) return;
+  const box = document.getElementById('wfOutputBox');
+  box.innerHTML = `<div style="color:#67E8F9;">Running workflow schema...</div>`;
+  try {
+    const res = await fetch('http://127.0.0.1:17780/api/workflow_run', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ steps, goal }) });
+    const data = await res.json();
+    box.innerHTML = '';
+    if (data.htmlPreview) { const ifr = document.getElementById('wfLiveIframe'); ifr.srcdoc = data.htmlPreview; ifr.classList.remove('hidden'); }
+    (data.steps || []).forEach((st, i) => {
+      const d = document.createElement('div');
+      d.style.cssText = `background:rgba(15,23,42,0.95);border-left:3px solid ${st.color || '#00F0FF'};padding:12px;border-radius:12px;white-space:pre-wrap;`;
+      d.innerHTML = `<b style="color:${st.color || '#00F0FF'};display:block;margin-bottom:4px;">STAGE ${i+1}: ${st.step} (${st.ms}ms)</b>${st.output}`;
+      box.appendChild(d);
+    });
+  } catch {}
+}
+
+function buildSkinGallery() {
+  const grid = document.getElementById('skinGalleryGrid');
+  if (!grid || grid.children.length > 0) return;
+  SENTINEL_SKINS.forEach((sk, idx) => {
+    const d = document.createElement('div');
+    d.className = 'skin-card';
+    d.onclick = () => {
+      ipcRenderer.invoke('save-ui-settings', { avatarSkin: sk.id });
+      fetch('http://127.0.0.1:17780/api/switch_persona', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ persona: 'jarvis' }) });
+    };
+    d.innerHTML = `${getSentinelSkinSVG(sk.id, sk.color, 66)}<div style="font-size:11px;font-weight:800;color:#FFF;">${idx + 1}. ${sk.name}</div><div style="font-size:9.5px;color:#94A3B8;">${sk.desc}</div>`;
+    grid.appendChild(d);
+  });
+}
+
+function saveGranularUI() {
+  const op = Number(document.getElementById('opSlider').value) / 100;
+  const glow = Number(document.getElementById('glowSlider').value) / 100;
+  const ph = Number(document.getElementById('heightSlider').value);
+  const fs = Number(document.getElementById('fontSlider').value);
+  const bw = Number(document.getElementById('borderSlider').value);
+  const vs = Number(document.getElementById('vinylSlider').value);
+  const vSpd = Number(document.getElementById('voiceSpdSlider').value);
+  const pos = document.getElementById('posSelect').value;
+  const cham = document.getElementById('chkChameleon').checked;
+  const col = document.getElementById('colorPicker').value;
+  const notes = document.getElementById('chkNotes').checked;
+
+  document.getElementById('opValLbl').textContent = Math.round(op * 100) + '%';
+  document.getElementById('glowValLbl').textContent = Math.round(glow * 100) + '%';
+  document.getElementById('heightLbl').textContent = ph + 'px';
+  document.getElementById('fontLbl').textContent = fs + 'px';
+  document.getElementById('borderLbl').textContent = bw + 'px';
+  document.getElementById('vinylSpeedLbl').textContent = vs + 's';
+  document.getElementById('voiceSpdLbl').textContent = (vSpd >= 0 ? '+' : '') + vSpd + '%';
+
+  ipcRenderer.invoke('save-ui-settings', {
+    hudOpacity: op, glowIntensity: glow, pillHeight: ph, lyricFontSize: fs,
+    borderWidth: bw, vinylSpeed: vs, voiceSpeedPct: vSpd, hudPosition: pos,
+    chameleonSync: cham, customAccentHex: col, eyeColor: cham ? '' : col, floatingNotes: notes
+  });
+}
+
+async function toggleHudVisibility() {
+  const s = await ipcRenderer.invoke('get-ui-settings');
+  await ipcRenderer.invoke('save-ui-settings', { hudVisible: !s.hudVisible });
+}
+
+async function generateImageTeam() {
+  const prompt = document.getElementById('imgPromptInp').value.trim(); if (!prompt) return;
+  const quality = document.getElementById('imgQuality').value, style = document.getElementById('imgStyle').value;
+  const btn = document.getElementById('btnGenImg'); btn.textContent = 'Synthesizing 4K...';
+  try {
+    const data = await (await fetch('http://127.0.0.1:17780/api/team_dispatch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ team: 'image', prompt, quality, style }) })).json();
+    if (data.imageUrl) {
+      const img = document.getElementById('generatedImgView'); img.src = data.imageUrl; img.classList.remove('hidden');
+      document.getElementById('imgPromptLog').textContent = data.reply;
+    }
+  } catch {}
+  btn.textContent = 'Synthesize Artwork';
+}
+function applyImgFilters() {
+  const b = document.getElementById('fltBright').value, c = document.getElementById('fltContrast').value, s = document.getElementById('fltSat').value, h = document.getElementById('fltHue').value;
+  document.getElementById('generatedImgView').style.filter = `brightness(${b}%) contrast(${c}%) saturate(${s}%) hue-rotate(${h}deg)`;
+}
+
+let threeReady = false, scene3D, camera3D, renderer3D, holoGroup, nodeMeshes3D = [], linkLines3D = [], memGraphData = { nodes: [], links: [] };
+let grabbedMesh3D = null;
+
+async function initOrRefresh3DMemory() {
+  const res = await fetch('http://127.0.0.1:17780/api/memory');
+  const data = await res.json();
+  memGraphData = data.memory || { nodes: [], links: [] };
+  const stage = document.getElementById('threeMemoryStage');
+  if (!threeReady && window.THREE) {
+    threeReady = true;
+    const w = stage.clientWidth || 780, h = stage.clientHeight || 540;
+    scene3D = new THREE.Scene();
+    camera3D = new THREE.PerspectiveCamera(55, w / h, 1, 1200);
+    camera3D.position.set(0, 18, 165);
+    renderer3D = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer3D.setSize(w, h);
+    renderer3D.setPixelRatio(window.devicePixelRatio || 2);
+    stage.innerHTML = ''; stage.appendChild(renderer3D.domElement);
+    holoGroup = new THREE.Group(); scene3D.add(holoGroup);
+
+    let orbiting = false, px = 0, py = 0;
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2();
+    const dragPlane = new THREE.Plane();
+    const planeIntersect = new THREE.Vector3();
+
+    renderer3D.domElement.addEventListener('pointerdown', (e) => {
+      const rect = renderer3D.domElement.getBoundingClientRect();
+      mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(mouse, camera3D);
+      const hits = raycaster.intersectObjects(nodeMeshes3D);
+      if (hits.length > 0) {
+        grabbedMesh3D = hits[0].object;
+        const n = grabbedMesh3D.userData;
+        document.getElementById('memInspector').innerHTML = `<b>ID:</b> ${n.id}<br><b>NODE:</b> ${n.label}<br><b>CATEGORY:</b> ${(n.group||'core').toUpperCase()}<br><b>DETAIL:</b> ${n.detail || ''}<br><button class="btn" style="margin-top:8px;height:24px;color:#FDA4AF;" onclick="deleteMemoryNodeUI('${n.id}')">Delete 3D Node</button>`;
+        const worldPos = new THREE.Vector3();
+        grabbedMesh3D.getWorldPosition(worldPos);
+        dragPlane.setFromNormalAndCoplanarPoint(camera3D.getWorldDirection(new THREE.Vector3()).negate(), worldPos);
+      } else {
+        orbiting = true; px = e.clientX; py = e.clientY;
+      }
+    });
+
+    window.addEventListener('pointerup', () => { grabbedMesh3D = null; orbiting = false; });
+
+    window.addEventListener('pointermove', (e) => {
+      if (grabbedMesh3D) {
+        const rect = renderer3D.domElement.getBoundingClientRect();
+        mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(mouse, camera3D);
+        if (raycaster.ray.intersectPlane(dragPlane, planeIntersect)) {
+          holoGroup.worldToLocal(planeIntersect);
+          grabbedMesh3D.position.copy(planeIntersect);
+          if (grabbedMesh3D.userData.ring) grabbedMesh3D.userData.ring.position.copy(planeIntersect);
+          update3DLinkGeometries();
+        }
+      } else if (orbiting) {
+        holoGroup.rotation.y += (e.clientX - px) * 0.008;
+        holoGroup.rotation.x += (e.clientY - py) * 0.008;
+        px = e.clientX; py = e.clientY;
+      }
+    });
+
+    renderer3D.domElement.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      camera3D.position.z = Math.max(70, Math.min(280, camera3D.position.z + e.deltaY * 0.09));
+    });
+
+    function loop3D() {
+      requestAnimationFrame(loop3D);
+      if (!document.getElementById('view_memory').classList.contains('hidden')) {
+        if (!grabbedMesh3D && !orbiting) holoGroup.rotation.y += 0.0018;
+        renderer3D.render(scene3D, camera3D);
+        update3DHtmlLabels();
+      }
+    }
+    loop3D();
+  }
+  rebuild3DHoloNodes();
+}
+
+function rebuild3DHoloNodes() {
+  if (!holoGroup) return;
+  while (holoGroup.children.length > 0) holoGroup.remove(holoGroup.children[0]);
+  nodeMeshes3D = []; linkLines3D = [];
+  const lblBox = document.getElementById('threeMemoryLabels');
+  if (lblBox) lblBox.innerHTML = '';
+
+  const wireGeo = new THREE.SphereGeometry(95, 22, 22);
+  const wireMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff, wireframe: true, transparent: true, opacity: 0.06 });
+  holoGroup.add(new THREE.Mesh(wireGeo, wireMat));
+
+  const colorMap = { core: 0x00f0ff, project: 0x10b981, work: 0x38bdf8, team: 0xc084fc, fact: 0xfacc15 };
+  const hexMap   = { core: '#00F0FF', project: '#10B981', work: '#38BDF8', team: '#C084FC', fact: '#FACC15' };
+  const nodes = memGraphData.nodes || [];
+  const meshMap = {};
+
+  nodes.forEach((n, idx) => {
+    let x = 0, y = 0, z = 0;
+    if (n.id === 'matin') { x = 0; y = 0; z = 0; }
+    else if (n.id === 'jarvis') { x = 0; y = 26; z = 0; }
+    else {
+      const phi = Math.acos(1 - 2 * (idx + 0.5) / Math.max(1, nodes.length));
+      const theta = Math.PI * (1 + Math.sqrt(5)) * idx;
+      const rad = 68;
+      x = rad * Math.sin(phi) * Math.cos(theta);
+      y = rad * Math.sin(phi) * Math.sin(theta);
+      z = rad * Math.cos(phi);
+    }
+
+    const col = colorMap[n.group] || 0x00f0ff;
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(n.id === 'matin' ? 7.2 : 4.8, 24, 24), new THREE.MeshBasicMaterial({ color: col }));
+    mesh.position.set(x, y, z);
+
+    const ring = new THREE.Mesh(new THREE.RingGeometry(6.6, 7.8, 28), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, transparent: true, opacity: 0.55 }));
+    ring.position.set(x, y, z);
+
+    const htmlEl = document.createElement('div');
+    htmlEl.className = 'holo-label-3d mono';
+    htmlEl.style.borderColor = hexMap[n.group] || '#00F0FF';
+    htmlEl.textContent = n.label || n.id;
+    if (lblBox) lblBox.appendChild(htmlEl);
+
+    mesh.userData = { ...n, ring, htmlEl };
+    holoGroup.add(mesh); holoGroup.add(ring);
+    nodeMeshes3D.push(mesh);
+    meshMap[n.id] = mesh;
+  });
+
+  (memGraphData.links || []).forEach(l => {
+    const m1 = meshMap[l.source], m2 = meshMap[l.target];
+    if (m1 && m2) {
+      const lineGeo = new THREE.BufferGeometry().setFromPoints([m1.position, m2.position]);
+      const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.45 }));
+      holoGroup.add(line);
+      linkLines3D.push({ line, m1, m2 });
+    }
+  });
+}
+
+function update3DHtmlLabels() {
+  if (!renderer3D || !camera3D) return;
+  const w = renderer3D.domElement.clientWidth, h = renderer3D.domElement.clientHeight;
+  const v = new THREE.Vector3();
+  nodeMeshes3D.forEach(mesh => {
+    const el = mesh.userData.htmlEl;
+    if (!el) return;
+    mesh.getWorldPosition(v);
+    v.project(camera3D);
+    if (v.z > 1) { el.style.display = 'none'; return; }
+    el.style.display = 'block';
+    const px = (v.x * 0.5 + 0.5) * w;
+    const py = (-(v.y * 0.5) + 0.5) * h + 22;
+    el.style.left = px + 'px';
+    el.style.top = py + 'px';
+  });
+}
+
+function update3DLinkGeometries() {
+  linkLines3D.forEach(item => {
+    item.line.geometry.setFromPoints([item.m1.position, item.m2.position]);
+    item.line.geometry.attributes.position.needsUpdate = true;
+  });
+}
+
+function reset3DGraphCamera() { if (camera3D && holoGroup) { camera3D.position.set(0, 18, 165); holoGroup.rotation.set(0, 0, 0); } }
+async function addMemoryNodeUI() {
+  const label = document.getElementById('memLabelInp').value.trim(), detail = document.getElementById('memDetailInp').value.trim(), connectTo = document.getElementById('memConnectInp').value.trim(), group = document.getElementById('memGroupInp').value;
+  if (!label) return;
+  document.getElementById('memLabelInp').value = ''; document.getElementById('memDetailInp').value = '';
+  await fetch('http://127.0.0.1:17780/api/memory_add', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label, detail, group, connectTo }) });
+  initOrRefresh3DMemory();
+}
+async function deleteMemoryNodeUI(id) {
+  await fetch('http://127.0.0.1:17780/api/memory_delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+  initOrRefresh3DMemory();
+}
+
+async function loadVaultConfig() {
+  const data = await (await fetch('http://127.0.0.1:17780/api/ai_config')).json();
+  if (data.config) {
+    document.getElementById('cfgNvidiaNim').value = data.config.nvidia_nim_key || '';
+    document.getElementById('cfgOpenrouter').value = data.config.openrouter_api_key || '';
+    document.getElementById('cfgGroq').value = data.config.groq_api_key || '';
+    document.getElementById('cfgGemini').value = data.config.gemini_api_key || '';
+    document.getElementById('cfgOpenai').value = data.config.openai_api_key || '';
+    document.getElementById('cfgTgBotToken').value = data.config.telegram_bot_token || '';
+    document.getElementById('cfgOllamaModel').value = data.config.ollama_model || 'qwen2.5:7b';
+  }
+}
+async function saveVaultConfig() {
+  await fetch('http://127.0.0.1:17780/api/ai_config', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      nvidia_nim_key: document.getElementById('cfgNvidiaNim').value.trim(),
+      openrouter_api_key: document.getElementById('cfgOpenrouter').value.trim(),
+      groq_api_key: document.getElementById('cfgGroq').value.trim(),
+      gemini_api_key: document.getElementById('cfgGemini').value.trim(),
+      openai_api_key: document.getElementById('cfgOpenai').value.trim(),
+      telegram_bot_token: document.getElementById('cfgTgBotToken').value.trim(),
+      ollama_model: document.getElementById('cfgOllamaModel').value.trim()
+    })
+  });
+  alert('Saved Hybrid AI Vault!');
+}
+</script>
+</body>
+</html>

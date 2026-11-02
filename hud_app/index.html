@@ -1,0 +1,1470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>J.A.R.V.I.S.</title>
+<style>
+  :root {
+    --accent-rgb: 0, 240, 255;
+    --accent-hex: #00F0FF;
+    --hud-opacity: 0.96;
+    --glow-alpha: 0.35;
+    --vinyl-speed: 6.5s;
+    --pill-radius: 999px;
+    --pill-height: 52px;
+    --lyric-size: 13.5px;
+    --border-w: 1.5px;
+  }
+  * { user-select: none; box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: transparent;
+    font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    color: #F8FAFC;
+    overflow: hidden;
+    display: flex;
+    justify-content: center;
+    -webkit-font-smoothing: antialiased;
+  }
+  .mono { font-family: 'JetBrains Mono', 'Consolas', monospace; }
+  .hidden { display: none !important; }
+  .flex { display: flex; }
+
+  @keyframes lyricSlide {
+    0% { opacity: 0; transform: translate3d(0, 7px, 0); }
+    100% { opacity: 1; transform: translate3d(0, 0, 0); }
+  }
+  .lyric-animated {
+    display: inline-block;
+    animation: lyricSlide 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+    background: linear-gradient(90deg, #FFFFFF 0%, var(--accent-hex) 55%, #E879F9 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    font-weight: 800;
+    white-space: nowrap;
+    padding: 0 4px;
+  }
+
+  @keyframes spinVinyl {
+    from { transform: rotate3d(0, 0, 1, 0deg); }
+    to { transform: rotate3d(0, 0, 1, 360deg); }
+  }
+  .vinyl-disc {
+    border-radius: 50%;
+    position: relative;
+    background-size: cover;
+    background-position: center;
+    background-color: #0B1324;
+    box-shadow: 0 0 0 2px #030712, 0 0 0 3.5px rgba(var(--accent-rgb), 0.75), 0 4px 14px rgba(0, 0, 0, 0.85);
+    animation: spinVinyl var(--vinyl-speed) linear infinite;
+    animation-play-state: paused;
+    transition: width 0.24s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
+    flex-shrink: 0;
+  }
+  .vinyl-disc.spinning { animation-play-state: running; }
+  .vinyl-disc.collapsed-disc {
+    width: 0px !important;
+    height: 0px !important;
+    opacity: 0;
+    box-shadow: none;
+    pointer-events: none;
+  }
+  .vinyl-disc::after {
+    content: '';
+    position: absolute;
+    inset: 36%;
+    border-radius: 50%;
+    background: radial-gradient(circle, #020409 45%, var(--accent-hex) 58%, #0F172A 78%);
+    border: 1px solid rgba(255, 255, 255, 0.5);
+    pointer-events: none;
+  }
+
+  #shell {
+    margin-top: 8px;
+    width: 480px;
+    height: var(--pill-height);
+    border-radius: var(--pill-radius);
+    background:
+      radial-gradient(120% 140% at 50% -30%, rgba(var(--accent-rgb), var(--glow-alpha)) 0%, rgba(10, 16, 30, var(--hud-opacity)) 55%, rgba(4, 7, 15, var(--hud-opacity)) 100%);
+    border: var(--border-w) solid rgba(var(--accent-rgb), 0.82);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.92), 0 0 24px rgba(var(--accent-rgb), 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1),
+                height 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+                border-radius 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+                border-color 0.2s ease;
+    overflow: hidden;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+  }
+  #shell.tg-alert {
+    border-color: #38BDF8 !important;
+    box-shadow: 0 16px 44px rgba(0,0,0,0.95), 0 0 32px rgba(56, 189, 248, 0.65) !important;
+  }
+
+  #peekDrawer { display: none !important; height: 0; opacity: 0; overflow: hidden; pointer-events: none; }
+  #shell.peek { height: 100px !important; border-radius: 26px; border-color: rgba(var(--accent-rgb), 0.95); }
+  #shell.peek #peekDrawer { display: flex !important; height: 44px; opacity: 1; pointer-events: auto; }
+  #shell.expanded { width: 980px !important; height: 555px !important; border-radius: 28px; border-color: rgba(var(--accent-rgb), 0.9); }
+
+  .island-clock {
+    display: flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: 999px;
+    background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.18) 0%, rgba(9, 15, 28, 0.94) 100%);
+    border: 1px solid rgba(var(--accent-rgb), 0.45);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    flex-shrink: 0; cursor: pointer;
+  }
+  .clock-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-hex); box-shadow: 0 0 8px var(--accent-hex); }
+  .clock-time { font-size: 13px; font-weight: 800; letter-spacing: 0.05em; color: #FFFFFF; display: flex; align-items: baseline; }
+  .clock-sec { font-size: 9.5px; color: var(--accent-hex); margin-left: 2px; font-weight: 700; }
+  .clock-date { font-size: 9.5px; font-weight: 800; color: #CBD5E1; letter-spacing: 0.06em; text-transform: uppercase; border-left: 1px solid rgba(255, 255, 255, 0.18); padding-left: 7px; }
+
+  #textMeasurer {
+    position: fixed; top: -9999px; left: -9999px; visibility: hidden;
+    white-space: nowrap; font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+    font-size: var(--lyric-size); font-weight: 800; padding: 0 8px; pointer-events: none;
+  }
+
+  .bento-card {
+    background: linear-gradient(180deg, rgba(13, 22, 41, 0.96) 0%, rgba(5, 9, 20, 0.99) 100%);
+    border: 1px solid rgba(var(--accent-rgb), 0.32);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    border-radius: 22px;
+  }
+  .nav-btn {
+    height: 28px; padding: 0 12px; border-radius: 999px;
+    background: linear-gradient(180deg, rgba(24, 36, 64, 0.94) 0%, rgba(10, 16, 30, 0.98) 100%);
+    border: 1px solid rgba(var(--accent-rgb), 0.42); color: #E2E8F0; font-size: 11px; font-weight: 700;
+    white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+    transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+    flex-shrink: 0;
+  }
+  .nav-btn svg { width: 13px; height: 13px; stroke: currentColor; stroke-width: 2.2; fill: none; flex-shrink: 0; }
+  .nav-btn:hover, .nav-btn.active { background: rgba(var(--accent-rgb), 0.28); border-color: var(--accent-hex); color: #FFFFFF; transform: translateY(-1px); }
+
+  .vec-circle {
+    width: 30px; height: 30px; border-radius: 50%; background: rgba(15, 23, 42, 0.94);
+    border: 1px solid rgba(var(--accent-rgb), 0.42); color: #E2E8F0;
+    display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
+    transition: transform 0.14s ease, border-color 0.14s ease;
+  }
+  .vec-circle svg { width: 14px; height: 14px; fill: currentColor; }
+  .vec-circle:hover { border-color: var(--accent-hex); background: rgba(var(--accent-rgb), 0.25); color: #FFFFFF; transform: scale(1.08); }
+
+  /* TELEGRAM SPLIT-PANE CHAT ITEM */
+  .tg-chat-row {
+    display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 12px;
+    cursor: pointer; transition: 0.15s; border: 1px solid transparent;
+  }
+  .tg-chat-row:hover { background: rgba(255, 255, 255, 0.05); }
+  .tg-chat-row.active { background: rgba(56, 189, 248, 0.18); border-color: rgba(56, 189, 248, 0.55); }
+  .tg-avatar {
+    width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 900; color: #FFF; flex-shrink: 0;
+    box-shadow: inset 0 1px 1px rgba(255,255,255,0.35);
+  }
+  .tg-bubble-in {
+    align-self: flex-start; background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(56, 189, 248, 0.28);
+    padding: 7px 11px; border-radius: 14px 14px 14px 4px; max-width: 82%; font-size: 12px; color: #F8FAFC;
+  }
+  .tg-bubble-out {
+    align-self: flex-end; background: linear-gradient(135deg, rgba(0, 240, 255, 0.22), rgba(56, 189, 248, 0.18));
+    border: 1px solid rgba(0, 240, 255, 0.48); padding: 7px 11px; border-radius: 14px 14px 4px 14px;
+    max-width: 82%; font-size: 12px; color: #FFFFFF;
+  }
+
+  .chat-shell { background: rgba(7, 12, 24, 0.96); border: 1px solid rgba(var(--accent-rgb), 0.42); border-radius: 16px; }
+  .lyric-line { padding: 6px 10px; border-radius: 10px; font-size: 12px; color: rgba(203, 213, 225, 0.45); transition: 0.18s; cursor: pointer; }
+  .lyric-line.active { font-size: 13.5px; font-weight: 800; color: #FFF; background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.26), rgba(168, 85, 247, 0.16)); border-left: 3px solid var(--accent-hex); }
+  .inp-hud { background: #030712; border: 1px solid rgba(var(--accent-rgb), 0.38); border-radius: 10px; padding: 7px 11px; font-size: 12px; color: #FFF; outline: none; }
+  input[type=range] { -webkit-appearance: none; width: 100%; height: 4px; background: rgba(255, 255, 255, 0.16); border-radius: 99px; cursor: pointer; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #FFF; border: 2px solid var(--accent-hex); }
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-thumb { background: rgba(var(--accent-rgb), 0.35); border-radius: 99px; }
+</style>
+</head>
+<body>
+
+<span id="textMeasurer"></span>
+
+<div id="shell" onmouseenter="onIslandEnter()" onmouseleave="onIslandLeave()">
+
+  <!-- STAGE 1 & 2: DYNAMIC ISLAND BAR -->
+  <div id="compactWrap" style="width:100%;display:flex;flex-direction:column;padding:0 14px;">
+    <div id="pillInnerRow" style="width:100%;height:var(--pill-height);min-height:var(--pill-height);display:flex;align-items:center;justify-content:space-between;gap:10px;">
+      
+      <div id="pillLeftCluster" style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+        <canvas id="miniAvatar" style="width:40px;height:40px;cursor:pointer;" onclick="pokeAvatar(event)" ondblclick="expandHud()"></canvas>
+        <span id="activeBotPillBadge" class="mono hidden" onclick="switchBackToJarvis(event)" style="font-size:10px;font-weight:800;padding:3px 8px;border-radius:99px;background:rgba(0,240,255,0.2);border:1px solid var(--accent-hex);color:#FFF;cursor:pointer;" title="Click to switch back to Jarvis">
+          ATLAS // 50%
+        </span>
+        <div id="pillCover" class="vinyl-disc collapsed-disc" onclick="expandHud()" style="width:32px;height:32px;cursor:pointer;"></div>
+        <div id="eqWrap" onclick="expandHud()" style="display:none;align-items:center;gap:3px;height:16px;cursor:pointer;">
+          <span id="eq0" style="width:2.5px;height:5px;background:var(--accent-hex);border-radius:99px;"></span>
+          <span id="eq1" style="width:2.5px;height:11px;background:#38BDF8;border-radius:99px;"></span>
+          <span id="eq2" style="width:2.5px;height:7px;background:#818CF8;border-radius:99px;"></span>
+          <span id="eq3" style="width:2.5px;height:13px;background:#C084FC;border-radius:99px;"></span>
+        </div>
+      </div>
+
+      <div id="pillCenterArea" onclick="onPillCenterClick()" style="flex:1;min-width:0;overflow:hidden;display:flex;align-items:center;justify-content:center;cursor:pointer;margin:0 6px;">
+        <div id="pillTitle" style="font-size:var(--lyric-size);font-weight:800;color:#F8FAFC;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;text-align:center;">
+          J.A.R.V.I.S. // Online
+        </div>
+      </div>
+
+      <div id="pillRightCluster" style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+        <button id="btnStopSpeech" onclick="event.stopPropagation(); stopSpeakingNow()" class="nav-btn hidden" style="height:26px;padding:0 10px;background:rgba(244,63,94,0.32);border-color:#F43F5E;color:#FDA4AF;font-size:10px;font-weight:800;">
+          STOP (ESC)
+        </button>
+
+        <div id="focusPillBadge" class="island-clock hidden" onclick="openHudSubTab('focus')" style="border-color:#10B981;background:rgba(16,185,129,0.22);" title="Focus Shield Active">
+          <span class="clock-dot" style="background:#10B981;box-shadow:0 0 8px #10B981;"></span>
+          <span id="focusPillTxt" class="mono" style="font-size:11.5px;font-weight:800;color:#6EE7B7;">STUDY 25:00</span>
+        </div>
+
+        <div class="island-clock" onclick="expandHud()">
+          <span class="clock-dot"></span>
+          <div class="clock-time mono">
+            <span id="clockHHMM">00:00</span><span id="clockSS" class="clock-sec">00</span>
+          </div>
+          <span id="clockDate" class="clock-date mono">SUN</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="peekDrawer" style="width:100%;padding:4px 0;border-top:1px solid rgba(255,255,255,0.12);align-items:center;justify-content:space-between;gap:8px;">
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button class="vec-circle" style="width:28px;height:28px;" onclick="mediaAct('prev')"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg></button>
+        <button class="vec-circle" style="width:30px;height:30px;background:var(--accent-hex);color:#020617;border:none;" onclick="mediaAct('toggle')"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+        <button class="vec-circle" style="width:28px;height:28px;" onclick="mediaAct('next')"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+        <button id="pillLyricsBtn" class="nav-btn active" style="height:26px;font-size:10.5px;" onclick="event.stopPropagation(); toggleDynamicLyrics()">
+          <span id="pillLyricsTxt">Lyrics: ON</span>
+        </button>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button class="nav-btn" style="height:26px;font-size:10.5px;" onclick="event.stopPropagation(); openHudSubTab('focus')">
+          <span>Focus Timer</span>
+        </button>
+        <button class="nav-btn" style="height:26px;font-size:10.5px;" onclick="event.stopPropagation(); openHudSubTab('tg')">
+          <span>Telegram Chats</span>
+        </button>
+        <button id="pillListenBtn" class="nav-btn" style="height:26px;font-size:10.5px;" onclick="event.stopPropagation(); toggleConversationMode()">
+          <span id="pillListenTxt">Talk: OFF</span>
+        </button>
+        <button class="nav-btn active" style="height:26px;font-size:10.5px;" onclick="sysAct('control-app')">
+          <span>Master App</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- STAGE 3: EXPANDED COMMAND DECK -->
+  <div id="deckView" class="hidden" style="width:100%;height:100%;padding:16px 20px;flex-direction:column;justify-content:space-between;gap:12px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span style="width:10px;height:10px;border-radius:50%;background:var(--accent-hex);box-shadow:0 0 12px var(--accent-hex);"></span>
+        <span class="mono" style="font-size:14px;font-weight:800;letter-spacing:0.18em;color:#FFF;">J.A.R.V.I.S. // COMMAND DECK</span>
+        <div style="display:flex;align-items:center;gap:6px;background:rgba(2,6,23,0.85);border:1px solid rgba(var(--accent-rgb),0.3);border-radius:99px;padding:3px 10px;">
+          <span style="font-size:9.5px;color:#CBD5E1;" class="mono">MIC</span>
+          <div style="width:48px;height:5px;background:#1E293B;border-radius:99px;overflow:hidden;">
+            <div id="micLevelBar" style="width:0%;height:100%;background:linear-gradient(90deg,#10B981,var(--accent-hex));"></div>
+          </div>
+        </div>
+        <span id="aiBadgeTop" class="mono" style="font-size:9.5px;font-weight:700;padding:3px 10px;border-radius:99px;background:rgba(16,185,129,0.18);color:#6EE7B7;border:1px solid rgba(16,185,129,0.45);">
+          CLOUD CASCADE READY
+        </span>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button id="hudTabBtn_music" class="nav-btn active" onclick="switchHudSubTab('music')">Music &amp; Lyrics</button>
+        <button id="hudTabBtn_tg" class="nav-btn" onclick="switchHudSubTab('tg')">Telegram Messenger</button>
+        <button id="hudTabBtn_focus" class="nav-btn" onclick="switchHudSubTab('focus')">Focus &amp; Study Studio</button>
+        <button class="nav-btn active" onclick="sysAct('control-app')">Master App (Alt+J)</button>
+        <button class="vec-circle" style="width:28px;height:28px;" onclick="collapseHud()" title="Collapse">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div style="flex:1;display:grid;grid-template-columns:255px 1fr;gap:14px;overflow:hidden;">
+      <!-- LEFT: SENTINEL 3D DROID / ACTIVE BOT MECH -->
+      <div class="bento-card" style="padding:14px;display:flex;flex-direction:column;justify-content:space-between;align-items:center;">
+        <div style="width:100%;display:flex;align-items:center;justify-content:space-between;font-size:10px;font-weight:700;color:#CBD5E1;">
+          <span id="skinNameLbl">1/18 MARK LXXXV CORE</span>
+          <button onclick="cycleSentinelSkin()" class="mono" style="font-size:10px;color:var(--accent-hex);background:none;border:none;cursor:pointer;">SKIN &rarr;</button>
+        </div>
+        <div onclick="pokeAvatar(event)" style="margin:auto 0;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;">
+          <canvas id="mainAvatar" style="width:185px;height:175px;"></canvas>
+        </div>
+        <div style="width:100%;display:flex;gap:6px;">
+          <button id="btnReturnJarvisHud" class="nav-btn hidden" style="flex:1;justify-content:center;height:32px;border-color:#FACC15;color:#FEF08A;" onclick="switchBackToJarvis(event)">
+            Back to Jarvis
+          </button>
+          <button class="nav-btn active" style="flex:1;justify-content:center;height:32px;" onclick="sysAct('control-app')">
+            <span>6 Bots &amp; 3D Web</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- RIGHT PANEL A: SPOTIFY VINYL & SYNCED LYRICS -->
+      <div id="hudPanel_music" class="bento-card" style="padding:16px;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <div style="display:flex;align-items:center;gap:14px;min-width:0;">
+            <div id="mainCover" class="vinyl-disc" style="width:56px;height:56px;flex-shrink:0;"></div>
+            <div style="overflow:hidden;">
+              <div id="mainTrack" style="font-size:15px;font-weight:800;color:#FFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Spotify Ready</div>
+              <div id="mainArtist" style="font-size:12px;font-weight:600;color:var(--accent-hex);margin-top:2px;">Play any track on Spotify</div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+            <button onclick="adjustLyricOffset(-0.25)" class="nav-btn" style="height:26px;padding:0 8px;font-size:10px;">-0.25s</button>
+            <button onclick="adjustLyricOffset(0.25)" class="nav-btn" style="height:26px;padding:0 8px;font-size:10px;">+0.25s</button>
+            <button class="vec-circle" onclick="mediaAct('prev')"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg></button>
+            <button id="playBtn" style="width:36px;height:36px;border-radius:50%;background:var(--accent-hex);color:#020617;border:none;display:flex;align-items:center;justify-content:center;cursor:pointer;" onclick="mediaAct('toggle')"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
+            <button class="vec-circle" onclick="mediaAct('next')"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+          </div>
+        </div>
+
+        <div id="karaokeBox" style="flex:1;background:rgba(2,6,23,0.85);border:1px solid rgba(var(--accent-rgb),0.22);border-radius:14px;padding:10px 14px;margin:10px 0;overflow-y:auto;display:flex;flex-direction:column;gap:5px;">
+          <div class="lyric-line active" style="text-align:center;margin:auto 0;">Play any song on Spotify for real-time synced lyrics</div>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:14px;">
+          <div style="flex:1;">
+            <div class="mono" style="display:flex;justify-content:space-between;font-size:10px;color:#CBD5E1;margin-bottom:3px;">
+              <span id="curTime">0:00</span><span id="totTime">0:00</span>
+            </div>
+            <input type="range" id="scrubber" min="0" max="200" value="0" onchange="mediaAct('seek', {position: this.value})" />
+          </div>
+          <div style="width:130px;display:flex;align-items:center;gap:6px;">
+            <span class="mono" style="font-size:9.5px;color:#94A3B8;">VOL</span>
+            <input type="range" id="volSlider" min="0" max="100" value="75" onchange="onVolCommit(this.value)" />
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT PANEL B: TRUE TELEGRAM SPLIT-PANE MESSENGER IN HUD! -->
+      <div id="hudPanel_tg" class="bento-card hidden" style="padding:12px;display:grid;grid-template-columns:230px 1fr;gap:12px;overflow:hidden;">
+        <!-- Left Sidebar: Scrollable Chat List (Just Like Telegram Desktop!) -->
+        <div style="background:rgba(2,6,23,0.85);border:1px solid rgba(56,189,248,0.22);border-radius:14px;padding:8px;display:flex;flex-direction:column;gap:6px;overflow:hidden;">
+			
+            <button class="nav-btn active" style="height:25px;font-size:10px;" onclick="jarvisAutoReplyTgHud()">Let Jarvis Reply</button>
+          </div>
+
+          <div id="hudTgMessagesBox" style="flex:1;overflow-y:auto;padding:8px 4px;display:flex;flex-direction:column;gap:6px;"></div>
+
+          <div style="display:flex;gap:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);">
+            <input id="hudTgMsg" class="inp-hud" style="flex:1;" placeholder="Write a message to this chat..." onkeydown="if(event.key==='Enter') sendTgFromHud(false)" />
+            <button class="nav-btn active" style="height:32px;" onclick="sendTgFromHud(false)">Send</button>
+            <button class="nav-btn" style="height:32px;" onclick="sendTgFromHud(true)" title="Send directly via Telegram Desktop app">TG App &rarr;</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT PANEL C: UPGRADED FOCUS & STUDY STUDIO (CIRCULAR RING + 40HZ AUDIO + GOAL + LOG) -->
+      <div id="hudPanel_focus" class="bento-card hidden" style="padding:14px;display:grid;grid-template-columns:235px 1fr;gap:14px;overflow:hidden;">
+        <!-- Left: Animated SVG Circular Ring Timer -->
+        <div style="background:rgba(2,6,23,0.85);border:1px solid rgba(16,185,129,0.28);border-radius:16px;padding:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;">
+          <svg width="165" height="165" viewBox="0 0 165 165">
+            <circle cx="82.5" cy="82.5" r="70" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="8"/>
+            <circle id="hudFocusRingCircle" cx="82.5" cy="82.5" r="70" fill="none" stroke="#10B981" stroke-width="8" stroke-linecap="round"
+              stroke-dasharray="439.8" stroke-dashoffset="0" transform="rotate(-90 82.5 82.5)" style="transition:stroke-dashoffset 0.5s ease;"/>
+          </svg>
+          <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;">
+            <div id="hudFocusBigClock" class="mono" style="font-size:32px;font-weight:900;color:#FFF;">25:00</div>
+            <div id="hudFocusSubLabel" class="mono" style="font-size:9px;color:#6EE7B7;margin-top:2px;">CYCLE 1/4</div>
+          </div>
+          <div id="hudFocusXpBadge" class="mono" style="font-size:10px;color:#FACC15;margin-top:6px;font-weight:800;">120 FOCUS XP &bull; 0 BLOCKED</div>
+        </div>
+
+        <!-- Right: Study Goal, Presets, Ambient Focus Audio & Live Blocked Log -->
+        <div style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;overflow:hidden;">
+          <div style="display:flex;gap:6px;">
+            <input id="hudFocusGoalInp" class="inp-hud" style="flex:1;" value="Deep Study & Coding Session" placeholder="Current Study / Work Goal..." />
+            <button class="nav-btn active" style="height:32px;" onclick="startFocusHud(25, 'study', 'Pomodoro')">25m</button>
+            <button class="nav-btn active" style="height:32px;" onclick="startFocusHud(50, 'work', 'Deep Work')">50m</button>
+            <button class="nav-btn active" style="height:32px;" onclick="startFocusHud(90, 'study', 'Exam Lock')">90m</button>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;background:rgba(2,6,23,0.85);border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:7px 10px;">
+            <span class="mono" style="font-size:10px;color:#CBD5E1;">AMBIENT BRAINWAVE AUDIO:</span>
+            <div style="display:flex;gap:5px;">
+              <button id="audBtn_off" class="nav-btn active" style="height:24px;padding:0 8px;font-size:10px;" onclick="setFocusAudio('off')">Off</button>
+              <button id="audBtn_brown" class="nav-btn" style="height:24px;padding:0 8px;font-size:10px;" onclick="setFocusAudio('brown')">Brown Noise</button>
+              <button id="audBtn_gamma" class="nav-btn" style="height:24px;padding:0 8px;font-size:10px;" onclick="setFocusAudio('gamma')">40Hz Gamma</button>
+            </div>
+          </div>
+
+          <div id="hudFocusBlockedList" class="mono" style="flex:1;background:rgba(2,6,23,0.85);border:1px solid rgba(244,63,94,0.22);border-radius:12px;padding:8px 10px;font-size:10.5px;color:#FDA4AF;overflow-y:auto;">
+            [SHIELD READY] YouTube, Instagram, TikTok, Reddit, Discord, Steam &amp; Toast Notifications are blocked during active sessions.
+          </div>
+
+          <div style="display:flex;gap:6px;">
+            <button class="nav-btn" style="flex:1;justify-content:center;" onclick="controlFocusHud('pause')">Pause / Resume</button>
+            <button class="nav-btn" style="flex:1;justify-content:center;" onclick="controlFocusHud('add_time')">+5 Mins</button>
+            <button class="nav-btn" style="flex:1;justify-content:center;color:#FDA4AF;border-color:#F43F5E;" onclick="controlFocusHud('stop')">End Session</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="bottomChatShell" class="chat-shell" style="display:flex;align-items:center;gap:12px;padding:9px 14px;">
+      <span id="statusToast" class="mono" style="font-size:11.5px;color:var(--accent-hex);max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+        At your service, sir.
+      </span>
+      <input id="jarvisChatInp" type="text" placeholder="Ask Jarvis or active Bot ('Build a 3D site', 'How much is done?', 'Start focus mode')..." style="flex:1;background:transparent;border:none;font-size:12.5px;color:#FFF;outline:none;" onkeydown="if(event.key==='Enter') sendJarvisChat()" />
+      <button id="btnHudStopSpeech" onclick="stopSpeakingNow()" class="nav-btn hidden" style="height:32px;background:rgba(244,63,94,0.28);border-color:#F43F5E;color:#FDA4AF;">Stop Voice (Esc)</button>
+      <button id="btnVoiceListen" class="nav-btn" style="height:32px;padding:0 14px;" onclick="toggleConversationMode()">
+        <span id="btnListenText">Talk Mode: OFF (F8)</span>
+      </button>
+      <button onclick="sendJarvisChat()" style="height:32px;padding:0 18px;border-radius:12px;background:var(--accent-hex);color:#020617;font-weight:800;font-size:12px;border:none;cursor:pointer;">Send</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const { ipcRenderer } = require('electron');
+
+const BOT_PERSONAS = {
+  coding:   { name: 'ATLAS',  skin: 'dj',        col: '#00F0FF', prop: 'laptop' },
+  idea:     { name: 'NOVA',   skin: 'crown',     col: '#FACC15', prop: 'bulb' },
+  image:    { name: 'PRISM',  skin: 'wizard',    col: '#EC4899', prop: 'prism' },
+  finance:  { name: 'QUANT',  skin: 'tophat',    col: '#10B981', prop: 'chart' },
+  research: { name: 'ORACLE', skin: 'detective', col: '#A855F7', prop: 'radar' },
+  study:    { name: 'SOPHIA', skin: 'halo',      col: '#3B82F6', prop: 'cap' }
+};
+
+const SENTINEL_SKINS = [
+  { id: 'stark_mk85', name: '1/18 MARK LXXXV CORE',     primary: '#00F0FF' },
+  { id: 'samurai',    name: '2/18 CYBER RONIN KABUTO',  primary: '#F43F5E' },
+  { id: 'ninja',      name: '3/18 SHADOW SHINOBI',      primary: '#A855F7' },
+  { id: 'crown',      name: '4/18 SOVEREIGN EMPEROR',   primary: '#FACC15' },
+  { id: 'dj',         name: '5/18 NEON BASS SYNTH DJ',  primary: '#22D3EE' },
+  { id: 'wizard',     name: '6/18 CHRONOMANCER MAGE',   primary: '#C084FC' },
+  { id: 'astronaut',  name: '7/18 ORBITAL VANGUARD',    primary: '#38BDF8' },
+  { id: 'demon',      name: '8/18 CRIMSON ONI MECHA',   primary: '#DC2626' },
+  { id: 'halo',       name: '9/18 SERAPHIM GUARDIAN',   primary: '#FDE047' },
+  { id: 'pirate',     name: '10/18 CORSAIR ADMIRAL',    primary: '#EF4444' },
+  { id: 'viking',     name: '11/18 VALHALLA BERSERKER', primary: '#F97316' },
+  { id: 'detective',  name: '12/18 NOIR CYBER SLEUTH',  primary: '#D97706' },
+  { id: 'neko',       name: '13/18 PHANTOM NEKO PULSE', primary: '#EC4899' },
+  { id: 'pharaoh',    name: '14/18 SOLAR PHARAOH',      primary: '#FACC15' },
+  { id: 'tophat',     name: '15/18 VICTORIAN LORD',     primary: '#38BDF8' },
+  { id: 'santa',      name: '16/18 CRYO WINTER OPS',    primary: '#EF4444' },
+  { id: 'chef',       name: '17/18 LE CHEF SUPREME',    primary: '#FFFFFF' },
+  { id: 'classic',    name: '18/18 SENTINEL PRIME',     primary: '#00F0FF' }
+];
+
+let activePersona = 'jarvis', botProgressMap = {};
+let tgThreads = [], selectedTgThreadId = 'shayan_gaga';
+let skinIdx = 0, avatarSkin = 'stark_mk85', customEyeColor = '', floatingNotesEnabled = true;
+let hudStage = 'compact', hoverTimer = null, dynamicLyricsMode = true, conversationMode = false, micPeak = 0;
+let lookX = 0, lookY = 0, curX = 0, curY = 0, tick = 0;
+let isJarvisSpeaking = false, speechCooldownUntil = 0, isBlinking = false, jarvisStatusLine = '';
+let themeAccentHex = '#00F0FF', themeAccentRGB = '0, 240, 255';
+const melodyNotes = [], noteSymbols = ['\u266A', '\u266B', '\u266C'];
+
+let pokeTimestamps = [], pokeRecoil = 0.0, dizzyUntil = 0;
+let lastTgNotifId = 0, tgBannerUntil = 0, tgBannerText = '';
+
+let spotifyState = { active: false, playing: false, track: 'Spotify Ready', artist: '', cover_url: '', position: 0, duration: 0, updatedAtMs: Date.now(), currentLyric: '', lyrics: [] };
+let lastPlayingTrueTs = 0, lastCoverUrl = '', lyricLeadOffsetSec = 0.15, lastRenderedTrack = '', lastActiveLyricIdx = -2;
+
+// BUILT-IN WEBAUDIO FOCUS SOUNDSCAPE SYNTHESIZER
+let focusAudioCtx = null, focusAudioNode = null;
+function setFocusAudio(mode) {
+  ['off', 'brown', 'gamma'].forEach(m => {
+    const b = document.getElementById('audBtn_' + m);
+    if (b) b.classList.toggle('active', m === mode);
+  });
+  if (focusAudioNode) {
+    try { focusAudioNode.disconnect(); } catch {}
+    focusAudioNode = null;
+  }
+  if (mode === 'off') return;
+  if (!focusAudioCtx) focusAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (focusAudioCtx.state === 'suspended') focusAudioCtx.resume();
+
+  if (mode === 'brown') {
+    const bufSize = 4096;
+    const node = focusAudioCtx.createScriptProcessor(bufSize, 1, 1);
+    let lastOut = 0.0;
+    node.onaudioprocess = (e) => {
+      const out = e.outputBuffer.getChannelData(0);
+      for (let i = 0; i < bufSize; i++) {
+        const white = Math.random() * 2 - 1;
+        out[i] = (lastOut + (0.02 * white)) / 1.02;
+        lastOut = out[i];
+        out[i] *= 0.18;
+      }
+    };
+    node.connect(focusAudioCtx.destination);
+    focusAudioNode = node;
+  } else if (mode === 'gamma') {
+    const oscL = focusAudioCtx.createOscillator();
+    const oscR = focusAudioCtx.createOscillator();
+    const gain = focusAudioCtx.createGain();
+    oscL.frequency.value = 200;
+    oscR.frequency.value = 240; // 40Hz Gamma binaural beat
+    gain.gain.value = 0.04;
+    oscL.connect(gain); oscR.connect(gain);
+    gain.connect(focusAudioCtx.destination);
+    oscL.start(); oscR.start();
+    focusAudioNode = gain;
+  }
+}
+
+// SPLIT-PANE TELEGRAM RENDERER IN HUD
+
+async function hudStartQrLogin() {
+  document.getElementById('hudTgAuthStatus').textContent = 'Generating QR Code...';
+  const r = await fetch('http://127.0.0.1:17780/api/telegram_qr_login', { method: 'POST' });
+  const d = await r.json();
+  document.getElementById('hudTgAuthStatus').textContent = d.status || '';
+  if (d.qr_url) {
+    const img = document.getElementById('hudTgQrImg');
+    img.src = 'https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=' + encodeURIComponent(d.qr_url);
+    img.classList.remove('hidden');
+  }
+}
+
+function renderHudTelegramUI() {
+  const listEl = document.getElementById('hudTgChatList');
+  const msgBox = document.getElementById('hudTgMessagesBox');
+  if (!listEl || !msgBox) return;
+
+  const q = (document.getElementById('hudTgSearch')?.value || '').toLowerCase();
+  const filtered = tgThreads.filter(t => !q || t.name.toLowerCase().includes(q) || (t.messages?.slice(-1)[0]?.text || '').toLowerCase().includes(q));
+
+  listEl.innerHTML = filtered.map(t => {
+    const lastM = (t.messages && t.messages.length) ? t.messages[t.messages.length - 1].text : '';
+    const isSel = t.id === selectedTgThreadId;
+    const initials = (t.name || 'T').slice(0, 1).toUpperCase();
+    return `<div class="tg-chat-row ${isSel ? 'active' : ''}" onclick="selectHudTgThread('${t.id}')">
+      <div class="tg-avatar" style="background:${t.avatarColor || '#38BDF8'};">${initials}</div>
+      <div style="flex:1;min-width:0;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span style="font-size:11.5px;font-weight:800;color:#FFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${t.name}</span>
+          <span class="mono" style="font-size:9px;color:#94A3B8;">${t.time || ''}</span>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;">
+          <span style="font-size:10.5px;color:#94A3B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" dir="auto">${lastM}</span>
+          ${t.unread ? `<span class="mono" style="font-size:9px;background:#38BDF8;color:#020617;font-weight:900;padding:1px 6px;border-radius:99px;">${t.unread}</span>` : ''}
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+
+  const activeT = tgThreads.find(t => t.id === selectedTgThreadId) || tgThreads[0];
+  if (activeT) {
+    selectedTgThreadId = activeT.id;
+    document.getElementById('hudTgActiveName').textContent = activeT.name;
+    document.getElementById('hudTgActiveType').textContent = activeT.type || 'Personal DM';
+    const av = document.getElementById('hudTgActiveAvatar');
+    av.textContent = (activeT.name || 'T').slice(0, 1).toUpperCase();
+    av.style.background = activeT.avatarColor || '#38BDF8';
+
+    msgBox.innerHTML = (activeT.messages || []).map(m =>
+      `<div class="${m.direction === 'out' ? 'tg-bubble-out' : 'tg-bubble-in'}" dir="auto">
+        <div>${m.text}</div>
+        <div class="mono" style="font-size:8.5px;color:rgba(203,213,225,0.65);text-align:right;margin-top:2px;">${m.ts || ''} ${m.direction === 'out' ? '\u2713\u2713' : ''}</div>
+      </div>`
+    ).join('');
+    msgBox.scrollTop = msgBox.scrollHeight;
+  }
+}
+
+async function hudSendTgCode() {
+  const phone = document.getElementById('hudTgPhoneInp').value.trim();
+  if (!phone) return;
+  document.getElementById('hudTgAuthStatus').textContent = 'Sending login code to your Telegram app...';
+  const r = await fetch('http://127.0.0.1:17780/api/telegram_auth_send_code', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone })
+  });
+  const d = await r.json();
+  document.getElementById('hudTgAuthStatus').textContent = d.status || 'Code sent!';
+}
+
+async function hudVerifyTgCode() {
+  const phone = document.getElementById('hudTgPhoneInp').value.trim();
+  const code  = document.getElementById('hudTgCodeInp').value.trim();
+  const password = document.getElementById('hudTg2faInp').value.trim();
+  document.getElementById('hudTgAuthStatus').textContent = 'Verifying & syncing all chats...';
+  const r = await fetch('http://127.0.0.1:17780/api/telegram_auth_sign_in', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone, code, password })
+  });
+  const d = await r.json();
+  document.getElementById('hudTgAuthStatus').textContent = d.status || 'Connected!';
+  if (d.authorized) document.getElementById('hudTgAuthBox').classList.add('hidden');
+  if (d.threads) { tgThreads = d.threads; renderHudTelegramUI(); }
+}
+
+async function selectHudTgThread(tid) {
+  selectedTgThreadId = String(tid);
+  renderHudTelegramUI();
+  try {
+    const r = await fetch('http://127.0.0.1:17780/api/telegram_select', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: String(tid) })
+    });
+    const d = await r.json();
+    if (d.threads) { tgThreads = d.threads; renderHudTelegramUI(); }
+  } catch {}
+}
+
+async function stopSpeakingNow() {
+  isJarvisSpeaking = false;
+  speechCooldownUntil = Date.now() + 400;
+  try { await fetch('http://127.0.0.1:17780/api/stop_speaking', { method: 'POST' }); } catch {}
+}
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape') stopSpeakingNow(); });
+
+async function switchBackToJarvis(ev) {
+  if (ev) ev.stopPropagation();
+  activePersona = 'jarvis';
+  try {
+    await fetch('http://127.0.0.1:17780/api/switch_persona', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ persona: 'jarvis' })
+    });
+  } catch {}
+}
+
+function updateIslandClock() {
+  const now = new Date();
+  document.getElementById('clockHHMM').textContent = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  document.getElementById('clockSS').textContent = String(now.getSeconds()).padStart(2, '0');
+  const days = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+  document.getElementById('clockDate').textContent = `${days[now.getDay()]} ${now.getDate()} ${months[now.getMonth()]}`;
+}
+updateIslandClock();
+setInterval(updateIslandClock, 1000);
+setInterval(() => { isBlinking = true; setTimeout(() => { isBlinking = false; }, 125); }, 4200);
+
+function switchHudSubTab(tab) {
+  ['music', 'tg', 'focus'].forEach(t => {
+    document.getElementById('hudPanel_' + t).classList.toggle('hidden', t !== tab);
+    document.getElementById('hudTabBtn_' + t).classList.toggle('active', t === tab);
+  });
+  if (tab === 'tg') renderHudTelegramUI();
+}
+function openHudSubTab(tab) { expandHud(); switchHudSubTab(tab); }
+function onPillCenterClick() {
+  if (Date.now() < tgBannerUntil) openHudSubTab('tg');
+  else expandHud();
+}
+
+async function startFocusHud(minutes, mode, label) {
+  const goal = document.getElementById('hudFocusGoalInp').value.trim() || 'Deep Study';
+  await fetch('http://127.0.0.1:17780/api/focus', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'start', minutes, mode, label, goal, blockDistractions: true, blockNotifications: true })
+  });
+}
+async function controlFocusHud(action) {
+  await fetch('http://127.0.0.1:17780/api/focus', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, extraMinutes: 5 })
+  });
+}
+
+async function sendTgFromHud(useDesktop = false) {
+  const msg = document.getElementById('hudTgMsg').value.trim();
+  if (!msg) return;
+  document.getElementById('hudTgMsg').value = '';
+  const res = await fetch('http://127.0.0.1:17780/api/telegram', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ recipient: selectedTgThreadId, message: msg, useDesktop })
+  });
+  const d = await res.json();
+  if (d.threads) { tgThreads = d.threads; renderHudTelegramUI(); }
+}
+async function jarvisAutoReplyTgHud() {
+  const msg = document.getElementById('hudTgMsg').value.trim();
+  document.getElementById('hudTgMsg').value = '';
+  const res = await fetch('http://127.0.0.1:17780/api/telegram_ai_reply', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ threadId: selectedTgThreadId, instruction: msg })
+  });
+  const d = await res.json();
+  if (d.threads) { tgThreads = d.threads; renderHudTelegramUI(); }
+}
+
+function pokeAvatar(ev) {
+  if (ev) ev.stopPropagation();
+  const now = Date.now();
+  pokeTimestamps = pokeTimestamps.filter(t => now - t < 3200);
+  pokeTimestamps.push(now);
+  pokeRecoil = 1.0;
+  if (pokeTimestamps.length >= 4) {
+    dizzyUntil = now + 4200;
+    pokeTimestamps = [];
+  }
+}
+
+function cycleSentinelSkin() {
+  activePersona = 'jarvis';
+  skinIdx = (skinIdx + 1) % SENTINEL_SKINS.length;
+  avatarSkin = SENTINEL_SKINS[skinIdx].id;
+  document.getElementById('skinNameLbl').textContent = SENTINEL_SKINS[skinIdx].name;
+  ipcRenderer.invoke('save-ui-settings', { avatarSkin });
+}
+
+function applyUiSettings(s) {
+  if (!s) return;
+  if (s.hudOpacity !== undefined) document.documentElement.style.setProperty('--hud-opacity', String(s.hudOpacity));
+  if (s.glowIntensity !== undefined) document.documentElement.style.setProperty('--glow-alpha', String(s.glowIntensity));
+  if (s.vinylSpeed !== undefined) document.documentElement.style.setProperty('--vinyl-speed', s.vinylSpeed + 's');
+  if (s.pillRadius !== undefined) document.documentElement.style.setProperty('--pill-radius', s.pillRadius + 'px');
+  if (s.pillHeight !== undefined) document.documentElement.style.setProperty('--pill-height', s.pillHeight + 'px');
+  if (s.lyricFontSize !== undefined) document.documentElement.style.setProperty('--lyric-size', s.lyricFontSize + 'px');
+  if (s.borderWidth !== undefined) document.documentElement.style.setProperty('--border-w', s.borderWidth + 'px');
+  if (s.eyeColor !== undefined) customEyeColor = s.eyeColor;
+  if (s.avatarSkin) {
+    avatarSkin = s.avatarSkin;
+    const found = SENTINEL_SKINS.findIndex(k => k.id === avatarSkin);
+    if (found >= 0) { skinIdx = found; document.getElementById('skinNameLbl').textContent = SENTINEL_SKINS[found].name; }
+  }
+  if (s.floatingNotes !== undefined) floatingNotesEnabled = Boolean(s.floatingNotes);
+  lastTargetWidth = 0;
+  updateDynamicIslandElasticWidth();
+}
+ipcRenderer.invoke('get-ui-settings').then(applyUiSettings);
+ipcRenderer.on('ui-settings-update', (_ev, s) => applyUiSettings(s));
+ipcRenderer.on('expand-hud', () => expandHud());
+
+let lastTargetWidth = 480;
+function updateDynamicIslandElasticWidth() {
+  if (hudStage === 'expanded') return;
+  const shell = document.getElementById('shell');
+  const titleEl = document.getElementById('pillTitle');
+  const measurer = document.getElementById('textMeasurer');
+  const leftCluster = document.getElementById('pillLeftCluster');
+  const rightCluster = document.getElementById('pillRightCluster');
+  if (!shell || !titleEl || !measurer) return;
+
+  const rawTxt = (titleEl.textContent || 'J.A.R.V.I.S.').trim();
+  let baseFontPx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lyric-size')) || 13.5;
+  if (rawTxt.length > 75) baseFontPx = Math.max(11.0, baseFontPx - 2.0);
+  else if (rawTxt.length > 55) baseFontPx = Math.max(11.8, baseFontPx - 1.2);
+  titleEl.style.fontSize = baseFontPx + 'px';
+  measurer.style.fontSize = baseFontPx + 'px';
+
+  measurer.textContent = rawTxt;
+  const textPx = Math.min(760, Math.ceil(measurer.getBoundingClientRect().width));
+  const leftPx = leftCluster ? leftCluster.offsetWidth : 110;
+  const rightPx = rightCluster ? rightCluster.offsetWidth : 190;
+
+  const minW = hudStage === 'peek' ? 740 : 420;
+  const idealWidth = Math.max(minW, Math.min(1410, leftPx + rightPx + textPx + 88));
+  if (Math.abs(idealWidth - lastTargetWidth) > 4) {
+    lastTargetWidth = idealWidth;
+    shell.style.width = idealWidth + 'px';
+  }
+}
+
+async function relinkSpotifyNow() { await ipcRenderer.invoke('relink-spotify'); }
+
+function downsampleTo16kHz(float32Buffer, inputSampleRate) {
+  if (inputSampleRate === 16000) return float32Buffer;
+  const ratio = inputSampleRate / 16000;
+  const newLength = Math.round(float32Buffer.length / ratio);
+  const result = new Float32Array(newLength);
+  for (let i = 0; i < newLength; i++) {
+    result[i] = float32Buffer[Math.min(float32Buffer.length - 1, Math.floor(i * ratio))];
+  }
+  return result;
+}
+
+async function initDirectWebAudioMic() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
+    });
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const nativeRate = audioCtx.sampleRate || 48000;
+    const source = audioCtx.createMediaStreamSource(stream);
+    const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+    let phraseChunks = [], preRoll = [], speaking = false, silenceCount = 0, ambientFloor = 0.006;
+
+    processor.onaudioprocess = (e) => {
+      if (isJarvisSpeaking || Date.now() < speechCooldownUntil) {
+        phraseChunks = []; preRoll = []; speaking = false; silenceCount = 0;
+        return;
+      }
+
+      const rawInput = e.inputBuffer.getChannelData(0);
+      const input16k = downsampleTo16kHz(rawInput, nativeRate);
+
+      let sum = 0;
+      for (let i = 0; i < input16k.length; i++) sum += input16k[i] * input16k[i];
+      const rms = Math.sqrt(sum / input16k.length);
+      micPeak = Math.min(1.0, rms * 24.0);
+      const bar = document.getElementById('micLevelBar');
+      if (bar) bar.style.width = Math.round(micPeak * 100) + '%';
+
+      if (!speaking) ambientFloor = Math.max(0.005, Math.min(0.025, ambientFloor * 0.95 + rms * 0.05));
+      const startThreshold = Math.max(0.014, ambientFloor * 1.75);
+      const stopThreshold  = Math.max(0.010, ambientFloor * 1.3);
+
+      if (rms > startThreshold) {
+        if (!speaking) { speaking = true; phraseChunks = [...preRoll]; }
+        phraseChunks.push(input16k);
+        silenceCount = 0;
+        if (phraseChunks.length >= 42) { shipAudioPhrase(phraseChunks); phraseChunks = []; speaking = false; }
+      } else {
+        if (speaking) {
+          phraseChunks.push(input16k);
+          if (rms < stopThreshold) silenceCount++;
+          if (silenceCount >= 5) {
+            speaking = false; silenceCount = 0;
+            if (phraseChunks.length >= 3) shipAudioPhrase(phraseChunks);
+            phraseChunks = [];
+          }
+        } else {
+          preRoll.push(input16k);
+          if (preRoll.length > 4) preRoll.shift();
+        }
+      }
+    };
+    source.connect(processor);
+    processor.connect(audioCtx.destination);
+  } catch {}
+}
+
+async function shipAudioPhrase(chunks) {
+  if (isJarvisSpeaking || Date.now() < speechCooldownUntil) return;
+  let totalLen = 0; chunks.forEach(c => { totalLen += c.length; });
+  const merged = new Float32Array(totalLen);
+  let offset = 0; chunks.forEach(c => { merged.set(c, offset); offset += c.length; });
+  const b64 = Buffer.from(new Uint8Array(merged.buffer)).toString('base64');
+  try {
+    await fetch('http://127.0.0.1:17780/api/audio_phrase', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pcm_b64: b64, force_execute: conversationMode })
+    });
+  } catch {}
+}
+initDirectWebAudioMic();
+
+async function toggleConversationMode() {
+  const nextVal = !conversationMode;
+  conversationMode = nextVal;
+  updateConvButtons();
+  try {
+    const res = await fetch('http://127.0.0.1:17780/api/conversation_mode', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enable: nextVal })
+    });
+    const d = await res.json();
+    conversationMode = Boolean(d.conversationMode);
+    updateConvButtons();
+    lastPillRenderedString = '';
+    updateDynamicPillText();
+  } catch {}
+}
+
+function updateConvButtons() {
+  const b1 = document.getElementById('pillListenTxt');
+  const b2 = document.getElementById('btnListenText');
+  const btn1 = document.getElementById('pillListenBtn');
+  const btn2 = document.getElementById('btnVoiceListen');
+  if (b1) b1.textContent = conversationMode ? 'Talk: ON' : 'Talk: OFF';
+  if (b2) b2.textContent = conversationMode ? 'Talk Mode: ON (Speak Freely)' : 'Talk Mode: OFF (F8)';
+  if (btn1) btn1.classList.toggle('active', conversationMode);
+  if (btn2) btn2.classList.toggle('active', conversationMode);
+}
+ipcRenderer.on('f8-pressed', () => toggleConversationMode());
+
+function onVolCommit(val) { ipcRenderer.send('media-control', { action: 'volume', value: Number(val) }); }
+function adjustLyricOffset(delta) { lyricLeadOffsetSec = Math.round((lyricLeadOffsetSec + delta) * 100) / 100; }
+
+function getInterpolatedSongPosition() {
+  const sp = spotifyState;
+  if (!sp || !sp.active) return 0;
+  if (!sp.playing) return sp.position || 0;
+  const elapsed = Math.max(0, (Date.now() - (sp.updatedAtMs || Date.now())) / 1000.0);
+  return Math.min(sp.duration || 300, (sp.position || 0) + elapsed);
+}
+
+let lastPlayStateForWidth = false;
+function updateRealTimeLyricsTick() {
+  const sp = spotifyState;
+  if (sp && sp.active && sp.playing) lastPlayingTrueTs = Date.now();
+  const isPlayingSmooth = Boolean(sp && sp.active && (sp.playing || (Date.now() - lastPlayingTrueTs < 1500)));
+
+  const pillDisc = document.getElementById('pillCover');
+  pillDisc.classList.toggle('collapsed-disc', !isPlayingSmooth);
+  pillDisc.classList.toggle('spinning', Boolean(sp && sp.playing));
+
+  const eqW = document.getElementById('eqWrap');
+  eqW.style.display = isPlayingSmooth ? 'flex' : 'none';
+
+  if (isPlayingSmooth !== lastPlayStateForWidth) {
+    lastPlayStateForWidth = isPlayingSmooth;
+    lastTargetWidth = 0;
+    setTimeout(updateDynamicIslandElasticWidth, 50);
+  }
+
+  if (!sp || !sp.active) { updateDynamicPillText(); return; }
+  const livePos = getInterpolatedSongPosition();
+  if (hudStage === 'expanded') {
+    document.getElementById('curTime').textContent = fmtSec(livePos);
+    const sc = document.getElementById('scrubber');
+    if (document.activeElement !== sc && sp.duration > 0) { sc.max = sp.duration; sc.value = livePos; }
+  }
+
+  const lines = sp.lyrics || [];
+  let activeIdx = -1, activeTxt = '';
+  if (lines.length > 0) {
+    const targetTime = livePos + lyricLeadOffsetSec;
+    for (let i = 0; i < lines.length; i++) {
+      if (targetTime >= lines[i].time) activeIdx = i;
+      else break;
+    }
+    if (activeIdx >= 0) activeTxt = lines[activeIdx].text;
+  }
+  sp.currentLyric = activeTxt;
+
+  if (hudStage === 'expanded' && lines.length > 0 && activeIdx !== lastActiveLyricIdx) {
+    lastActiveLyricIdx = activeIdx;
+    lines.forEach((_, idx) => {
+      const el = document.getElementById('lyric_line_' + idx);
+      if (el) el.className = 'lyric-line' + (idx === activeIdx ? ' active' : '');
+    });
+    const activeEl = document.getElementById('lyric_line_' + activeIdx);
+    if (activeEl) activeEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  updateDynamicPillText();
+}
+
+function toggleDynamicLyrics() {
+  dynamicLyricsMode = !dynamicLyricsMode;
+  const lbl = `Lyrics: ${dynamicLyricsMode ? 'ON' : 'OFF'}`;
+  document.getElementById('pillLyricsTxt').textContent = lbl;
+  document.getElementById('pillLyricsBtn').classList.toggle('active', dynamicLyricsMode);
+  lastPillRenderedString = '';
+  updateDynamicPillText();
+}
+
+function rebuildKaraokeDOM(sp) {
+  const box = document.getElementById('karaokeBox'); if (!box) return;
+  const trackKey = `${sp.artist}::${sp.track}::${(sp.lyrics || []).length}`;
+  if (trackKey === lastRenderedTrack) return;
+  lastRenderedTrack = trackKey; lastActiveLyricIdx = -2; box.innerHTML = '';
+  if (!sp.lyrics || sp.lyrics.length === 0) {
+    box.innerHTML = `<div class="lyric-line active" style="text-align:center;margin:auto 0;">${sp.track || 'Spotify Ready'}${sp.artist ? ' - ' + sp.artist : ''}</div>`;
+    return;
+  }
+  sp.lyrics.forEach((line, idx) => {
+    const div = document.createElement('div');
+    div.id = 'lyric_line_' + idx; div.className = 'lyric-line'; div.textContent = line.text;
+    div.onclick = () => mediaAct('seek', { position: line.time });
+    box.appendChild(div);
+  });
+}
+
+let lastPillRenderedString = '';
+function updateDynamicPillText() {
+  const pillTitle = document.getElementById('pillTitle');
+  const shell = document.getElementById('shell');
+  const sp = spotifyState;
+  const isPlayingSmooth = Boolean(sp && sp.active && (sp.playing || (Date.now() - lastPlayingTrueTs < 1500)));
+
+  let nextStr = '', useLyricAnim = false;
+  if (Date.now() < tgBannerUntil && tgBannerText) {
+    nextStr = tgBannerText;
+    shell.classList.add('tg-alert');
+  } else {
+    shell.classList.remove('tg-alert');
+    if (jarvisStatusLine) {
+      nextStr = jarvisStatusLine;
+    } else if (isPlayingSmooth) {
+      if (dynamicLyricsMode && sp.currentLyric && sp.currentLyric.trim()) {
+        nextStr = sp.currentLyric.trim().replace(/^[\u266A\u266B\s]+/, '');
+        useLyricAnim = true;
+      } else {
+        nextStr = `${sp.track || 'Unknown Track'}${sp.artist ? '  \u2022  ' + sp.artist : ''}`;
+      }
+    } else {
+      const botMeta = BOT_PERSONAS[activePersona];
+      if (botMeta) {
+        const pr = botProgressMap[activePersona];
+        nextStr = (pr && pr.busy) ? `${botMeta.name} // ${pr.stage} (${pr.pct}%)` : `${botMeta.name} // Online & Ready`;
+      } else {
+        nextStr = conversationMode ? 'Listening Freely \u2014 Speak Anytime' : 'J.A.R.V.I.S. // Standing By';
+      }
+    }
+  }
+
+  if (nextStr !== lastPillRenderedString) {
+    lastPillRenderedString = nextStr;
+    if (useLyricAnim) pillTitle.innerHTML = `<span class="lyric-animated">${nextStr}</span>`;
+    else pillTitle.textContent = nextStr;
+    updateDynamicIslandElasticWidth();
+  }
+}
+
+function onIslandEnter() {
+  ipcRenderer.send('set-ignore-mouse', false);
+  clearTimeout(hoverTimer);
+  if (hudStage === 'compact') {
+    hoverTimer = setTimeout(() => {
+      if (hudStage === 'compact') {
+        hudStage = 'peek';
+        document.getElementById('shell').classList.add('peek');
+        lastTargetWidth = 0;
+        updateDynamicIslandElasticWidth();
+      }
+    }, 60);
+  }
+}
+
+function onIslandLeave() {
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(() => {
+    if (hudStage === 'peek') {
+      hudStage = 'compact';
+      document.getElementById('shell').classList.remove('peek');
+      lastTargetWidth = 0;
+      updateDynamicIslandElasticWidth();
+    }
+    if (hudStage !== 'expanded') {
+      ipcRenderer.send('set-ignore-mouse', true);
+    }
+  }, 75);
+}
+
+function expandHud() {
+  clearTimeout(hoverTimer);
+  hudStage = 'expanded';
+  const shell = document.getElementById('shell');
+  shell.style.width = '';
+  shell.classList.remove('peek');
+  shell.classList.add('expanded');
+  document.getElementById('compactWrap').classList.add('hidden');
+  const deck = document.getElementById('deckView');
+  deck.classList.remove('hidden');
+  deck.classList.add('flex');
+  ipcRenderer.send('set-ignore-mouse', false);
+}
+
+function collapseHud() {
+  clearTimeout(hoverTimer);
+  hudStage = 'compact';
+  const shell = document.getElementById('shell');
+  shell.classList.remove('expanded', 'peek');
+  const deck = document.getElementById('deckView');
+  deck.classList.add('hidden');
+  deck.classList.remove('flex');
+  document.getElementById('compactWrap').classList.remove('hidden');
+  lastTargetWidth = 0;
+  updateDynamicIslandElasticWidth();
+}
+
+function setupHiDPICanvas(id, logicalW, logicalH) {
+  const c = document.getElementById(id); if (!c) return null;
+  const dpr = window.devicePixelRatio || 2;
+  const targetW = Math.round(logicalW * dpr);
+  const targetH = Math.round(logicalH * dpr);
+  if (c.width !== targetW || c.height !== targetH) { c.width = targetW; c.height = targetH; }
+  const ctx = c.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w: logicalW, h: logicalH };
+}
+
+function updateAndDrawMelodies(ctx, cx, cy, scale, isDancing, accent) {
+  if (!floatingNotesEnabled) return;
+  if (isDancing && tick % 24 === 0 && melodyNotes.length < 5) {
+    const side = Math.random() > 0.5 ? 1 : -1;
+    melodyNotes.push({
+      x: cx + side * (30 + Math.random() * 12) * scale, y: cy + (5 - Math.random() * 14) * scale,
+      vx: side * 0.2 * scale, vy: -0.5 * scale,
+      sym: noteSymbols[Math.floor(Math.random() * noteSymbols.length)], alpha: 1.0, phase: Math.random() * Math.PI * 2,
+      color: Math.random() > 0.5 ? accent : '#E879F9'
+    });
+  }
+  for (let i = melodyNotes.length - 1; i >= 0; i--) {
+    const n = melodyNotes[i];
+    n.x += n.vx + Math.sin(tick * 0.08 + n.phase) * 0.2 * scale; n.y += n.vy; n.alpha -= 0.016;
+    if (n.alpha <= 0) { melodyNotes.splice(i, 1); continue; }
+    ctx.save(); ctx.globalAlpha = Math.max(0, n.alpha);
+    ctx.font = `bold ${Math.max(9, Math.round(13 * scale))}px 'Segoe UI', sans-serif`;
+    ctx.fillStyle = n.color; ctx.fillText(n.sym, n.x, n.y); ctx.restore();
+  }
+}
+
+function drawSentinelAccessory(ctx, skin, scale, vx, vy, eyeY, accent) {
+  ctx.save();
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  if (skin === 'stark_mk85') {
+    ctx.fillStyle = '#FACC15'; ctx.strokeStyle = '#EF4444'; ctx.lineWidth = 2.2 * scale;
+    ctx.beginPath(); ctx.moveTo(-22 * scale, -44 * scale); ctx.lineTo(22 * scale, -44 * scale); ctx.lineTo(12 * scale, -20 * scale); ctx.lineTo(0, -16 * scale); ctx.lineTo(-12 * scale, -20 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#00F0FF'; ctx.beginPath(); ctx.arc(0, -32 * scale, 4.5 * scale, 0, Math.PI * 2); ctx.fill();
+  } else if (skin === 'samurai') {
+    ctx.fillStyle = '#991B1B'; ctx.strokeStyle = '#FACC15'; ctx.lineWidth = 2.2 * scale;
+    ctx.beginPath(); ctx.moveTo(-44 * scale, -34 * scale); ctx.quadraticCurveTo(0, -56 * scale, 44 * scale, -34 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#FACC15';
+    ctx.beginPath(); ctx.moveTo(0, -44 * scale); ctx.lineTo(-38 * scale, -78 * scale); ctx.lineTo(-12 * scale, -48 * scale); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(0, -44 * scale); ctx.lineTo(38 * scale, -78 * scale); ctx.lineTo(12 * scale, -48 * scale); ctx.closePath(); ctx.fill();
+  } else if (skin === 'ninja') {
+    ctx.fillStyle = '#1E1B4B'; ctx.strokeStyle = '#A855F7'; ctx.lineWidth = 2 * scale;
+    ctx.beginPath(); ctx.roundRect(-42 * scale, -38 * scale, 84 * scale, 12 * scale, 5 * scale); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#E2E8F0'; ctx.beginPath(); ctx.roundRect(-16 * scale, -36 * scale, 32 * scale, 8 * scale, 3 * scale); ctx.fill();
+  } else if (skin === 'crown') {
+    ctx.fillStyle = '#FACC15'; ctx.strokeStyle = '#FEF08A'; ctx.lineWidth = 2 * scale;
+    ctx.beginPath(); ctx.moveTo(-32 * scale, -44 * scale); ctx.lineTo(-38 * scale, -74 * scale); ctx.lineTo(-16 * scale, -56 * scale); ctx.lineTo(0, -82 * scale); ctx.lineTo(16 * scale, -56 * scale); ctx.lineTo(38 * scale, -74 * scale); ctx.lineTo(32 * scale, -44 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
+  } else if (skin === 'dj') {
+    ctx.strokeStyle = '#EC4899'; ctx.lineWidth = 5 * scale;
+    ctx.beginPath(); ctx.arc(0, 0, 50 * scale, Math.PI * 1.08, Math.PI * 1.92); ctx.stroke();
+    [-1, 1].forEach(s => { ctx.fillStyle = '#0F172A'; ctx.strokeStyle = '#22D3EE'; ctx.lineWidth = 2.2 * scale; ctx.beginPath(); ctx.roundRect(s * 46 * scale - 8 * scale, -18 * scale, 16 * scale, 36 * scale, 7 * scale); ctx.fill(); ctx.stroke(); });
+  } else if (skin === 'wizard') {
+    ctx.fillStyle = '#2E1065'; ctx.strokeStyle = '#C084FC'; ctx.lineWidth = 2.2 * scale;
+    ctx.beginPath(); ctx.ellipse(0, -44 * scale, 48 * scale, 10 * scale, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-28 * scale, -45 * scale); ctx.quadraticCurveTo(0, -90 * scale, 14 * scale, -92 * scale); ctx.lineTo(28 * scale, -45 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
+  } else if (skin === 'astronaut') {
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)'; ctx.lineWidth = 2.5 * scale;
+    ctx.beginPath(); ctx.arc(0, 0, 54 * scale, 0, Math.PI * 2); ctx.stroke();
+  } else if (skin === 'demon') {
+    ctx.fillStyle = '#DC2626';
+    [-1, 1].forEach(s => { ctx.beginPath(); ctx.moveTo(s * 18 * scale, -42 * scale); ctx.quadraticCurveTo(s * 48 * scale, -64 * scale, s * 34 * scale, -84 * scale); ctx.quadraticCurveTo(s * 20 * scale, -62 * scale, s * 6 * scale, -44 * scale); ctx.closePath(); ctx.fill(); });
+  } else if (skin === 'halo') {
+    ctx.strokeStyle = '#FDE047'; ctx.lineWidth = 4 * scale;
+    ctx.beginPath(); ctx.ellipse(0, -62 * scale, 34 * scale, 8 * scale, 0, 0, Math.PI * 2); ctx.stroke();
+  } else if (skin === 'pirate') {
+    ctx.fillStyle = '#1E1B4B'; ctx.strokeStyle = '#EF4444'; ctx.lineWidth = 2.2 * scale;
+    ctx.beginPath(); ctx.moveTo(-46 * scale, -42 * scale); ctx.quadraticCurveTo(0, -84 * scale, 46 * scale, -42 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#EF4444'; ctx.beginPath(); ctx.arc(vx - 16 * scale, eyeY, 9.5 * scale, 0, Math.PI * 2); ctx.fill();
+  } else if (skin === 'viking') {
+    ctx.fillStyle = '#F8FAFC'; ctx.strokeStyle = '#F97316'; ctx.lineWidth = 2.2 * scale;
+    [-1, 1].forEach(s => { ctx.beginPath(); ctx.moveTo(s * 26 * scale, -36 * scale); ctx.quadraticCurveTo(s * 58 * scale, -50 * scale, s * 46 * scale, -80 * scale); ctx.quadraticCurveTo(s * 34 * scale, -54 * scale, s * 16 * scale, -44 * scale); ctx.closePath(); ctx.fill(); ctx.stroke(); });
+  } else if (skin === 'detective') {
+    ctx.fillStyle = '#451A03'; ctx.strokeStyle = '#F59E0B'; ctx.lineWidth = 2 * scale;
+    ctx.beginPath(); ctx.ellipse(0, -44 * scale, 46 * scale, 8 * scale, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(-26 * scale, -70 * scale, 52 * scale, 26 * scale, 9 * scale); ctx.fill(); ctx.stroke();
+  } else if (skin === 'neko') {
+    [-1, 1].forEach(s => { ctx.fillStyle = '#0F172A'; ctx.strokeStyle = '#EC4899'; ctx.lineWidth = 2.5 * scale; ctx.beginPath(); ctx.moveTo(s * 12 * scale, -42 * scale); ctx.lineTo(s * 34 * scale, -76 * scale); ctx.lineTo(s * 40 * scale, -32 * scale); ctx.closePath(); ctx.fill(); ctx.stroke(); });
+  } else if (skin === 'pharaoh') {
+    ctx.fillStyle = '#FACC15'; ctx.strokeStyle = '#0284C7'; ctx.lineWidth = 2.5 * scale;
+    ctx.beginPath(); ctx.moveTo(-36 * scale, -42 * scale); ctx.lineTo(0, -72 * scale); ctx.lineTo(36 * scale, -42 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
+  } else if (skin === 'tophat') {
+    ctx.fillStyle = '#0F172A'; ctx.strokeStyle = '#38BDF8'; ctx.lineWidth = 2 * scale;
+    ctx.beginPath(); ctx.roundRect(-42 * scale, -48 * scale, 84 * scale, 8 * scale, 4 * scale); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(-25 * scale, -84 * scale, 50 * scale, 36 * scale, 6 * scale); ctx.fill(); ctx.stroke();
+  } else if (skin === 'santa') {
+    ctx.fillStyle = '#DC2626'; ctx.beginPath(); ctx.moveTo(-34 * scale, -44 * scale); ctx.quadraticCurveTo(0, -86 * scale, 38 * scale, -34 * scale); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.roundRect(-38 * scale, -50 * scale, 76 * scale, 12 * scale, 6 * scale); ctx.fill();
+  } else if (skin === 'chef') {
+    ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = '#38BDF8'; ctx.lineWidth = 1.8 * scale;
+    ctx.beginPath(); ctx.roundRect(-26 * scale, -56 * scale, 52 * scale, 14 * scale, 4 * scale); ctx.fill(); ctx.stroke();
+    [-16, 0, 16].forEach(ox => { ctx.beginPath(); ctx.arc(ox * scale, -66 * scale, 14 * scale, 0, Math.PI * 2); ctx.fill(); });
+  }
+  ctx.restore();
+}
+
+function drawAvatar(id, logicalW, logicalH, scale) {
+  const info = setupHiDPICanvas(id, logicalW, logicalH); if (!info) return;
+  const { ctx, w, h } = info; const cx = w / 2, cy = h / 2 + 10 * scale;
+  ctx.clearRect(0, 0, w, h);
+
+  curX += (lookX * 11 * scale - curX) * 0.14;
+  curY += (lookY * 7 * scale - curY) * 0.14;
+
+  const isPlaying = spotifyState && spotifyState.playing;
+  const isDizzy = Date.now() < dizzyUntil;
+  const botMeta = BOT_PERSONAS[activePersona] || null;
+  const effSkin = botMeta ? botMeta.skin : avatarSkin;
+  const skinMeta = SENTINEL_SKINS.find(s => s.id === effSkin) || SENTINEL_SKINS[0];
+  let accent = botMeta ? botMeta.col : (customEyeColor || skinMeta.primary || themeAccentHex || '#00F0FF');
+  if (conversationMode && !botMeta) accent = '#10B981';
+
+  updateAndDrawMelodies(ctx, cx, cy, scale, isPlaying, accent);
+
+  let danceX = isPlaying ? Math.sin(tick * 0.05) * 1.6 * scale : 0;
+  let bobY   = isPlaying ? Math.sin(tick * 0.1) * 1.8 * scale : Math.sin(tick * 0.04) * 1.3 * scale;
+  let tilt   = isPlaying ? Math.sin(tick * 0.05) * 0.04 : curX * 0.01;
+
+  if (isDizzy) {
+    danceX = Math.cos(tick * 0.18) * 3.2 * scale;
+    bobY = Math.sin(tick * 0.18) * 2.5 * scale;
+    tilt = Math.sin(tick * 0.15) * 0.18;
+  }
+
+  let sx = 1.0, sy = 1.0;
+  if (pokeRecoil > 0.01) {
+    sx = 1.0 + Math.sin(pokeRecoil * Math.PI * 3) * 0.18 * pokeRecoil;
+    sy = 1.0 - Math.sin(pokeRecoil * Math.PI * 3) * 0.14 * pokeRecoil;
+    pokeRecoil *= 0.86;
+  }
+
+  ctx.save();
+  ctx.translate(cx + danceX, cy + bobY);
+  ctx.rotate(tilt);
+  ctx.scale(sx, sy);
+
+  const r = 44 * scale;
+  const bodyGrad = ctx.createRadialGradient(-14 * scale + curX * 0.25, -16 * scale + curY * 0.25, 4 * scale, 0, 0, r);
+  bodyGrad.addColorStop(0, '#F8FAFC'); bodyGrad.addColorStop(0.45, '#CBD5E1'); bodyGrad.addColorStop(0.82, '#334155'); bodyGrad.addColorStop(1, '#090D16');
+  ctx.fillStyle = bodyGrad;
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+  ctx.lineWidth = 2.2 * scale; ctx.strokeStyle = accent; ctx.stroke();
+
+  const vw = 70 * scale, vh = 43 * scale, vx = curX * 0.3, vy = curY * 0.3;
+  ctx.fillStyle = '#02050E'; ctx.strokeStyle = accent; ctx.lineWidth = 1.6 * scale;
+  ctx.beginPath(); ctx.roundRect(vx - vw / 2, vy - vh / 2, vw, vh, 20 * scale); ctx.fill(); ctx.stroke();
+
+  ctx.strokeStyle = accent; ctx.fillStyle = accent;
+  ctx.lineWidth = 2.8 * scale; ctx.lineCap = 'round';
+  const eyeSpacing = 15.5 * scale, eyeY = vy - 2.5 * scale + curY * 0.35;
+
+  if (isDizzy) {
+    [-1, 1].forEach(side => {
+      const ex = vx + side * eyeSpacing;
+      ctx.save(); ctx.translate(ex, eyeY); ctx.rotate(tick * 0.18 * side); ctx.lineWidth = 2.2 * scale;
+      ctx.beginPath();
+      for (let a = 0; a < Math.PI * 3.2; a += 0.28) {
+        const sr = a * 1.15 * scale;
+        const px = Math.cos(a) * sr, py = Math.sin(a) * sr;
+        if (a === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke(); ctx.restore();
+    });
+  } else {
+    [-1, 1].forEach(side => {
+      if (effSkin === 'pirate' && side === -1) return;
+      const ex = vx + side * eyeSpacing + curX * 0.35;
+      ctx.beginPath();
+      if (isBlinking) {
+        ctx.moveTo(ex - 7 * scale, eyeY); ctx.lineTo(ex + 7 * scale, eyeY); ctx.stroke();
+      } else if (isPlaying) {
+        ctx.arc(ex, eyeY + 3 * scale, 6.5 * scale, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
+      } else {
+        ctx.roundRect(ex - 5.2 * scale, eyeY - 6.8 * scale, 10.4 * scale, 13.6 * scale, 5 * scale); ctx.fill();
+        ctx.fillStyle = '#FFF'; ctx.beginPath(); ctx.arc(ex + 1.8 * scale, eyeY - 2.4 * scale, 2 * scale, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = accent;
+      }
+    });
+  }
+
+  const my = vy + 12.5 * scale + curY * 0.3, mx = vx + curX * 0.3;
+  if (isDizzy) {
+    ctx.beginPath(); ctx.arc(mx, my, 4.5 * scale, 0, Math.PI * 2); ctx.stroke();
+  } else if (isPlaying || isJarvisSpeaking || conversationMode) {
+    for (let b = -3; b <= 3; b++) {
+      const bh = (2.2 + Math.abs(Math.sin(tick * 0.18 + b * 0.8)) * 6 + micPeak * 9) * scale;
+      ctx.fillRect(mx + b * 3.5 * scale - 1 * scale, my - bh / 2, 2 * scale, bh);
+    }
+  } else {
+    ctx.beginPath(); ctx.arc(mx, my - 2 * scale, 5.5 * scale, 0.2, Math.PI - 0.2); ctx.stroke();
+  }
+
+  drawSentinelAccessory(ctx, effSkin, scale, vx, vy, eyeY, accent);
+
+  if (botMeta) {
+    if (botMeta.prop === 'laptop') {
+      ctx.fillStyle = '#0F172A'; ctx.strokeStyle = '#00F0FF'; ctx.lineWidth = 2 * scale;
+      ctx.beginPath(); ctx.roundRect(-24 * scale, 22 * scale, 48 * scale, 22 * scale, 4 * scale); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#00F0FF';
+      ctx.fillRect((-12 + Math.sin(tick * 0.2) * 8) * scale, 31 * scale, 16 * scale, 3 * scale);
+    } else if (botMeta.prop === 'chart') {
+      ctx.fillStyle = '#10B981';
+      [-18, -6, 6, 18].forEach((bx, i) => {
+        const bh = (10 + Math.abs(Math.sin(tick * 0.12 + i)) * 14) * scale;
+        ctx.fillRect(bx * scale, 42 * scale - bh, 7 * scale, bh);
+      });
+    }
+  }
+
+  if (isDizzy) {
+    for (let i = 0; i < 3; i++) {
+      const ang = (tick * 0.11) + (i * Math.PI * 2 / 3);
+      const sxStar = Math.cos(ang) * 38 * scale;
+      const syStar = -52 * scale + Math.sin(ang) * 9 * scale;
+      ctx.fillStyle = '#FDE047'; ctx.beginPath(); ctx.arc(sxStar, syStar, 4.2 * scale, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function animateLoop() {
+  tick++;
+  drawAvatar('miniAvatar', 40, 40, 0.31);
+  if (hudStage === 'expanded') drawAvatar('mainAvatar', 185, 175, 0.90);
+  updateRealTimeLyricsTick();
+  const active = (spotifyState && spotifyState.playing) || isJarvisSpeaking || conversationMode || micPeak > 0.08;
+  for (let i = 0; i < 4; i++) {
+    const bar = document.getElementById('eq' + i);
+    if (bar) bar.style.height = (active ? (4 + Math.abs(Math.sin(tick * 0.14 + i * 0.9)) * 10 + micPeak * 7) : 4) + 'px';
+  }
+  requestAnimationFrame(animateLoop);
+}
+requestAnimationFrame(animateLoop);
+
+async function sendJarvisChat() {
+  const inp = document.getElementById('jarvisChatInp');
+  const prompt = inp.value.trim(); if (!prompt) return; inp.value = '';
+  document.getElementById('statusToast').textContent = `Thinking: "${prompt}"...`;
+  try {
+    const r = await fetch('http://127.0.0.1:17780/api/chat_sync', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command: prompt })
+    });
+    const d = await r.json();
+    if (d.reply) document.getElementById('statusToast').textContent = d.reply;
+  } catch {
+    await ipcRenderer.invoke('jarvis-chat', prompt);
+  }
+}
+
+function fmtSec(s) { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+
+ipcRenderer.on('fast-tick', (_ev, data) => {
+  lookX = data.lookX; lookY = data.lookY;
+  if (data.accent && data.accent.hex && data.accent.hex !== themeAccentHex) {
+    themeAccentHex = data.accent.hex;
+    themeAccentRGB = `${data.accent.r}, ${data.accent.g}, ${data.accent.b}`;
+    document.documentElement.style.setProperty('--accent-rgb', themeAccentRGB);
+    document.documentElement.style.setProperty('--accent-hex', themeAccentHex);
+  }
+  if (hudStage === 'peek' && data.cursorY !== undefined && data.winY !== undefined) {
+    if (data.cursorY - data.winY > 118) {
+      hudStage = 'compact';
+      document.getElementById('shell').classList.remove('peek');
+      lastTargetWidth = 0;
+      updateDynamicIslandElasticWidth();
+      ipcRenderer.send('set-ignore-mouse', true);
+    }
+  }
+});
+
+ipcRenderer.on('spotify-tick', (_ev, incoming) => {
+  if (!incoming) return;
+  spotifyState = { ...incoming, updatedAtMs: Date.now() };
+  const sp = spotifyState;
+  document.getElementById('mainTrack').textContent = sp.track || 'Spotify Ready';
+  document.getElementById('mainArtist').textContent = sp.artist || 'Play any track on Spotify';
+  document.getElementById('totTime').textContent = fmtSec(sp.duration);
+
+  const mainDisc = document.getElementById('mainCover');
+  mainDisc.classList.toggle('spinning', Boolean(sp.playing));
+
+  if (sp.cover_url && sp.cover_url !== lastCoverUrl) {
+    lastCoverUrl = sp.cover_url;
+    document.getElementById('pillCover').style.backgroundImage = `url('${lastCoverUrl}')`;
+    mainDisc.style.backgroundImage = `url('${lastCoverUrl}')`;
+  }
+  rebuildKaraokeDOM(sp);
+});
+
+function mediaAct(action, extra = {}) { ipcRenderer.send('media-control', { action, ...extra }); }
+function sysAct(action) { ipcRenderer.send('system-action', action); }
+
+// Load initial Telegram threads on startup
+fetch('http://127.0.0.1:17780/api/telegram_inbox').then(r => r.json()).then(d => {
+  if (d.threads) { tgThreads = d.threads; renderHudTelegramUI(); }
+}).catch(() => {});
+
+function connectVoiceServerWS() {
+  try {
+    const ws = new WebSocket('ws://127.0.0.1:17780/ws');
+    let lastThreadsSig = '';
+    ws.onmessage = (ev) => {
+      try {
+        const st = JSON.parse(ev.data);
+        conversationMode = Boolean(st.conversationMode);
+        updateConvButtons();
+
+        activePersona = st.activePersona || 'jarvis';
+        botProgressMap = st.botProgress || {};
+
+        const botBadge = document.getElementById('activeBotPillBadge');
+        const retBtn = document.getElementById('btnReturnJarvisHud');
+        const bMeta = BOT_PERSONAS[activePersona];
+        if (bMeta) {
+          const pr = botProgressMap[activePersona] || {};
+          botBadge.classList.remove('hidden');
+          botBadge.style.borderColor = bMeta.col;
+          botBadge.textContent = pr.busy ? `${bMeta.name} // ${pr.pct}%` : `${bMeta.name} // ACTIVE`;
+          if (retBtn) retBtn.classList.remove('hidden');
+          document.getElementById('skinNameLbl').textContent = `BOT // ${bMeta.name} ONLINE`;
+        } else {
+          botBadge.classList.add('hidden');
+          if (retBtn) retBtn.classList.add('hidden');
+          document.getElementById('skinNameLbl').textContent = SENTINEL_SKINS[skinIdx].name;
+        }
+
+        const wasSpeaking = isJarvisSpeaking;
+        isJarvisSpeaking = (st.mode === 'speaking');
+        if (wasSpeaking && !isJarvisSpeaking) {
+          speechCooldownUntil = Date.now() + 950;
+        }
+        document.getElementById('btnStopSpeech').classList.toggle('hidden', !isJarvisSpeaking);
+        document.getElementById('btnHudStopSpeech').classList.toggle('hidden', !isJarvisSpeaking);
+
+        if (st.focus) {
+          const fp = document.getElementById('focusPillBadge');
+          const ft = document.getElementById('focusPillTxt');
+          const m = Math.floor(st.focus.remainingSec / 60);
+          const s = String(st.focus.remainingSec % 60).padStart(2, '0');
+          if (fp && ft) {
+            fp.classList.toggle('hidden', !st.focus.active);
+            if (st.focus.active) ft.textContent = `${st.focus.label.toUpperCase()} ${m}:${s}`;
+          }
+          document.getElementById('hudFocusBigClock').textContent = `${String(m).padStart(2,'0')}:${s}`;
+          const tot = Math.max(1, st.focus.totalSec || 1500);
+          const offset = 439.8 * (1 - (st.focus.remainingSec / tot));
+          const ring = document.getElementById('hudFocusRingCircle');
+          if (ring) ring.style.strokeDashoffset = String(Math.max(0, Math.min(439.8, offset)));
+
+          document.getElementById('hudFocusSubLabel').textContent = st.focus.active
+            ? `${st.focus.label.toUpperCase()} \u2022 CYCLE ${st.focus.cycle || 1}/4`
+            : `STANDBY \u2022 DONE: ${st.focus.sessionsCompleted || 0}`;
+          document.getElementById('hudFocusXpBadge').textContent = `${st.focus.xp || 120} FOCUS XP \u2022 ${st.focus.blockedCount || 0} BLOCKED`;
+
+          if (st.focus.blockedLog && st.focus.blockedLog.length > 0) {
+            document.getElementById('hudFocusBlockedList').innerHTML = st.focus.blockedLog.map(b =>
+              `<div>[${b.ts}] SHIELD BLOCKED: <b>${b.item}</b></div>`
+            ).join('');
+          }
+        }
+
+        if (st.tgNotification && st.tgNotification.id !== lastTgNotifId) {
+          lastTgNotifId = st.tgNotification.id;
+          tgBannerText = `TG [${st.tgNotification.chat_title || 'Chat'}] ${st.tgNotification.from}: "${st.tgNotification.text}"`;
+          tgBannerUntil = Date.now() + 7000;
+          lastPillRenderedString = '';
+          updateDynamicPillText();
+        }
+        
+        if (st.tgAuth) {
+          const ab = document.getElementById('hudTgAuthBox');
+          if (ab) ab.classList.toggle('hidden', Boolean(st.tgAuth.authorized));
+        }
+
+        if (st.telegramThreads) {
+          const sig = st.telegramThreads.map(t => `${t.id}:${t.time}:${t.unread}:${(t.messages||[]).length}`).join('|');
+          if (sig !== lastThreadsSig) {
+            lastThreadsSig = sig;
+            tgThreads = st.telegramThreads;
+            renderHudTelegramUI();
+          }
+        }
+
+        if (st.reply) {
+          document.getElementById('statusToast').textContent = st.reply;
+          jarvisStatusLine = (st.mode === 'listening' || st.mode === 'thinking' || st.mode === 'speaking') ? st.reply : '';
+        }
+        if (st.aiProviderBadge) document.getElementById('aiBadgeTop').textContent = st.aiProviderBadge;
+      } catch {}
+    };
+    ws.onclose = () => { setTimeout(connectVoiceServerWS, 1500); };
+  } catch {}
+}
+connectVoiceServerWS();
+</script>
+</body>
+</html>

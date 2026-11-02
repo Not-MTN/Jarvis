@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>J.A.R.V.I.S. // Dynamic Island</title>
+<style>
+  :root {
+    --bg-core: rgba(6, 10, 22, 0.94);
+    --border-glow: rgba(0, 240, 255, 0.32);
+    --accent: #00f0ff;
+    --accent-2: #38bdf8;
+    --accent-purple: #a855f7;
+    --text-main: #f8fafc;
+    --text-dim: #94a3b8;
+    --collapsed-h: 48px;
+    --expanded-h: 108px;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+    font-family: 'Segoe UI', Inter, system-ui, sans-serif;
+  }
+
+  /* Main Island Shell — strictly locked to state height so it NEVER clips */
+  #island-shell {
+    position: relative;
+    width: calc(100% - 8px);
+    height: var(--collapsed-h);
+    margin: 4px auto 0;
+    background: var(--bg-core);
+    border: 1.5px solid var(--border-glow);
+    border-radius: 26px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    transition: height 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 0.24s ease,
+                box-shadow 0.24s ease;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    backdrop-filter: blur(18px);
+    will-change: height;
+  }
+
+  #island-shell.is-expanded {
+    height: var(--expanded-h);
+    border-color: rgba(0, 240, 255, 0.65);
+    box-shadow: 0 12px 40px rgba(0, 240, 255, 0.18), 0 8px 32px rgba(0, 0, 0, 0.85);
+  }
+
+  /* Top Row (Always Visible, 48px tall) */
+  .top-row {
+    height: 46px;
+    min-height: 46px;
+    display: flex;
+    align-items: center;
+    padding: 0 14px 0 8px;
+    gap: 10px;
+    width: 100%;
+  }
+
+  /* Avatar Container */
+  #avatar-box {
+    position: relative;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 50%, rgba(0, 240, 255, 0.18), rgba(15, 23, 42, 0.9));
+    border: 1px solid rgba(0, 240, 255, 0.4);
+    transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  #avatar-box:hover {
+    transform: scale(1.08);
+    border-color: var(--accent);
+  }
+
+  #avatar-canvas {
+    width: 36px;
+    height: 36px;
+    pointer-events: none;
+  }
+
+  /* Music Cluster (HIDDEN when no song is playing) */
+  #music-cluster {
+    display: none;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+    min-width: 0;
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+    transition: opacity 0.22s ease, transform 0.22s ease;
+  }
+
+  #music-cluster.active {
+    display: flex;
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+
+  /* Spinning Vinyl Disk */
+  .vinyl-disk {
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+    border-radius: 50%;
+    background: conic-gradient(from 0deg, #0f172a, #334155, #0f172a, #334155, #0f172a);
+    border: 1.5px solid rgba(0, 240, 255, 0.5);
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    animation: spinVinyl 4s linear infinite;
+    box-shadow: 0 0 10px rgba(0, 240, 255, 0.25);
+    background-size: cover;
+    background-position: center;
+  }
+
+  .vinyl-disk::after {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #020617;
+    border: 1.5px solid var(--accent);
+  }
+
+  @keyframes spinVinyl {
+    to { transform: rotate(360deg); }
+  }
+
+  /* Smooth Audio Flow Equalizer */
+  .audio-flow {
+    display: flex;
+    align-items: center;
+    gap: 2.5px;
+    height: 18px;
+    padding: 0 2px;
+  }
+
+  .flow-bar {
+    width: 3px;
+    height: 6px;
+    border-radius: 2px;
+    background: linear-gradient(180deg, var(--accent), var(--accent-purple));
+    transition: height 0.08s linear;
+    will-change: height;
+  }
+
+  /* Flicker-Free Lyrics & Track Ticker */
+  .track-display {
+    flex: 1;
+    min-width: 0;
+    height: 24px;
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+  }
+
+  #track-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-main);
+    letter-spacing: 0.2px;
+    transform: translate3d(0, 0, 0);
+    transition: opacity 0.16s ease, transform 0.16s ease;
+    will-change: opacity, transform;
+  }
+
+  #track-text.lyric-swap {
+    opacity: 0;
+    transform: translate3d(0, -5px, 0);
+  }
+
+  /* Ambient Idle Strip (Shown ONLY when NO song is playing) */
+  #ambient-cluster {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: 1;
+    min-width: 0;
+    gap: 12px;
+  }
+
+  #ambient-cluster.hidden {
+    display: none;
+  }
+
+  .ambient-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .neural-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 8px var(--accent);
+    animation: pulseDot 2s ease-in-out infinite;
+  }
+
+  @keyframes pulseDot {
+    0%, 100% { opacity: 0.4; transform: scale(0.85); }
+    50% { opacity: 1; transform: scale(1.2); }
+  }
+
+  #ambient-status {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-main);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .ambient-pills {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .telemetry-pill {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--accent-2);
+    background: rgba(56, 189, 248, 0.1);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    padding: 2px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+
+  .telemetry-pill:hover {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+
+  /* Bottom HUD Controls Row (Revealed cleanly ONLY when expanded) */
+  .hud-row {
+    height: 54px;
+    min-height: 54px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+    pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.18s ease;
+  }
+
+  #island-shell.is-expanded .hud-row {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    pointer-events: auto;
+  }
+
+  .hud-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .hud-btn {
+    height: 30px;
+    padding: 0 11px;
+    border-radius: 15px;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    background: rgba(15, 23, 42, 0.85);
+    color: var(--text-main);
+    font-size: 11px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    transition: transform 0.15s ease, background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .hud-btn:hover {
+    background: rgba(0, 240, 255, 0.16);
+    border-color: var(--accent);
+    box-shadow: 0 0 12px rgba(0, 240, 255, 0.25);
+    transform: translateY(-1px);
+  }
+
+  .hud-btn:active {
+    transform: scale(0.95);
+  }
+
+  .hud-btn.primary {
+    background: linear-gradient(135deg, rgba(0, 240, 255, 0.25), rgba(56, 189, 248, 0.15));
+    border-color: rgba(0, 240, 255, 0.55);
+    color: #fff;
+  }
+
+  .hud-btn.icon-only {
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+</style>
+</head>
+<body>
+
+<div id="island-shell">
+  <!-- TOP COLLAPSED BAR: Only Avatar + (Music Disk/Flow/Lyrics OR Ambient Strip) -->
+  <div class="top-row">
+    <div id="avatar-box" title="Poke Jarvis (5x for Dizzy!)">
+      <canvas id="avatar-canvas" width="72" height="72"></canvas>
+    </div>
+
+    <!-- MUSIC PLAYING VIEW -->
+    <div id="music-cluster">
+      <div class="vinyl-disk" id="vinyl-art"></div>
+      <div class="audio-flow" id="flow-bars">
+        <div class="flow-bar"></div>
+        <div class="flow-bar"></div>
+        <div class="flow-bar"></div>
+        <div class="flow-bar"></div>
+        <div class="flow-bar"></div>
+      </div>
+      <div class="track-display">
+        <div id="track-text">Song Title — Artist</div>
+      </div>
+    </div>
+
+    <!-- NO MUSIC AMBIENT VIEW -->
+    <div id="ambient-cluster">
+      <div class="ambient-left">
+        <span class="neural-dot"></span>
+        <span id="ambient-status">J.A.R.V.I.S. // Hybrid Mind Online</span>
+      </div>
+      <div class="ambient-pills">
+        <span class="telemetry-pill" id="ambient-widget" onclick="cycleAmbientMode(event)" title="Click to switch idle widget">
+          ⚡ GPU 28% · RAM 42%
+        </span>
+      </div>
+    </div>
+  </div>
+
+  <!-- UPGRADED HOVER HUD ROW -->
+  <div class="hud-row">
+    <div class="hud-group">
+      <button class="hud-btn icon-only" onclick="sendCmd('media_prev')" title="Previous">⏮</button>
+      <button class="hud-btn icon-only primary" id="btn-play-pause" onclick="sendCmd('media_toggle')" title="Play/Pause">⏯</button>
+      <button class="hud-btn icon-only" onclick="sendCmd('media_next')" title="Next">⏭</button>
+      <button class="hud-btn" id="btn-lyrics-toggle" onclick="toggleLyricsMode()">♪ Lyrics: ON</button>
+    </div>
+
+    <div class="hud-group">
+      <button class="hud-btn" onclick="cycleSkin()">🎭 Skin (<span id="skin-idx">1</span>/18)</button>
+      <button class="hud-btn" onclick="sendCmd('toggle_conversation')">🎙️ Conv Mode</button>
+      <button class="hud-btn primary" onclick="sendCmd('open_master_app')">⚙️ Master App</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* =========================================================================
+   1. ANTI-STUCK HOVER & PYQT WINDOW SYNC ENGINE
+   Prevents the Dynamic Island from ever getting stuck half-expanded
+   ========================================================================= */
+const shell = document.getElementById('island-shell');
+let isExpanded = false;
+let hoverTimer = null;
+let lastPointerInside = false;
+
+function setExpanded(expand) {
+  if (isExpanded === expand) return;
+  isExpanded = expand;
+  shell.classList.toggle('is-expanded', expand);
+
+  // Notify PyQt6 QWebEngineView wrapper to resize native window synchronously
+  const targetHeight = expand ? 116 : 56;
+  if (window.pybridge && window.pybridge.resize_island) {
+    window.pybridge.resize_island(targetHeight);
+  } else {
+    fetch('http://127.0.0.1:8000/api/island/resize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expanded: expand, height: targetHeight })
+    }).catch(() => {});
+  }
+}
+
+shell.addEventListener('pointerenter', () => {
+  lastPointerInside = true;
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(() => setExpanded(true), 35);
+});
+
+shell.addEventListener('pointerleave', () => {
+  lastPointerInside = false;
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(() => setExpanded(false), 90);
+});
+
+// Watchdog: if OS cursor leaves the window without firing pointerleave, collapse cleanly
+window.addEventListener('blur', () => {
+  lastPointerInside = false;
+  setExpanded(false);
+});
+
+/* =========================================================================
+   2. FLICKER-FREE MUSIC, FLOW & LYRICS ENGINE
+   ========================================================================= */
+let state = {
+  isPlaying: false,
+  lyricsEnabled: true,
+  songTitle: '',
+  artist: '',
+  currentLyric: '',
+  audioPeak: 0.0,
+  ambientMode: 0,
+  gpuLoad: 28,
+  ramLoad: 42,
+  activeBotTask: 'Idle · All Systems Nominal',
+  nextEvent: 'No upcoming events'
+};
+
+const musicCluster = document.getElementById('music-cluster');
+const ambientCluster = document.getElementById('ambient-cluster');
+const trackText = document.getElementById('track-text');
+const flowBars = document.querySelectorAll('.flow-bar');
+let displayedText = '';
+
+function updateTrackDisplay() {
+  if (!state.isPlaying) {
+    musicCluster.classList.remove('active');
+    ambientCluster.classList.remove('hidden');
+    return;
+  }
+
+  musicCluster.classList.add('active');
+  ambientCluster.classList.add('hidden');
+
+  // If lyrics are open/enabled and a lyric line exists, show lyric; otherwise show Song Name
+  const targetStr = (state.lyricsEnabled && state.currentLyric && state.currentLyric.trim().length > 0)
+    ? `♪ ${state.currentLyric.trim()}`
+    : `${state.songTitle || 'Unknown Track'}${state.artist ? ' — ' + state.artist : ''}`;
+
+  // Only touch DOM if text actually changed -> eliminates flicker completely
+  if (targetStr !== displayedText) {
+    displayedText = targetStr;
+    trackText.classList.add('lyric-swap');
+    setTimeout(() => {
+      trackText.textContent = displayedText;
+      trackText.classList.remove('lyric-swap');
+    }, 140);
+  }
+}
+
+function toggleLyricsMode() {
+  state.lyricsEnabled = !state.lyricsEnabled;
+  document.getElementById('btn-lyrics-toggle').textContent = `♪ Lyrics: ${state.lyricsEnabled ? 'ON' : 'OFF'}`;
+  updateTrackDisplay();
+}
+
+function cycleAmbientMode(e) {
+  e.stopPropagation();
+  state.ambientMode = (state.ambientMode + 1) % 4;
+  renderAmbientWidget();
+}
+
+function renderAmbientWidget() {
+  const w = document.getElementById('ambient-widget');
+  const now = new Date();
+  const timeStr = now.toTimeString().slice(0, 5);
+  if (state.ambientMode === 0) {
+    w.textContent = `⚡ GPU ${state.gpuLoad}% · RAM ${state.ramLoad}%`;
+  } else if (state.ambientMode === 1) {
+    w.textContent = `🤖 ${state.activeBotTask}`;
+  } else if (state.ambientMode === 2) {
+    w.textContent = `📅 ${state.nextEvent}`;
+  } else {
+    w.textContent = `🕒 ${timeStr} · Hybrid Ready`;
+  }
+}
+
+/* =========================================================================
+   3. AVATAR ENGINE: 18 UPGRADED SKINS, SMOOTH GROOVE, POKE & DIZZY PHYSICS
+   ========================================================================= */
+const canvas = document.getElementById('avatar-canvas');
+const ctx = canvas.getContext('2d');
+
+const SKINS = [
+  { name: "Mark LXXXV Core", primary: "#00f0ff", secondary: "#0284c7",visor: "ironman" },
+  { name: "Cyber Ronin", primary: "#f43f5e", secondary: "#881337", visor: "samurai" },
+  { name: "Shadow Shinobi", primary: "#a855f7", secondary: "#3b0764", visor: "ninja" },
+  { name: "Arcane Chronomancer", primary: "#c084fc", secondary: "#fbbf24", visor: "wizard" },
+  { name: "Orbital Explorer", primary: "#38bdf8", secondary: "#f8fafc", visor: "astro" },
+  { name: "Neon Bass DJ", primary: "#22d3ee", secondary: "#ec4899", visor: "dj" },
+  { name: "Sovereign Monarch", primary: "#facc15", secondary: "#b45309", visor: "crown" },
+  { name: "Matrix Netrunner", primary: "#10b981", secondary: "#064e3b", visor: "matrix" },
+  { name: "Cipher Operative", primary: "#94a3b8", secondary: "#0f172a", visor: "shades" },
+  { name: "Corsair Captain", primary: "#ef4444", secondary: "#fbbf24", visor: "pirate" },
+  { name: "Valhalla Vanguard", primary: "#f97316", secondary: "#7c2d12", visor: "viking" },
+  { name: "Le Chef Suprême", primary: "#ffffff", secondary: "#38bdf8", visor: "chef" },
+  { name: "Noir Investigator", primary: "#d97706", secondary: "#451a03", visor: "detective" },
+  { name: "Bio-Med Surgeon", primary: "#2dd4bf", secondary: "#115e59", visor: "doctor" },
+  { name: "Crimson Oni", primary: "#dc2626", secondary: "#18181b", visor: "oni" },
+  { name: "Seraphim Halo", primary: "#fde047", secondary: "#fef08a", visor: "halo" },
+  { name: "Evangelion Mecha", primary: "#a3e635", secondary: "#7e22ce", visor: "mecha" },
+  { name: "Quantum Zero", primary: "#e879f9", secondary: "#6366f1", visor: "quantum" }
+];
+
+let avatar = {
+  skinIndex: 0,
+  pokeTimestamps: [],
+  pokeRecoil: 0,
+  dizzyUntil: 0,
+  blinkTimer: 0,
+  phase: 0
+};
+
+document.getElementById('avatar-box').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const now = performance.now();
+  avatar.pokeTimestamps = avatar.pokeTimestamps.filter(t => now - t < 4000);
+  avatar.pokeTimestamps.push(now);
+  avatar.pokeRecoil = 1.0;
+
+  if (avatar.pokeTimestamps.length >= 5) {
+    avatar.dizzyUntil = now + 4500;
+    avatar.pokeTimestamps = [];
+  }
+});
+
+function cycleSkin() {
+  avatar.skinIndex = (avatar.skinIndex + 1) % SKINS.length;
+  document.getElementById('skin-idx').textContent = avatar.skinIndex + 1;
+  localStorage.setItem('jarvis_skin', avatar.skinIndex);
+}
+
+// Restore saved skin
+const savedSkin = parseInt(localStorage.getItem('jarvis_skin') || '0', 10);
+if (!isNaN(savedSkin) && savedSkin >= 0 && savedSkin < SKINS.length) {
+  avatar.skinIndex = savedSkin;
+  document.getElementById('skin-idx').textContent = avatar.skinIndex + 1;
+}
+
+function drawAvatar(ts) {
+  ctx.clearRect(0, 0, 72, 72);
+  const skin = SKINS[avatar.skinIndex];
+  const isDizzy = ts < avatar.dizzyUntil;
+  avatar.phase += state.isPlaying ? 0.08 : 0.035;
+
+  // Smooth, controlled groove when music plays (max 2.2px vertical, 4deg tilt)
+  let offsetY = state.isPlaying
+    ? Math.sin(avatar.phase * 2) * 2.2
+    : Math.sin(avatar.phase) * 1.1;
+  let tilt = state.isPlaying
+    ? Math.sin(avatar.phase) * 0.07
+    : 0;
+
+  // Poke squash-and-stretch recoil
+  let scaleX = 1.0, scaleY = 1.0;
+  if (avatar.pokeRecoil > 0.01) {
+    scaleX = 1 + Math.sin(avatar.pokeRecoil * Math.PI * 3) * 0.22 * avatar.pokeRecoil;
+    scaleY = 1 - Math.sin(avatar.pokeRecoil * Math.PI * 3) * 0.18 * avatar.pokeRecoil;
+    avatar.pokeRecoil *= 0.88;
+  }
+
+  if (isDizzy) {
+    tilt = Math.sin(ts * 0.015) * 0.22;
+    offsetY = Math.cos(ts * 0.015) * 2.5;
+  }
+
+  ctx.save();
+  ctx.translate(36, 38 + offsetY);
+  ctx.rotate(tilt);
+  ctx.scale(scaleX, scaleY);
+
+  // Outer Aura Glow
+  const grad = ctx.createRadialGradient(0, 0, 10, 0, 0, 28);
+  grad.addColorStop(0, skin.primary + '55');
+  grad.addColorStop(1, 'transparent');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(0, 0, 28, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Head Chassis
+  ctx.fillStyle = '#0b1324';
+  ctx.strokeStyle = skin.primary;
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.roundRect(-18, -16, 36, 30, 13);
+  ctx.fill();
+  ctx.stroke();
+
+  // Visor Screen
+  ctx.fillStyle = '#020617';
+  ctx.beginPath();
+  ctx.roundRect(-14, -11, 28, 18, 8);
+  ctx.fill();
+
+  // Eyes: Dizzy Spirals vs Poke Wince vs Normal / Groove
+  ctx.strokeStyle = skin.primary;
+  ctx.fillStyle = skin.primary;
+  ctx.shadowColor = skin.primary;
+  ctx.shadowBlur = 8;
+
+  if (isDizzy) {
+    // Spinning Spiral Eyes
+    [-6, 6].forEach((ex, i) => {
+      ctx.save();
+      ctx.translate(ex, -2);
+      ctx.rotate((ts * 0.012) * (i === 0 ? 1 : -1));
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      for (let a = 0; a < Math.PI * 3; a += 0.3) {
+        const r = a * 0.55;
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (a === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.restore();
+    });
+  } else if (avatar.pokeRecoil > 0.25) {
+    // >< Poked Wince Eyes
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(-9, -5); ctx.lineTo(-4, -2); ctx.lineTo(-9, 1);
+    ctx.moveTo(9, -5);  ctx.lineTo(4, -2);  ctx.lineTo(9, 1);
+    ctx.stroke();
+  } else {
+    // Expressive Glowing Eyes
+    const blink = (Math.sin(ts * 0.002) > 0.985) ? 0.15 : 1.0;
+    ctx.beginPath();
+    ctx.ellipse(-6, -2, 3.2, 4.2 * blink, 0, 0, Math.PI * 2);
+    ctx.ellipse(6, -2, 3.2, 4.2 * blink, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Skin-Specific Headgear & Accessories
+  ctx.shadowBlur = 4;
+  drawSkinAccessory(ctx, skin, ts);
+
+  // Orbiting Stars when Dizzy
+  if (isDizzy) {
+    for (let i = 0; i < 3; i++) {
+      const ang = (ts * 0.006) + (i * Math.PI * 2 / 3);
+      const sx = Math.cos(ang) * 18;
+      const sy = -20 + Math.sin(ang) * 5;
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+
+  // Animate audio flow bars smoothly at 60fps
+  if (state.isPlaying) {
+    flowBars.forEach((bar, i) => {
+      const wave = Math.abs(Math.sin(ts * 0.008 + i * 1.1)) * 12 + 4;
+      bar.style.height = `${Math.min(18, wave)}px`;
+    });
+  }
+
+  requestAnimationFrame(drawAvatar);
+}
+
+function drawSkinAccessory(ctx, skin, ts) {
+  ctx.fillStyle = skin.secondary;
+  ctx.strokeStyle = skin.primary;
+  ctx.lineWidth = 1.8;
+
+  switch (skin.visor) {
+    case 'crown':
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(-11, -16); ctx.lineTo(-13, -25); ctx.lineTo(-5, -20);
+      ctx.lineTo(0, -27); ctx.lineTo(5, -20); ctx.lineTo(13, -25); ctx.lineTo(11, -16);
+      ctx.closePath(); ctx.fill();
+      break;
+    case 'samurai':
+    case 'oni':
+      // Glowing Cyber Horns / Crest
+      ctx.beginPath();
+      ctx.moveTo(-12, -15); ctx.lineTo(-19, -26); ctx.lineTo(-6, -16);
+      ctx.moveTo(12, -15);  ctx.lineTo(19, -26);  ctx.lineTo(6, -16);
+      ctx.fill(); ctx.stroke();
+      break;
+    case 'dj':
+      // Neon Over-Ear Headphones
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, -4, 20, Math.PI, 0);
+      ctx.stroke();
+      ctx.fillRect(-22, -8, 5, 12);
+      ctx.fillRect(17, -8, 5, 12);
+      break;
+    case 'halo':
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(0, -22 + Math.sin(ts * 0.005) * 1.5, 12, 3.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      break;
+    case 'wizard':
+      ctx.beginPath();
+      ctx.moveTo(-16, -15); ctx.lineTo(16, -15); ctx.lineTo(0, -30);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      break;
+    case 'shades':
+      ctx.fillStyle = '#000';
+      ctx.fillRect(-13, -6, 11, 6);
+      ctx.fillRect(2, -6, 11, 6);
+      ctx.strokeRect(-13, -6, 11, 6);
+      ctx.strokeRect(2, -6, 11, 6);
+      break;
+    default:
+      // Sleek Forehead Neural Antenna / Crest
+      ctx.beginPath();
+      ctx.moveTo(-6, -16); ctx.lineTo(0, -22); ctx.lineTo(6, -16);
+      ctx.stroke();
+      break;
+  }
+}
+
+requestAnimationFrame(drawAvatar);
+
+/* =========================================================================
+   4. LIVE POLLING BRIDGE TO JARVIS BACKEND
+   ========================================================================= */
+async function pollStatus() {
+  try {
+    const res = await fetch('http://127.0.0.1:8000/api/status');
+    if (res.ok) {
+      const data = await res.json();
+      state.isPlaying = Boolean(data.spotify?.is_playing);
+      state.songTitle = data.spotify?.title || '';
+      state.artist = data.spotify?.artist || '';
+      state.currentLyric = data.spotify?.current_lyric || '';
+      state.gpuLoad = data.system?.gpu ?? state.gpuLoad;
+      state.ramLoad = data.system?.ram ?? state.ramLoad;
+      state.activeBotTask = data.bots?.active_summary || 'Idle · All Systems Nominal';
+      state.nextEvent = data.planner?.next_event || 'All tasks clear';
+      updateTrackDisplay();
+      renderAmbientWidget();
+    }
+  } catch (_) {}
+}
+
+function sendCmd(action) {
+  fetch('http://127.0.0.1:8000/api/command', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action })
+  }).catch(() => {});
+}
+
+setInterval(pollStatus, 800);
+</script>
+</body>
+</html>
