@@ -1,7 +1,7 @@
 {
   "name": "jarvis-hud",
   "productName": "J.A.R.V.I.S.",
-  "version": "19.4.0",
+  "version": "19.5.0",
   "description": "J.A.R.V.I.S. - a PC-native agent with a HUD, tools, vision, browser control and a local brain.",
   "main": "hud_app/main.js",
   "author": "Not-MTN",

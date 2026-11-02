@@ -220,6 +220,40 @@ def execute(name: str, args: dict = None, ctx: dict = None, confirmed: bool = Fa
     args = _filter_args(spec, args or {})
     started = time.time()
 
+    # --- Policy choke point (v19.5) -------------------------------------------------
+    try:
+        from core import tool_policy
+        decision = tool_policy.check_policy(spec.name, args, spec.permission, spec.category)
+        action = decision.get("action", "")
+        if action == "deny":
+            if callable(audit):
+                try:
+                    audit("tool.policy_deny", spec.name, "blocked", {"args": args, "rule": decision.get("rule", "")})
+                except Exception:
+                    pass
+            ms = int((time.time() - started) * 1000)
+            return {"ok": False, "tool": spec.name, "error": decision.get("reason", "blocked by policy"),
+                    "policyBlocked": True, "rule": decision.get("rule", ""), "ms": ms,
+                    "permission": spec.permission}
+        elif action == "allow":
+            # Policy says always allow -> bypass permission gate
+            confirmed = True
+        elif action == "ask":
+            # Policy forces confirmation
+            if not confirmed:
+                if callable(audit):
+                    try:
+                        audit("tool.confirm_required", spec.name, "blocked", {"args": args, "policy": "ask"})
+                    except Exception:
+                        pass
+                return {"ok": False, "tool": spec.name, "needsConfirm": True,
+                        "permission": spec.permission,
+                        "message": "Approve this step first: %s" % (spec.confirm_hint or spec.description),
+                        "args": args, "policy": "ask"}
+            # else confirmed -> proceed
+    except Exception:
+        pass
+
     if spec.permission != "safe" and not confirmed:
         if callable(audit):
             try:

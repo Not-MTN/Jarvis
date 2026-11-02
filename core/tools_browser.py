@@ -21,6 +21,8 @@ Rules
 """
 
 import base64
+import json
+import fnmatch
 import os
 import re
 import queue
@@ -30,8 +32,19 @@ import urllib.parse
 
 from core.tool_registry import tool
 
-ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-SHOT_DIR = os.path.join(ROOT_DIR, "creations", "screenshots")
+try:
+    from core.paths import get_storage_dir, get_base_dir
+    ROOT_DIR = get_base_dir()
+    STORAGE_DIR = get_storage_dir()
+    SHOT_DIR = os.path.join(get_base_dir(), "creations", "screenshots")
+except Exception:
+    ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    STORAGE_DIR = os.path.join(ROOT_DIR, "storage")
+    SHOT_DIR = os.path.join(ROOT_DIR, "creations", "screenshots")
+
+# Browser identity files
+BROWSER_STATE_FILE = os.path.join(STORAGE_DIR, "browser_state.enc")
+BROWSER_ALLOWLIST_FILE = os.path.join(STORAGE_DIR, "browser_allowlist.json")
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
 DEFAULT_TIMEOUT_MS = 20000
@@ -63,6 +76,142 @@ def clean_url(url: str) -> str:
         raise BrowserCommandError("refusing to browse %s:// urls" % parsed.scheme)
     return raw
 
+
+
+def _get_allowlist() -> list:
+    try:
+        with open(BROWSER_ALLOWLIST_FILE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+            if isinstance(data, list):
+                return [str(x).strip().lower() for x in data if str(x).strip()]
+            if isinstance(data, dict):
+                lst = data.get("allow") or data.get("domains") or []
+                if isinstance(lst, list):
+                    return [str(x).strip().lower() for x in lst if str(x).strip()]
+    except Exception:
+        pass
+    return []
+
+def _set_allowlist(domains: list):
+    try:
+        os.makedirs(os.path.dirname(BROWSER_ALLOWLIST_FILE), exist_ok=True)
+        with open(BROWSER_ALLOWLIST_FILE, "w", encoding="utf-8") as fh:
+            json.dump([str(d).strip() for d in domains if str(d).strip()], fh, indent=2)
+        return True
+    except Exception:
+        return False
+
+def _is_domain_allowed(url: str) -> bool:
+    allow = _get_allowlist()
+    if not allow:
+        return True
+    try:
+        raw = str(url or "").strip()
+        if "://" not in raw:
+            raw = "https://" + raw
+        parsed = urllib.parse.urlparse(raw)
+        host = (parsed.hostname or "").lower()
+        if not host:
+            host = raw.lower()
+        for pat in allow:
+            pat = pat.strip().lower()
+            if not pat:
+                continue
+            # Support wildcards like *.example.com and plain domains
+            if fnmatch.fnmatch(host, pat):
+                return True
+            if pat.startswith("*."):
+                base = pat[2:]
+                if host == base or host.endswith("." + base):
+                    return True
+            # Also allow full url pattern
+            if fnmatch.fnmatch(raw.lower(), pat):
+                return True
+            if pat in host:
+                return True
+        return False
+    except Exception:
+        return False
+
+def _dpapi_protect(plain: str) -> str:
+    # Try to use server's DPAPI helper, else fallback to base64+FERNET
+    try:
+        import core.server as srv
+        if hasattr(srv, "dpapi_protect"):
+            enc = srv.dpapi_protect(plain)
+            if enc != plain:
+                return enc
+    except Exception:
+        pass
+    # Non-Windows fallback: use cryptography Fernet if available
+    try:
+        from cryptography.fernet import Fernet
+        key_file = os.path.join(STORAGE_DIR, "browser_state.key")
+        key = None
+        if os.path.exists(key_file):
+            try:
+                with open(key_file, "rb") as fh:
+                    key = fh.read().strip()
+                    # validate
+                    Fernet(key)
+            except Exception:
+                key = None
+        if not key:
+            key = Fernet.generate_key()
+            try:
+                os.makedirs(STORAGE_DIR, exist_ok=True)
+                with open(key_file, "wb") as fh:
+                    fh.write(key)
+            except Exception:
+                pass
+        f = Fernet(key)
+        token = f.encrypt(plain.encode("utf-8"))
+        return "fernet:" + token.decode("ascii")
+    except Exception:
+        pass
+    # Last resort: simple base64 (still not plaintext JSON)
+    return "b64:" + base64.b64encode(plain.encode("utf-8")).decode("ascii")
+
+def _dpapi_unprotect(stored: str) -> str:
+    if not isinstance(stored, str):
+        return stored
+    if stored.startswith("dpapi:"):
+        try:
+            import core.server as srv
+            if hasattr(srv, "dpapi_unprotect"):
+                return srv.dpapi_unprotect(stored)
+        except Exception:
+            pass
+    if stored.startswith("fernet:"):
+        try:
+            from cryptography.fernet import Fernet
+            key_file = os.path.join(STORAGE_DIR, "browser_state.key")
+            with open(key_file, "rb") as fh:
+                key = fh.read().strip()
+            f = Fernet(key)
+            return f.decrypt(stored[7:].encode("ascii")).decode("utf-8")
+        except Exception:
+            return ""
+    if stored.startswith("b64:"):
+        try:
+            return base64.b64decode(stored[4:]).decode("utf-8")
+        except Exception:
+            return ""
+    return stored
+
+def browser_get_allowlist():
+    return _get_allowlist()
+
+def browser_set_allowlist(domains):
+    return _set_allowlist(domains or [])
+
+def browser_clear_allowlist():
+    try:
+        if os.path.exists(BROWSER_ALLOWLIST_FILE):
+            os.remove(BROWSER_ALLOWLIST_FILE)
+        return True
+    except Exception:
+        return False
 
 def _shot_path(hint: str = "") -> str:
     os.makedirs(SHOT_DIR, exist_ok=True)
@@ -170,21 +319,120 @@ class _BrowserThread:
         return result
 
     def status(self) -> dict:
+        domains = []
+        # Try to load domains from saved state
+        try:
+            if os.path.exists(BROWSER_STATE_FILE):
+                with open(BROWSER_STATE_FILE, "r", encoding="utf-8") as fh:
+                    enc = fh.read()
+                plain = _dpapi_unprotect(enc)
+                if plain:
+                    st = json.loads(plain)
+                    for c in st.get("cookies", []):
+                        d = c.get("domain", "").lstrip(".")
+                        if d and d not in domains:
+                            domains.append(d)
+        except Exception:
+            pass
         return {"state": self._status.get("state", "idle"),
                 "url": self._status.get("url", ""),
                 "title": self._status.get("title", ""),
                 "error": self._status.get("error", ""),
                 "hint": INSTALL_HINT if self._status.get("state") == "unavailable" else "",
-                "threadAlive": bool(self._thread and self._thread.is_alive())}
+                "threadAlive": bool(self._thread and self._thread.is_alive()),
+                "loggedInDomains": domains,
+                "allowlist": _get_allowlist(),
+                "hasState": os.path.exists(BROWSER_STATE_FILE)}
 
     def close(self):
         if self._thread and self._thread.is_alive():
             self._queue.put(None)
             self._thread.join(timeout=5)
 
+    # ----- storage_state identity (v19.5)
+    def _do_save_state(self):
+        try:
+            state = self._context.storage_state()
+            payload = json.dumps(state, ensure_ascii=False)
+            enc = _dpapi_protect(payload)
+            try:
+                os.makedirs(os.path.dirname(BROWSER_STATE_FILE), exist_ok=True)
+                with open(BROWSER_STATE_FILE, "w", encoding="utf-8") as fh:
+                    fh.write(enc)
+            except Exception as e:
+                return {"ok": False, "error": str(e)}
+            # Extract domains for status
+            domains = set()
+            for c in state.get("cookies", []):
+                d = c.get("domain", "").lstrip(".")
+                if d:
+                    domains.add(d)
+            return {"ok": True, "saved": True, "path": BROWSER_STATE_FILE, "domains": sorted(domains)}
+        except Exception as e:
+            return {"ok": False, "error": f"save_state failed: {e}"}
+
+    def _do_load_state(self):
+        try:
+            if not os.path.exists(BROWSER_STATE_FILE):
+                return {"ok": False, "error": "no saved session"}
+            with open(BROWSER_STATE_FILE, "r", encoding="utf-8") as fh:
+                enc = fh.read()
+            plain = _dpapi_unprotect(enc)
+            if not plain:
+                return {"ok": False, "error": "decrypt failed"}
+            state = json.loads(plain)
+            # Recreate context with storage_state
+            try:
+                self._context.close()
+            except Exception:
+                pass
+            self._context = self._browser.new_context(user_agent=USER_AGENT,
+                                                      viewport={"width": 1440, "height": 900},
+                                                      locale="en-US",
+                                                      storage_state=state)
+            self._page = self._context.new_page()
+            self._page.set_default_timeout(DEFAULT_TIMEOUT_MS)
+            domains = set()
+            for c in state.get("cookies", []):
+                d = c.get("domain", "").lstrip(".")
+                if d:
+                    domains.add(d)
+            return {"ok": True, "loaded": True, "domains": sorted(domains)}
+        except Exception as e:
+            return {"ok": False, "error": f"load_state failed: {e}"}
+
+    def _do_clear_state(self):
+        try:
+            if os.path.exists(BROWSER_STATE_FILE):
+                os.remove(BROWSER_STATE_FILE)
+            # also clear key on non-win
+            kf = os.path.join(STORAGE_DIR, "browser_state.key")
+            if os.path.exists(kf):
+                try:
+                    os.remove(kf)
+                except Exception:
+                    pass
+            return {"ok": True, "cleared": True}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def _do_set_allowlist(self, domains=None):
+        try:
+            lst = domains or []
+            if isinstance(lst, str):
+                lst = [x.strip() for x in lst.split(",") if x.strip()]
+            _set_allowlist(lst)
+            return {"ok": True, "allowlist": _get_allowlist()}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+
     # --------------------------------------------------------------- actions
     def _do_open(self, url="", screenshot=False, wait_ms=800):
         target = clean_url(url)
+        # Domain allowlist check (v19.5)
+        if not _is_domain_allowed(target):
+            raise BrowserCommandError(f"navigation blocked by allowlist: {target} not in allowed domains {_get_allowlist()}")
         self._page.goto(target, wait_until="domcontentloaded", timeout=DEFAULT_TIMEOUT_MS)
         if wait_ms:
             self._page.wait_for_timeout(int(wait_ms))
@@ -346,6 +594,38 @@ def browser_type(selector, text, enter=True):
 def browser_back():
     return run_action("back")
 
+@tool(name="browser_login_state", category="browser", permission="safe",
+      description="Persist or clear the browser login session (cookies/localStorage) encrypted on disk.",
+      parameters={"type": "object", "properties": {
+          "action": {"type": "string", "description": "save | load | clear"},
+          "allowlist": {"type": "string", "description": "comma-separated allowed domains"}},
+          "required": ["action"]})
+def browser_login_state(action="", allowlist=""):
+    act = str(action or "").lower().strip()
+    if act == "save":
+        return run_action("save_state")
+    if act == "load":
+        return run_action("load_state")
+    if act == "clear":
+        return run_action("clear_state")
+    if act == "allowlist":
+        return run_action("set_allowlist", domains=allowlist)
+    return {"ok": False, "error": "action must be save|load|clear|allowlist"}
+
+
+
+# Public helpers for server.py
+def browser_save_state():
+    return _BACKEND.call("save_state")
+
+def browser_load_state():
+    return _BACKEND.call("load_state")
+
+def browser_clear_state():
+    return _BACKEND.call("clear_state")
+
+def get_browser_state_path():
+    return BROWSER_STATE_FILE
 
 def screenshot_b64(path: str) -> str:
     """Helper used by vision: read a PNG as base64 (empty string on failure)."""

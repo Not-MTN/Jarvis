@@ -26,6 +26,7 @@ Useful switches while iterating:
 ```powershell
 powershell -File packaging\build_windows.ps1 -SkipCore        # HUD-only change
 powershell -File packaging\build_windows.ps1 -SkipInstaller   # core binary only
+powershell -File packaging\build_windows.ps1 -Portable        # USB stick layout with data\ beside exe (JARVIS_HOME)
 ```
 
 Artifacts:
@@ -68,12 +69,20 @@ git tag v19.4.0 && git push origin v19.4.0
 suite, uploads the artifact and attaches both the `.exe` and `SHA256SUMS.txt` to the GitHub
 Release.
 
+## Portable mode + signed installer (v19.5)
+
+- **Portable**: `powershell -File packaging\build_windows.ps1 -Portable` creates `dist\portable\` with `data\storage` beside the exe and a `Jarvis-Portable-<version>.zip`. Run `Start-Portable.bat` from a USB stick — it sets `JARVIS_HOME=%~dp0data` so all tokens/logs stay on the stick. Every storage path helper respects `JARVIS_HOME` via `core/paths.py` (one resolver, not scattered edits).
+- **Authenticode**: when `CSC_LINK` (PFX path) and `CSC_KEY_PASSWORD` are set, `build_windows.ps1` signs the NSIS installer *and* the portable zip with `signtool` (`/fd SHA256 /tr http://timestamp.digicert.com`). SHA-256 is written to `dist\installer\SHA256SUMS.txt` after signing — the in-app updater downloads the release asset, verifies `SHA-256` against the manifest, and refuses mismatched bytes.
+- **In-app updater**: `GET /api/update` shows latest release; `POST /api/update {action:"download", confirm:"PULL"}` fetches `Jarvis-Setup-<version>.exe`, checks `SHA256SUMS.txt`, and launches it.
+
 ## Code signing (optional but recommended)
 
 ```powershell
 $env:CSC_LINK = "C:\path\to\cert.pfx"
 $env:CSC_KEY_PASSWORD = "…"
 npx electron-builder --win nsis --publish never
+# Or let build_windows.ps1 sign automatically:
+powershell -File packaging\build_windows.ps1    # signs if CSC_LINK is set
 ```
 
-Unsigned builds still install, but SmartScreen will show a "unknown publisher" prompt.
+Unsigned builds still install, but SmartScreen will show a "unknown publisher" prompt. Signed builds suppress SmartScreen and enable the SHA-256 updater check.

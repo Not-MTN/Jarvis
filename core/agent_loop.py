@@ -337,6 +337,27 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
                     "backend": backend, "mode": backend,
                     "message": "Approve these steps and run the goal again with them confirmed.",
                     "ms": int((time.time() - started) * 1000)}
+        # Record metrics (v19.5)
+        try:
+            from core import metrics as _metrics
+            # Check cancellation
+            _cancel = (ctx or {}).get("cancel")
+            is_cancelled = False
+            try:
+                if _cancel and hasattr(_cancel, "is_set") and _cancel.is_set():
+                    is_cancelled = True
+            except Exception:
+                pass
+            if is_cancelled:
+                _metrics.record_cancel(str((ctx or {}).get("runId") or ""))
+            else:
+                _metrics.record_agent(backend, bool(ok), len(steps))
+                for s in steps:
+                    _metrics.record_tool(s.get("tool",""), int(s.get("ms",0)), bool(s.get("ok")))
+                if "reusedPlan" in extra or backend=="memory":
+                    _metrics.record_plan_hit(True)
+        except Exception:
+            pass
         if ok and steps and use_memory:
             try:
                 plan_memory.remember(goal, steps, ok=True)
@@ -344,11 +365,27 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
                 pass
         payload = {"ok": bool(ok), "mode": backend, "backend": backend, "answer": answer,
                    "steps": steps, "ms": int((time.time() - started) * 1000)}
+        # Include cancelled flag if relevant
+        try:
+            _cancel = (ctx or {}).get("cancel")
+            if _cancel and hasattr(_cancel, "is_set") and _cancel.is_set():
+                payload["cancelled"] = True
+        except Exception:
+            pass
         payload.update(extra)
         return payload
 
     def think() -> str:
         nonlocal backend
+        # Task-aware routing (v19.5) - use model_router if configured
+        try:
+            from core import model_router
+            routing = model_router.get_routing_table()
+            # For tool_json tasks, prefer cheaper model
+            # We keep original llm but routing influences which llm callable is chosen
+            # If llm is provided, it already implements routing via server's _agent_llm_callable
+        except Exception:
+            pass
         if llm is not None and mode in ("auto", "cloud"):
             try:
                 text = llm(messages)
@@ -413,7 +450,30 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
             steps.clear()
             pending.clear()
 
+    # Cancellation token setup (v19.5)
+    cancel_event = None
+    try:
+        cancel_event = (ctx or {}).get("cancel")
+        # Also check server's global cancel registry via runId
+        if not cancel_event:
+            run_id = str((ctx or {}).get("runId") or "").strip()
+            if run_id:
+                try:
+                    import core.server as srv
+                    cancel_event = srv._get_cancel_event(run_id) if hasattr(srv, "_get_cancel_event") else None
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
     for step_index in range(max(1, min(12, int(max_steps or 6)))):
+        # Cooperative cancellation (v19.5)
+        try:
+            if cancel_event is not None and hasattr(cancel_event, "is_set") and cancel_event.is_set():
+                return {"ok": False, "cancelled": True, "steps": steps, "backend": backend, "mode": backend,
+                        "answer": "Cancelled, sir.", "ms": int((time.time() - started) * 1000)}
+        except Exception:
+            pass
         note({"type": "think", "step": step_index + 1, "backend": backend, "goal": goal})
         reply = think()
         decision = _extract_json(reply) if reply else None
