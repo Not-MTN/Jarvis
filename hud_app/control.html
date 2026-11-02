@@ -2,9 +2,22 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* https://api.qrserver.com https://t.me https://*.telegram.org https://*.cdn-telegram.org; media-src 'self' data: blob: http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; frame-src 'self' http://127.0.0.1:*;" />
 <title>J.A.R.V.I.S. // Master Control Center</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <style>
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+  :focus-visible {
+    outline: 2px solid var(--accent-hex, #00F0FF);
+    outline-offset: 2px;
+  }
   :root { --accent-rgb: 0, 240, 255; --accent-hex: #00F0FF; }
   * { user-select: none; box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -102,6 +115,19 @@
   }
   .skin-card:hover .skin-svg-bot { animation: skinFloat 0.9s ease-in-out infinite; }
   .skin-card:hover .skin-eye { transform: scaleY(0.25); transform-origin: center; }
+  .skin-card:hover .skin-svg-bot circle { stroke-width: 2.8; }
+  .skin-card:active { transform: translateY(-1px) scale(0.99); }
+  .skin-card.active { border-color: var(--accent-hex); box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.35); }
+
+  .tg-row {
+    cursor: pointer; border-radius: 11px; padding: 7px 9px; display: flex; gap: 8px; align-items: center;
+    border: 1px solid rgba(255, 255, 255, 0.06); transition: all 0.16s ease; background: rgba(8, 14, 28, 0.9);
+  }
+  .tg-row:hover { background: rgba(18, 32, 60, 0.95); transform: translateX(2px); }
+  .tg-row.active { border-color: #38BDF8; background: rgba(56, 189, 248, 0.16); }
+  .tg-bubble-in, .tg-bubble-out { padding: 8px 12px; border-radius: 12px; max-width: 78%; font-size: 12.5px; color: #FFF; }
+  .tg-bubble-in { align-self: flex-start; background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(56, 189, 248, 0.25); }
+  .tg-bubble-out { align-self: flex-end; background: rgba(0, 240, 255, 0.18); border: 1px solid rgba(0, 240, 255, 0.45); }
 
   .holo-label-3d {
     position: absolute;
@@ -133,8 +159,10 @@
       <span style="width:10px;height:10px;border-radius:50%;background:var(--accent-hex);box-shadow:0 0 12px var(--accent-hex);"></span>
       <span class="mono" style="font-size:13.5px;font-weight:900;letter-spacing:0.18em;color:#FFF;">J.A.R.V.I.S. // STARK OS COMMAND CENTER</span>
       <span id="appAiBadge" class="mono" style="font-size:10px;padding:3px 10px;border-radius:99px;background:rgba(16,185,129,0.18);color:#34D399;border:1px solid rgba(16,185,129,0.45);">FRONTIER CLOUD CASCADE</span>
+      <span id="appDoctorBadge" class="mono" title="Boot doctor verdict" style="font-size:10px;padding:3px 10px;border-radius:99px;background:rgba(148,163,184,0.14);color:#CBD5E1;border:1px solid rgba(148,163,184,0.35);">DIAGNOSTICS ...</span>
     </div>
     <div class="no-drag" style="display:flex;align-items:center;gap:8px;">
+      <button class="btn" style="height:28px;padding:0 10px;" onclick="toggleDoctorPanel()">Dr. Jarvis</button>
       <button class="btn" style="height:28px;padding:0 10px;border-color:#F43F5E;color:#FDA4AF;" onclick="fetch('http://127.0.0.1:17780/api/stop_speaking',{method:'POST'})">Stop Speech (Esc)</button>
       <button class="btn" style="height:28px;width:32px;padding:0;" onclick="winAct('min')">-</button>
       <button class="btn" style="height:28px;width:32px;padding:0;" onclick="winAct('max')">[]</button>
@@ -214,6 +242,13 @@
               <div>
                 <div id="activeBotTitle" style="font-size:15px;font-weight:800;color:#FFF;">ATLAS // 3D &amp; Code Architect</div>
                 <div id="activeBotSub" class="mono" style="font-size:10px;color:#00F0FF;">Connected to Jarvis &bull; Ask Progress or Steer Live Mid-Flight</div>
+                <div style="display:flex;align-items:center;gap:8px;margin-top:5px;">
+                  <div style="flex:1;max-width:230px;height:5px;background:#0B1324;border:1px solid rgba(255,255,255,0.1);border-radius:99px;overflow:hidden;">
+                    <div id="botProgressBar" style="width:0%;height:100%;background:linear-gradient(90deg,#00F0FF,#38BDF8);transition:width 0.35s ease;"></div>
+                  </div>
+                  <span id="botProgressLbl" class="mono" style="font-size:10px;color:#67E8F9;">READY</span>
+                  <button class="btn" style="height:24px;font-size:10px;" onclick="returnToJarvis()">Back to Jarvis</button>
+                </div>
               </div>
             </div>
             <div style="display:flex;gap:6px;">
@@ -273,6 +308,28 @@
             <input id="chkFocusBlockNotifs" type="checkbox" checked />
             <span>Silence Windows Toast Notifications During Session</span>
           </label>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);">
+            <div>
+              <label style="font-size:10.5px;color:#CBD5E1;display:block;margin-bottom:3px;">Shield Level</label>
+              <select id="focusShieldLevel" class="inp mono" style="font-size:11px;" onchange="configureShieldApp()">
+                <option value="light">Light - notifications only</option>
+                <option value="standard" selected>Standard - apps + tabs</option>
+                <option value="deep">Deep - instant re-block</option>
+              </select>
+            </div>
+            <div>
+              <label style="font-size:10.5px;color:#CBD5E1;display:block;margin-bottom:3px;">Pause budget (min)</label>
+              <input id="focusPauseBudget" type="number" class="inp mono" value="10" min="0" max="240" onchange="configureShieldApp()" />
+            </div>
+          </div>
+
+          <div>
+            <label style="font-size:10.5px;color:#CBD5E1;display:block;margin-bottom:3px;">Never kill these apps (comma-separated):</label>
+            <input id="focusAllowList" class="inp mono" value="" placeholder="zoom.exe, slack.exe" onchange="configureShieldApp()" />
+          </div>
+
+          <div id="appFocusStreak" class="mono" style="font-size:10px;color:#FACC15;">TODAY: 0 MIN &bull; STREAK 0 DAYS</div>
 
           <div style="display:flex;gap:6px;margin-top:auto;">
             <button class="btn btn-primary flex-1" onclick="startCustomFocusApp()">Start Custom Focus</button>
@@ -369,23 +426,27 @@
         <div class="card" style="padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
           <div style="display:flex;align-items:center;gap:10px;">
             <span id="tgAuthDot" style="width:10px;height:10px;border-radius:50%;background:#10B981;box-shadow:0 0 10px #10B981;"></span>
-            <span id="tgAuthStatusLbl" class="mono" style="font-size:11px;font-weight:800;color:#FFF;">TELEGRAM MESSENGER READY (OPTIONAL: LINK PHONE FOR LIVE CLOUD SYNC)</span>
+            <span id="tgAuthStatusLbl" class="mono" style="font-size:11px;font-weight:800;color:#FFF;max-width:430px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">TELEGRAM MESSENGER READY - LINK YOUR ACCOUNT FOR LIVE CLOUD SYNC</span>
           </div>
-          <div style="display:flex;align-items:center;gap:6px;">
-            <input id="tgPhoneInp" class="inp" style="width:140px;height:30px;" placeholder="Phone (+989...)" />
-            <button class="btn btn-primary" style="height:30px;" onclick="tgSendLoginCode()">1. Send Code</button>
-            <input id="tgCodeInp" class="inp" style="width:95px;height:30px;" placeholder="5-Digit Code" />
-            <input id="tg2faInp" type="password" class="inp" style="width:115px;height:30px;" placeholder="2FA Pass (Opt)" />
-            <button class="btn btn-primary" style="height:30px;" onclick="tgVerifyLoginCode()">2. Verify</button>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+            <button class="btn btn-primary" style="height:30px;" onclick="tgQrLogin()">QR Login</button>
+            <input id="tgPhoneInp" class="inp" style="width:132px;height:30px;" placeholder="Phone (+989...)" onkeydown="if(event.key==='Enter') tgSendLoginCode()" />
+            <button class="btn" style="height:30px;" onclick="tgSendLoginCode()">Send Code</button>
+            <input id="tgCodeInp" class="inp" style="width:92px;height:30px;" placeholder="5-Digit Code" onkeydown="if(event.key==='Enter') tgVerifyLoginCode()" />
+            <input id="tg2faInp" type="password" class="inp" style="width:105px;height:30px;" placeholder="2FA Pass (Opt)" onkeydown="if(event.key==='Enter') tgVerifyLoginCode()" />
+            <button class="btn btn-primary" style="height:30px;" onclick="tgVerifyLoginCode()">Verify &amp; Sync</button>
             <button class="btn" style="height:30px;" onclick="testTelegramConn()">Sync</button>
+            <button class="btn" style="height:30px;color:#FDA4AF;border-color:#F43F5E;" onclick="tgLogout()">Logout</button>
           </div>
         </div>
 
         <div style="flex:1;display:grid;grid-template-columns:320px 1fr;gap:14px;overflow:hidden;">
           <!-- Left: All Personal & Group Chats -->
           <div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px;overflow:hidden;">
-            <input id="appTgSearch" class="inp" placeholder="Search all 20+ personal &amp; group chats..." oninput="renderAppTelegramUI()" />
+            <img id="appTgQrImg" class="hidden" alt="Telegram QR" style="width:150px;height:150px;border-radius:12px;background:#FFF;align-self:center;" />
+            <input id="appTgSearch" aria-label="Search all chats" class="inp" placeholder="Search all chats (Enter = search Telegram)..." oninput="renderAppTelegramUI()" onkeydown="if(event.key==='Enter'){event.preventDefault();tgServerSearch();}" />
             <div id="appTgChatList" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:4px;"></div>
+            <div id="appTgEmptyState" class="mono" style="font-size:10.5px;color:#64748B;line-height:1.5;">No chats yet. Use QR Login (fastest) or Send Code, then every DM and group appears here.</div>
           </div>
 
           <!-- Right: Selected Conversation Thread + Send + AI Reply -->
@@ -398,10 +459,17 @@
               <button class="btn btn-primary" onclick="jarvisAutoReplyApp()">Let Jarvis Read &amp; Reply</button>
             </div>
 
+            <div style="display:flex;justify-content:center;padding-top:6px;">
+              <button id="tgLoadOlderBtn" class="btn" style="height:26px;font-size:10px;padding:0 14px;display:none;" onclick="tgLoadOlder()">Load older messages</button>
+            </div>
             <div id="appTgMessagesBox" style="flex:1;overflow-y:auto;padding:12px 6px;display:flex;flex-direction:column;gap:8px;"></div>
 
+            <div id="tgReplyChip" class="mono" style="display:none;align-items:center;gap:8px;padding:5px 10px;margin-top:6px;border-left:3px solid #38BDF8;background:rgba(56,189,248,0.10);border-radius:8px;font-size:10px;color:#BAE6FD;">
+              <span id="tgReplyChipLbl" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Replying</span>
+              <span style="cursor:pointer;font-weight:900;color:#F87171;" onclick="tgClearReply()">CANCEL</span>
+            </div>
             <div style="display:flex;gap:8px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);">
-              <input id="tgMsgInp" class="inp" style="flex:1;" placeholder="Write a message to this chat (or instructions for Jarvis Reply)..." onkeydown="if(event.key==='Enter') queueOrSendTg()" />
+              <input id="tgMsgInp" aria-label="Write a message" class="inp" style="flex:1;" placeholder="Write a message to this chat (or instructions for Jarvis Reply)..." onkeydown="if(event.key==='Enter') queueOrSendTg()" oninput="tgMaybeTyping()" />
               <button class="btn btn-primary" style="height:36px;padding:0 20px;" onclick="queueOrSendTg()">Send Message</button>
             </div>
           </div>
@@ -450,7 +518,10 @@
           </div>
         </div>
         <div class="card" style="padding:0;overflow:hidden;position:relative;background:radial-gradient(circle at center, #08152E 0%, #02040A 100%);">
-          <button class="btn" style="position:absolute;top:12px;right:14px;z-index:10;height:28px;" onclick="reset3DGraphCamera()">Recenter 3D Core</button>
+          <div style="position:absolute;top:12px;right:14px;z-index:10;display:flex;gap:6px;">
+            <button class="btn" style="height:28px;" onclick="reset3DGraphPositions()">Reset Layout</button>
+            <button class="btn" style="height:28px;" onclick="reset3DGraphCamera()">Recenter 3D Core</button>
+          </div>
           <div id="threeMemoryLabels" style="position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:5;"></div>
           <div id="threeMemoryStage" style="width:100%;height:100%;cursor:grab;"></div>
         </div>
@@ -485,8 +556,39 @@
     </main>
   </div>
 
+<div id="doctorPanel" role="dialog" aria-modal="true" aria-label="Jarvis diagnostics and operations" class="hidden" style="position:fixed;inset:60px 24px 24px 24px;z-index:9999;background:rgba(3,6,14,0.97);border:1px solid rgba(56,189,248,0.35);border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,0.65);">
+  <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid rgba(255,255,255,0.08);">
+    <span class="mono" style="font-size:12.5px;font-weight:900;color:#38BDF8;letter-spacing:0.12em;">J.A.R.V.I.S. // OPERATIONS</span>
+    <div style="display:flex;gap:6px;align-items:center;">
+      <button class="btn" id="opsTabDoctor" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('doctor')">Doctor</button>
+      <button class="btn" id="opsTabAI" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('ai')">AI Brain</button>
+      <button class="btn" id="opsTabLogs" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('logs')">Logs</button>
+      <button class="btn" id="opsTabAudit" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('audit')">Audit</button>
+      <button class="btn" id="opsTabBackups" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('backups')">Backups</button>
+      <button class="btn" id="opsTabSchedule" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('schedule')">Schedule</button>
+      <button class="btn" id="opsTabAgent" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('agent')">Agent</button>
+      <button class="btn" id="opsTabDaemons" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('daemons')">Daemons</button>
+      <button class="btn" style="height:26px;padding:0 12px;border-color:#F43F5E;color:#FDA4AF;" onclick="toggleDoctorPanel()">Close</button>
+    </div>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;padding:8px 16px;border-bottom:1px solid rgba(255,255,255,0.06);">
+    <input id="opsSearchInp" class="inp mono" style="height:26px;font-size:10.5px;width:200px;" placeholder="filter log / audit..." oninput="opsFilterChange()" aria-label="Filter log lines" />
+    <label class="mono" style="font-size:10px;color:#94A3B8;display:flex;align-items:center;gap:5px;">
+      <input type="checkbox" id="opsAutoRefresh" checked onchange="opsFilterChange()" /> auto-refresh 5s
+    </label>
+    <span id="opsStatusLbl" class="mono" style="font-size:10px;color:#64748B;"></span>
+  </div>
+  <div id="doctorPanelBody" class="mono" style="flex:1;overflow-y:auto;padding:14px 16px;font-size:11px;line-height:1.55;color:#CBD5E1;">Running checks...</div>
+</div>
+
 <script>
-const { ipcRenderer } = require('electron');
+const ipcRenderer = window.jarvisIpc || {
+  invoke: async () => null,
+  send: () => {},
+  on: () => {},
+  once: () => {},
+  removeListener: () => {}
+};
 
 const SENTINEL_SKINS = [
   { id: 'stark_mk85', name: 'Mark LXXXV',     desc: 'Gold/Red Arc Visor',  color: '#00F0FF' },
@@ -557,7 +659,8 @@ let botsSpec = {
   study:    { shortName: "SOPHIA", botName: "SOPHIA // Feynman Professor",    color: "#3B82F6", skin: "halo",      subAgents: [["Lecturer"],["Intuition Builder"],["Quizmaster"]] }
 }, botHistories = {}, botProgress = {}, activeBotId = 'coding';
 
-let appTgThreads = [], appSelectedThreadId = 'shayan_gaga';
+let appTgThreads = [], appSelectedThreadId = '';
+let tgPollTimer = null;
 
 function winAct(a) { ipcRenderer.send('control-window-act', a); }
 
@@ -608,6 +711,7 @@ function selectBot(tid) {
   document.getElementById('activeBotSub').textContent = (b.subAgents || []).map(x => x[0]).join(' \u2022 ');
   document.getElementById('activeBotHeaderSvg').innerHTML = getSentinelSkinSVG(skinMap[tid] || 'stark_mk85', b.color, 50);
   renderBotChatHistory();
+  updateBotProgressBar();
   fetch('http://127.0.0.1:17780/api/switch_persona', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ persona: tid })
@@ -631,6 +735,31 @@ async function initTeamBots() {
   }
 }
 initTeamBots();
+
+function updateBotProgressBar() {
+  const bar = document.getElementById('botProgressBar');
+  const lbl = document.getElementById('botProgressLbl');
+  if (!bar || !lbl) return;
+  const pr = botProgress[activeBotId] || {};
+  const b = botsSpec[activeBotId] || {};
+  bar.style.width = (pr.pct || 0) + '%';
+  bar.style.background = `linear-gradient(90deg, ${b.color || '#00F0FF'}, #38BDF8)`;
+  lbl.textContent = pr.busy ? `${pr.pct || 0}% \u2022 ${pr.stage || 'Working'}` : (pr.pct >= 100 ? 'COMPLETE' : 'READY');
+}
+
+async function returnToJarvis() {
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/switch_persona', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ persona: 'jarvis' })
+    })).json();
+    const lbl = document.getElementById('tgAuthStatusLbl');
+    if (d.reply) {
+      document.getElementById('activeBotSub').textContent = d.reply;
+    }
+  } catch {}
+  updateBotProgressBar();
+}
 
 function quickBotPrompt(tid, promptText) {
   selectBot(tid);
@@ -695,10 +824,600 @@ async function startFocusApp(minutes, mode, label) {
   const blockNotifs = document.getElementById('chkFocusBlockNotifs').checked;
   const customKeywords = document.getElementById('focusKeywordsInp').value.trim();
   const goal = document.getElementById('customFocusLbl').value.trim() || label;
+  const shieldLevel = document.getElementById('focusShieldLevel')?.value || 'standard';
   await fetch('http://127.0.0.1:17780/api/focus', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'start', minutes, mode, label, goal, blockDistractions: blockApps, blockNotifications: blockNotifs, customKeywords })
-  });
+    body: JSON.stringify({ action: 'start', minutes, mode, label, goal, blockDistractions: blockApps,
+                           blockNotifications: blockNotifs, customKeywords, shieldLevel,
+                           blockApps: blockApps, blockTabs: blockApps })
+  }).catch(() => {});
+  loadFocusStats();
+}
+
+async function configureShieldApp() {
+  const level = document.getElementById('focusShieldLevel')?.value || 'standard';
+  const budget = Number(document.getElementById('focusPauseBudget')?.value || 10);
+  const allow = (document.getElementById('focusAllowList')?.value || '')
+    .split(',').map(x => x.trim()).filter(Boolean);
+  try {
+    await fetch('http://127.0.0.1:17780/api/focus', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'configure', shieldLevel: level, pauseBudgetMin: budget, allowedProcs: allow })
+    });
+  } catch {}
+}
+
+async function syncShieldControls() {
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/focus')).json();
+    const sh = d.shield || {};
+    const level = document.getElementById('focusShieldLevel');
+    if (level && sh.level) level.value = sh.level;
+    const budget = document.getElementById('focusPauseBudget');
+    if (budget && Number(sh.pauseBudgetSec) >= 0) budget.value = String(Math.round(Number(sh.pauseBudgetSec) / 60));
+    const allow = document.getElementById('focusAllowList');
+    if (allow && Array.isArray(sh.allowedProcs)) allow.value = sh.allowedProcs.join(', ');
+  } catch {}
+  loadFocusStats();
+}
+
+async function loadFocusStats() {
+  const el = document.getElementById('appFocusStreak');
+  if (!el) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/focus/stats')).json();
+    const today = d.today || {};
+    el.textContent = `TODAY: ${Number(today.minutes || 0)} MIN \u2022 STREAK ${Number(d.streakDays || 0)} DAYS`;
+  } catch {}
+}
+
+const OPS = { tab: 'doctor', filter: '', timer: null, cache: {} };
+
+function opsStatus(text) {
+  const el = document.getElementById('opsStatusLbl');
+  if (el) el.textContent = text || '';
+}
+
+function opsFilterChange() {
+  const inp = document.getElementById('opsSearchInp');
+  OPS.filter = ((inp && inp.value) || '').trim().toLowerCase();
+  opsTab(OPS.tab, true);
+}
+
+function opsHighlightTab() {
+  for (const name of ['doctor', 'ai', 'logs', 'audit', 'backups', 'schedule', 'agent', 'daemons']) {
+    const btn = document.getElementById('opsTab' + name.charAt(0).toUpperCase() + name.slice(1));
+    if (!btn) continue;
+    const active = name === OPS.tab;
+    btn.style.borderColor = active ? 'rgba(56,189,248,0.85)' : '';
+    btn.style.color = active ? '#7DD3FC' : '';
+  }
+}
+
+function opsTab(tab, silent) {
+  OPS.tab = tab;
+  opsHighlightTab();
+  if (OPS.timer) { clearInterval(OPS.timer); OPS.timer = null; }
+  if (!silent) opsStatus('loading ' + tab + '...');
+  const body = document.getElementById('doctorPanelBody');
+  if (body && !silent) body.innerHTML = '<div style="color:#94A3B8;">Loading ' + esc(tab) + '...</div>';
+  const auto = document.getElementById('opsAutoRefresh');
+  const wantsAuto = auto ? auto.checked : true;
+  if (wantsAuto && (tab === 'logs' || tab === 'audit')) {
+    OPS.timer = setInterval(() => { if (OPS.tab === tab) opsTab(tab, true); }, 5000);
+  }
+  if (tab === 'doctor') return runDoctorPanel();
+  if (tab === 'ai') return opsLoadAI();
+  if (tab === 'logs') return opsLoadLogs();
+  if (tab === 'audit') return opsLoadAudit();
+  if (tab === 'backups') return opsLoadBackups();
+  if (tab === 'schedule') return opsLoadSchedule();
+  if (tab === 'agent') return opsLoadAgent();
+  if (tab === 'daemons') return opsLoadDaemons();
+}
+
+async function opsLoadDaemons() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  let d = {};
+  try { d = await (await fetch('http://127.0.0.1:17780/api/daemons')).json(); } catch {}
+  OPS.cache.daemons = d;
+  const jobs = d.jobs || [];
+  const rows = jobs.map(j => {
+    const last = j.lastResult || {};
+    const finding = last.finding || null;
+    const stateTxt = !last.at ? 'never run'
+      : (finding ? (finding.level || 'info') + ' @ ' + new Date(last.at).toLocaleTimeString()
+                 : 'clear @ ' + new Date(last.at).toLocaleTimeString());
+    return `<tr>
+      <td style="padding:4px 8px;"><label style="display:flex;gap:6px;align-items:center;">
+        <input type="checkbox" ${j.enabled ? 'checked' : ''} onchange="opsToggleDaemon('${esc(j.id)}', this.checked)" />
+        <span style="color:#E2E8F0;">${esc(j.title)}</span></label></td>
+      <td style="padding:4px 8px;color:#94A3B8;">every ${Number(j.everyMin || 0)} min</td>
+      <td style="padding:4px 8px;color:${finding ? '#FCD34D' : '#64748B'};">${esc(stateTxt)}</td>
+      <td style="padding:4px 8px;text-align:right;">
+        <button class="btn" style="height:22px;padding:0 8px;font-size:10px;" onclick="opsRunDaemon('${esc(j.id)}')">Run</button></td>
+    </tr>`;
+  }).join('');
+  const notes = (d.notifications || []).slice(-8).reverse().map(n =>
+    `<div style="color:#CBD5E1;">\u2022 [${esc(n.job || '')}] ${esc(n.title || '')} \u2014 ${esc(n.message || '')}</div>`
+  ).join('') || '<div style="color:#64748B;">No proactive alerts yet.</div>';
+  body.innerHTML =
+    `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:10px;">
+      <span class="mono" style="font-size:11px;font-weight:900;color:${d.enabled ? '#22C55E' : '#F43F5E'};">
+        PROACTIVE: ${d.enabled ? 'ON' : 'OFF'}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">quiet ${Number(d.quietStart)}:00\u2013${Number(d.quietEnd)}:00 ${d.quietNow ? '(active now)' : ''}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">deferred: ${Number(d.deferred || 0)}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">worker: ${d.running ? 'running' : 'idle'}</span>
+    </div>
+    <table class="mono" style="width:100%;font-size:10.5px;border-collapse:collapse;margin-bottom:12px;">${rows}</table>
+    <div class="mono" style="font-size:10.5px;color:#7DD3FC;margin-bottom:4px;">recent alerts</div>
+    ${notes}`;
+  opsStatus('daemons loaded');
+}
+
+async function opsToggleDaemon(id, enabled) {
+  try {
+    await fetch('http://127.0.0.1:17780/api/daemons', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jobs: { [id]: !!enabled } })
+    });
+    opsStatus(id + (enabled ? ' enabled' : ' disabled'));
+  } catch {}
+}
+
+async function opsRunDaemon(id) {
+  opsStatus('running ' + id + '...');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/daemons/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ job: id })
+    })).json();
+    const f = d.finding;
+    opsStatus(id + ': ' + (f ? (f.message || f.title) : 'all clear'));
+    opsLoadDaemons();
+  } catch (e) { opsStatus('daemon error: ' + e); }
+}
+
+async function opsLoadAgent() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  let caps = {}, tools = null;
+  try { caps = await (await fetch('http://127.0.0.1:17780/api/agent/capabilities')).json(); } catch {}
+  try { tools = await (await fetch('http://127.0.0.1:17780/api/agent/tools')).json(); } catch {}
+  const modeColors = { full: '#22C55E', 'offline-llm': '#38BDF8', 'tools-only': '#FACC15', degraded: '#F43F5E' };
+  const mode = caps.mode || 'unknown';
+  const color = modeColors[mode] || '#94A3B8';
+  const summary = (tools && tools.summary) || {};
+  OPS.cache.agent = { caps, tools };
+  body.innerHTML =
+    `<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:10px;">
+      <span class="mono" style="font-size:11px;font-weight:900;color:${color};">MODE: ${esc(String(mode).toUpperCase())}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">internet: ${caps.online ? 'yes' : 'no'}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">local brain: ${caps.localBrain ? 'ollama' : 'off'}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">cloud brain: ${caps.cloudBrain ? 'ready' : 'no key'}</span>
+      <span class="mono" style="font-size:10.5px;color:#94A3B8;">tools: ${Number(((tools && tools.tools) || []).length)}</span>
+      <span id="agentBrowserLbl" class="mono" style="font-size:10.5px;color:#94A3B8;">browser: ...</span>
+      <span id="agentWakeLbl" class="mono" style="font-size:10.5px;color:#94A3B8;">wake: ...</span>
+      <button class="btn" style="height:22px;padding:0 8px;font-size:10px;" onclick="opsToggleWake()" aria-label="Toggle wake word listening">toggle wake</button>
+    </div>
+    <div class="mono" style="font-size:10.5px;color:#7DD3FC;margin-bottom:6px;">needs approval: ${esc(((summary.confirmRequired) || []).join(', ') || 'none')} \u2022 dangerous: ${esc(((summary.dangerous) || []).join(', ') || 'none')}</div>
+    <div style="display:flex;gap:8px;margin:10px 0;">
+      <input id="agentGoalInp" class="inp mono" style="flex:1;height:30px;font-size:11px;" placeholder="goal, e.g. find large files in my downloads and report disk usage" aria-label="Agent goal" />
+      <button class="btn btn-primary" style="height:30px;" onclick="opsRunAgent(false)">Run</button>
+      <button class="btn" style="height:30px;border-color:#F59E0B;color:#FCD34D;" onclick="opsRunAgent(true)">Approve all + run</button>
+    </div>
+    <div id="agentOut" style="white-space:pre-wrap;word-break:break-word;color:#CBD5E1;font-size:10.5px;line-height:1.5;"></div>
+    <div style="margin-top:16px;border-top:1px solid rgba(255,255,255,0.08);padding-top:12px;">
+      <div class="mono" style="font-size:10.5px;color:#7DD3FC;margin-bottom:6px;">TOOL FORGE \u2014 teach Jarvis a new skill</div>
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
+        <input id="forgeNameInp" class="inp mono" style="width:150px;height:28px;font-size:11px;" placeholder="tool_name" aria-label="Forged tool name" />
+        <input id="forgeDescInp" class="inp mono" style="flex:1;height:28px;font-size:11px;" placeholder="what should it do?" aria-label="Forged tool description" />
+        <button class="btn" style="height:28px;" onclick="opsForgeDraft()">Draft</button>
+      </div>
+      <textarea id="forgeCode" class="inp mono" spellcheck="false" aria-label="Forged tool source"
+        style="width:100%;height:150px;font-size:10.5px;line-height:1.45;resize:vertical;"
+        placeholder="Draft a tool to see its source here. It is audited before it can run."></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px;align-items:center;">
+        <button class="btn" style="height:26px;" onclick="opsForgeTest()">Test in sandbox</button>
+        <button class="btn" style="height:26px;border-color:#22C55E;color:#86EFAC;" onclick="opsForgeInstall()">Install</button>
+        <span id="forgeOut" class="mono" style="font-size:10.5px;color:#94A3B8;"></span>
+      </div>
+    </div>`;
+  opsStatus('agent ready \u2022 ' + mode);
+  opsLoadWake();
+  try {
+    const b = await (await fetch('http://127.0.0.1:17780/api/browser/status')).json();
+    const lbl = document.getElementById('agentBrowserLbl');
+    if (lbl) {
+      lbl.textContent = 'browser: ' + (b.state || 'unknown') + (b.url ? ' \u2022 ' + b.url.slice(0, 48) : '');
+      lbl.style.color = b.state === 'ready' ? '#22C55E' : '#94A3B8';
+    }
+  } catch {}
+}
+
+async function opsLoadWake() {
+  const lbl = document.getElementById('agentWakeLbl');
+  if (!lbl) return;
+  try {
+    const w = await (await fetch('http://127.0.0.1:17780/api/wake')).json();
+    const state = w.running ? 'listening' : (w.state || 'off');
+    lbl.textContent = 'wake: ' + state + (w.phrase ? ' ("' + w.phrase + '")' : '');
+    lbl.style.color = w.running ? '#22C55E' : '#94A3B8';
+    OPS.cache.wake = w;
+  } catch {}
+}
+
+async function opsToggleWake() {
+  const w = OPS.cache.wake || {};
+  try {
+    const res = await fetch('http://127.0.0.1:17780/api/wake', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: !w.running })
+    });
+    const d = await res.json();
+    opsStatus(d.ok ? (d.status && d.status.running ? 'wake word listening' : 'wake word off')
+                   : ('wake unavailable: ' + (d.reason || d.hint || 'unknown')));
+    opsLoadWake();
+  } catch (e) { opsStatus('wake error: ' + e); }
+}
+
+function opsForgeStatus(text, color) {
+  const el = document.getElementById('forgeOut');
+  if (el) { el.textContent = text || ''; el.style.color = color || '#94A3B8'; }
+}
+
+async function opsForgeDraft() {
+  const name = (document.getElementById('forgeNameInp') || {}).value || '';
+  const desc = (document.getElementById('forgeDescInp') || {}).value || '';
+  if (!name || !desc) { opsForgeStatus('name and description required', '#FCA5A5'); return; }
+  opsForgeStatus('drafting...');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/forge/propose', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, description: desc })
+    })).json();
+    if (d.code) document.getElementById('forgeCode').value = d.code;
+    const errors = (d.validation && d.validation.errors) || [];
+    opsForgeStatus(d.ok ? ('draft ready (' + (d.source || 'template') + ')')
+                        : ('draft rejected: ' + errors.slice(0, 2).join('; ')),
+                   d.ok ? '#86EFAC' : '#FCA5A5');
+  } catch (e) { opsForgeStatus('draft failed: ' + e, '#FCA5A5'); }
+}
+
+async function opsForgeTest() {
+  const code = (document.getElementById('forgeCode') || {}).value || '';
+  if (!code.trim()) { opsForgeStatus('nothing to test', '#FCA5A5'); return; }
+  opsForgeStatus('running in sandbox...');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/forge/test', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code })
+    })).json();
+    opsForgeStatus(d.ok ? ('sandbox OK: ' + JSON.stringify(d.result).slice(0, 160))
+                        : ('failed: ' + String(d.error || d.errors || 'unknown').slice(0, 200)),
+                   d.ok ? '#86EFAC' : '#FCA5A5');
+  } catch (e) { opsForgeStatus('test failed: ' + e, '#FCA5A5'); }
+}
+
+async function opsForgeInstall() {
+  const code = (document.getElementById('forgeCode') || {}).value || '';
+  if (!code.trim()) { opsForgeStatus('nothing to install', '#FCA5A5'); return; }
+  if (!confirm('Install this tool into Jarvis? It was audited and sandbox-tested, but it will run with your permissions.')) return;
+  opsForgeStatus('installing...');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/forge/install', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, confirm: 'INSTALL' })
+    })).json();
+    opsForgeStatus(d.ok ? ('installed: ' + d.name + ' (' + d.permission + ')')
+                        : ('install refused: ' + JSON.stringify(d.error || d.errors || d).slice(0, 200)),
+                   d.ok ? '#86EFAC' : '#FCA5A5');
+  } catch (e) { opsForgeStatus('install failed: ' + e, '#FCA5A5'); }
+}
+
+async function opsRunAgent(approveAll) {
+  const inp = document.getElementById('agentGoalInp');
+  const out = document.getElementById('agentOut');
+  const goal = ((inp && inp.value) || '').trim();
+  if (!goal) { opsStatus('type a goal first'); return; }
+  if (out) out.textContent = 'Working...';
+  opsStatus('agent running...');
+  try {
+    const res = await fetch('http://127.0.0.1:17780/api/agent/run', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ goal, allowConfirmation: !!approveAll, maxSteps: 6 })
+    });
+    const d = await res.json();
+    const steps = (d.steps || []).map((st, i) =>
+      `  ${i + 1}. ${st.tool}${st.ok ? '' : ' [failed]'} \u2192 ${String(st.observation || '').slice(0, 220)}`
+    ).join('\n');
+    let text = (d.answer || d.message || d.error || 'no answer') + '\n';
+    if (steps) text += '\nSTEPS\n' + steps + '\n';
+    if ((d.needsConfirmation || []).length) {
+      text += '\nNeeds approval: ' + d.needsConfirmation.map(x => x.tool).join(', ') +
+              ' — press "Approve all + run" to let Jarvis proceed.';
+    }
+    if (d.backend) text += '\nbackend: ' + d.backend + ' \u2022 ' + Number(d.ms || 0) + ' ms';
+    if (out) out.textContent = text;
+    opsStatus('agent done \u2022 ' + (d.backend || 'rules'));
+  } catch (e) {
+    if (out) out.textContent = 'Agent failed: ' + e;
+    opsStatus('agent error');
+  }
+}
+
+function opsMatches(line) {
+  return !OPS.filter || String(line).toLowerCase().includes(OPS.filter);
+}
+
+async function opsLoadLogs() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/logs?tail=400')).json();
+    const lines = (d.lines || []).filter(opsMatches);
+    OPS.cache.logs = d;
+    body.innerHTML =
+      `<div style="margin-bottom:8px;color:#38BDF8;">server_debug.log \u2022 ${Number(d.sizeBytes || 0).toLocaleString()} bytes \u2022 ${lines.length} of ${(d.lines || []).length} lines shown</div>` +
+      '<pre style="white-space:pre-wrap;word-break:break-word;color:#CBD5E1;font-size:10.5px;line-height:1.45;">' +
+      (lines.length ? esc(lines.join('\n')) : 'No log lines match the filter.') + '</pre>';
+    opsStatus('logs updated');
+  } catch (e) {
+    body.innerHTML = '<div style="color:#F87171;">Could not read logs: ' + esc(String(e)) + '</div>';
+  }
+}
+
+async function opsLoadAudit() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/audit?limit=200')).json();
+    const rows = (d.entries || []).filter(e => opsMatches(JSON.stringify(e)));
+    body.innerHTML =
+      `<div style="margin-bottom:8px;color:#38BDF8;">Sensitive actions \u2022 ${rows.length} entries</div>` +
+      (rows.length ? rows.map(e => {
+        const when = new Date(Number(e.at) || Date.now()).toLocaleTimeString();
+        const color = e.result === 'ok' || e.result === 'requested' ? '#34D399' : '#F87171';
+        return `<div style="margin-bottom:4px;"><span style="color:#64748B;">${esc(when)}</span>
+          <span style="color:${color};font-weight:900;">${esc(String(e.action || '?'))}</span>
+          <span style="color:#E2E8F0;">${esc(String(e.target || ''))}</span>
+          <span style="color:#64748B;">${esc(String(e.result || ''))}</span></div>`;
+      }).join('') : '<div style="color:#64748B;">No audit entries yet. Shell, patch, git, backup and shutdown actions appear here.</div>');
+    opsStatus('audit updated');
+  } catch (e) {
+    body.innerHTML = '<div style="color:#F87171;">Could not read audit log: ' + esc(String(e)) + '</div>';
+  }
+}
+
+async function opsLoadAI() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/ai_health')).json();
+    const providers = d.providers || {};
+    const rows = Object.keys(providers).map(name => {
+      const p = providers[name] || {};
+      const ready = p.ready ? '#34D399' : '#F87171';
+      const cred = (d.credentials || {})[name] ? 'key set' : 'no key';
+      return `<tr>
+        <td style="padding:3px 8px;color:#E2E8F0;font-weight:800;">${esc(name)}</td>
+        <td style="padding:3px 8px;color:${ready};">${p.ready ? 'ready' : 'cooling ' + Number(p.cooldownSec || 0) + 's'}</td>
+        <td style="padding:3px 8px;color:#94A3B8;">${Number(p.calls || 0)} calls \u2022 ${Number(p.successRate || 0)}%</td>
+        <td style="padding:3px 8px;color:#94A3B8;">${Number(p.lastMs || 0)} ms</td>
+        <td style="padding:3px 8px;color:#64748B;">${esc(cred)}</td>
+        <td style="padding:3px 8px;color:#F87171;font-size:9.5px;">${esc(String(p.lastError || '').slice(0, 60))}</td>
+      </tr>`;
+    }).join('');
+    body.innerHTML =
+      `<div style="margin-bottom:8px;color:#38BDF8;">Badge: ${esc(d.badge || '-')} \u2022 last provider: ${esc(d.lastProvider || '-')} \u2022 local-first: ${d.preferLocal ? 'ON' : 'OFF'}</div>
+       <table style="width:100%;border-collapse:collapse;font-size:10.5px;">${rows}</table>
+       <div style="display:flex;gap:8px;margin-top:12px;">
+         <button class="btn" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsToggleLocal()">${d.preferLocal ? 'Disable' : 'Enable'} local-first routing</button>
+         <button class="btn" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsResetBreakers()">Reset cooldowns</button>
+       </div>
+       <div style="margin-top:10px;color:#64748B;font-size:10px;">Order: ${esc(String(d.order || ''))}</div>`;
+    OPS.cache.ai = d;
+    opsStatus('ai health updated');
+  } catch (e) {
+    body.innerHTML = '<div style="color:#F87171;">AI health unavailable: ' + esc(String(e)) + '</div>';
+  }
+}
+
+async function opsToggleLocal() {
+  const current = !!(OPS.cache.ai && OPS.cache.ai.preferLocal);
+  await fetch('http://127.0.0.1:17780/api/ai_route', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ preferLocal: !current })
+  }).catch(() => {});
+  opsLoadAI();
+}
+
+async function opsResetBreakers() {
+  await fetch('http://127.0.0.1:17780/api/ai_route', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ resetCooldowns: true })
+  }).catch(() => {});
+  opsLoadAI();
+}
+
+async function opsLoadBackups() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/backup')).json();
+    const rows = (d.backups || []).map(b => {
+      const when = new Date(Number(b.createdAt) || Date.now()).toLocaleString();
+      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
+        <span><span style="color:#E2E8F0;">${esc(b.name)}</span>
+        <span style="color:#64748B;"> \u2022 ${esc(when)} \u2022 ${Math.round(Number(b.bytes || 0) / 1024)} KB</span></span>
+        <button class="btn" style="height:24px;padding:0 10px;font-size:9.5px;border-color:#F59E0B;color:#FCD34D;" onclick="opsRestoreBackup('${esc(b.name)}')">Restore</button>
+      </div>`;
+    }).join('');
+    body.innerHTML =
+      `<div style="margin-bottom:8px;color:#38BDF8;">Storage backups \u2022 ${(d.backups || []).length}/${Number(d.max || 10)} kept \u2022 ${esc(String(d.dir || ''))}</div>
+       <div style="display:flex;gap:8px;margin-bottom:12px;">
+         <button class="btn btn-primary" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsCreateBackup(false)">Create backup</button>
+         <button class="btn" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsCreateBackup(true)">Include secrets</button>
+         <button class="btn" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsLoadBackups()">Refresh</button>
+       </div>
+       <div style="color:#64748B;font-size:10px;margin-bottom:8px;">Backups cover memory, focus stats, Telegram thread cache, UI settings, bot state and the schedule. Secrets are excluded unless you tick "Include secrets".</div>` +
+      (rows || '<div style="color:#64748B;">No backups yet.</div>');
+    opsStatus('backups updated');
+  } catch (e) {
+    body.innerHTML = '<div style="color:#F87171;">Backups unavailable: ' + esc(String(e)) + '</div>';
+  }
+}
+
+async function opsCreateBackup(includeSecrets) {
+  opsStatus('creating backup...');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/backup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'create', includeSecrets: !!includeSecrets, note: 'control-center' })
+    })).json();
+    opsStatus(d.ok ? ('backup saved: ' + String(d.path || '').split(/[\\/]/).pop()) : 'backup failed');
+  } catch (e) {
+    opsStatus('backup failed: ' + e);
+  }
+  opsLoadBackups();
+}
+
+async function opsRestoreBackup(name) {
+  if (!confirm('Restore ' + name + ' over the current storage cache? Jarvis restarts its caches after this.')) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/backup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'restore', name: name, confirm: 'RESTORE' })
+    })).json();
+    opsStatus(d.ok ? ('restored ' + (d.restored || []).length + ' file(s)') : ('restore failed: ' + (d.error || '')));
+  } catch (e) {
+    opsStatus('restore failed: ' + e);
+  }
+  opsLoadBackups();
+}
+
+async function opsLoadSchedule() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/focus/schedule')).json();
+    const pomo = d.autoPomodoro || {};
+    const blocks = (d.blocks || []).map(b => {
+      const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+        .filter((_, i) => (b.days || []).includes(i)).join(' ');
+      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
+        <span><span style="color:#E2E8F0;font-weight:800;">${esc(b.label)}</span>
+        <span style="color:#64748B;"> \u2022 ${esc(b.start)}-${esc(b.end)} \u2022 ${esc(days)} \u2022 ${Number(b.minutes)}m \u2022 ${esc(b.level)}</span></span>
+        <span style="display:flex;gap:6px;">
+          <button class="btn" style="height:24px;padding:0 9px;font-size:9.5px;" onclick="opsStartBlock('${esc(b.id)}')">Start now</button>
+          <button class="btn" style="height:24px;padding:0 9px;font-size:9.5px;border-color:#F43F5E;color:#FDA4AF;" onclick="opsRemoveBlock('${esc(b.id)}')">Delete</button>
+        </span>
+      </div>`;
+    }).join('');
+    const upcoming = (d.upcoming || []).map(u => `<div style="color:#94A3B8;">- ${esc(u.when)} \u2022 ${esc(u.label)} (${Number(u.minutes)}m)</div>`).join('');
+    body.innerHTML =
+      `<div style="color:#38BDF8;margin-bottom:8px;">Recurring focus blocks \u2022 ${(d.blocks || []).length} configured \u2022 auto-Pomodoro ${pomo.enabled ? 'ON' : 'OFF'}</div>
+       <div style="display:grid;grid-template-columns:130px 150px 130px 90px 96px 90px;gap:6px;margin-bottom:8px;">
+         <input id="schLabel" class="inp mono" style="height:26px;font-size:10px;" placeholder="Label" />
+         <input id="schGoal" class="inp mono" style="height:26px;font-size:10px;" placeholder="Goal" />
+         <input id="schDays" class="inp mono" style="height:26px;font-size:10px;" placeholder="days 0-6" value="0,1,2,3,4" />
+         <input id="schStart" class="inp mono" style="height:26px;font-size:10px;" placeholder="09:00" value="09:00" />
+         <input id="schEnd" class="inp mono" style="height:26px;font-size:10px;" placeholder="11:00" value="11:00" />
+         <input id="schMins" class="inp mono" style="height:26px;font-size:10px;" placeholder="50" value="50" />
+       </div>
+       <div style="display:flex;gap:8px;margin-bottom:12px;">
+         <select id="schLevel" class="inp mono" style="height:26px;font-size:10px;width:120px;">
+           <option value="light">light</option><option value="standard" selected>standard</option><option value="deep">deep</option>
+         </select>
+         <button class="btn btn-primary" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsAddBlock()">Add block</button>
+         <button class="btn" style="height:26px;padding:0 12px;font-size:10px;" onclick="opsTogglePomodoro(${pomo.enabled ? 'false' : 'true'})">${pomo.enabled ? 'Turn auto-Pomodoro off' : 'Turn auto-Pomodoro on'}</button>
+         <span class="mono" style="font-size:10px;color:#64748B;align-self:center;">work ${Number(pomo.workMin || 25)}m / break ${Number(pomo.breakMin || 5)}m / ${Number(pomo.cycles || 4)} cycles</span>
+       </div>` +
+      (blocks || '<div style="color:#64748B;margin-bottom:10px;">No recurring blocks yet.</div>') +
+      `<div style="margin-top:12px;color:#64748B;font-size:10px;">Next:</div>${upcoming || '<div style="color:#64748B;">Nothing scheduled.</div>'}`;
+    opsStatus('schedule updated');
+  } catch (e) {
+    body.innerHTML = '<div style="color:#F87171;">Schedule unavailable: ' + esc(String(e)) + '</div>';
+  }
+}
+
+async function opsAddBlock() {
+  const val = id => (document.getElementById(id)?.value || '').trim();
+  const days = val('schDays').split(',').map(x => Number(x.trim())).filter(n => Number.isInteger(n) && n >= 0 && n <= 6);
+  const body = {
+    action: 'add', label: val('schLabel') || 'Deep Study', goal: val('schGoal'),
+    days: days, start: val('schStart'), end: val('schEnd'),
+    minutes: Number(val('schMins') || 50), level: val('schLevel') || 'standard'
+  };
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/focus/schedule', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    })).json();
+    opsStatus(d.ok ? 'block added' : ('rejected: ' + (d.message || d.error || '')));
+  } catch (e) { opsStatus('add failed: ' + e); }
+  opsLoadSchedule();
+}
+
+async function opsRemoveBlock(id) {
+  await fetch('http://127.0.0.1:17780/api/focus/schedule', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'remove', id: id })
+  }).catch(() => {});
+  opsLoadSchedule();
+}
+
+async function opsStartBlock(id) {
+  await fetch('http://127.0.0.1:17780/api/focus/schedule', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'start_now', id: id })
+  }).catch(() => {});
+  opsStatus('block started');
+}
+
+async function opsTogglePomodoro(enabled) {
+  await fetch('http://127.0.0.1:17780/api/focus/schedule', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'auto', enabled: enabled })
+  }).catch(() => {});
+  opsLoadSchedule();
+}
+
+function toggleDoctorPanel() {
+  const panel = document.getElementById('doctorPanel');
+  if (!panel) return;
+  const hidden = panel.classList.contains('hidden');
+  panel.classList.toggle('hidden', !hidden);
+  if (hidden) opsTab(OPS.tab || 'doctor');
+  else if (OPS.timer) { clearInterval(OPS.timer); OPS.timer = null; }
+}
+
+async function runDoctorPanel() {
+  const badge = document.getElementById('appDoctorBadge');
+  const body = document.getElementById('doctorPanelBody');
+  if (body) body.innerHTML = '<div style="color:#94A3B8;">Running 30+ checks: ports, modules, Telegram, secrets, Electron...</div>';
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/doctor')).json();
+    const s = d.summary || {};
+    if (badge) {
+      const bad = Number(s.requiredFailed || 0);
+      badge.textContent = bad ? ('DIAGNOSTICS: ' + bad + ' ISSUE' + (bad > 1 ? 'S' : '')) : 'ALL SYSTEMS NOMINAL';
+      badge.style.color = bad ? '#FDA4AF' : '#34D399';
+      badge.style.borderColor = bad ? 'rgba(244,63,94,0.45)' : 'rgba(16,185,129,0.45)';
+      badge.style.background = bad ? 'rgba(244,63,94,0.16)' : 'rgba(16,185,129,0.16)';
+    }
+    if (!body) return;
+    const rows = (d.checks || []).map(c => {
+      const color = c.ok ? '#34D399' : '#F87171';
+      const fix = (!c.ok && c.fix) ? `<div style="color:#94A3B8;margin-left:58px;">fix: ${esc(c.fix)}</div>` : '';
+      return `<div style="margin-bottom:5px;"><span style="color:${color};font-weight:900;">[${c.ok ? ' OK ' : 'FAIL'}]</span>
+        <span style="color:#E2E8F0;">${esc(c.name)}</span>
+        <span style="color:#64748B;"> - ${esc(c.detail || '')}</span>${fix}</div>`;
+    }).join('');
+    body.innerHTML = `<div style="margin-bottom:8px;color:#38BDF8;">${esc(d.verdict || (d.ok ? 'ALL SYSTEMS NOMINAL' : 'ATTENTION REQUIRED'))} \u2022 ${Number(s.total || 0)} checks \u2022 ${Number(s.requiredFailed || 0)} required failed \u2022 ${Number(s.optionalFailed || 0)} optional failed</div>` + rows;
+  } catch (e) {
+    if (body) body.innerHTML = '<div style="color:#F87171;">Doctor unavailable: ' + esc(String(e)) + '</div>';
+  }
 }
 function startCustomFocusApp() {
   const mins = Number(document.getElementById('customFocusMins').value) || 45;
@@ -715,131 +1434,378 @@ async function controlFocusApp(action) {
 // ============================================================================
 // SPLIT-PANE TELEGRAM MESSENGER LOGIC (CONTROL APP)
 // ============================================================================
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function setTgAuthUI(auth) {
+  const lbl = document.getElementById('tgAuthStatusLbl');
+  const dot = document.getElementById('tgAuthDot');
+  const qr = document.getElementById('appTgQrImg');
+  if (!auth) return;
+  if (lbl && auth.status) lbl.textContent = auth.status;
+  if (dot) {
+    dot.style.background = auth.authorized ? '#10B981' : (auth.connected ? '#FACC15' : '#F43F5E');
+    dot.style.boxShadow = `0 0 10px ${auth.authorized ? '#10B981' : (auth.connected ? '#FACC15' : '#F43F5E')}`;
+  }
+  if (qr) {
+    if (auth.qr_url) {
+      qr.src = 'https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=' + encodeURIComponent(auth.qr_url);
+      qr.classList.remove('hidden');
+    } else if (auth.authorized) {
+      qr.classList.add('hidden');
+    }
+  }
+  document.getElementById('tgPhoneInp').disabled = Boolean(auth.authorized);
+}
+
+function pollTelegramAuth(limit = 40) {
+  if (tgPollTimer) clearInterval(tgPollTimer);
+  let n = 0;
+  tgPollTimer = setInterval(async () => {
+    n++;
+    try {
+      const d = await (await fetch('http://127.0.0.1:17780/api/telegram_auth_status')).json();
+      setTgAuthUI(d.auth);
+      if (d.threads && d.threads.length) { appTgThreads = d.threads; renderAppTelegramUI(); }
+      if (d.auth && d.auth.authorized) {
+        clearInterval(tgPollTimer); tgPollTimer = null;
+        await refreshTelegramInbox();
+      }
+    } catch {}
+    if (n >= limit && tgPollTimer) { clearInterval(tgPollTimer); tgPollTimer = null; }
+  }, 3000);
+}
+
+async function tgQrLogin() {
+  document.getElementById('tgAuthStatusLbl').textContent = 'Generating Telegram QR link...';
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_qr_login', { method: 'POST' })).json();
+    setTgAuthUI(d.auth || d);
+    if (d.qr_url) {
+      const img = document.getElementById('appTgQrImg');
+      img.src = 'https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=' + encodeURIComponent(d.qr_url);
+      img.classList.remove('hidden');
+    }
+    if (d.authorized) await refreshTelegramInbox();
+    else pollTelegramAuth();
+  } catch (e) {
+    document.getElementById('tgAuthStatusLbl').textContent = 'QR login failed: ' + e;
+  }
+}
+
 async function tgSendLoginCode() {
   const phone = document.getElementById('tgPhoneInp').value.trim();
-  if (!phone) { alert('Enter your phone number with country code (e.g. +98912...)'); return; }
-  document.getElementById('tgAuthStatusLbl').textContent = 'Sending 5-digit code to your Telegram app...';
-  const r = await fetch('http://127.0.0.1:17780/api/telegram_auth', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'send_code', phone })
-  });
-  const d = await r.json();
-  document.getElementById('tgAuthStatusLbl').textContent = d.status || 'Code sent!';
-  alert(d.status);
+  if (!phone) { document.getElementById('tgAuthStatusLbl').textContent = 'Enter your phone number with country code (e.g. +98912...).'; return; }
+  document.getElementById('tgAuthStatusLbl').textContent = 'Requesting a login code from Telegram...';
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_auth_send_code', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone })
+    })).json();
+    setTgAuthUI(d.auth);
+    document.getElementById('tgAuthStatusLbl').textContent = d.status || 'Code sent!';
+    if (d.ok) pollTelegramAuth();
+  } catch (e) {
+    document.getElementById('tgAuthStatusLbl').textContent = 'Send code failed: ' + e;
+  }
 }
 
 async function tgVerifyLoginCode() {
   const phone = document.getElementById('tgPhoneInp').value.trim();
   const code = document.getElementById('tgCodeInp').value.trim();
   const password = document.getElementById('tg2faInp').value.trim();
-  document.getElementById('tgAuthStatusLbl').textContent = 'Verifying & loading all chats...';
-  const r = await fetch('http://127.0.0.1:17780/api/telegram_auth', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'verify_code', phone, code, password })
-  });
-  const d = await r.json();
-  alert(d.status);
-  if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
-  refreshTelegramInbox();
+  if (!code && !password) { document.getElementById('tgAuthStatusLbl').textContent = 'Enter the 5-digit code or your 2FA password.'; return; }
+  document.getElementById('tgAuthStatusLbl').textContent = 'Verifying and loading every chat...';
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_auth_sign_in', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone, code, password })
+    })).json();
+    setTgAuthUI(d.auth);
+    document.getElementById('tgAuthStatusLbl').textContent = d.status || 'Verifying...';
+    if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+    if (d.authorized) await refreshTelegramInbox();
+    else pollTelegramAuth();
+  } catch (e) {
+    document.getElementById('tgAuthStatusLbl').textContent = 'Verify failed: ' + e;
+  }
+}
+
+async function tgLogout() {
+  if (!confirm('Sign out of your personal Telegram account on this PC?')) return;
+  try {
+    await fetch('http://127.0.0.1:17780/api/telegram_logout', { method: 'POST' });
+  } catch {}
+  await refreshTelegramInbox();
 }
 
 async function testTelegramConn() {
-  const r = await fetch('http://127.0.0.1:17780/api/telegram_test', { method: 'POST' });
-  const d = await r.json();
-  if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
-  document.getElementById('tgAuthStatusLbl').textContent = d.status || 'Synced!';
+  const lbl = document.getElementById('tgAuthStatusLbl');
+  lbl.textContent = 'Syncing dialogs from Telegram...';
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_test', { method: 'POST' })).json();
+    if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+    if (d.auth) setTgAuthUI(d.auth);
+    lbl.textContent = d.status || 'Synced!';
+  } catch (e) {
+    lbl.textContent = 'Sync failed: ' + e;
+  }
 }
 
+let tgInboxBusy = false;
 async function refreshTelegramInbox() {
+  if (tgInboxBusy) return;
+  tgInboxBusy = true;
   try {
     const data = await (await fetch('http://127.0.0.1:17780/api/telegram_inbox')).json();
+    if (data.auth) setTgAuthUI(data.auth);
     if (data.authorized) {
-      document.getElementById('tgAuthDot').style.background = '#10B981';
-      document.getElementById('tgAuthStatusLbl').textContent = `CONNECTED: ${data.user?.name || 'Personal Account'} (@${data.user?.username || 'Online'})`;
+      const who = data.user && (data.user.name || data.user.username);
+      document.getElementById('tgAuthStatusLbl').textContent = who
+        ? `CONNECTED: ${who}${data.user.username ? ' (@' + data.user.username + ')' : ''} - ${(data.threads || []).length} chats synced`
+        : `CONNECTED - ${(data.threads || []).length} chats synced`;
     }
     if (data.threads && data.threads.length) {
       appTgThreads = data.threads;
-      if (!appSelectedThreadId) appSelectedThreadId = appTgThreads[0].id;
+      if (!appSelectedThreadId || !appTgThreads.some(t => String(t.id) === String(appSelectedThreadId))) {
+        appSelectedThreadId = appTgThreads[0].id;
+      }
+      renderAppTelegramUI();
+    } else {
       renderAppTelegramUI();
     }
-  } catch {}
+  } catch {
+  } finally {
+    tgInboxBusy = false;
+  }
 }
 
 function renderAppTelegramUI() {
   const listEl = document.getElementById('appTgChatList');
   const msgBox = document.getElementById('appTgMessagesBox');
   if (!listEl || !msgBox) return;
+  const emptyEl = document.getElementById('appTgEmptyState');
+  if (emptyEl) emptyEl.classList.toggle('hidden', Boolean(appTgThreads.length));
+
   const q = (document.getElementById('appTgSearch')?.value || '').toLowerCase();
-  const filtered = appTgThreads.filter(t => !q || (t.name || '').toLowerCase().includes(q) || (t.lastText || '').toLowerCase().includes(q));
+  const filtered = appTgThreads.filter(t => {
+    if (!q) return true;
+    const msgs = t.messages || [];
+    const last = msgs.length ? (msgs[msgs.length - 1].text || '') : (t.lastText || '');
+    return (t.name || '').toLowerCase().includes(q) || last.toLowerCase().includes(q);
+  });
 
   listEl.innerHTML = filtered.map(t => {
     const isSel = String(t.id) === String(appSelectedThreadId);
-    const initials = (t.name || 'T').slice(0, 1).toUpperCase();
-    const preview = t.lastText || ((t.messages && t.messages.length) ? t.messages[t.messages.length - 1].text : '');
-    return `<div class="bot-card ${isSel ? 'active' : ''}" style="padding:8px 10px;border-color:${isSel ? '#38BDF8' : 'rgba(255,255,255,0.06)'};" onclick="selectAppTgThread('${t.id}')">
-      <div style="width:38px;height:38px;border-radius:50%;background:${t.avatarColor || '#38BDF8'};display:flex;align-items:center;justify-content:center;font-weight:900;color:#FFF;flex-shrink:0;">${initials}</div>
+    const initials = esc((t.name || 'T').slice(0, 1).toUpperCase());
+    const msgs = t.messages || [];
+    const preview = t.lastText || (msgs.length ? msgs[msgs.length - 1].text : '');
+    return `<div class="tg-row ${isSel ? 'active' : ''}" onclick="selectAppTgThread('${esc(String(t.id))}')">
+      <div style="width:38px;height:38px;border-radius:50%;background:${esc(t.avatarColor || '#38BDF8')};display:flex;align-items:center;justify-content:center;font-weight:900;color:#FFF;flex-shrink:0;">${initials}</div>
       <div style="flex:1;min-width:0;">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <span style="font-size:12px;font-weight:800;color:#FFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${t.name}</span>
-          <span class="mono" style="font-size:9px;color:#94A3B8;">${t.time || ''}</span>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+          <span style="font-size:12px;font-weight:800;color:#FFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.name)}</span>
+          <span class="mono" style="font-size:9px;color:#94A3B8;flex-shrink:0;">${esc(t.time || '')}</span>
         </div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;">
-          <span style="font-size:11px;color:#94A3B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" dir="auto">${preview}</span>
-          ${t.unread ? `<span class="mono" style="font-size:9.5px;background:#38BDF8;color:#020617;font-weight:900;padding:1px 6px;border-radius:99px;">${t.unread}</span>` : ''}
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;gap:6px;">
+          <span style="font-size:11px;color:#94A3B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" dir="auto">${esc(preview)}</span>
+          ${t.unread ? `<span class="mono" style="font-size:9.5px;background:#38BDF8;color:#020617;font-weight:900;padding:1px 6px;border-radius:99px;flex-shrink:0;">${t.unread}</span>` : ''}
         </div>
       </div>
     </div>`;
   }).join('');
 
   const activeT = appTgThreads.find(t => String(t.id) === String(appSelectedThreadId)) || appTgThreads[0];
-  if (activeT) {
-    appSelectedThreadId = activeT.id;
-    document.getElementById('appTgActiveName').textContent = activeT.name;
-    document.getElementById('appTgActiveType').textContent = `${activeT.type || 'Personal DM'} \u2022 ${(activeT.messages || []).length} messages loaded`;
-    msgBox.innerHTML = (activeT.messages || []).map(m =>
-      `<div style="align-self:${m.direction === 'out' ? 'flex-end' : 'flex-start'};background:${m.direction === 'out' ? 'rgba(0,240,255,0.18)' : 'rgba(15,23,42,0.95)'};border:1px solid ${m.direction === 'out' ? 'rgba(0,240,255,0.45)' : 'rgba(56,189,248,0.25)'};padding:8px 12px;border-radius:12px;max-width:78%;font-size:12.5px;color:#FFF;" dir="auto">
-        ${m.direction === 'in' ? `<div style="font-size:10px;font-weight:800;color:#38BDF8;margin-bottom:2px;">${m.from}</div>` : ''}
-        <div style="white-space:pre-wrap;">${m.text}</div>
-        <div class="mono" style="font-size:9px;color:#94A3B8;text-align:right;margin-top:3px;">${m.ts || ''} ${m.direction === 'out' ? '\u2713\u2713' : ''}</div>
-      </div>`
-    ).join('');
-    msgBox.scrollTop = msgBox.scrollHeight;
+  if (!activeT) {
+    document.getElementById('appTgActiveName').textContent = 'No chat selected';
+    document.getElementById('appTgActiveType').textContent = 'Link Telegram to load every DM and group';
+    msgBox.innerHTML = '<div class="mono" style="color:#64748B;margin:auto;text-align:center;">Use QR Login at the top, then pick any chat to load its full history.</div>';
+    return;
   }
+  appSelectedThreadId = activeT.id;
+  document.getElementById('appTgActiveName').textContent = activeT.name;
+  document.getElementById('appTgActiveType').textContent = `${activeT.type || 'Personal DM'} \u2022 ${(activeT.messages || []).length} messages loaded`;
+  const msgs = activeT.messages || [];
+  const olderBtn = document.getElementById('tgLoadOlderBtn');
+  if (olderBtn) olderBtn.style.display = msgs.length >= 25 ? 'block' : 'none';
+  msgBox.innerHTML = msgs.length ? msgs.map(m => {
+    const mid = Number(m.id) || 0;
+    const mediaHtml = (m.media === 'photo' && m.thumb)
+      ? `<img src="${esc(m.thumb)}" loading="lazy" alt="photo" style="max-width:220px;max-height:220px;border-radius:10px;margin-bottom:4px;display:block;object-fit:cover;" onerror="this.style.display='none'" />`
+      : (m.media ? `<div class="mono" style="font-size:9.5px;font-weight:800;color:#7DD3FC;margin-bottom:3px;">[${esc(String(m.media).toUpperCase())}${m.fileName ? ' - ' + esc(m.fileName) : ''}]</div>` : '');
+    const replyHtml = m.replyTo
+      ? `<div class="mono" style="font-size:9px;color:#94A3B8;border-left:2px solid #38BDF8;padding-left:5px;margin-bottom:3px;">replying to #${esc(String(m.replyTo))}</div>`
+      : '';
+    const actions = mid ? `<div class="mono" style="display:flex;gap:8px;margin-top:3px;font-size:9px;color:#64748B;">
+        <span style="cursor:pointer;" onclick="tgSetReply(${mid})">REPLY</span>
+        <span style="cursor:pointer;color:#F87171;" onclick="tgDeleteMessage(${mid})">DELETE</span>
+      </div>` : '';
+    return `<div class="${m.direction === 'out' ? 'tg-bubble-out' : 'tg-bubble-in'}" dir="auto">
+      ${m.direction === 'in' ? `<div style="font-size:10px;font-weight:800;color:#38BDF8;margin-bottom:2px;">${esc(m.from)}</div>` : ''}
+      ${replyHtml}${mediaHtml}
+      <div style="white-space:pre-wrap;word-break:break-word;">${esc(m.text)}</div>
+      <div class="mono" style="font-size:9px;color:#94A3B8;text-align:right;margin-top:3px;">${esc(m.ts || '')} ${m.direction === 'out' ? '\u2713\u2713' : ''}</div>
+      ${actions}
+    </div>`;
+  }).join('')
+    : '<div class="mono" style="color:#64748B;margin:auto;text-align:center;">No messages loaded - click this chat again to pull the full history.</div>';
+  msgBox.scrollTop = msgBox.scrollHeight;
 }
 
 async function selectAppTgThread(tid) {
   appSelectedThreadId = String(tid);
   renderAppTelegramUI();
-  const r = await fetch('http://127.0.0.1:17780/api/telegram_select', {
+  try {
+    const r = await fetch('http://127.0.0.1:17780/api/telegram_select', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: String(tid), limit: 80 })
+    });
+    const d = await r.json();
+    if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+  } catch {}
+}
+
+let tgReplyTo = null;
+let tgSearchResults = null;
+let tgTypingSentAt = 0;
+
+function tgSetReply(messageId) {
+  tgReplyTo = Number(messageId) || null;
+  const chip = document.getElementById('tgReplyChip');
+  const lbl = document.getElementById('tgReplyChipLbl');
+  if (chip && lbl) {
+    lbl.textContent = 'Replying to message #' + tgReplyTo;
+    chip.style.display = tgReplyTo ? 'flex' : 'none';
+  }
+  const inp = document.getElementById('tgMsgInp');
+  if (inp) inp.focus();
+}
+
+function tgClearReply() {
+  tgReplyTo = null;
+  const chip = document.getElementById('tgReplyChip');
+  if (chip) chip.style.display = 'none';
+}
+
+function tgMaybeTyping() {
+  if (!appSelectedThreadId) return;
+  const now = Date.now();
+  if (now - tgTypingSentAt < 4500) return;
+  tgTypingSentAt = now;
+  fetch('http://127.0.0.1:17780/api/telegram_typing', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ threadId: String(tid) })
-  });
-  const d = await r.json();
-  if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+    body: JSON.stringify({ threadId: String(appSelectedThreadId) })
+  }).catch(() => {});
+}
+
+async function tgDeleteMessage(messageId) {
+  if (!appSelectedThreadId) return;
+  if (!confirm('Delete this message for everyone?')) return;
+  const lbl = document.getElementById('tgAuthStatusLbl');
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_delete', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: String(appSelectedThreadId), messageIds: [Number(messageId)] })
+    })).json();
+    if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+    if (lbl) lbl.textContent = d.ok ? ('Deleted ' + d.deleted + ' message(s).') : (d.reply || 'Delete failed.');
+  } catch (e) {
+    if (lbl) lbl.textContent = 'Delete failed: ' + e;
+  }
+}
+
+async function tgLoadOlder() {
+  const t = appTgThreads.find(x => String(x.id) === String(appSelectedThreadId));
+  if (!t || !(t.messages || []).length) return;
+  const btn = document.getElementById('tgLoadOlderBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Loading...'; }
+  const beforeId = Math.min.apply(null, t.messages.map(m => Number(m.id) || Number.MAX_SAFE_INTEGER));
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_select', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: String(appSelectedThreadId), limit: 60, beforeId: beforeId })
+    })).json();
+    if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+  } catch {}
+  if (btn) { btn.disabled = false; btn.textContent = 'Load older messages'; }
+}
+
+async function tgServerSearch() {
+  const inp = document.getElementById('appTgSearch');
+  const q = (inp && inp.value || '').trim();
+  const box = document.getElementById('appTgMessagesBox');
+  if (!box) return;
+  if (q.length < 2) return;
+  box.innerHTML = '<div class="mono" style="color:#64748B;margin:auto;">Searching Telegram for "' + esc(q) + '"...</div>';
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_search', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: q, limit: 40 })
+    })).json();
+    if (!d.ok) {
+      box.innerHTML = '<div class="mono" style="color:#F87171;margin:auto;text-align:center;">' + esc(d.reply || 'Search failed.') + '</div>';
+      return;
+    }
+    tgSearchResults = d;
+    const chatHits = (d.chats || []).map(c =>
+      `<div class="tg-row" onclick="selectAppTgThread('${esc(String(c.id))}')">
+         <div style="width:30px;height:30px;border-radius:50%;background:#38BDF8;display:flex;align-items:center;justify-content:center;font-weight:900;color:#020617;">${esc((c.name || 'T').slice(0, 1).toUpperCase())}</div>
+         <div style="flex:1;min-width:0;"><div style="font-size:11.5px;font-weight:800;color:#FFF;">${esc(c.name)}</div>
+         <div class="mono" style="font-size:9px;color:#94A3B8;">${esc(c.type || 'Chat')}</div></div></div>`).join('');
+    const msgHits = (d.messages || []).map(m =>
+      `<div class="tg-bubble-${m.direction === 'out' ? 'out' : 'in'}" style="cursor:pointer;" onclick="selectAppTgThread('${esc(String(m.threadId))}')">
+         <div style="font-size:10px;font-weight:800;color:#38BDF8;">${esc(m.chatName)} \u2022 ${esc(m.ts)}</div>
+         <div style="white-space:pre-wrap;word-break:break-word;">${esc(m.text)}</div></div>`).join('');
+    box.innerHTML = (chatHits ? '<div class="mono" style="font-size:10px;color:#64748B;">CHATS</div>' + chatHits : '')
+      + (msgHits ? '<div class="mono" style="font-size:10px;color:#64748B;margin-top:6px;">MESSAGES (' + (d.messages || []).length + ')</div>' + msgHits : '')
+      || '<div class="mono" style="color:#64748B;margin:auto;">No results for "' + esc(q) + '".</div>';
+    box.scrollTop = 0;
+  } catch (e) {
+    box.innerHTML = '<div class="mono" style="color:#F87171;margin:auto;">Search failed: ' + esc(String(e)) + '</div>';
+  }
 }
 
 async function queueOrSendTg() {
-  const msg = document.getElementById('tgMsgInp').value.trim();
+  const inp = document.getElementById('tgMsgInp');
+  const msg = inp.value.trim();
   if (!msg || !appSelectedThreadId) return;
-  document.getElementById('tgMsgInp').value = '';
-  const r = await fetch('http://127.0.0.1:17780/api/telegram', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ recipient: String(appSelectedThreadId), message: msg })
-  });
-  const d = await r.json();
-  if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+  inp.value = '';
+  const lbl = document.getElementById('tgAuthStatusLbl');
+  try {
+    const payload = { recipient: String(appSelectedThreadId), message: msg };
+    if (tgReplyTo) payload.replyTo = tgReplyTo;
+    const d = await (await fetch('http://127.0.0.1:17780/api/telegram', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })).json();
+    tgClearReply();
+    if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+    if (lbl) lbl.textContent = d.reply || (d.ok ? 'Sent.' : 'Send failed.');
+  } catch (e) {
+    if (lbl) lbl.textContent = 'Send failed: ' + e;
+  }
 }
 
 async function jarvisAutoReplyApp() {
   if (!appSelectedThreadId) return;
-  const instr = document.getElementById('tgMsgInp').value.trim();
-  document.getElementById('tgMsgInp').value = '';
-  const r = await fetch('http://127.0.0.1:17780/api/telegram_ai_reply', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ threadId: String(appSelectedThreadId), instruction: instr })
-  });
-  const d = await r.json();
-  if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+  const inp = document.getElementById('tgMsgInp');
+  const instr = inp.value.trim();
+  inp.value = '';
+  const lbl = document.getElementById('tgAuthStatusLbl');
+  if (lbl) lbl.textContent = 'Jarvis is reading the chat and drafting a reply...';
+  try {
+    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_ai_reply', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: String(appSelectedThreadId), instruction: instr })
+    })).json();
+    if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
+    if (lbl) lbl.textContent = d.ok ? 'Jarvis replied: ' + d.reply : (d.reply || d.status || 'Reply failed.');
+  } catch (e) {
+    if (lbl) lbl.textContent = 'Auto-reply failed: ' + e;
+  }
 }
 
 function connectControlWebSocket() {
@@ -853,6 +1819,7 @@ function connectControlWebSocket() {
         if (st.botProgress) {
           botProgress = st.botProgress;
           renderBotSelector();
+          updateBotProgressBar();
         }
         if (st.focus) {
           const m = String(Math.floor(st.focus.remainingSec / 60)).padStart(2, '0');
@@ -868,12 +1835,17 @@ function connectControlWebSocket() {
             : 'STANDBY \u2022 READY TO LOCK IN';
           document.getElementById('appFocusStats').textContent = `${st.focus.xp || 120} FOCUS XP \u2022 ${st.focus.blockedCount || 0} BLOCKED`;
 
+          const blockedLog = document.getElementById('appFocusBlockedLog');
           if (st.focus.blockedLog && st.focus.blockedLog.length > 0) {
-            document.getElementById('appFocusBlockedLog').innerHTML = st.focus.blockedLog.map(b =>
-              `<div>[${b.ts}] SHIELD BLOCKED: <b>${b.item}</b></div>`
+            blockedLog.innerHTML = st.focus.blockedLog.map(b =>
+              `<div>[${b.ts}] SHIELD BLOCKED: <b>${esc(b.item)}</b></div>`
             ).join('');
+          } else if (st.focus.active) {
+            blockedLog.innerHTML = `<div>[SHIELD ARMED @400ms] ${esc(st.focus.shieldStatus || 'Scanning...')}</div>`
+              + `<div style="color:#6EE7B7;">[NOTIFICATIONS] ${st.focus.blockNotifications ? 'SILENCED + Do Not Disturb' : 'Allowed'}</div>`;
           }
         }
+        if (st.tgAuth) setTgAuthUI(st.tgAuth);
         if (st.telegramThreads) {
           const sig = st.telegramThreads.map(t => `${t.id}:${t.time}:${t.unread}:${(t.messages||[]).length}`).join('|');
           if (sig !== lastTgSig) {
@@ -898,6 +1870,25 @@ function connectControlWebSocket() {
 }
 connectControlWebSocket();
 refreshTelegramInbox();
+document.addEventListener('keydown', (ev) => {
+  const panel = document.getElementById('doctorPanel');
+  const tag = (document.activeElement || {}).tagName || '';
+  if (ev.key === 'Escape' && panel && !panel.classList.contains('hidden')) {
+    panel.classList.add('hidden');
+    return;
+  }
+  if (ev.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) {
+    const search = document.getElementById('appTgSearch');
+    if (search) { ev.preventDefault(); search.focus(); }
+  }
+});
+
+setInterval(() => refreshTelegramInbox(), 15000);
+setInterval(() => loadFocusStats(), 60000);
+setTimeout(() => { syncShieldControls(); runDoctorPanel().then(() => {
+  const panel = document.getElementById('doctorPanel');
+  if (panel) panel.classList.add('hidden');
+}); }, 2200);
 
 function addWfStep(stepName) {
   const inp = document.getElementById('wfStepsInp');
@@ -1009,11 +2000,35 @@ function applyImgFilters() {
 let threeReady = false, scene3D, camera3D, renderer3D, holoGroup, nodeMeshes3D = [], linkLines3D = [], memGraphData = { nodes: [], links: [] };
 let grabbedMesh3D = null;
 
+const MEM_POS_KEY = 'jarvis_memory_positions_v1';
+function loadSavedNodePositions() {
+  try { return JSON.parse(localStorage.getItem(MEM_POS_KEY) || '{}') || {}; } catch { return {}; }
+}
+function saveNodePosition(id, pos) {
+  try {
+    const all = loadSavedNodePositions();
+    all[id] = { x: +pos.x.toFixed(3), y: +pos.y.toFixed(3), z: +pos.z.toFixed(3) };
+    localStorage.setItem(MEM_POS_KEY, JSON.stringify(all));
+  } catch {}
+}
+function reset3DGraphPositions() {
+  try { localStorage.removeItem(MEM_POS_KEY); } catch {}
+  rebuild3DHoloNodes();
+  document.getElementById('memInspector').innerHTML = '<b>LAYOUT RESET:</b> All holographic nodes returned to their golden-spiral positions.';
+}
+
 async function initOrRefresh3DMemory() {
-  const res = await fetch('http://127.0.0.1:17780/api/memory');
-  const data = await res.json();
-  memGraphData = data.memory || { nodes: [], links: [] };
+  try {
+    const res = await fetch('http://127.0.0.1:17780/api/memory');
+    const data = await res.json();
+    memGraphData = data.memory || { nodes: [], links: [] };
+  } catch {
+    if (!memGraphData.nodes || !memGraphData.nodes.length) return;
+  }
   const stage = document.getElementById('threeMemoryStage');
+  if (!stage) return;
+  const w0 = stage.clientWidth, h0 = stage.clientHeight;
+  if ((!w0 || !h0) && !threeReady) { setTimeout(() => { if (threeReady) rebuild3DHoloNodes(); }, 220); }
   if (!threeReady && window.THREE) {
     threeReady = true;
     const w = stage.clientWidth || 780, h = stage.clientHeight || 540;
@@ -1040,6 +2055,7 @@ async function initOrRefresh3DMemory() {
       const hits = raycaster.intersectObjects(nodeMeshes3D);
       if (hits.length > 0) {
         grabbedMesh3D = hits[0].object;
+        renderer3D.domElement.style.cursor = 'grabbing';
         const n = grabbedMesh3D.userData;
         document.getElementById('memInspector').innerHTML = `<b>ID:</b> ${n.id}<br><b>NODE:</b> ${n.label}<br><b>CATEGORY:</b> ${(n.group||'core').toUpperCase()}<br><b>DETAIL:</b> ${n.detail || ''}<br><button class="btn" style="margin-top:8px;height:24px;color:#FDA4AF;" onclick="deleteMemoryNodeUI('${n.id}')">Delete 3D Node</button>`;
         const worldPos = new THREE.Vector3();
@@ -1050,7 +2066,28 @@ async function initOrRefresh3DMemory() {
       }
     });
 
-    window.addEventListener('pointerup', () => { grabbedMesh3D = null; orbiting = false; });
+    window.addEventListener('pointerup', () => {
+      if (grabbedMesh3D) {
+        saveNodePosition(grabbedMesh3D.userData.id, grabbedMesh3D.position);
+        grabbedMesh3D.material.emissiveIntensity = 1;
+      }
+      grabbedMesh3D = null;
+      orbiting = false;
+      renderer3D.domElement.style.cursor = 'grab';
+    });
+
+    // Keep the WebGL canvas and floating labels crisp through window resizes.
+    const resize3D = () => {
+      if (!renderer3D || !stage) return;
+      const rw = stage.clientWidth || 780, rh = stage.clientHeight || 540;
+      renderer3D.setSize(rw, rh, false);
+      renderer3D.setPixelRatio(Math.min(3, window.devicePixelRatio || 2));
+      camera3D.aspect = rw / rh;
+      camera3D.updateProjectionMatrix();
+      update3DHtmlLabels();
+    };
+    window.addEventListener('resize', resize3D);
+    if (window.ResizeObserver) new ResizeObserver(resize3D).observe(stage);
 
     window.addEventListener('pointermove', (e) => {
       if (grabbedMesh3D) {
@@ -1061,7 +2098,8 @@ async function initOrRefresh3DMemory() {
         if (raycaster.ray.intersectPlane(dragPlane, planeIntersect)) {
           holoGroup.worldToLocal(planeIntersect);
           grabbedMesh3D.position.copy(planeIntersect);
-          if (grabbedMesh3D.userData.ring) grabbedMesh3D.userData.ring.position.copy(planeIntersect);
+          const ring = grabbedMesh3D.userData.ring;
+          if (ring) { ring.position.copy(planeIntersect); ring.rotation.z += 0.02; }
           update3DLinkGeometries();
         }
       } else if (orbiting) {
@@ -1104,6 +2142,13 @@ function rebuild3DHoloNodes() {
   const hexMap   = { core: '#00F0FF', project: '#10B981', work: '#38BDF8', team: '#C084FC', fact: '#FACC15' };
   const nodes = memGraphData.nodes || [];
   const meshMap = {};
+  const savedPositions = loadSavedNodePositions();
+  if (!holoGroup.userData.lit) {
+    holoGroup.userData.lit = true;
+    scene3D.add(new THREE.AmbientLight(0x88ccff, 0.9));
+    const key = new THREE.PointLight(0x00f0ff, 1.1, 520); key.position.set(120, 90, 140); scene3D.add(key);
+    const rim = new THREE.PointLight(0xc084fc, 0.8, 480); rim.position.set(-130, -80, -120); scene3D.add(rim);
+  }
 
   nodes.forEach((n, idx) => {
     let x = 0, y = 0, z = 0;
@@ -1118,12 +2163,17 @@ function rebuild3DHoloNodes() {
       z = rad * Math.cos(phi);
     }
 
+    const saved = savedPositions[n.id];
+    if (saved) { x = Number(saved.x) || 0; y = Number(saved.y) || 0; z = Number(saved.z) || 0; }
+
     const col = colorMap[n.group] || 0x00f0ff;
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(n.id === 'matin' ? 7.2 : 4.8, 24, 24), new THREE.MeshBasicMaterial({ color: col }));
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(n.id === 'matin' ? 7.2 : 4.8, 24, 24),
+                                new THREE.MeshPhongMaterial({ color: col, emissive: col, emissiveIntensity: 0.55, shininess: 90 }));
     mesh.position.set(x, y, z);
 
     const ring = new THREE.Mesh(new THREE.RingGeometry(6.6, 7.8, 28), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, transparent: true, opacity: 0.55 }));
     ring.position.set(x, y, z);
+    ring.rotation.x = Math.PI / 2;
 
     const htmlEl = document.createElement('div');
     htmlEl.className = 'holo-label-3d mono';
@@ -1159,10 +2209,12 @@ function update3DHtmlLabels() {
     v.project(camera3D);
     if (v.z > 1) { el.style.display = 'none'; return; }
     el.style.display = 'block';
-    const px = (v.x * 0.5 + 0.5) * w;
-    const py = (-(v.y * 0.5) + 0.5) * h + 22;
+    const px = Math.max(28, Math.min(w - 28, (v.x * 0.5 + 0.5) * w));
+    const py = Math.max(16, Math.min(h - 12, (-(v.y * 0.5) + 0.5) * h + 20));
     el.style.left = px + 'px';
     el.style.top = py + 'px';
+    el.style.opacity = v.z > 0.98 ? '0.35' : '1';
+    el.style.fontSize = (10 + Math.max(0, 1 - v.z) * 1.6).toFixed(1) + 'px';
   });
 }
 

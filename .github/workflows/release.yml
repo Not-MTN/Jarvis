@@ -1,0 +1,78 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version tag to attach the build to (e.g. v19.4.0)"
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  windows-installer:
+    name: Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install "pyinstaller>=6.6,<7"
+
+      - name: Verify the suite before shipping
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -m pytest tests -q
+
+      - name: Freeze the core
+        run: python -m PyInstaller --clean --noconfirm packaging/jarvis.spec
+
+      - name: Build the installer
+        run: npx electron-builder --win nsis --publish never
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem dist/installer -Filter *.exe | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
+            "$h  $($_.Name)" | Out-File -Append -Encoding ascii dist/installer/SHA256SUMS.txt
+          }
+          Get-Content dist/installer/SHA256SUMS.txt
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-windows-installer
+          path: |
+            dist/installer/*.exe
+            dist/installer/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/installer/*.exe
+            dist/installer/SHA256SUMS.txt
+          generate_release_notes: true
+          draft: false

@@ -1,0 +1,30 @@
+# J.A.R.V.I.S. OS - runtime dependencies (Windows 11, Python 3.11+)
+# Install with:  pip install -r requirements.txt
+# The boot doctor (`python doctor.py`) tells you exactly which of these is missing.
+
+# --- core API / orchestration
+fastapi>=0.110,<1.0
+uvicorn[standard]>=0.27,<1.0
+requests>=2.31,<3
+psutil>=5.9,<8
+numpy>=1.26,<3
+
+# --- desktop control, screen vision, clipboard
+pyautogui>=0.9.54,<1.0
+pillow>=10.0,<13
+pyperclip>=1.8.2,<2
+
+# --- personal Telegram (MTProto: QR login, DMs, groups, media)
+telethon>=1.36,<2
+
+# --- neural voice + speech
+edge-tts>=6.1,<8
+sounddevice>=0.4.6,<1
+soundfile>=0.12,<1
+pygame>=2.5,<3
+faster-whisper>=1.0,<2
+
+# --- crypto for the planner vault / DPAPI helpers
+cryptography>=42,<51
+# Browser tools (optional): pip install playwright && python -m playwright install chromium
+playwright>=1.44,<2

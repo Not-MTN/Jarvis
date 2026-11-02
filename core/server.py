@@ -1,667 +1,308 @@
-import os, sys, io, html, shutil, sqlite3, asyncio, time, json, math, socket, ctypes, threading, subprocess, webbrowser, urllib.parse, urllib.request, re, base64
+"""
+J.A.R.V.I.S. OS - Core FastAPI Server (v19.0)
+=============================================
+Modules in this file:
+  1. Boot / logging / optional dependency shims
+  2. Live STATE, voice engine, media control, audio input
+  3. Focus Shield Studio (400 ms active blocker + notification silencing)
+  4. Telethon MTProto personal Telegram (QR + phone code + DMs + groups)
+  5. GitHub / Arena AI auto-sync
+  6. 3D Neural Memory Graph
+  7. Hybrid AI cascade (OpenRouter, Groq, Gemini, NVIDIA NIM, OpenAI, Ollama)
+  8. 6 specialist bots (ATLAS, NOVA, PRISM, QUANT, ORACLE, SOPHIA) + auto handoff
+  9. FastAPI endpoints + WebSocket state stream
+ 10. Entry point
+
+The HUD (index.html) and the Master Control Center (control.html) both talk to
+http://127.0.0.1:17780 . The studio preview of ATLAS builds is served at /studio.
+"""
+
+import os, sys, io, html, shutil, sqlite3, asyncio, time, json, math, socket, ctypes
+import threading, subprocess, webbrowser, urllib.parse, urllib.request, re, base64, queue, atexit, secrets
 import xml.etree.ElementTree as ET
 
-STORAGE_DIR   = r"C:\Jarvis\storage"
+# ============================================================================
+# 0. PATHS, LOGGING & OPTIONAL DEPENDENCY SHIMS
+# ============================================================================
+BASE_DIR      = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+PROJECT_ROOT  = BASE_DIR
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+if os.path.join(PROJECT_ROOT, "core") not in sys.path:
+    sys.path.insert(0, os.path.join(PROJECT_ROOT, "core"))
+STORAGE_DIR   = os.path.join(BASE_DIR, "storage") if not os.path.isdir(r"C:\Jarvis") else r"C:\Jarvis\storage"
 TTS_CACHE_DIR = os.path.join(STORAGE_DIR, "tts_cache")
-CREATIONS_DIR = r"C:\Jarvis\creations"
+CREATIONS_DIR = os.path.join(BASE_DIR, "creations") if not os.path.isdir(r"C:\Jarvis") else r"C:\Jarvis\creations"
 BACKUP_DIR    = os.path.join(STORAGE_DIR, "backups")
-os.makedirs(TTS_CACHE_DIR, exist_ok=True)
-os.makedirs(CREATIONS_DIR, exist_ok=True)
-os.makedirs(BACKUP_DIR, exist_ok=True)
+CAPTURE_DIR   = os.path.join(STORAGE_DIR, "captures")
+for _d in (STORAGE_DIR, TTS_CACHE_DIR, CREATIONS_DIR, BACKUP_DIR, CAPTURE_DIR):
+    try:
+        os.makedirs(_d, exist_ok=True)
+    except Exception:
+        pass
 
 LOG_FILE = os.path.join(STORAGE_DIR, "server_debug.log")
-_log_handle = open(LOG_FILE, "a", encoding="utf-8", buffering=1)
-sys.stdout = _log_handle
-sys.stderr = _log_handle
+AUDIT_FILE = os.path.join(STORAGE_DIR, "audit.log")
+try:
+    from core.logging_utils import RotatingStream
+    _log_handle = RotatingStream(LOG_FILE, max_bytes=5 * 1024 * 1024, backups=3)
+except Exception:
+    try:
+        _log_handle = open(LOG_FILE, "a", encoding="utf-8", buffering=1)
+    except Exception:
+        _log_handle = None
+if _log_handle is not None:
+    try:
+        sys.stdout = _log_handle
+        sys.stderr = _log_handle
+    except Exception:
+        pass
 
-import numpy as np
-import requests, psutil, pyautogui, pyperclip
-from PIL import ImageGrab
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse
-from fastapi.middleware.cors import CORSMiddleware
-import uvicorn
-
-pyautogui.FAILSAFE = False
-user32 = ctypes.windll.user32
-VK_MEDIA_NEXT_TRACK = 0xB0
-VK_MEDIA_PREV_TRACK = 0xB1
-VK_MEDIA_PLAY_PAUSE = 0xB3
-
-SPOTIFY_STATUS  = os.path.join(STORAGE_DIR, "spotify_status.json")
 AI_CONFIG_FILE  = os.path.join(STORAGE_DIR, "ai_config.json")
+API_TOKEN_FILE  = os.path.join(STORAGE_DIR, "api_token.txt")
+FOCUS_FLAG_FILE = os.path.join(STORAGE_DIR, "focus_session.json")
 MEMORY_FILE     = os.path.join(STORAGE_DIR, "neural_memory.json")
 TG_THREADS_FILE = os.path.join(STORAGE_DIR, "telegram_threads.json")
 TG_SESSION_PATH = os.path.join(STORAGE_DIR, "jarvis_tg_user")
+SPOTIFY_STATUS  = os.path.join(STORAGE_DIR, "spotify_status.json")
+SPOTIFY_ACTION  = os.path.join(STORAGE_DIR, "spotify_action.json")
 OLLAMA_BASE     = "http://127.0.0.1:11434"
 OLLAMA_URL      = f"{OLLAMA_BASE}/api/chat"
+API_PORT        = 17780
+STUDIO_PORT     = 17779
+
 
 def log_msg(msg):
-    print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
-
-# ============================================================================
-# 1. FOCUS SHIELD STUDIO (400ms ACTIVE BLOCKER + GOALS + XP)
-# ============================================================================
-FOCUS_STATE = {
-    "active": False,
-    "paused": False,
-    "mode": "study",
-    "label": "Deep Study",
-    "goal": "Master Deep Work Session",
-    "cycle": 1,
-    "totalCycles": 4,
-    "totalSec": 1500,
-    "remainingSec": 1500,
-    "sessionsCompleted": 0,
-    "xp": 120,
-    "blockDistractions": True,
-    "blockNotifications": True,
-    "customKeywords": "youtube, tiktok, instagram, reddit, twitter, netflix, twitch, discord, steam",
-    "blockedCount": 0,
-    "lastBlocked": "",
-    "blockedLog": []
-}
-
-DISTRACTING_PROCS = {
-    "discord.exe", "steam.exe", "riotclientservices.exe", "epicgameslauncher.exe",
-    "whatsapp.exe", "robloxplayerbeta.exe", "valorant-win64-shipping.exe", "cs2.exe"
-}
-
-DEFAULT_BLOCKED_TITLES = [
-    "youtube", "tiktok", "instagram", "netflix", "twitch", "reddit", "twitter",
-    "x.com", "facebook", "pinterest", "9gag", "kick.com", "disney+", "prime video",
-    "discord", "steam", "poki", "crazygames", "chess.com", "roblox", "fortnite",
-    "valorant", "counter-strike", "sponsored", "ad -", "popup"
-]
-
-LAST_BLOCK_ACTION_TS = 0.0
-
-def set_windows_notifications_enabled(enabled: bool):
-    val = 1 if enabled else 0
-    cmd = f'reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications" /v ToastEnabled /t REG_DWORD /d {val} /f'
-    subprocess.Popen(cmd, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-def push_focus_block_event(item_name: str):
-    FOCUS_STATE["blockedCount"] += 1
-    FOCUS_STATE["lastBlocked"] = item_name
-    entry = {"ts": time.strftime("%H:%M:%S"), "item": item_name}
-    FOCUS_STATE["blockedLog"] = ([entry] + FOCUS_STATE.get("blockedLog", []))[:15]
-    STATE["focus"] = dict(FOCUS_STATE)
-
-def enforce_focus_shield():
-    global LAST_BLOCK_ACTION_TS
-    if not FOCUS_STATE["active"] or FOCUS_STATE["paused"] or not FOCUS_STATE["blockDistractions"]:
-        return
-
-    for proc in psutil.process_iter(['name']):
-        try:
-            pname = (proc.info['name'] or "").lower()
-            if pname in DISTRACTING_PROCS:
-                proc.terminate()
-                push_focus_block_event(f"App: {pname}")
-        except Exception:
-            pass
-
     try:
-        hwnd = user32.GetForegroundWindow()
-        if not hwnd:
-            return
-        length = user32.GetWindowTextLengthW(hwnd)
-        if length <= 0:
-            return
-        buff = ctypes.create_unicode_buffer(length + 1)
-        user32.GetWindowTextW(hwnd, buff, length + 1)
-        win_title = buff.value.strip()
-        title_low = win_title.lower()
-
-        if any(safe in title_low for safe in ["j.a.r.v.i.s", "jarvis", "visual studio code", "command prompt", "powershell"]):
-            return
-
-        custom_kws = [k.strip().lower() for k in (FOCUS_STATE.get("customKeywords") or "").split(",") if k.strip()]
-        all_triggers = set(DEFAULT_BLOCKED_TITLES + custom_kws)
-
-        matched_kw = next((kw for kw in all_triggers if kw and kw in title_low), None)
-        if matched_kw and (time.time() - LAST_BLOCK_ACTION_TS) > 1.1:
-            LAST_BLOCK_ACTION_TS = time.time()
-            push_focus_block_event(f"{matched_kw.upper()} ({win_title[:26]})")
-            if any(b in title_low for b in ["chrome", "edge", "brave", "firefox", "opera", "youtube", "instagram", "tiktok", "reddit", "netflix", "twitch"]):
-                pyautogui.hotkey("ctrl", "w")
-                time.sleep(0.06)
-            user32.ShowWindow(hwnd, 6)
-            alert_msg = f"Focus Shield blocked {matched_kw.upper()}. Keep studying '{FOCUS_STATE.get('goal','your goal')}', sir!"
-            STATE["reply"] = alert_msg
-            speak_async(alert_msg)
+        print(f"[{time.strftime('%H:%M:%S')}] {msg}", flush=True)
     except Exception:
         pass
 
-def start_focus_timer(minutes: float = 25, mode: str = "study", label: str = "Deep Study", goal: str = "", block_distractions: bool = True, block_notifications: bool = True, custom_keywords: str = "") -> dict:
-    secs = max(10, int(float(minutes) * 60))
-    FOCUS_STATE.update({
-        "active": True, "paused": False, "mode": mode,
-        "label": label or ("Deep Work" if mode == "work" else "Deep Study"),
-        "goal": goal or FOCUS_STATE.get("goal") or "Deep Focus Session",
-        "totalSec": secs, "remainingSec": secs,
-        "blockDistractions": bool(block_distractions),
-        "blockNotifications": bool(block_notifications)
-    })
-    if custom_keywords:
-        FOCUS_STATE["customKeywords"] = custom_keywords
-    if FOCUS_STATE["blockNotifications"]:
-        set_windows_notifications_enabled(False)
-    STATE["focus"] = dict(FOCUS_STATE)
-    msg = f"Focus Shield locked in: {FOCUS_STATE['label']} ({int(minutes)}m) for '{FOCUS_STATE['goal']}'. Distractions and notifications blocked, sir."
-    STATE["reply"] = msg
-    speak_async(msg)
-    return FOCUS_STATE
 
-def control_focus_timer(action: str, extra_mins: int = 5) -> dict:
-    if action == "pause":
-        FOCUS_STATE["paused"] = not FOCUS_STATE["paused"]
-        STATE["reply"] = "Focus timer paused, sir." if FOCUS_STATE["paused"] else "Focus timer resumed, sir."
-    elif action == "add_time":
-        add_s = int(extra_mins) * 60
-        FOCUS_STATE["totalSec"] += add_s
-        FOCUS_STATE["remainingSec"] += add_s
-        STATE["reply"] = f"Added {extra_mins} minutes to your Focus session, sir."
-    elif action in ["stop", "reset"]:
-        FOCUS_STATE["active"] = False
-        FOCUS_STATE["paused"] = False
-        FOCUS_STATE["remainingSec"] = FOCUS_STATE["totalSec"]
-        set_windows_notifications_enabled(True)
-        STATE["reply"] = "Focus Mode deactivated. Notifications and apps unlocked, sir."
-    STATE["focus"] = dict(FOCUS_STATE)
-    return FOCUS_STATE
+def audit(action: str, target: str = "", result: str = "ok", detail=None):
+    """Append a JSONL record for anything destructive so it can be reviewed later."""
+    try:
+        from core.logging_utils import append_jsonl
+        append_jsonl(AUDIT_FILE, {
+            "at": int(time.time() * 1000),
+            "action": str(action)[:60],
+            "target": str(target)[:400],
+            "result": str(result)[:60],
+            "detail": (detail if isinstance(detail, (dict, list, str, int, float, type(None))) else str(detail)),
+        })
+    except Exception:
+        pass
 
-def focus_timer_worker():
-    last_sec_tick = time.time()
-    while True:
-        time.sleep(0.4)
-        try:
-            if FOCUS_STATE["active"] and not FOCUS_STATE["paused"]:
-                enforce_focus_shield()
-                now = time.time()
-                if now - last_sec_tick >= 1.0:
-                    elapsed_s = int(now - last_sec_tick)
-                    last_sec_tick = now
-                    FOCUS_STATE["remainingSec"] = max(0, FOCUS_STATE["remainingSec"] - elapsed_s)
-                    if FOCUS_STATE["remainingSec"] == 0:
-                        FOCUS_STATE["active"] = False
-                        FOCUS_STATE["sessionsCompleted"] += 1
-                        FOCUS_STATE["xp"] = FOCUS_STATE.get("xp", 100) + 50
-                        FOCUS_STATE["cycle"] = (FOCUS_STATE.get("cycle", 1) % 4) + 1
-                        set_windows_notifications_enabled(True)
-                        done_msg = f"Sir, your {FOCUS_STATE['label']} session is complete! You earned 50 Focus XP."
-                        STATE["reply"] = done_msg
-                        speak_async(done_msg)
-                    STATE["focus"] = dict(FOCUS_STATE)
-            else:
-                last_sec_tick = time.time()
-        except Exception:
-            pass
-
-# ============================================================================
-# 2. REAL TELETHON MTPROTO USER CLIENT (PHONE CODE + INSTANT QR LOGIN!)
-# ============================================================================
-TG_API_ID   = 2040
-TG_API_HASH = "b18441a1ff607e10a989891a5462e627"
-
-AVATAR_PALETTE = ["#38BDF8", "#EC4899", "#A855F7", "#10B981", "#F59E0B", "#6366F1", "#EF4444", "#14B8A6"]
 
 try:
-    from telethon import TelegramClient, events
-    from telethon.errors import SessionPasswordNeededError
-    HAS_TELETHON = True
-except Exception as _te:
-    HAS_TELETHON = False
-    log_msg(f"Telethon import note: {_te}")
+    import numpy as np
+except Exception:
+    np = None
 
-TG_LOOP = asyncio.new_event_loop()
-TG_CLIENT = None
-TG_AUTH_STATE = {
-    "installed": HAS_TELETHON,
-    "connected": False,
-    "authorized": False,
-    "phone": "",
-    "qr_url": "",
-    "needs_2fa": False,
-    "user_name": "",
-    "status": "Click 'QR Login' (fastest) or enter your phone number (+country code) and click 'Send Code'."
-}
+try:
+    import requests
+except Exception:
+    requests = None
 
-def load_tg_threads() -> list:
-    if os.path.exists(TG_THREADS_FILE):
-        try:
-            with open(TG_THREADS_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, list) and len(data) > 0:
-                    return data
-        except Exception:
-            pass
-    return []
+try:
+    import psutil
+except Exception:
+    psutil = None
 
-def save_tg_threads(threads: list):
+try:
+    import pyautogui
+    pyautogui.FAILSAFE = False
+except Exception:
+    pyautogui = None
+
+try:
+    import pyperclip
+except Exception:
+    pyperclip = None
+
+try:
+    from PIL import ImageGrab
+except Exception:
+    ImageGrab = None
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, JSONResponse, FileResponse, StreamingResponse
+from fastapi.middleware.cors import CORSMiddleware
+
+try:
+    import uvicorn
+except Exception:
+    uvicorn = None
+
+HAS_WIN32 = sys.platform.startswith("win")
+user32 = ctypes.windll.user32 if HAS_WIN32 else None
+
+VK_MEDIA_NEXT_TRACK = 0xB0
+VK_MEDIA_PREV_TRACK = 0xB1
+VK_MEDIA_PLAY_PAUSE = 0xB3
+VK_VOLUME_MUTE      = 0xAD
+VK_VOLUME_DOWN      = 0xAE
+VK_VOLUME_UP        = 0xAF
+KEYEVENTF_KEYUP     = 0x0002
+
+
+def read_json(path, default=None):
     try:
-        with open(TG_THREADS_FILE, "w", encoding="utf-8") as f:
-            json.dump(threads, f, ensure_ascii=False, indent=2)
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
     except Exception:
-        pass
+        return default
 
-TELEGRAM_THREADS = load_tg_threads()
-TELEGRAM_MESSAGES = []
 
-def run_tg_coro(coro, timeout=22):
-    if not HAS_TELETHON:
-        raise RuntimeError("Telethon not installed yet. Run C:\\Jarvis\\Start_Jarvis.bat.")
-    fut = asyncio.run_coroutine_threadsafe(coro, TG_LOOP)
-    return fut.result(timeout=timeout)
+def write_json(path, data):
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        return False
 
-async def _ensure_tg_connected():
-    global TG_CLIENT
-    if TG_CLIENT is None:
-        cfg = load_ai_config()
-        custom_id = int(cfg.get("telegram_api_id") or TG_API_ID)
-        custom_hash = (cfg.get("telegram_api_hash") or TG_API_HASH).strip()
-        TG_CLIENT = TelegramClient(
-            TG_SESSION_PATH,
-            custom_id,
-            custom_hash,
-            device_model="Jarvis Desktop Workstation",
-            system_version="Windows 10",
-            app_version="4.16.8 x64",
-            lang_code="en",
-            system_lang_code="en-US",
-            loop=TG_LOOP
+
+def run_powershell(script: str, timeout: int = 25):
+    """Run a PowerShell command without a console window, swallowing failures."""
+    if not HAS_WIN32:
+        return None
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        return subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+            capture_output=True, text=True, timeout=timeout, creationflags=flags
         )
-    if not TG_CLIENT.is_connected():
-        await TG_CLIENT.connect()
-    TG_AUTH_STATE["connected"] = True
-    return TG_CLIENT
-
-async def _async_sync_dialogs(limit=75):
-    global TELEGRAM_THREADS
-    client = await _ensure_tg_connected()
-    if not await client.is_user_authorized():
-        return TELEGRAM_THREADS
-    me = await client.get_me()
-    TG_AUTH_STATE["authorized"] = True
-    TG_AUTH_STATE["qr_url"] = ""
-    TG_AUTH_STATE["user_name"] = f"{me.first_name or ''} (@{me.username or me.id})".strip()
-    TG_AUTH_STATE["status"] = f"Connected: {TG_AUTH_STATE['user_name']}"
-    STATE["tgAuth"] = dict(TG_AUTH_STATE)
-
-    dialogs = await client.get_dialogs(limit=limit)
-    old_map = {str(t.get("chat_id") or t.get("id")): t.get("messages", []) for t in TELEGRAM_THREADS}
-    new_threads = []
-
-    for idx, d in enumerate(dialogs):
-        cid = str(d.id)
-        name = (d.name or "").strip() or "Saved Messages"
-        if d.id == me.id:
-            name = "Saved Messages"
-        kind = "Channel" if (d.is_channel and not d.is_group) else ("Group Chat" if d.is_group else "Personal DM")
-        last_txt = ""
-        last_ts = ""
-        if d.message:
-            last_txt = d.message.message or ("[Sticker / Media]" if d.message.media else "")
-            if d.message.date:
-                last_ts = d.message.date.astimezone().strftime("%I:%M %p").lstrip("0")
-
-        cached_msgs = old_map.get(cid, [])
-        if not cached_msgs and last_txt:
-            is_out = bool(getattr(d.message, "out", False))
-            cached_msgs = [{"ts": last_ts, "from": "You" if is_out else name, "text": last_txt, "direction": "out" if is_out else "in"}]
-
-        new_threads.append({
-            "id": cid,
-            "chat_id": cid,
-            "name": name,
-            "avatarColor": AVATAR_PALETTE[idx % len(AVATAR_PALETTE)],
-            "type": kind,
-            "time": last_ts,
-            "unread": d.unread_count or 0,
-            "messages": cached_msgs
-        })
-
-    TELEGRAM_THREADS = new_threads
-    save_tg_threads(TELEGRAM_THREADS)
-    STATE["telegramThreads"] = TELEGRAM_THREADS
-    return TELEGRAM_THREADS
-
-async def _async_load_chat_history(chat_id_str: str, limit: int = 50):
-    client = await _ensure_tg_connected()
-    if not await client.is_user_authorized():
-        th = next((t for t in TELEGRAM_THREADS if str(t["id"]) == str(chat_id_str)), None)
-        return th.get("messages", []) if th else []
-    try:
-        peer_id = int(chat_id_str)
     except Exception:
-        th = next((t for t in TELEGRAM_THREADS if str(t["id"]) == str(chat_id_str) or t["name"].lower() == str(chat_id_str).lower()), None)
-        if th and str(th.get("chat_id", "")).lstrip("-").isdigit():
-            peer_id = int(th["chat_id"])
-        else:
-            return th.get("messages", []) if th else []
+        return None
 
-    msgs = await client.get_messages(peer_id, limit=limit)
-    formatted = []
-    for m in reversed(msgs):
-        txt = m.message or ""
-        if not txt and m.media:
-            txt = "[Sticker / Photo / Voice / Media]"
-        if not txt:
-            continue
-        is_out = bool(getattr(m, "out", False))
-        sender_name = "You" if is_out else ""
-        if not is_out:
-            try:
-                s_ent = await m.get_sender()
-                sender_name = getattr(s_ent, "first_name", None) or getattr(s_ent, "title", None) or "User"
-            except Exception:
-                sender_name = "User"
-        ts_str = m.date.astimezone().strftime("%I:%M %p").lstrip("0") if m.date else ""
-        formatted.append({
-            "id": m.id,
-            "ts": ts_str,
-            "from": sender_name,
-            "text": txt,
-            "direction": "out" if is_out else "in"
-        })
 
-    for th in TELEGRAM_THREADS:
-        if str(th["id"]) == str(chat_id_str) or str(th.get("chat_id")) == str(peer_id):
-            th["messages"] = formatted
-            th["unread"] = 0
-            break
-    try:
-        await client.send_read_acknowledge(peer_id)
-    except Exception:
-        pass
-    save_tg_threads(TELEGRAM_THREADS)
-    STATE["telegramThreads"] = TELEGRAM_THREADS
-    return formatted
-
-async def _async_send_tg_message(target_id_or_name: str, text: str) -> tuple[bool, str]:
-    target_str = str(target_id_or_name or "").strip()
-    if not text:
-        return False, "Empty message."
-
-    client = await _ensure_tg_connected()
-    if await client.is_user_authorized():
-        target_th = None
-        for th in TELEGRAM_THREADS:
-            if str(th["id"]) == target_str or str(th.get("chat_id")) == target_str or th["name"].lower() == target_str.lower():
-                target_th = th
-                break
-        if not target_th:
-            for th in TELEGRAM_THREADS:
-                if target_str.lower() in th["name"].lower():
-                    target_th = th
-                    break
-
-        peer = int(target_th["chat_id"]) if (target_th and str(target_th.get("chat_id", "")).lstrip("-").isdigit()) else (int(target_str) if target_str.lstrip("-").isdigit() else target_str)
-        await client.send_message(peer, text)
-        if target_th and str(target_th.get("chat_id", "")).lstrip("-").isdigit():
-            await _async_load_chat_history(str(target_th["chat_id"]), limit=45)
-        else:
-            await _async_sync_dialogs(limit=65)
-        return True, f"Sent to {target_th['name'] if target_th else target_str} on Telegram."
-
-    # Fallback to Bot API if only Bot Token is configured
-    cfg = load_ai_config()
-    bot_token = clean_api_key(cfg.get("telegram_bot_token", ""))
-    cid = target_str if target_str.lstrip("-").isdigit() else cfg.get("telegram_chat_id", "")
-    if bot_token and cid:
-        r = requests.post(f"https://api.telegram.org/bot{bot_token}/sendMessage", json={"chat_id": cid, "text": text}, timeout=8)
-        if r.status_code == 200:
-            return True, f"Sent via Telegram Bot to {cid}."
-    return False, "Click 'QR Login' or 'Send Code' at the top of the Telegram panel to link your personal Telegram account."
-
-def start_telethon_background_loop():
-    if not HAS_TELETHON:
+def send_vk(vk_code: int):
+    """Fire a virtual key press (media keys / volume keys)."""
+    if not HAS_WIN32:
         return
-    asyncio.set_event_loop(TG_LOOP)
-
-    async def _init_client():
-        try:
-            client = await _ensure_tg_connected()
-            if await client.is_user_authorized():
-                TG_AUTH_STATE["authorized"] = True
-                await _async_sync_dialogs(limit=75)
-                log_msg(f"Telethon Personal Account ONLINE: {TG_AUTH_STATE['user_name']}")
-            else:
-                STATE["tgAuth"] = dict(TG_AUTH_STATE)
-
-            @client.on(events.NewMessage())
-            async def _on_new_msg(event):
-                try:
-                    chat = await event.get_chat()
-                    sender = await event.get_sender()
-                    cid = str(event.chat_id)
-                    chat_title = getattr(chat, "title", None) or getattr(chat, "first_name", None) or "Saved Messages"
-                    sender_name = getattr(sender, "first_name", None) or getattr(sender, "title", None) or chat_title
-                    txt = event.raw_text or ("[Sticker / Media]" if event.media else "")
-                    if not txt:
-                        return
-                    is_out = bool(event.out)
-                    kind = "Group Chat" if event.is_group else ("Channel" if event.is_channel else "Personal DM")
-                    ts_now = time.strftime("%I:%M %p").lstrip("0")
-
-                    target_th = next((t for t in TELEGRAM_THREADS if str(t.get("chat_id")) == cid), None)
-                    if not target_th:
-                        target_th = {
-                            "id": cid, "chat_id": cid, "name": chat_title,
-                            "avatarColor": AVATAR_PALETTE[len(TELEGRAM_THREADS) % len(AVATAR_PALETTE)],
-                            "type": kind, "time": ts_now, "unread": 0, "messages": []
-                        }
-                        TELEGRAM_THREADS.insert(0, target_th)
-                    else:
-                        TELEGRAM_THREADS.remove(target_th)
-                        TELEGRAM_THREADS.insert(0, target_th)
-
-                    target_th["time"] = ts_now
-                    if not is_out:
-                        target_th["unread"] = target_th.get("unread", 0) + 1
-                    target_th.setdefault("messages", []).append({
-                        "id": event.id, "ts": ts_now,
-                        "from": "You" if is_out else sender_name,
-                        "text": txt, "direction": "out" if is_out else "in"
-                    })
-                    target_th["messages"] = target_th["messages"][-50:]
-                    save_tg_threads(TELEGRAM_THREADS)
-                    STATE["telegramThreads"] = TELEGRAM_THREADS
-
-                    notif_entry = {"id": int(time.time()*1000) + event.id, "ts": ts_now, "chat_title": chat_title, "from": sender_name, "chat_id": cid, "text": txt, "direction": "out" if is_out else "in"}
-                    if not is_out:
-                        STATE["tgNotification"] = notif_entry
-                        STATE["reply"] = f"Telegram [{chat_title}] {sender_name}: \"{txt[:70]}\""
-
-                    if txt.lower().startswith(("jarvis ", "/jarvis ", "!jarvis ")):
-                        cmd_q = re.sub(r"^(/jarvis|!jarvis|jarvis)\s+", "", txt, flags=re.I).strip()
-                        if cmd_q:
-                            ans = route_jarvis_command(cmd_q, media_fn=trigger_media)
-                            await client.send_message(int(cid), f"🤖 J.A.R.V.I.S.: {ans}")
-                except Exception as e:
-                    log_msg(f"Telethon event error: {e}")
-        except Exception as e:
-            log_msg(f"Telethon init error: {e}")
-
-    TG_LOOP.run_until_complete(_init_client())
-    TG_LOOP.run_forever()
-
-# ============================================================================
-# 3. GITHUB REPO + ARENA AI LIVE AUTO-SYNC ENGINE
-# ============================================================================
-GITIGNORE_CONTENT = """venv/
-node_modules/
-__pycache__/
-storage/*.mp3
-storage/*.wav
-storage/*.jpg
-storage/*.png
-storage/*.log
-storage/*.session*
-storage/wpn_mirror/
-storage/tts_cache/
-storage/ai_config.json
-"""
-
-def run_git_cmd(args: list) -> tuple[bool, str]:
     try:
-        p = subprocess.run(["git"] + args, cwd=r"C:\Jarvis", capture_output=True, text=True, timeout=25)
-        out = (p.stdout or "") + "\n" + (p.stderr or "")
-        return (p.returncode == 0), out.strip()
-    except Exception as e:
-        return False, str(e)
-
-def github_init_and_push_repo(repo_name="jarvis-os", commit_msg="J.A.R.V.I.S. OS Full Sync") -> dict:
-    cfg = load_ai_config()
-    token = clean_api_key(cfg.get("github_token", ""))
-    user  = (cfg.get("github_username") or "").strip()
-    if not token or not user:
-        return {"ok": False, "message": "Enter your GitHub Username and Personal Access Token (ghp_...) first."}
-
-    gitignore_path = r"C:\Jarvis\.gitignore"
-    with open(gitignore_path, "w", encoding="utf-8") as f:
-        f.write(GITIGNORE_CONTENT)
-
-    # Create repository on GitHub if it doesn't exist yet
-    headers = {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}", "User-Agent": "JarvisOS/17.0"}
-    try:
-        requests.post("https://api.github.com/user/repos", headers=headers, json={"name": repo_name, "private": True, "description": "J.A.R.V.I.S. AI Operating System"}, timeout=10)
+        user32.keybd_event(vk_code, 0, 0, 0)
+        time.sleep(0.02)
+        user32.keybd_event(vk_code, 0, KEYEVENTF_KEYUP, 0)
     except Exception:
         pass
 
-    remote_url = f"https://{user}:{token}@github.com/{user}/{repo_name}.git"
-    run_git_cmd(["init"])
-    run_git_cmd(["branch", "-M", "main"])
-    run_git_cmd(["config", "user.name", user])
-    run_git_cmd(["config", "user.email", f"{user}@users.noreply.github.com"])
-    run_git_cmd(["remote", "remove", "origin"])
-    run_git_cmd(["remote", "add", "origin", remote_url])
-    run_git_cmd(["add", "-A"])
-    run_git_cmd(["commit", "-m", commit_msg])
-    ok, out = run_git_cmd(["push", "-u", "origin", "main", "--force"])
-    clean_url = f"https://github.com/{user}/{repo_name}"
-    if ok:
-        return {"ok": True, "message": f"Pushed C:\\Jarvis to {clean_url}!", "repoUrl": clean_url}
-    return {"ok": False, "message": f"Git push output: {out[:200]}", "repoUrl": clean_url}
-
-def github_pull_latest() -> dict:
-    ok, out = run_git_cmd(["pull", "--rebase", "origin", "main"])
-    return {"ok": ok, "message": out or "Already up to date."}
-
-def build_arena_ai_prompt_bundle(user_task: str = "") -> str:
-    """Packages Jarvis's architecture & key files into a ready-to-paste Arena AI prompt."""
-    bundle = [
-        "# J.A.R.V.I.S. Desktop OS — Codebase Context for Arena AI",
-        "Architecture:",
-        "- `C:\\Jarvis\\core\\server.py`: FastAPI backend on port 17780 (WebSocket `/ws`, Telethon MTProto Telegram, 6 Bots, Focus Shield, 3D Memory Graph).",
-        "- `C:\\Jarvis\\hud_app\\main.js`: Electron main process (top Dynamic Island window `index.html` + Master Control Center `control.html`).",
-        "- `C:\\Jarvis\\hud_app\\index.html`: Top Dynamic Island + Command Deck HUD.",
-        "- `C:\\Jarvis\\hud_app\\control.html`: 8-Tab Master Control Center App.",
-        "\nWhen returning code upgrades, wrap each updated file with:",
-        "`### FILE: C:\\Jarvis\\path\\to\\file.ext` followed by a codeblock so Jarvis's Arena Patch Applier can install and push it automatically.\n",
-        f"USER UPGRADE REQUEST:\n{user_task or 'Improve and polish the requested module.'}"
-    ]
-    return "\n".join(bundle)
-
-def apply_arena_ai_response_patch(raw_response: str) -> dict:
-    """Parses `### FILE: C:\\Jarvis\\...` blocks or targeted file patches from Arena AI, backs up originals, writes updates, and pushes to GitHub."""
-    pattern = re.compile(r"###\s*FILE:\s*(C:\\Jarvis\\[^\r\n`]+)\s*\r?\n```[a-zA-Z0-9_-]*\r?\n([\s\S]*?)```", re.I)
-    matches = pattern.findall(raw_response or "")
-    updated_files = []
-    for fpath, code_body in matches:
-        fpath = fpath.strip()
-        if os.path.exists(fpath):
-            bname = os.path.basename(fpath) + f".{int(time.time())}.bak"
-            shutil.copy2(fpath, os.path.join(BACKUP_DIR, bname))
-        os.makedirs(os.path.dirname(fpath), exist_ok=True)
-        with open(fpath, "w", encoding="utf-8") as f:
-            f.write(code_body.strip() + "\n")
-        updated_files.append(fpath)
-
-    if updated_files:
-        run_git_cmd(["add", "-A"])
-        run_git_cmd(["commit", "-m", f"Applied Arena AI patch to {len(updated_files)} files"])
-        run_git_cmd(["push", "origin", "main"])
-        return {"ok": True, "message": f"Applied Arena AI patch to: {', '.join(updated_files)} & pushed to GitHub!", "files": updated_files}
-    return {"ok": False, "message": "No `### FILE: C:\\Jarvis\\...` codeblocks found in pasted text."}
 
 # ============================================================================
-# 4. 3D MEMORY GRAPH, HYBRID AI & 6 SHORT-NAMED BOTS
+# 0a. LOCAL API TOKEN + WINDOWS DPAPI SECRET STORAGE
 # ============================================================================
-CORE_MEMORY = {
-    "nodes": [
-        {"id": "matin", "label": "Matin Kazemi", "group": "core", "importance": 10, "detail": "Creator & Supreme Commander of J.A.R.V.I.S."},
-        {"id": "jarvis", "label": "J.A.R.V.I.S. Mind", "group": "core", "importance": 10, "detail": "Central Hybrid AI Orchestrator & OS Controller"},
-        {"id": "planner", "label": "Habit & Planner", "group": "project", "importance": 9, "detail": "matin-habit-tracker.vercel.app encrypted vault"},
-        {"id": "finance_ai", "label": "Matin Finance AI", "group": "project", "importance": 9, "detail": "matin-finance-ai.vercel.app quant platform"},
-        {"id": "hw_rtx", "label": "RTX 4060 System", "group": "work", "importance": 8, "detail": "Windows 11 Workstation & Local Ollama"},
-        {"id": "coding", "label": "ATLAS (Coding)", "group": "team", "importance": 8, "detail": "3D WebGL, 60FPS Games & Full-Stack Bot"},
-        {"id": "idea", "label": "NOVA (Ventures)", "group": "team", "importance": 8, "detail": "Startup Strategy & Product Architecture Bot"},
-        {"id": "image", "label": "PRISM (4K Art)", "group": "team", "importance": 8, "detail": "Flux 4K Diffusion & Visual Direction Bot"},
-        {"id": "finance", "label": "QUANT (Finance)", "group": "team", "importance": 8, "detail": "Macro Markets, Crypto & Portfolio Risk Bot"},
-        {"id": "research", "label": "ORACLE (Research)", "group": "team", "importance": 8, "detail": "Universal Agent Reach & Deep Web Bot"},
-        {"id": "study", "label": "SOPHIA (Professor)", "group": "team", "importance": 8, "detail": "First-Principles Feynman Study Tutor Bot"}
-    ],
-    "links": [
-        {"source": "matin", "target": "jarvis", "relation": "commands"},
-        {"source": "matin", "target": "planner", "relation": "built"},
-        {"source": "matin", "target": "finance_ai", "relation": "built"},
-        {"source": "matin", "target": "hw_rtx", "relation": "operates"},
-        {"source": "jarvis", "target": "coding", "relation": "commands"},
-        {"source": "jarvis", "target": "idea", "relation": "commands"},
-        {"source": "jarvis", "target": "image", "relation": "commands"},
-        {"source": "jarvis", "target": "finance", "relation": "commands"},
-        {"source": "jarvis", "target": "research", "relation": "commands"},
-        {"source": "jarvis", "target": "study", "relation": "commands"}
-    ]
-}
-
-def load_memory_graph() -> dict:
-    if os.path.exists(MEMORY_FILE):
+def _load_or_create_api_token() -> str:
+    """One random token per install; required by every mutating API call."""
+    token = ""
+    try:
+        with open(API_TOKEN_FILE, "r", encoding="utf-8") as f:
+            token = f.read().strip()
+    except Exception:
+        token = ""
+    if len(token) < 24:
+        token = secrets.token_hex(24)
         try:
-            with open(MEMORY_FILE, "r", encoding="utf-8") as f:
-                d = json.load(f)
-                clean_nodes = [n for n in d.get("nodes", []) if not re.match(r"^(Art|Build|Coding|Study|Research|Finance|Idea):", n.get("label", ""))]
-                if len(clean_nodes) >= 5:
-                    valid_ids = {n["id"] for n in clean_nodes}
-                    clean_links = [l for l in d.get("links", []) if l.get("source") in valid_ids and l.get("target") in valid_ids]
-                    return {"nodes": clean_nodes, "links": clean_links}
-        except Exception:
-            pass
-    with open(MEMORY_FILE, "w", encoding="utf-8") as f:
-        json.dump(CORE_MEMORY, f, indent=2)
-    return dict(CORE_MEMORY)
+            os.makedirs(STORAGE_DIR, exist_ok=True)
+            with open(API_TOKEN_FILE, "w", encoding="utf-8") as f:
+                f.write(token)
+            try:
+                os.chmod(API_TOKEN_FILE, 0o600)
+            except Exception:
+                pass
+            log_msg("Generated a new local API token in storage\\api_token.txt")
+        except Exception as e:
+            log_msg(f"Could not persist API token: {e}")
+    return token
 
-def add_memory_node(label: str, group="fact", detail="", connect_to="matin", importance=9) -> dict:
-    mem = load_memory_graph()
-    nid = re.sub(r"[^a-z0-9_]", "_", label.lower())[:26] or f"n_{int(time.time())}"
-    existing = next((n for n in mem["nodes"] if n["id"] == nid), None)
-    if existing:
-        existing["detail"] = detail or existing["detail"]
-    else:
-        mem["nodes"].append({"id": nid, "label": label[:34], "group": group, "importance": importance, "detail": detail or label})
-    for tid in [t.strip() for t in connect_to.split(",") if t.strip()]:
-        if any(n["id"] == tid for n in mem["nodes"]):
-            if not any(l["source"] == tid and l["target"] == nid for l in mem["links"]):
-                mem["links"].append({"source": tid, "target": nid, "relation": "linked"})
-    with open(MEMORY_FILE, "w", encoding="utf-8") as f:
-        json.dump(mem, f, indent=2)
-    return mem
 
-def delete_memory_node(node_id: str) -> dict:
-    mem = load_memory_graph()
-    if node_id not in ["matin", "jarvis"]:
-        mem["nodes"] = [n for n in mem["nodes"] if n["id"] != node_id]
-        mem["links"] = [l for l in mem["links"] if l["source"] != node_id and l["target"] != node_id]
-        with open(MEMORY_FILE, "w", encoding="utf-8") as f:
-            json.dump(mem, f, indent=2)
-    return mem
+API_TOKEN = _load_or_create_api_token()
+DPAPI_PREFIX = "dpapi:"
 
-def get_memory_context_string() -> str:
-    mem = load_memory_graph()
-    return " | ".join([f"{n['label']}: {n.get('detail','')}" for n in mem.get("nodes", [])[:10]])
 
+def dpapi_protect(plain: str) -> str:
+    """Encrypt a secret with the current Windows user's DPAPI key."""
+    if not plain or plain.startswith(DPAPI_PREFIX) or not HAS_WIN32:
+        return plain
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        def blob_from(data: bytes):
+            buf = ctypes.create_string_buffer(data, len(data))
+            return DATA_BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), buf
+
+        in_blob, _keep = blob_from(plain.encode("utf-8"))
+        out_blob = DATA_BLOB()
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        crypt32.CryptProtectData.argtypes = [
+            ctypes.POINTER(DATA_BLOB), wintypes.LPCWSTR, ctypes.POINTER(DATA_BLOB),
+            ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(DATA_BLOB)]
+        crypt32.CryptProtectData.restype = wintypes.BOOL
+        if not crypt32.CryptProtectData(ctypes.byref(in_blob), "Jarvis OS", None, None, None, 0,
+                                        ctypes.byref(out_blob)):
+            return plain
+        try:
+            raw = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+            return DPAPI_PREFIX + base64.b64encode(raw).decode("ascii")
+        finally:
+            kernel32.LocalFree(out_blob.pbData)
+    except Exception as e:
+        log_msg(f"DPAPI protect failed: {e}")
+        return plain
+
+
+def dpapi_unprotect(stored: str) -> str:
+    """Decrypt a dpapi: value. Returns '' if it belongs to another Windows user."""
+    if not isinstance(stored, str) or not stored.startswith(DPAPI_PREFIX) or not HAS_WIN32:
+        return stored
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        data = base64.b64decode(stored[len(DPAPI_PREFIX):])
+        buf = ctypes.create_string_buffer(data, len(data))
+        in_blob = DATA_BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+        out_blob = DATA_BLOB()
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        crypt32.CryptUnprotectData.argtypes = [
+            ctypes.POINTER(DATA_BLOB), ctypes.c_void_p, ctypes.POINTER(DATA_BLOB),
+            ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(DATA_BLOB)]
+        crypt32.CryptUnprotectData.restype = wintypes.BOOL
+        if not crypt32.CryptUnprotectData(ctypes.byref(in_blob), None, None, None, None, 0,
+                                          ctypes.byref(out_blob)):
+            log_msg("DPAPI unprotect failed - secret belongs to another Windows user?")
+            return ""
+        try:
+            raw = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+            return raw.decode("utf-8", errors="ignore")
+        finally:
+            kernel32.LocalFree(out_blob.pbData)
+    except Exception as e:
+        log_msg(f"DPAPI unprotect error: {e}")
+        return ""
+
+
+SECRET_SUFFIXES = ("_key", "_token")
+
+
+def _is_secret_key(key: str) -> bool:
+    return key.endswith(SECRET_SUFFIXES) or key == "telegram_api_hash"
+
+
+# ============================================================================
+# 0b. AI CONFIG (needed by the Telegram client and the AI cascade)
+# ============================================================================
 DEFAULT_AI_CONFIG = {
     "preferred_provider": "smart",
     "openrouter_model": "deepseek/deepseek-chat",
@@ -681,37 +322,2127 @@ DEFAULT_AI_CONFIG = {
     "github_username": "",
     "vercel_token": "",
     "voice_speed_pct": "8",
-    "ollama_model": "qwen2.5:7b"
+    "ollama_model": "qwen2.5:7b",
+    "ai_prefer_local": False,
+    "voice_offline": False,
+    "ollama_embed_model": "nomic-embed-text",
+    "ai_provider_order": "openrouter,groq,gemini,nvidia_nim,openai,ollama",
+    "focus_autostart_minutes": "",
+    "wake_enabled": False,
+    "wake_phrase": "jarvis",
+    "wake_sensitivity": 0.5,
 }
+
 
 def clean_api_key(raw_key: str) -> str:
     k = str(raw_key or "").strip().strip('"').strip("'")
-    if k.lower().startswith("bearer "): k = k[7:].strip()
+    if k.lower().startswith("bearer "):
+        k = k[7:].strip()
     return k
 
+
 def load_ai_config() -> dict:
+    """Load config and transparently decrypt every DPAPI-protected secret."""
     cfg = dict(DEFAULT_AI_CONFIG)
-    if os.path.exists(AI_CONFIG_FILE):
-        try:
-            with open(AI_CONFIG_FILE, "r", encoding="utf-8") as f:
-                for k, v in json.load(f).items():
-                    if k.endswith("_key") or k.endswith("_token"):
-                        cfg[k] = clean_api_key(v)
-                    elif v is not None:
-                        cfg[k] = v
-        except Exception:
-            pass
+    raw = read_json(AI_CONFIG_FILE, {}) or {}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            if _is_secret_key(k):
+                cfg[k] = clean_api_key(dpapi_unprotect(str(v)) if isinstance(v, str) else v)
+            elif v is not None:
+                cfg[k] = v
     return cfg
 
+
 def save_ai_config(new_cfg: dict) -> dict:
+    """Persist config with secrets encrypted by DPAPI; returns the plaintext view."""
     cfg = load_ai_config()
-    for k in DEFAULT_AI_CONFIG:
-        if k in new_cfg and new_cfg[k] is not None:
-            val = str(new_cfg[k]).strip()
-            cfg[k] = clean_api_key(val) if (k.endswith("_key") or k.endswith("_token")) else val
-    with open(AI_CONFIG_FILE, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2)
+    for k, v in (new_cfg or {}).items():
+        if v is None:
+            continue
+        if isinstance(v, bool) or isinstance(v, (int, float, list, dict)):
+            cfg[k] = v
+        else:
+            val = str(v).strip()
+            cfg[k] = clean_api_key(val) if _is_secret_key(k) else val
+    stored = {}
+    for k, v in cfg.items():
+        stored[k] = dpapi_protect(str(v)) if (_is_secret_key(k) and str(v).strip()) else v
+    write_json(AI_CONFIG_FILE, stored)
     return cfg
+
+
+def migrate_secret_storage():
+    """Encrypt any plaintext keys left over from older Jarvis builds."""
+    raw = read_json(AI_CONFIG_FILE, None)
+    if not isinstance(raw, dict):
+        return False
+    changed = False
+    out = dict(raw)
+    for k, v in raw.items():
+        if _is_secret_key(k) and isinstance(v, str) and v.strip() and not v.startswith(DPAPI_PREFIX):
+            enc = dpapi_protect(v)
+            if enc != v:
+                out[k] = enc
+                changed = True
+    if changed:
+        write_json(AI_CONFIG_FILE, out)
+        log_msg("Migrated stored API keys to Windows DPAPI encryption.")
+    return changed
+
+
+# ============================================================================
+# 1. LIVE STATE + VOICE ENGINE + MEDIA CONTROL + AUDIO INPUT
+# ============================================================================
+STATE = {
+    "mode": "idle",                    # idle | listening | thinking | speaking
+    "reply": "At your service, sir.",
+    "aiProviderBadge": "HYBRID READY",
+    "activePersona": "jarvis",         # jarvis | coding | idea | image | finance | research | study
+    "activeBotLink": "",
+    "botHandoff": {},
+    "conversationMode": False,
+    "continuousSession": False,
+    "focus": {},
+    "telegramThreads": [],
+    "tgAuth": {},
+    "tgNotification": {},
+    "agentComms": [],
+    "botHistories": {},
+    "botProgress": {},
+    "spotify": {},
+    "updatedAt": 0,
+}
+
+CONVERSATION_MODE_ACTIVE = False
+CONTINUOUS_SESSION_ACTIVE = False
+WHISPER_MODEL = None
+WHISPER_LOCK = threading.Lock()
+SPEAK_PROCS = []
+SPEAK_LOCK = threading.Lock()
+SPEECH_GEN = 0
+DEFAULT_VOICE = "en-GB-RyanNeural"
+
+PHRASE_CACHE = {
+    "conv_on": "Conversation mode engaged. Speak freely, sir, no wake word required.",
+    "conv_off": "Conversation mode disengaged.",
+    "focus_done": "Focus session complete, sir. Well done.",
+    "boot": "All systems online and standing by.",
+}
+
+
+def speak_async(text: str, voice: str = DEFAULT_VOICE, blocking: bool = False):
+    """Queue speech on a worker thread. A newer utterance cancels the previous one."""
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not text:
+        return
+    global SPEECH_GEN
+    STATE["reply"] = text
+    STATE["mode"] = "speaking"
+    try:
+        if len(text) > 1200:
+            text = text[:1200]
+        with SPEAK_LOCK:
+            SPEECH_GEN += 1
+            gen = SPEECH_GEN
+        t = threading.Thread(target=_speak_worker, args=(text, voice, gen), daemon=True)
+        t.start()
+        if blocking:
+            t.join(timeout=120)
+    except Exception as e:
+        log_msg(f"speak_async error: {e}")
+        STATE["mode"] = "idle"
+
+
+KOKORO_LOCK = threading.Lock()
+KOKORO_ENGINE = None
+KOKORO_UNAVAILABLE = False
+
+
+def _kokoro_engine():
+    """Load the offline Kokoro voice once, if the model files are installed."""
+    global KOKORO_ENGINE, KOKORO_UNAVAILABLE
+    if KOKORO_ENGINE is not None or KOKORO_UNAVAILABLE:
+        return KOKORO_ENGINE
+    with KOKORO_LOCK:
+        if KOKORO_ENGINE is not None or KOKORO_UNAVAILABLE:
+            return KOKORO_ENGINE
+        try:
+            from kokoro_onnx import Kokoro
+        except Exception:
+            KOKORO_UNAVAILABLE = True
+            return None
+        model_path = os.path.join(PROJECT_ROOT, "core", "kokoro-v0_19.onnx")
+        voices_path = os.path.join(PROJECT_ROOT, "core", "voices-v1.0.bin")
+        if not (os.path.isfile(model_path) and os.path.isfile(voices_path)):
+            KOKORO_UNAVAILABLE = True
+            return None
+        try:
+            KOKORO_ENGINE = Kokoro(model_path, voices_path)
+            log_msg("Offline Kokoro voice loaded.")
+        except Exception as e:
+            KOKORO_UNAVAILABLE = True
+            log_msg("Kokoro load note: %s" % e)
+            return None
+    return KOKORO_ENGINE
+
+
+def _speak_kokoro(text: str, gen: int) -> bool:
+    """Offline neural TTS. Returns True when it produced and played audio."""
+    engine = _kokoro_engine()
+    if engine is None:
+        return False
+    try:
+        import soundfile as sf
+        samples, rate = engine.create(text, voice="am_adam", speed=1.05, lang="en-us")
+        path = os.path.join(TTS_CACHE_DIR, "kokoro_%s.wav" % (abs(hash(text)) % 999999))
+        sf.write(path, samples, rate)
+        if gen != SPEECH_GEN:
+            return True
+        return _play_mp3(path, gen)
+    except Exception as e:
+        log_msg("Kokoro TTS note: %s" % e)
+        return False
+
+
+def _speak_worker(text: str, voice: str, gen: int):
+    ok = False
+    mp3_path = None
+    try:
+        try:
+            prefer_offline = bool(load_ai_config().get("voice_offline"))
+        except Exception:
+            prefer_offline = False
+        if prefer_offline and gen == SPEECH_GEN:
+            ok = _speak_kokoro(text, gen)
+        if ok:
+            if gen == SPEECH_GEN:
+                STATE["mode"] = "listening" if CONVERSATION_MODE_ACTIVE else "idle"
+            return
+    except Exception as e:
+        log_msg("Kokoro preference note: %s" % e)
+    try:
+        import edge_tts
+        safe_name = re.sub(r"[^a-zA-Z0-9]", "_", f"{voice}_{abs(hash(text)) % 999999}")[:64]
+        mp3_path = os.path.join(TTS_CACHE_DIR, safe_name + ".mp3")
+        if not os.path.exists(mp3_path) or os.path.getsize(mp3_path) < 800:
+            try:
+                speed_pct = int(float(load_ai_config().get("voice_speed_pct", 8) or 8))
+            except Exception:
+                speed_pct = 8
+            speed_pct = max(-30, min(60, speed_pct))
+            asyncio.run(edge_tts.Communicate(text, voice, rate=f"+{speed_pct}%").save(mp3_path))
+        if gen != SPEECH_GEN:
+            return
+        if os.path.exists(mp3_path) and os.path.getsize(mp3_path) > 800:
+            ok = _play_mp3(mp3_path, gen)
+    except Exception as e:
+        log_msg(f"edge-tts note: {e}")
+
+    if not ok and gen == SPEECH_GEN:
+        ok = _speak_kokoro(text, gen)
+
+    if not ok and gen == SPEECH_GEN:
+        _speak_sapi(text, gen)
+
+    if gen == SPEECH_GEN:
+        STATE["mode"] = "listening" if CONVERSATION_MODE_ACTIVE else "idle"
+
+
+def _play_mp3(path: str, gen: int) -> bool:
+    """Play an mp3 with the WPF MediaPlayer (no extra Python dependency)."""
+    if not HAS_WIN32:
+        return False
+    script = (
+        "Add-Type -AssemblyName PresentationCore; "
+        "$p = New-Object System.Windows.Media.MediaPlayer; "
+        f"$p.Open([uri]'{path.replace(chr(39), chr(39) * 2)}'); "
+        "$p.Play(); "
+        "Start-Sleep -Milliseconds 220; "
+        "$guard = 0; "
+        "while ($guard -lt 2400) { "
+        "  Start-Sleep -Milliseconds 100; $guard++; "
+        "  if ($p.NaturalDuration.HasTimeSpan -and $p.Position -ge $p.NaturalDuration.TimeSpan) { break } "
+        "}; "
+        "$p.Close()"
+    )
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        )
+        with SPEAK_LOCK:
+            SPEAK_PROCS.append(proc)
+        while proc.poll() is None:
+            if gen != SPEECH_GEN:
+                _kill_proc(proc)
+                return True
+            time.sleep(0.08)
+        return proc.returncode == 0
+    except Exception as e:
+        log_msg(f"MediaPlayer playback error: {e}")
+        return False
+    finally:
+        with SPEAK_LOCK:
+            if proc in SPEAK_PROCS:
+                SPEAK_PROCS.remove(proc)
+
+
+def _speak_sapi(text: str, gen: int):
+    """Windows SAPI fallback so Jarvis always has a voice."""
+    if not HAS_WIN32:
+        return
+    safe = text.replace("'", "''")
+    script = (
+        "Add-Type -AssemblyName System.Speech; "
+        "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+        "$s.Rate = 1; "
+        f"$s.Speak('{safe}')"
+    )
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        )
+        with SPEAK_LOCK:
+            SPEAK_PROCS.append(proc)
+        while proc.poll() is None:
+            if gen != SPEECH_GEN:
+                _kill_proc(proc)
+                return
+            time.sleep(0.08)
+    except Exception:
+        pass
+    finally:
+        with SPEAK_LOCK:
+            if proc in SPEAK_PROCS:
+                SPEAK_PROCS.remove(proc)
+
+
+def _kill_proc(proc):
+    try:
+        proc.terminate()
+    except Exception:
+        pass
+
+
+def stop_speaking_immediately():
+    global SPEECH_GEN
+    with SPEAK_LOCK:
+        SPEECH_GEN += 1
+        procs = list(SPEAK_PROCS)
+        SPEAK_PROCS.clear()
+    for p in procs:
+        _kill_proc(p)
+    if STATE.get("mode") == "speaking":
+        STATE["mode"] = "listening" if CONVERSATION_MODE_ACTIVE else "idle"
+
+
+def play_cached_phrase(key: str):
+    speak_async(PHRASE_CACHE.get(key, ""), DEFAULT_VOICE)
+
+
+def trigger_media(action: str, extra: dict = None):
+    """Drive the Spotify daemon (via action file) and fall back to global media keys."""
+    extra = extra or {}
+    act_type = str(action or "toggle").lower()
+    payload = {"type": act_type, "ts": time.time()}
+    for k, v in extra.items():
+        payload[k] = v
+
+    daemon_alive = False
+    try:
+        daemon_alive = (time.time() - os.path.getmtime(SPOTIFY_STATUS)) < 6.0
+    except Exception:
+        daemon_alive = False
+
+    write_json(SPOTIFY_ACTION, payload)
+
+    if act_type in ("toggle", "play", "pause", "resume"):
+        send_vk(VK_MEDIA_PLAY_PAUSE)
+    elif act_type in ("next", "skip"):
+        send_vk(VK_MEDIA_NEXT_TRACK)
+    elif act_type in ("prev", "previous", "back"):
+        send_vk(VK_MEDIA_PREV_TRACK)
+    elif act_type == "mute":
+        send_vk(VK_VOLUME_MUTE)
+    elif not daemon_alive and act_type in ("volume_up", "louder"):
+        send_vk(VK_VOLUME_UP)
+    elif not daemon_alive and act_type in ("volume_down", "quieter"):
+        send_vk(VK_VOLUME_DOWN)
+
+
+def load_whisper_background():
+    """Preload Faster-Whisper so HUD microphone utterances feel instant."""
+    global WHISPER_MODEL
+    if WHISPER_MODEL is not None:
+        return
+    try:
+        from faster_whisper import WhisperModel
+        try:
+            WHISPER_MODEL = WhisperModel("small", device="cuda", compute_type="float16")
+        except Exception:
+            WHISPER_MODEL = WhisperModel("small", device="cpu", compute_type="int8")
+        log_msg("Whisper STT armed.")
+    except Exception as e:
+        log_msg(f"Whisper unavailable: {e}")
+
+
+def handle_pcm_utterance(audio_16k, force_execute: bool = False):
+    """Transcribe a 16 kHz float32 HUD microphone phrase, then route it."""
+    text = ""
+    try:
+        if np is None or audio_16k is None:
+            return
+        audio_16k = np.asarray(audio_16k, dtype=np.float32)
+        if audio_16k.size < 1600:
+            return
+        peak = float(np.max(np.abs(audio_16k)))
+        if peak < 0.008:
+            return
+        with WHISPER_LOCK:
+            if WHISPER_MODEL is None:
+                load_whisper_background()
+            model = WHISPER_MODEL
+        if model is None:
+            return
+        segments, _info = model.transcribe(audio_16k, beam_size=1, vad_filter=True,
+                                           vad_parameters=dict(min_silence_duration_ms=350))
+        text = " ".join(s.text for s in segments).strip()
+    except Exception as e:
+        log_msg(f"STT error: {e}")
+        return
+    if not text:
+        return
+    STATE["lastHeard"] = text
+    if not force_execute and not CONVERSATION_MODE_ACTIVE:
+        if not re.search(r"\b(jarvis|جارویس)\b", text, re.I):
+            return
+    reply = route_jarvis_command(text, media_fn=trigger_media)
+    STATE["reply"] = reply
+    speak_async(reply, _voice_for_persona(STATE.get("activePersona", "jarvis")))
+
+
+def _voice_for_persona(persona: str) -> str:
+    if persona in TEAM_BOTS:
+        return TEAM_BOTS[persona].get("voice", DEFAULT_VOICE)
+    return DEFAULT_VOICE
+
+
+# ============================================================================
+# 2. FOCUS SHIELD STUDIO (400 ms ACTIVE BLOCKER + NOTIFICATION SILENCING)
+# ============================================================================
+FOCUS_STATE = {
+    "active": False,
+    "paused": False,
+    "mode": "study",
+    "label": "Deep Study",
+    "goal": "Master Deep Work Session",
+    "cycle": 1,
+    "totalCycles": 4,
+    "totalSec": 1500,
+    "remainingSec": 1500,
+    "startedAt": 0,
+    "sessionsCompleted": 0,
+    "xp": 120,
+    "blockDistractions": True,
+    "blockNotifications": True,
+    "customKeywords": "youtube, tiktok, instagram, reddit, twitter, discord, steam",
+    "blockedCount": 0,
+    "lastBlocked": "",
+    "blockedLog": [],
+    "tickMs": 400,
+    "shieldStatus": "Standby",
+    "shieldLevel": "standard",     # light = notifications only, standard = apps + tabs, deep = instant
+    "blockApps": True,
+    "blockTabs": True,
+    "allowedProcs": [],            # never killed, even if listed as distracting
+    "pauseBudgetSec": 600,         # total pause allowed per session before auto-resume
+    "pausedAt": 0,
+    "pausedTotalSec": 0,
+    "milestones": [],
+}
+
+FOCUS_STATS_FILE = os.path.join(STORAGE_DIR, "focus_stats.json")
+
+DISTRACTING_PROCS = {
+    "discord.exe", "steam.exe", "steamwebhelper.exe", "riotclientservices.exe",
+    "epicgameslauncher.exe", "whatsapp.exe", "telegram.exe", "robloxplayerbeta.exe",
+    "valorant-win64-shipping.exe", "cs2.exe", "leagueclient.exe", "league of legends.exe",
+    "dota2.exe", "overwatch.exe", "genshinimpact.exe", "minecraft.exe", "javaw.exe",
+    "r5apex.exe", "pubg.exe", "gta5.exe", "fifa23.exe", "rocketleague.exe",
+    "battlenet.exe", "origin.exe", "uplay.exe", "tiktok.exe", "instagram.exe",
+}
+
+DEFAULT_BLOCKED_TITLES = [
+    "youtube", "tiktok", "instagram", "netflix", "twitch", "reddit", "twitter",
+    "x.com", "facebook", "pinterest", "9gag", "kick.com", "disney+", "prime video",
+    "hulu", "hbomax", "snapchat", "threads", "tumblr", "discord", "steam",
+    "poki", "crazygames", "chess.com", "roblox", "fortnite", "valorant",
+    "counter-strike", "league of legends", "dota 2", "minecraft", "genshin",
+    "overwatch", "apex legends", "pubg", "gta v", "rocket league",
+    "sponsored", "ad -", "popup",
+]
+
+SAFE_TITLE_HINTS = [
+    "j.a.r.v.i.s", "jarvis", "visual studio code", "command prompt", "powershell",
+    "windows terminal", "task manager", "focus shield", "obsidian", "notion",
+    "matin-habit-tracker", "matin-finance", "jupyter", "pycharm", "cursor",
+]
+
+LAST_BLOCK_ACTION_TS = 0.0
+LAST_BLOCK_TS = 0.0
+NOTIF_BACKUP = {}
+FOCUS_LOCK = threading.Lock()
+
+
+def _reg_set(path: str, name: str, value: int, reg_type: str = "REG_DWORD"):
+    cmd = f'reg add "{path}" /v {name} /t {reg_type} /d {value} /f'
+    try:
+        subprocess.Popen(cmd, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except Exception:
+        pass
+
+
+def set_windows_notifications_enabled(enabled: bool):
+    """Silence (or restore) Windows toast notifications and Do-Not-Disturb."""
+    global NOTIF_BACKUP
+    if not HAS_WIN32:
+        return
+    push_path = r"HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications"
+    notif_path = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings"
+    quiet_path = r"HKCU\Software\Microsoft\Windows\CurrentVersion\QuietHours"
+
+    if enabled:
+        _reg_set(push_path, "ToastEnabled", 1)
+        _reg_set(notif_path, "NOC_GLOBAL_SETTING_TOASTS_ENABLED", 1)
+        _reg_set(quiet_path, "Enabled", 0)
+        FOCUS_STATE["shieldStatus"] = "Notifications restored"
+        # Flush any pending toasts that queued during the session.
+        if NOTIF_BACKUP.get("pending"):
+            run_powershell("[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null")
+        NOTIF_BACKUP = {}
+    else:
+        _reg_set(push_path, "ToastEnabled", 0)
+        _reg_set(notif_path, "NOC_GLOBAL_SETTING_TOASTS_ENABLED", 0)
+        _reg_set(quiet_path, "Enabled", 1)
+        _reg_set(quiet_path, "QuietHours", 1)
+        NOTIF_BACKUP["pending"] = True
+        FOCUS_STATE["shieldStatus"] = "Notifications + Do Not Disturb silenced"
+
+
+def _persist_focus_flag():
+    """Write a tiny session flag so a crash/power loss can restore notifications."""
+    write_json(FOCUS_FLAG_FILE, {
+        "active": bool(FOCUS_STATE.get("active")),
+        "paused": bool(FOCUS_STATE.get("paused")),
+        "label": FOCUS_STATE.get("label", ""),
+        "goal": FOCUS_STATE.get("goal", ""),
+        "remainingSec": int(FOCUS_STATE.get("remainingSec", 0)),
+        "notificationsMuted": bool(FOCUS_STATE.get("active") and FOCUS_STATE.get("blockNotifications")),
+        "savedAt": int(time.time() * 1000),
+    })
+
+
+def restore_focus_after_crash():
+    """If Jarvis died mid-session, un-mute Windows notifications and report it."""
+    data = read_json(FOCUS_FLAG_FILE, None)
+    if not isinstance(data, dict):
+        return False
+    try:
+        if data.get("notificationsMuted"):
+            set_windows_notifications_enabled(True)
+        if data.get("active"):
+            FOCUS_STATE["active"] = False
+            FOCUS_STATE["paused"] = False
+            FOCUS_STATE["remainingSec"] = int(data.get("remainingSec") or FOCUS_STATE.get("totalSec", 1500))
+            FOCUS_STATE["label"] = data.get("label") or FOCUS_STATE.get("label", "Deep Study")
+            FOCUS_STATE["shieldStatus"] = "Recovered after restart - notifications restored"
+            STATE["reply"] = (f"Sir, your {FOCUS_STATE['label']} session was interrupted by a restart. "
+                              f"Notifications are unlocked again - say 'start focus' to resume.")
+            log_msg("Focus session recovered after an unexpected shutdown.")
+        STATE["focus"] = dict(FOCUS_STATE)
+    finally:
+        try:
+            os.remove(FOCUS_FLAG_FILE)
+        except Exception:
+            pass
+    return True
+
+
+def push_focus_block_event(item_name: str):
+    with FOCUS_LOCK:
+        FOCUS_STATE["blockedCount"] = int(FOCUS_STATE.get("blockedCount", 0)) + 1
+        FOCUS_STATE["lastBlocked"] = item_name
+        entry = {"ts": time.strftime("%H:%M:%S"), "at": int(time.time() * 1000), "item": item_name}
+        FOCUS_STATE["blockedLog"] = ([entry] + list(FOCUS_STATE.get("blockedLog", [])))[:40]
+        STATE["focus"] = dict(FOCUS_STATE)
+        # Persist the block in today's stats so /api/focus/stats (and the streak
+        # history) survive a restart, not just the in-memory counters.
+        try:
+            stats = read_json(FOCUS_STATS_FILE, {})
+            if not isinstance(stats, dict):
+                stats = {}
+            today = time.strftime("%Y-%m-%d")
+            day = stats.get(today) if isinstance(stats.get(today), dict) else {}
+            day["blocked"] = int(day.get("blocked", 0)) + 1
+            day.setdefault("minutes", 0)
+            day.setdefault("sessions", 0)
+            stats[today] = day
+            os.makedirs(os.path.dirname(FOCUS_STATS_FILE) or ".", exist_ok=True)
+            write_json(FOCUS_STATS_FILE, stats)
+        except Exception as e:
+            log_msg("Focus stats write failed: %s" % e)
+
+
+def load_focus_stats() -> dict:
+    data = read_json(FOCUS_STATS_FILE, {})
+    return data if isinstance(data, dict) else {}
+
+
+def focus_streak(stats: dict = None) -> int:
+    """Consecutive days (ending today or yesterday) with at least one finished session."""
+    stats = stats if stats is not None else load_focus_stats()
+    streak = 0
+    day = time.localtime()
+    for _ in range(400):
+        key = time.strftime("%Y-%m-%d", day)
+        entry = stats.get(key) or {}
+        if int(entry.get("sessions", 0)) > 0:
+            streak += 1
+            day = time.localtime(time.mktime(day) - 86400)
+        elif streak == 0 and key == time.strftime("%Y-%m-%d"):
+            day = time.localtime(time.mktime(day) - 86400)   # allow "yesterday" chains
+        else:
+            break
+    return streak
+
+
+def _record_focus_result(completed: bool, minutes=None):
+    """Persist today's study totals so the HUD can show streaks across restarts."""
+    try:
+        today = time.strftime("%Y-%m-%d")
+        stats = load_focus_stats()
+        day = stats.get(today) if isinstance(stats.get(today), dict) else {}
+        day = {
+            "sessions": int(day.get("sessions", 0)) + (1 if completed else 0),
+            "minutes": int(day.get("minutes", 0)) + int(minutes if minutes is not None
+                                                        else max(0, FOCUS_STATE.get("totalSec", 0)) // 60),
+            "blocked": int(day.get("blocked", 0)) + int(FOCUS_STATE.get("blockedCount", 0)),
+            "xp": int(day.get("xp", 0)) + (50 if completed else 0),
+        }
+        stats[today] = day
+        if len(stats) > 400:
+            for key in sorted(stats)[:-400]:
+                stats.pop(key, None)
+        write_json(FOCUS_STATS_FILE, stats)
+        FOCUS_STATE["todayMinutes"] = day["minutes"]
+        FOCUS_STATE["todaySessions"] = day["sessions"]
+        FOCUS_STATE["streakDays"] = focus_streak(stats)
+        return day
+    except Exception as e:
+        log_msg("focus stats error: %s" % e)
+        return {}
+
+
+def _foreground_window_title():
+    if not HAS_WIN32:
+        return ""
+    try:
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            return ""
+        length = user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return ""
+        buff = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, buff, length + 1)
+        return buff.value.strip(), hwnd
+    except Exception:
+        return "", 0
+
+
+def enforce_focus_shield():
+    """Runs every 400 ms while a session is live: kills distracting apps and tabs."""
+    global LAST_BLOCK_ACTION_TS, LAST_BLOCK_TS
+    if not FOCUS_STATE.get("active") or FOCUS_STATE.get("paused"):
+        return
+
+    level = str(FOCUS_STATE.get("shieldLevel") or "standard").lower()
+    if level == "light":
+        return   # notifications already muted; apps and tabs stay untouched
+
+    allowed = {str(x).strip().lower() for x in (FOCUS_STATE.get("allowedProcs") or []) if str(x).strip()}
+
+    # 1) Terminate known distracting processes.
+    if FOCUS_STATE.get("blockDistractions") and FOCUS_STATE.get("blockApps", True) and psutil is not None:
+        for proc in psutil.process_iter(["name"]):
+            try:
+                pname = (proc.info.get("name") or "").lower()
+                if pname in DISTRACTING_PROCS and pname not in allowed:
+                    proc.terminate()
+                    push_focus_block_event(f"App: {pname}")
+            except Exception:
+                pass
+
+    if not FOCUS_STATE.get("blockDistractions") or not FOCUS_STATE.get("blockTabs", True):
+        return
+
+    # 2) Block distracting browser tabs / window titles.
+    fg = _foreground_window_title()
+    if not fg:
+        return
+    win_title, hwnd = fg
+    if not win_title:
+        return
+    title_low = win_title.lower()
+
+    if any(safe in title_low for safe in SAFE_TITLE_HINTS):
+        return
+
+    custom_kws = [k.strip().lower() for k in (FOCUS_STATE.get("customKeywords") or "").split(",") if k.strip()]
+    triggers = {kw for kw in (DEFAULT_BLOCKED_TITLES + custom_kws) if kw}
+    matched_kw = next((kw for kw in triggers if kw in title_low), None)
+    if not matched_kw:
+        return
+
+    now = time.time()
+    cooldown = 0.35 if level == "deep" else 1.0
+    if now - LAST_BLOCK_ACTION_TS < cooldown:
+        return
+    LAST_BLOCK_ACTION_TS = now
+    push_focus_block_event(f"{matched_kw.upper()} ({win_title[:26]})")
+
+    try:
+        is_browser = any(b in title_low for b in ["chrome", "edge", "brave", "firefox", "opera", "vivaldi", "arc"])
+        is_site_title = any(s in title_low for s in ["youtube", "instagram", "tiktok", "reddit", "netflix", "twitch", "x.com", "twitter", "facebook"])
+        if pyautogui is not None and (is_browser or is_site_title or level == "deep"):
+            pyautogui.hotkey("ctrl", "w")
+            time.sleep(0.06)
+        user32.ShowWindow(hwnd, 6)  # minimize
+        alert_msg = f"Focus Shield blocked {matched_kw.upper()}. Keep studying '{FOCUS_STATE.get('goal', 'your goal')}', sir!"
+        STATE["reply"] = alert_msg
+        if now - LAST_BLOCK_TS > 25:
+            LAST_BLOCK_TS = now
+            speak_async(alert_msg, DEFAULT_VOICE)
+    except Exception as e:
+        log_msg(f"Focus shield action error: {e}")
+
+
+def start_focus_timer(minutes: float = 25, mode: str = "study", label: str = "Deep Study",
+                      goal: str = "", block_distractions: bool = True,
+                      block_notifications: bool = True, custom_keywords: str = "",
+                      shield_level: str = "standard", block_apps: bool = True,
+                      block_tabs: bool = True, allowed_procs=None) -> dict:
+    try:
+        minutes = max(1, min(240, float(minutes or 25)))
+    except Exception:
+        minutes = 25
+    secs = int(minutes * 60)
+    FOCUS_STATE.update({
+        "active": True, "paused": False, "mode": mode,
+        "label": label or ("Deep Work" if mode == "work" else "Deep Study"),
+        "goal": goal or FOCUS_STATE.get("goal") or "Deep Focus Session",
+        "totalSec": secs, "remainingSec": secs, "startedAt": time.time(),
+        "blockDistractions": bool(block_distractions),
+        "blockNotifications": bool(block_notifications),
+        "blockApps": bool(block_apps),
+        "blockTabs": bool(block_tabs),
+        "shieldLevel": str(shield_level or "standard").lower() if str(shield_level or "").lower() in
+                       ("light", "standard", "deep") else "standard",
+        "blockedCount": 0,
+        "blockedLog": [],
+        "milestones": [],
+        "pausedAt": 0,
+        "pausedTotalSec": 0,
+        "shieldStatus": "Armed & scanning every 400 ms",
+    })
+    if allowed_procs is not None:
+        FOCUS_STATE["allowedProcs"] = [str(x).strip().lower() for x in allowed_procs if str(x).strip()]
+    if custom_keywords:
+        FOCUS_STATE["customKeywords"] = custom_keywords
+    if FOCUS_STATE["blockNotifications"]:
+        set_windows_notifications_enabled(False)
+    _persist_focus_flag()
+    STATE["focus"] = dict(FOCUS_STATE)
+    msg = (f"Focus Shield locked in: {FOCUS_STATE['label']} for {int(minutes)} minutes on "
+           f"'{FOCUS_STATE['goal']}'. Distractions and notifications are blocked, sir.")
+    STATE["reply"] = msg
+    speak_async(msg)
+    log_msg(msg)
+    return FOCUS_STATE
+
+
+def control_focus_timer(action: str, extra_mins: int = 5, payload: dict = None) -> dict:
+    global POMODORO_ACTIVE
+    action = str(action or "").lower()
+    payload = payload or {}
+    if action == "pause":
+        now = time.time()
+        if not FOCUS_STATE.get("paused"):
+            FOCUS_STATE["paused"] = True
+            FOCUS_STATE["pausedAt"] = now
+            budget_left = max(0, int(FOCUS_STATE.get("pauseBudgetSec", 600))
+                              - int(FOCUS_STATE.get("pausedTotalSec", 0)))
+            STATE["reply"] = "Focus timer paused, sir. %d minute(s) of pause budget left." % (budget_left // 60)
+        else:
+            FOCUS_STATE["paused"] = False
+            if FOCUS_STATE.get("pausedAt"):
+                FOCUS_STATE["pausedTotalSec"] = int(FOCUS_STATE.get("pausedTotalSec", 0)
+                                                    + max(0, now - FOCUS_STATE["pausedAt"]))
+            FOCUS_STATE["pausedAt"] = 0
+            STATE["reply"] = "Focus timer resumed, sir."
+    elif action == "configure":
+        if "shieldLevel" in payload:
+            lvl = str(payload.get("shieldLevel") or "standard").lower()
+            if lvl in ("light", "standard", "deep"):
+                FOCUS_STATE["shieldLevel"] = lvl
+        for key, field in (("blockApps", "blockApps"), ("blockTabs", "blockTabs"),
+                           ("blockNotifications", "blockNotifications")):
+            if key in payload:
+                FOCUS_STATE[field] = bool(payload.get(key))
+        if "allowedProcs" in payload and payload.get("allowedProcs") is not None:
+            FOCUS_STATE["allowedProcs"] = [str(x).strip().lower() for x in payload.get("allowedProcs") or []
+                                           if str(x).strip()]
+        if "pauseBudgetMin" in payload:
+            try:
+                FOCUS_STATE["pauseBudgetSec"] = max(0, min(240, int(payload.get("pauseBudgetMin")))) * 60
+            except Exception:
+                pass
+        STATE["reply"] = ("Shield configured: %s mode, apps %s, tabs %s, notifications %s." % (
+            FOCUS_STATE.get("shieldLevel"), "blocked" if FOCUS_STATE.get("blockApps") else "allowed",
+            "blocked" if FOCUS_STATE.get("blockTabs") else "allowed",
+            "muted" if FOCUS_STATE.get("blockNotifications") else "on"))
+        if FOCUS_STATE.get("paused") and action == "configure":
+            pass
+    elif action == "add_time":
+        add_s = int(extra_mins) * 60
+        FOCUS_STATE["totalSec"] = int(FOCUS_STATE.get("totalSec", 0)) + add_s
+        FOCUS_STATE["remainingSec"] = int(FOCUS_STATE.get("remainingSec", 0)) + add_s
+        STATE["reply"] = f"Added {extra_mins} minutes to your Focus session, sir."
+    elif action in ("stop", "reset", "end"):
+        if FOCUS_STATE.get("active"):
+            spent_min = max(0, int(FOCUS_STATE.get("totalSec", 0)) - int(FOCUS_STATE.get("remainingSec", 0))) // 60
+            _record_focus_result(completed=False, minutes=spent_min)
+        FOCUS_STATE["active"] = False
+        FOCUS_STATE["paused"] = False
+        FOCUS_STATE["remainingSec"] = FOCUS_STATE.get("totalSec", 1500)
+        FOCUS_STATE["shieldStatus"] = "Disarmed"
+        POMODORO_ACTIVE = False
+        set_windows_notifications_enabled(True)
+        STATE["reply"] = "Focus Mode deactivated. Notifications and apps unlocked, sir."
+    elif action == "status":
+        pass
+    _persist_focus_flag()
+    STATE["focus"] = dict(FOCUS_STATE)
+    return FOCUS_STATE
+
+
+POMODORO_ACTIVE = False
+
+
+def focus_schedule_worker():
+    """Starts scheduled focus blocks and keeps automatic Pomodoro cycles alive."""
+    time.sleep(20)
+    while True:
+        try:
+            time.sleep(45)
+            if FOCUS_STATE.get("active"):
+                continue
+            from core import focus_schedule
+            block = focus_schedule.due_block()
+            if not block:
+                continue
+            global POMODORO_ACTIVE
+            POMODORO_ACTIVE = True
+            start_focus_timer(block["minutes"], "study", block["label"], block.get("goal") or "",
+                              True, True, "", block.get("level") or "standard", True, True, [])
+            focus_schedule.mark_fired(block["id"])
+            log_msg("Scheduled focus block started: %s (%s)" % (block["label"], block["start"]))
+        except Exception as e:
+            log_msg("Focus schedule note: %s" % e)
+
+
+def focus_timer_worker():
+    """Counts the session down and enforces the shield every 400 ms."""
+    last_sec_tick = time.time()
+    while True:
+        time.sleep(0.4)
+        try:
+            if FOCUS_STATE.get("active") and FOCUS_STATE.get("paused"):
+                started = float(FOCUS_STATE.get("pausedAt") or 0)
+                budget = int(FOCUS_STATE.get("pauseBudgetSec", 600))
+                if started and budget and (time.time() - started) >= budget:
+                    FOCUS_STATE["paused"] = False
+                    FOCUS_STATE["pausedAt"] = 0
+                    FOCUS_STATE["pausedTotalSec"] = int(FOCUS_STATE.get("pausedTotalSec", 0) + budget)
+                    FOCUS_STATE["shieldStatus"] = "Pause budget spent - session auto-resumed"
+                    auto_msg = ("Sir, your %d minute pause budget is spent. The %s session has resumed."
+                                % (budget // 60, FOCUS_STATE.get("label", "focus")))
+                    STATE["reply"] = auto_msg
+                    speak_async(auto_msg)
+                    log_msg(auto_msg)
+                    last_sec_tick = time.time()
+                    STATE["focus"] = dict(FOCUS_STATE)
+                    _persist_focus_flag()
+            if FOCUS_STATE.get("active") and not FOCUS_STATE.get("paused"):
+                enforce_focus_shield()
+                now = time.time()
+                if now - last_sec_tick >= 1.0:
+                    elapsed_s = int(now - last_sec_tick)
+                    last_sec_tick += elapsed_s
+                    FOCUS_STATE["remainingSec"] = max(0, int(FOCUS_STATE.get("remainingSec", 0)) - elapsed_s)
+
+                    # Milestone callouts (5 minutes and 1 minute left), spoken once each.
+                    marks = FOCUS_STATE.setdefault("milestones", [])
+                    rem = int(FOCUS_STATE["remainingSec"])
+                    for mark, line in ((300, "Five minutes left in your session, sir. Hold the line."),
+                                       (60, "One minute left, sir. Finish strong.")):
+                        if 0 < rem <= mark and mark not in marks:
+                            marks.append(mark)
+                            FOCUS_STATE["shieldStatus"] = "Milestone: %d min remaining" % (mark // 60)
+                            speak_async(line)
+
+                    if FOCUS_STATE["remainingSec"] <= 0:
+                        FOCUS_STATE["active"] = False
+                        FOCUS_STATE["paused"] = False
+                        FOCUS_STATE["sessionsCompleted"] = int(FOCUS_STATE.get("sessionsCompleted", 0)) + 1
+                        FOCUS_STATE["xp"] = int(FOCUS_STATE.get("xp", 100)) + 50
+                        FOCUS_STATE["cycle"] = (int(FOCUS_STATE.get("cycle", 1)) % 4) + 1
+                        FOCUS_STATE["shieldStatus"] = "Session complete"
+                        set_windows_notifications_enabled(True)
+                        done_msg = (f"Sir, your {FOCUS_STATE['label']} session is complete! "
+                                    f"You earned 50 Focus XP and blocked {FOCUS_STATE.get('blockedCount', 0)} distractions.")
+                        STATE["reply"] = done_msg
+                        speak_async(done_msg)
+                        log_msg(done_msg)
+                        _record_focus_result(completed=True)
+                        _persist_focus_flag()
+                        try:
+                            from core import focus_schedule
+                            pomo = (focus_schedule.load().get("autoPomodoro") or {})
+                        except Exception:
+                            pomo = {}
+                        if POMODORO_ACTIVE and pomo.get("enabled"):
+                            was_break = str(FOCUS_STATE.get("mode")) == "break"
+                            cycle = int(FOCUS_STATE.get("pomoCycle", 1) or 1)
+                            if was_break:
+                                next_mode, next_label = "study", "Deep Study"
+                                next_minutes = int(pomo.get("workMin", 25))
+                            else:
+                                next_mode, next_label = "break", "Recharge Break"
+                                next_minutes = int(pomo.get("breakMin", 5))
+                                cycle = min(int(pomo.get("cycles", 4) or 4), cycle)
+                            time.sleep(1.2)
+                            start_focus_timer(next_minutes, next_mode, next_label,
+                                              FOCUS_STATE.get("goal", ""), True,
+                                              FOCUS_STATE.get("blockNotifications", True),
+                                              "", FOCUS_STATE.get("shieldLevel", "standard"),
+                                              True, True, FOCUS_STATE.get("allowedProcs") or [])
+                            FOCUS_STATE["pomoCycle"] = cycle
+                            STATE["reply"] = ("Pomodoro: %s started automatically (%d min)."
+                                              % (next_label, next_minutes))
+                            speak_async(STATE["reply"])
+                    STATE["focus"] = dict(FOCUS_STATE)
+            else:
+                last_sec_tick = time.time()
+        except Exception:
+            pass
+
+
+atexit.register(lambda: set_windows_notifications_enabled(True))
+
+
+# ============================================================================
+# 3. TELETHON MTPROTO PERSONAL TELEGRAM (QR + PHONE CODE + DMs + GROUPS)
+# ============================================================================
+TG_API_ID = 2040
+TG_API_HASH = "b18441a1ff607e10a989891a5462e627"
+
+AVATAR_PALETTE = ["#38BDF8", "#EC4899", "#A855F7", "#10B981", "#F59E0B", "#6366F1", "#EF4444", "#14B8A6"]
+
+try:
+    from telethon import TelegramClient, events
+    from telethon.errors import SessionPasswordNeededError, PhoneCodeInvalidError, FloodWaitError
+    from telethon.tl.types import User, Chat, Channel
+    HAS_TELETHON = True
+except Exception as _te:
+    HAS_TELETHON = False
+    TelegramClient = None
+    events = None
+    User = Chat = Channel = ()
+    log_msg(f"Telethon import note: {_te}")
+
+    class SessionPasswordNeededError(Exception):
+        pass
+
+    class PhoneCodeInvalidError(Exception):
+        pass
+
+    class FloodWaitError(Exception):
+        def __init__(self, seconds=0):
+            self.seconds = seconds
+
+
+TG_MEDIA_DIR = os.path.join(STORAGE_DIR, "tg_media")
+try:
+    os.makedirs(TG_MEDIA_DIR, exist_ok=True)
+except Exception:
+    pass
+TG_EVENTS_BOUND = False
+
+
+def tg_media_kind(m) -> str:
+    """Best-effort label for a Telethon message attachment."""
+    try:
+        if getattr(m, "photo", None):
+            return "photo"
+        if getattr(m, "video", None):
+            return "video"
+        if getattr(m, "voice", None):
+            return "voice"
+        if getattr(m, "video_note", None):
+            return "video_note"
+        if getattr(m, "gif", None):
+            return "gif"
+        if getattr(m, "sticker", None):
+            return "sticker"
+        if getattr(m, "audio", None):
+            return "audio"
+        if getattr(m, "document", None):
+            return "document"
+        if getattr(m, "media", None):
+            return "media"
+    except Exception:
+        pass
+    return ""
+
+
+TG_LOOP = asyncio.new_event_loop()
+TG_LOOP_STARTED = False
+TG_CLIENT = None
+TG_CLIENT_LOCK = threading.Lock()
+TG_LOOP_READY = threading.Event()
+TG_LAST_ERROR = ""
+TG_AUTH_STATE = {
+    "installed": HAS_TELETHON,
+    "connected": False,
+    "authorized": False,
+    "phone": "",
+    "qr_url": "",
+    "needs_2fa": False,
+    "user_name": "",
+    "user": {},
+    "status": "Click 'QR Login' (fastest) or enter your phone number (+country code) and click 'Send Code'.",
+    "threadCount": 0,
+    "usingSharedApi": True,
+}
+
+
+def load_tg_threads() -> list:
+    data = read_json(TG_THREADS_FILE, [])
+    return data if isinstance(data, list) else []
+
+
+def save_tg_threads(threads: list):
+    write_json(TG_THREADS_FILE, threads)
+
+
+TELEGRAM_THREADS = load_tg_threads()
+TELEGRAM_MESSAGES = []
+LAST_DIALOG_SYNC = 0.0
+STATE["telegramThreads"] = TELEGRAM_THREADS
+STATE["tgAuth"] = dict(TG_AUTH_STATE)
+
+
+def run_tg_coro(coro, timeout=25):
+    """Run a coroutine on Telethon's dedicated event loop from any thread."""
+    if not HAS_TELETHON:
+        try:
+            coro.close()
+        except Exception:
+            pass
+        raise RuntimeError("Telethon not installed yet. Run C:\\Jarvis\\Start_Jarvis.bat.")
+    if not TG_LOOP.is_running() and not TG_LOOP.is_closed():
+        # Self-heal: start the dedicated Telethon loop if the worker thread ever died.
+        if not TG_LOOP_STARTED:
+            threading.Thread(target=start_telethon_background_loop, daemon=True).start()
+        TG_LOOP_READY.wait(timeout=8)
+    fut = asyncio.run_coroutine_threadsafe(coro, TG_LOOP)
+    return fut.result(timeout=timeout)
+
+
+def _publish_tg_auth(status: str = None):
+    if status:
+        TG_AUTH_STATE["status"] = status
+    TG_AUTH_STATE["threadCount"] = len(TELEGRAM_THREADS)
+    STATE["tgAuth"] = dict(TG_AUTH_STATE)
+    STATE["telegramThreads"] = TELEGRAM_THREADS
+
+
+async def _ensure_tg_connected():
+    global TG_CLIENT
+    if not HAS_TELETHON:
+        raise RuntimeError("Telethon is not installed. Run Start_Jarvis.bat once to install it.")
+    with TG_CLIENT_LOCK:
+        if TG_CLIENT is None:
+            cfg = load_ai_config()
+            raw_id = str(cfg.get("telegram_api_id") or "").strip()
+            raw_hash = str(cfg.get("telegram_api_hash") or "").strip()
+            try:
+                api_id = int(raw_id) if raw_id else TG_API_ID
+            except Exception:
+                api_id = TG_API_ID
+            api_hash = raw_hash if re.fullmatch(r"[0-9a-fA-F]{32}", raw_hash or "") else TG_API_HASH
+            TG_AUTH_STATE["usingSharedApi"] = (api_id == TG_API_ID or api_hash == TG_API_HASH)
+            if TG_AUTH_STATE["usingSharedApi"]:
+                log_msg("Telegram: shared fallback api_id in use - set your own (my.telegram.org) in Vault.")
+            TG_CLIENT = TelegramClient(
+                TG_SESSION_PATH, api_id, api_hash,
+                device_model="Jarvis Desktop Workstation",
+                system_version="Windows 11",
+                app_version="4.16.8 x64",
+                lang_code="en",
+                system_lang_code="en-US",
+                connection_retries=5,
+                retry_delay=2,
+                timeout=20,
+            )
+    if not TG_CLIENT.is_connected():
+        last_err = None
+        for attempt in range(3):
+            try:
+                await TG_CLIENT.connect()
+                if TG_CLIENT.is_connected():
+                    last_err = None
+                    break
+            except Exception as e:
+                last_err = e
+                TG_LAST_ERROR = str(e)
+                log_msg(f"Telegram reconnect attempt {attempt + 1}/3 failed: {e}")
+            await asyncio.sleep(1.2 * (attempt + 1))
+        if not TG_CLIENT.is_connected() and last_err is not None:
+            raise RuntimeError(f"Telegram is unreachable right now ({last_err}).")
+    TG_AUTH_STATE["connected"] = bool(TG_CLIENT.is_connected())
+    return TG_CLIENT
+
+
+async def _async_bind_tg_events(client):
+    """Register a live new-message handler exactly once."""
+    global TG_EVENTS_BOUND
+    if TG_EVENTS_BOUND or not HAS_TELETHON or events is None:
+        return
+    try:
+        @client.on(events.NewMessage(incoming=True))
+        async def _on_new_message(event):
+            try:
+                await _async_handle_incoming(event)
+            except Exception as e:
+                log_msg(f"Telegram live message handler error: {e}")
+        TG_EVENTS_BOUND = True
+        log_msg("Telegram live message listener armed.")
+    except Exception as e:
+        log_msg(f"Telegram listener bind failed: {e}")
+
+
+async def _async_handle_incoming(event):
+    """Mirror a live Telegram message into the cached chat list + inbox."""
+    try:
+        msg = event.message
+        cid = str(getattr(event, "chat_id", "") or "")
+        th = None
+        for t in TELEGRAM_THREADS:
+            if str(t.get("chat_id") or t.get("id")) == cid:
+                th = t
+                break
+        text = msg.message or ("[" + (tg_media_kind(msg) or "media") + "]")
+        ts_str = msg.date.astimezone().strftime("%I:%M %p").lstrip("0") if msg.date else ""
+        sender = "Contact"
+        try:
+            s_ent = await msg.get_sender()
+            sender = (getattr(s_ent, "first_name", None) or getattr(s_ent, "title", None)
+                      or getattr(s_ent, "username", None) or "Contact")
+        except Exception:
+            pass
+        entry = {"id": msg.id, "ts": ts_str, "from": sender, "text": text[:500],
+                 "direction": "in", "media": tg_media_kind(msg)}
+        if th is not None:
+            th.setdefault("messages", []).append(entry)
+            th["messages"] = th["messages"][-100:]
+            th["lastText"] = text[:200]
+            th["time"] = ts_str
+            th["unread"] = int(th.get("unread", 0)) + 1
+            try:
+                save_tg_threads(TELEGRAM_THREADS)
+            except Exception:
+                pass
+        TELEGRAM_MESSAGES.append({"threadId": cid, "name": (th or {}).get("name", "Telegram"), **entry})
+        del TELEGRAM_MESSAGES[:-120]
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+        STATE["tgUnread"] = sum(int(t.get("unread", 0) or 0) for t in TELEGRAM_THREADS)
+    except Exception as e:
+        log_msg(f"Telegram incoming handler note: {e}")
+
+
+async def _tg_probe_authorized(client) -> bool:
+    try:
+        authorized = await client.is_user_authorized()
+    except Exception:
+        authorized = False
+    TG_AUTH_STATE["authorized"] = bool(authorized)
+    if authorized:
+        try:
+            me = await client.get_me()
+            TG_AUTH_STATE["user_name"] = f"{me.first_name or ''} (@{me.username or me.id})".strip()
+            TG_AUTH_STATE["user"] = {
+                "id": me.id,
+                "name": " ".join([x for x in [me.first_name, me.last_name] if x]) or "",
+                "username": me.username or "",
+                "phone": me.phone or "",
+            }
+            TG_AUTH_STATE["phone"] = TG_AUTH_STATE["phone"] or (me.phone or "")
+        except Exception:
+            pass
+    return bool(authorized)
+
+
+async def _async_sync_dialogs(limit=200):
+    """Load every personal DM, group and channel into the left-hand chat list."""
+    global TELEGRAM_THREADS, LAST_DIALOG_SYNC
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        _publish_tg_auth()
+        return TELEGRAM_THREADS
+
+    TG_AUTH_STATE["qr_url"] = ""
+    try:
+        await _async_bind_tg_events(client)
+    except Exception:
+        pass
+    me = None
+    try:
+        me = await client.get_me()
+    except Exception:
+        pass
+    _publish_tg_auth(f"Connected: {TG_AUTH_STATE['user_name']}")
+
+    old_map = {}
+    for t in TELEGRAM_THREADS:
+        key = str(t.get("chat_id") or t.get("id"))
+        old_map[key] = t.get("messages", [])
+
+    try:
+        dialogs = await client.get_dialogs(limit=limit)
+    except Exception as e:
+        log_msg(f"get_dialogs error: {e}")
+        return TELEGRAM_THREADS
+
+    new_threads = []
+    for idx, d in enumerate(dialogs):
+        try:
+            cid = str(d.id)
+            name = (d.name or "").strip() or ("Saved Messages" if (me and d.id == me.id) else "Unknown Chat")
+            if me and d.id == me.id:
+                name = "Saved Messages"
+            if d.is_channel and not d.is_group:
+                kind = "Channel"
+            elif d.is_group:
+                kind = "Group Chat"
+            else:
+                kind = "Personal DM"
+
+            last_txt, last_ts = "", ""
+            if d.message:
+                last_txt = d.message.message or ("[Media]" if d.message.media else "")
+                last_txt = re.sub(r"\s+", " ", last_txt)[:200]
+                if d.message.date:
+                    last_ts = d.message.date.astimezone().strftime("%I:%M %p").lstrip("0")
+
+            cached = old_map.get(cid, [])
+            if not cached and last_txt:
+                is_out = bool(getattr(d.message, "out", False))
+                cached = [{
+                    "id": getattr(d.message, "id", 0), "ts": last_ts,
+                    "from": "You" if is_out else name, "text": last_txt,
+                    "direction": "out" if is_out else "in",
+                }]
+
+            new_threads.append({
+                "id": cid,
+                "chat_id": cid,
+                "name": name,
+                "avatarColor": AVATAR_PALETTE[idx % len(AVATAR_PALETTE)],
+                "type": kind,
+                "time": last_ts,
+                "unread": int(d.unread_count or 0),
+                "pinned": bool(getattr(d, "pinned", False)),
+                "messages": cached,
+                "lastText": last_txt,
+            })
+        except Exception:
+            continue
+
+    TELEGRAM_THREADS = new_threads
+    save_tg_threads(TELEGRAM_THREADS)
+    STATE["telegramThreads"] = TELEGRAM_THREADS
+    _publish_tg_auth(f"Telegram online: {TG_AUTH_STATE['user_name']} - {len(TELEGRAM_THREADS)} chats synced")
+    LAST_DIALOG_SYNC = time.time()
+    log_msg(f"Telegram synced {len(TELEGRAM_THREADS)} dialogs.")
+    return TELEGRAM_THREADS
+
+
+def sync_dialogs_throttled(limit=200, min_interval=18.0, timeout=22):
+    """Avoid hammering Telegram when several HUD surfaces poll the inbox."""
+    global LAST_DIALOG_SYNC
+    if time.time() - LAST_DIALOG_SYNC < min_interval:
+        return TELEGRAM_THREADS
+    LAST_DIALOG_SYNC = time.time()
+    return run_tg_coro(_async_sync_dialogs(limit=limit), timeout=timeout)
+
+
+def _find_thread(thread_id_or_name: str):
+    target = str(thread_id_or_name or "").strip()
+    if not target:
+        return None
+    for t in TELEGRAM_THREADS:
+        if target in (str(t.get("id")), str(t.get("chat_id"))):
+            return t
+    low = target.lower()
+    for t in TELEGRAM_THREADS:
+        if (t.get("name") or "").lower() == low:
+            return t
+    for t in TELEGRAM_THREADS:
+        if low in (t.get("name") or "").lower():
+            return t
+    return None
+
+
+async def _resolve_peer(client, thread_id_or_name: str):
+    """Resolve a numeric id, @username or chat title into a Telethon peer."""
+    th = _find_thread(thread_id_or_name)
+    raw = str(thread_id_or_name or "").strip()
+    if th:
+        raw = str(th.get("chat_id") or th.get("id"))
+    if re.fullmatch(r"-?\d+", raw or ""):
+        try:
+            return await client.get_entity(int(raw))
+        except Exception:
+            return int(raw)
+    if raw.startswith("@"):
+        return await client.get_entity(raw)
+    if raw:
+        try:
+            return await client.get_entity(raw)
+        except Exception:
+            pass
+    raise ValueError(f"Telegram chat '{thread_id_or_name}' was not found. Press Sync first.")
+
+
+async def _async_load_chat_history(chat_id_str: str, limit: int = 60, before_id=None):
+    """Load full message history for the selected chat and mark it as read."""
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        th = _find_thread(chat_id_str)
+        return th.get("messages", []) if th else []
+
+    peer = None
+    try:
+        peer = await _resolve_peer(client, chat_id_str)
+    except Exception as e:
+        log_msg(f"Peer resolve error: {e}")
+        th = _find_thread(chat_id_str)
+        return th.get("messages", []) if th else []
+
+    try:
+        kwargs = {"limit": limit}
+        if before_id:
+            kwargs["max_id"] = int(before_id)
+        msgs = await client.get_messages(peer, **kwargs)
+    except Exception as e:
+        log_msg(f"get_messages error: {e}")
+        th = _find_thread(chat_id_str)
+        return th.get("messages", []) if th else []
+
+    formatted = []
+    sender_cache = {}
+    try:
+        ordered = sorted(msgs, key=lambda x: getattr(x, "id", 0))
+    except Exception:
+        ordered = list(reversed(msgs))
+    for m in ordered:
+        txt = m.message or ""
+        if not txt and m.media:
+            txt = "[Sticker / Photo / Voice / Media]"
+        if not txt:
+            continue
+        is_out = bool(getattr(m, "out", False))
+        sender_name = "You"
+        if not is_out:
+            sid = getattr(m, "sender_id", None)
+            if sid in sender_cache:
+                sender_name = sender_cache[sid]
+            else:
+                try:
+                    s_ent = await m.get_sender()
+                    sender_name = (getattr(s_ent, "first_name", None)
+                                   or getattr(s_ent, "title", None)
+                                   or getattr(s_ent, "username", None) or "User")
+                except Exception:
+                    sender_name = "User"
+                sender_cache[sid] = sender_name
+        ts_str = m.date.astimezone().strftime("%I:%M %p").lstrip("0") if m.date else ""
+        media_kind = tg_media_kind(m)
+        item = {
+            "id": m.id, "ts": ts_str, "from": sender_name, "text": txt,
+            "direction": "out" if is_out else "in",
+        }
+        if media_kind:
+            item["media"] = media_kind
+            try:
+                fname = getattr(getattr(m, "file", None), "name", None)
+                if fname:
+                    item["fileName"] = str(fname)[:120]
+                if getattr(getattr(m, "file", None), "size", None):
+                    item["fileSize"] = int(m.file.size)
+            except Exception:
+                pass
+            if media_kind == "photo":
+                item["thumb"] = f"/api/tg_media?threadId={chat_id_str}&messageId={m.id}"
+        if getattr(m, "reply_to_msg_id", None):
+            item["replyTo"] = int(m.reply_to_msg_id)
+        formatted.append(item)
+
+    target = _find_thread(chat_id_str)
+    if target:
+        if before_id:
+            existing = {int(x.get("id") or 0): x for x in (target.get("messages") or [])}
+            for item in formatted:
+                existing[int(item.get("id") or 0)] = item
+            merged = [existing[k] for k in sorted(existing)]
+            target["messages"] = merged[-400:]
+        else:
+            target["messages"] = formatted
+            target["unread"] = 0
+        if formatted:
+            target["lastText"] = formatted[-1]["text"]
+    try:
+        await client.send_read_acknowledge(peer)
+    except Exception:
+        pass
+    save_tg_threads(TELEGRAM_THREADS)
+    STATE["telegramThreads"] = TELEGRAM_THREADS
+    return formatted
+
+
+async def _async_send_tg_message(target_id_or_name: str, text: str, reply_to=None) -> tuple:
+    text = (text or "").strip()
+    if not text:
+        return False, "Empty message."
+
+    client = await _ensure_tg_connected()
+    if await _tg_probe_authorized(client):
+        th = _find_thread(target_id_or_name)
+        try:
+            peer = await _resolve_peer(client, target_id_or_name)
+            send_kwargs = {}
+            if reply_to:
+                send_kwargs["reply_to"] = int(reply_to)
+            sent = await client.send_message(peer, text, **send_kwargs)
+        except Exception as e:
+            log_msg(f"Telegram send error: {e}")
+            return False, f"Telegram send failed: {e}"
+
+        ts_now = time.strftime("%I:%M %p").lstrip("0")
+        if th:
+            sent_entry = {
+                "id": int(getattr(sent, "id", 0) or int(time.time() * 1000)), "ts": ts_now,
+                "from": "You", "text": text, "direction": "out",
+            }
+            if reply_to:
+                sent_entry["replyTo"] = int(reply_to)
+            th.setdefault("messages", []).append(sent_entry)
+            th["messages"] = th["messages"][-80:]
+            th["time"] = ts_now
+            th["lastText"] = text
+            save_tg_threads(TELEGRAM_THREADS)
+            STATE["telegramThreads"] = TELEGRAM_THREADS
+        return True, f"Sent to {th['name'] if th else target_id_or_name} on Telegram."
+
+    # Fallback: Bot API when only a bot token is configured.
+    cfg = load_ai_config()
+    bot_token = clean_api_key(cfg.get("telegram_bot_token", ""))
+    cid = target_id_or_name if str(target_id_or_name).lstrip("-").isdigit() else cfg.get("telegram_chat_id", "")
+    if bot_token and cid and requests is not None:
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{bot_token}/sendMessage",
+                              json={"chat_id": cid, "text": text}, timeout=10)
+            if r.status_code == 200:
+                return True, f"Sent via Telegram Bot to {cid}."
+        except Exception as e:
+            return False, f"Bot API error: {e}"
+    return False, "Link your personal Telegram account (QR Login or Send Code) before sending."
+
+
+TG_MEDIA_CACHE = {}
+
+
+async def _async_tg_search(query: str, limit: int = 25):
+    """Full-text search across every chat, plus matching chat titles."""
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        raise RuntimeError("Link your Telegram account first (QR Login or phone code).")
+    out = []
+    try:
+        async for m in client.iter_messages(None, search=query, limit=limit):
+            try:
+                chat = await m.get_chat()
+                chat_name = getattr(chat, "title", None) or getattr(chat, "first_name", None) or "Telegram"
+                chat_id = str(getattr(chat, "id", "") or "")
+            except Exception:
+                chat_name, chat_id = "Telegram", ""
+            out.append({
+                "threadId": chat_id,
+                "chatName": chat_name,
+                "messageId": getattr(m, "id", 0),
+                "ts": m.date.astimezone().strftime("%d %b %H:%M") if getattr(m, "date", None) else "",
+                "text": (m.message or "[media]")[:400],
+                "direction": "out" if getattr(m, "out", False) else "in",
+            })
+    except Exception as e:
+        log_msg(f"Telegram search error: {e}")
+    q = (query or "").lower()
+    chats = [{"id": t.get("id"), "name": t.get("name"), "type": t.get("type")}
+             for t in TELEGRAM_THREADS if q and q in (t.get("name") or "").lower()][:20]
+    return {"messages": out, "chats": chats}
+
+
+async def _async_tg_mark_read(chat_id_str: str):
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        raise RuntimeError("Telegram is not linked.")
+    peer = await _resolve_peer(client, chat_id_str)
+    await client.send_read_acknowledge(peer)
+    th = _find_thread(chat_id_str)
+    if th:
+        th["unread"] = 0
+        save_tg_threads(TELEGRAM_THREADS)
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+    return True
+
+
+async def _async_tg_delete(chat_id_str: str, message_ids):
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        raise RuntimeError("Telegram is not linked.")
+    peer = await _resolve_peer(client, chat_id_str)
+    ids = [int(x) for x in (message_ids or []) if str(x).strip().lstrip("-").isdigit()]
+    if not ids:
+        raise RuntimeError("No message ids supplied.")
+    await client.delete_messages(peer, ids)
+    th = _find_thread(chat_id_str)
+    if th:
+        th["messages"] = [m for m in (th.get("messages") or []) if int(m.get("id") or 0) not in ids]
+        save_tg_threads(TELEGRAM_THREADS)
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+    return len(ids)
+
+
+async def _async_tg_forward(to_chat: str, from_chat: str, message_ids):
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        raise RuntimeError("Telegram is not linked.")
+    target = await _resolve_peer(client, to_chat)
+    source = await _resolve_peer(client, from_chat)
+    ids = [int(x) for x in (message_ids or []) if str(x).strip().lstrip("-").isdigit()]
+    if not ids:
+        raise RuntimeError("No message ids supplied.")
+    await client.forward_messages(target, ids, source)
+    return len(ids)
+
+
+async def _async_tg_typing(chat_id_str: str):
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        return False
+    peer = await _resolve_peer(client, chat_id_str)
+    await client.action(peer, "typing")
+    return True
+
+
+async def _async_tg_download_media(chat_id_str: str, message_id):
+    client = await _ensure_tg_connected()
+    if not await _tg_probe_authorized(client):
+        raise RuntimeError("Telegram is not linked.")
+    key = f"{chat_id_str}:{message_id}"
+    cached = TG_MEDIA_CACHE.get(key)
+    if cached and os.path.exists(cached):
+        return cached
+    peer = await _resolve_peer(client, chat_id_str)
+    msg = await client.get_messages(peer, ids=int(message_id))
+    if not msg or not getattr(msg, "media", None):
+        raise RuntimeError("That message has no downloadable media.")
+    os.makedirs(TG_MEDIA_DIR, exist_ok=True)
+    stamp = int(time.time())
+    path = await client.download_media(msg, file=os.path.join(TG_MEDIA_DIR, f"{stamp}_{int(message_id)}"))
+    if not path or not os.path.exists(path):
+        raise RuntimeError("Telegram did not return a media file.")
+    TG_MEDIA_CACHE[key] = path
+    if len(TG_MEDIA_CACHE) > 200:
+        for old_key in list(TG_MEDIA_CACHE)[:50]:
+            TG_MEDIA_CACHE.pop(old_key, None)
+    return path
+
+
+async def _async_qr_login():
+    client = await _ensure_tg_connected()
+    if await _tg_probe_authorized(client):
+        threads = await _async_sync_dialogs(limit=200)
+        return {"ok": True, "authorized": True, "status": TG_AUTH_STATE["status"], "threads": threads}
+
+    qr_login = await client.qr_login()
+    TG_AUTH_STATE["qr_url"] = qr_login.url
+    TG_AUTH_STATE["needs_2fa"] = False
+    _publish_tg_auth("Scan this QR code: Telegram -> Settings -> Devices -> Link Desktop Device")
+
+    async def _qr_wait(qr):
+        try:
+            while True:
+                try:
+                    await qr.wait(timeout=50)
+                    break
+                except asyncio.TimeoutError:
+                    try:
+                        await qr.recreate()
+                        TG_AUTH_STATE["qr_url"] = qr.url
+                        _publish_tg_auth("QR code refreshed - scan again to link this desktop.")
+                    except Exception as refresh_err:
+                        log_msg(f"QR refresh failed: {refresh_err}")
+                        break
+                except SessionPasswordNeededError:
+                    TG_AUTH_STATE["needs_2fa"] = True
+                    _publish_tg_auth("2FA password required. Enter your Telegram cloud password and press Verify.")
+                    return
+        except Exception as e:
+            log_msg(f"QR wait ended: {e}")
+            _publish_tg_auth(f"QR login ended: {e}")
+            return
+        TG_AUTH_STATE["qr_url"] = ""
+        TG_AUTH_STATE["authorized"] = True
+        TG_AUTH_STATE["needs_2fa"] = False
+        _publish_tg_auth("QR accepted - syncing every chat...")
+        await _async_sync_dialogs(limit=200)
+
+    asyncio.create_task(_qr_wait(qr_login))
+    return {"ok": True, "qr_url": qr_login.url, "status": TG_AUTH_STATE["status"]}
+
+
+async def _async_send_code(phone: str, force_sms: bool = False):
+    client = await _ensure_tg_connected()
+    if await _tg_probe_authorized(client):
+        threads = await _async_sync_dialogs(limit=200)
+        return {"ok": True, "authorized": True, "status": "Already signed in.", "threads": threads}
+    try:
+        sent = await client.send_code_request(phone, force_sms=force_sms)
+    except FloodWaitError as e:
+        return {"ok": False, "status": f"Telegram rate limit: wait {getattr(e, 'seconds', 60)} seconds, then retry."}
+    TG_AUTH_STATE["phone"] = phone
+    TG_AUTH_STATE["phone_code_hash"] = sent.phone_code_hash
+    TG_AUTH_STATE["needs_2fa"] = False
+    code_type = type(sent.type).__name__
+    where = ("inside your Telegram app (the official 'Telegram' service chat)" if "App" in code_type
+             else ("by SMS" if "Sms" in code_type else f"via {code_type}"))
+    _publish_tg_auth(f"Login code sent {where}. Enter the code, then press Verify.")
+    return {"ok": True, "status": TG_AUTH_STATE["status"], "codeType": code_type}
+
+
+async def _async_sign_in(phone: str, code: str, password: str):
+    client = await _ensure_tg_connected()
+    if await _tg_probe_authorized(client):
+        threads = await _async_sync_dialogs(limit=200)
+        return {"ok": True, "authorized": True, "status": "Already signed in.", "threads": threads}
+    try:
+        if password and not code:
+            await client.sign_in(password=password)
+        else:
+            await client.sign_in(phone=phone, code=code,
+                                 phone_code_hash=TG_AUTH_STATE.get("phone_code_hash"))
+    except SessionPasswordNeededError:
+        if password:
+            try:
+                await client.sign_in(password=password)
+            except Exception as e:
+                return {"ok": False, "needs_2fa": True, "status": f"2FA password rejected: {e}"}
+        else:
+            TG_AUTH_STATE["needs_2fa"] = True
+            _publish_tg_auth("2FA password required. Enter your Telegram cloud password and press Verify.")
+            return {"ok": False, "needs_2fa": True, "status": TG_AUTH_STATE["status"]}
+    except PhoneCodeInvalidError:
+        return {"ok": False, "status": "Invalid login code - check the latest code in Telegram and retry."}
+    except Exception as e:
+        return {"ok": False, "status": f"Sign-in error: {e}"}
+
+    TG_AUTH_STATE["needs_2fa"] = False
+    TG_AUTH_STATE["authorized"] = True
+    threads = await _async_sync_dialogs(limit=200)
+    return {"ok": True, "authorized": True, "status": TG_AUTH_STATE["status"], "threads": threads}
+
+
+async def _async_logout():
+    client = await _ensure_tg_connected()
+    try:
+        await client.log_out()
+    except Exception as e:
+        log_msg(f"Logout note: {e}")
+    TG_AUTH_STATE.update({"authorized": False, "qr_url": "", "user_name": "", "user": {}})
+    _publish_tg_auth("Signed out of Telegram. Scan a QR code to link again.")
+    return {"ok": True, "status": TG_AUTH_STATE["status"]}
+
+
+async def _telegram_init():
+    """One-time startup: connect, publish auth state, attach the live message listener."""
+    try:
+        client = await _ensure_tg_connected()
+        if await _tg_probe_authorized(client):
+            await _async_sync_dialogs(limit=200)
+            log_msg(f"Telethon personal account ONLINE: {TG_AUTH_STATE['user_name']}")
+        else:
+            _publish_tg_auth()
+    except Exception as e:
+        _publish_tg_auth(f"Telegram idle: {e}")
+        log_msg(f"Telethon init error: {e}")
+        return
+
+    try:
+        @client.on(events.NewMessage())
+        async def _on_new_msg(event):
+            try:
+                chat = await event.get_chat()
+                sender = await event.get_sender()
+                cid = str(event.chat_id)
+                chat_title = (getattr(chat, "title", None) or getattr(chat, "first_name", None)
+                              or getattr(sender, "first_name", None) or "Saved Messages")
+                sender_name = (getattr(sender, "first_name", None) or getattr(sender, "title", None)
+                               or getattr(sender, "username", None) or chat_title)
+                txt = event.raw_text or ("[Sticker / Media]" if event.media else "")
+                if not txt:
+                    return
+                is_out = bool(event.out)
+                kind = "Group Chat" if event.is_group else ("Channel" if event.is_channel else "Personal DM")
+                ts_now = time.strftime("%I:%M %p").lstrip("0")
+
+                target = next((t for t in TELEGRAM_THREADS if str(t.get("chat_id")) == cid), None)
+                if not target:
+                    target = {
+                        "id": cid, "chat_id": cid, "name": chat_title,
+                        "avatarColor": AVATAR_PALETTE[len(TELEGRAM_THREADS) % len(AVATAR_PALETTE)],
+                        "type": kind, "time": ts_now, "unread": 0, "messages": [],
+                    }
+                elif target in TELEGRAM_THREADS:
+                    TELEGRAM_THREADS.remove(target)
+                TELEGRAM_THREADS.insert(0, target)
+
+                target["time"] = ts_now
+                target["lastText"] = txt
+                if not is_out:
+                    target["unread"] = int(target.get("unread", 0)) + 1
+                target.setdefault("messages", []).append({
+                    "id": event.id, "ts": ts_now, "from": "You" if is_out else sender_name,
+                    "text": txt, "direction": "out" if is_out else "in",
+                })
+                target["messages"] = target["messages"][-80:]
+                save_tg_threads(TELEGRAM_THREADS)
+                STATE["telegramThreads"] = TELEGRAM_THREADS
+
+                if not is_out:
+                    STATE["tgNotification"] = {
+                        "id": int(time.time() * 1000) + int(event.id or 0),
+                        "ts": ts_now, "chat_title": chat_title, "from": sender_name,
+                        "chat_id": cid, "text": txt, "direction": "in",
+                    }
+                    STATE["reply"] = f"Telegram [{chat_title}] {sender_name}: \"{txt[:70]}\""
+                    if FOCUS_STATE.get("active"):
+                        # Respect the shield: acknowledge silently during focus sessions.
+                        return
+
+                # Reply to direct commands addressed to Jarvis.
+                if re.match(r"^\s*(/?jarvis|!jarvis)\b", txt, re.I):
+                    cmd_q = re.sub(r"^\s*(/jarvis|!jarvis|jarvis)\s*", "", txt, flags=re.I).strip()
+                    if cmd_q:
+                        ans = route_jarvis_command(cmd_q, media_fn=trigger_media)
+                        await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans}")
+            except Exception as e:
+                log_msg(f"Telethon event error: {e}")
+    except Exception as e:
+        log_msg(f"Telethon listener error: {e}")
+
+
+def start_telethon_background_loop():
+    """Runs Telethon's event loop forever on its own thread (request threads never block it)."""
+    global TG_LOOP_STARTED
+    if TG_LOOP_STARTED:
+        return
+    TG_LOOP_STARTED = True
+    if not HAS_TELETHON:
+        log_msg("Telethon missing - Telegram panel will stay in offline mode.")
+        return
+    asyncio.set_event_loop(TG_LOOP)
+    TG_LOOP_READY.set()
+    try:
+        asyncio.run_coroutine_threadsafe(_telegram_init(), TG_LOOP)
+    except Exception as e:
+        log_msg(f"Telegram bootstrap error: {e}")
+    TG_LOOP.run_forever()
+
+
+# ============================================================================
+# 4. GITHUB REPO + ARENA AI LIVE AUTO-SYNC ENGINE
+# ============================================================================
+GITIGNORE_CONTENT = """venv/
+node_modules/
+__pycache__/
+storage/*.mp3
+storage/*.wav
+storage/*.jpg
+storage/*.png
+storage/*.log
+storage/*.session*
+storage/wpn_mirror/
+storage/tts_cache/
+storage/ai_config.json
+"""
+
+
+def run_git_cmd(args: list) -> tuple:
+    try:
+        p = subprocess.run(["git"] + args, cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=30)
+        out = (p.stdout or "") + "\n" + (p.stderr or "")
+        return (p.returncode == 0), out.strip()
+    except Exception as e:
+        return False, str(e)
+
+
+def _git_auth_config(token: str, user: str) -> list:
+    """Credential header for a single git call - the token is never written to .git/config."""
+    raw = f"{user}:{token}".encode("utf-8")
+    return ["-c", "http.extraheader=Authorization: Basic " + base64.b64encode(raw).decode("ascii")]
+
+
+def run_git_auth(args: list) -> tuple:
+    cfg = load_ai_config()
+    token = clean_api_key(cfg.get("github_token", ""))
+    user = (cfg.get("github_username") or "").strip()
+    if token and user:
+        return run_git_cmd(_git_auth_config(token, user) + args)
+    return run_git_cmd(args)
+
+
+def scrub_token_from_git_remote() -> bool:
+    """Move a token embedded in .git/config into DPAPI storage and clean the URL."""
+    cfg_path = os.path.join(PROJECT_ROOT, ".git", "config")
+    if not os.path.exists(cfg_path):
+        return False
+    try:
+        with open(cfg_path, "r", encoding="utf-8", errors="ignore") as f:
+            text = f.read()
+    except Exception:
+        return False
+    match = re.search(r"https://([^:@/\s]+):([^@/\s]+)@github\.com/", text)
+    if not match:
+        return False
+    user, token = match.group(1), match.group(2)
+    cleaned = re.sub(r"https://[^@/\s]+@github\.com/", "https://github.com/", text)
+    try:
+        shutil.copy2(cfg_path, cfg_path + ".token-backup")
+        with open(cfg_path, "w", encoding="utf-8") as f:
+            f.write(cleaned)
+    except Exception as e:
+        log_msg(f"Could not scrub git token: {e}")
+        return False
+    cfg = load_ai_config()
+    if not cfg.get("github_token"):
+        save_ai_config({"github_token": token, "github_username": user})
+    log_msg("Removed the embedded GitHub token from .git/config (moved to DPAPI storage).")
+    return True
+
+
+def github_init_and_push_repo(repo_name="jarvis-os", commit_msg="J.A.R.V.I.S. OS Full Sync") -> dict:
+    cfg = load_ai_config()
+    token = clean_api_key(cfg.get("github_token", ""))
+    user = (cfg.get("github_username") or "").strip()
+    if not token or not user:
+        return {"ok": False, "message": "Enter your GitHub Username and Personal Access Token (ghp_...) first."}
+    if requests is None:
+        return {"ok": False, "message": "The 'requests' package is required for GitHub sync."}
+
+    try:
+        with open(os.path.join(PROJECT_ROOT, ".gitignore"), "w", encoding="utf-8") as f:
+            f.write(GITIGNORE_CONTENT)
+    except Exception:
+        pass
+
+    headers = {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {token}", "User-Agent": "JarvisOS/19.0"}
+    try:
+        requests.post("https://api.github.com/user/repos", headers=headers,
+                      json={"name": repo_name, "private": True,
+                            "description": "J.A.R.V.I.S. AI Operating System"}, timeout=12)
+    except Exception:
+        pass
+
+    remote_url = f"https://github.com/{user}/{repo_name}.git"
+    run_git_cmd(["init"])
+    run_git_cmd(["branch", "-M", "main"])
+    run_git_cmd(["config", "user.name", user])
+    run_git_cmd(["config", "user.email", f"{user}@users.noreply.github.com"])
+    run_git_cmd(["remote", "remove", "origin"])
+    run_git_cmd(["remote", "add", "origin", remote_url])
+    run_git_cmd(["add", "-A"])
+    run_git_cmd(["commit", "-m", commit_msg])
+    ok, out = run_git_auth(["push", "-u", "origin", "main", "--force"])
+    clean_url = f"https://github.com/{user}/{repo_name}"
+    if ok:
+        return {"ok": True, "message": f"Pushed Jarvis OS to {clean_url}!", "repoUrl": clean_url}
+    return {"ok": False, "message": f"Git push output: {out[:240]}", "repoUrl": clean_url}
+
+
+def github_pull_latest() -> dict:
+    ok, out = run_git_auth(["pull", "--rebase", "origin", "main"])
+    return {"ok": ok, "message": out or "Already up to date."}
+
+
+def build_arena_ai_prompt_bundle(user_task: str = "") -> str:
+    bundle = [
+        "# J.A.R.V.I.S. Desktop OS - Codebase Context for Arena AI",
+        "Architecture:",
+        "- `core/server.py`: FastAPI backend on port 17780 (WebSocket `/ws`, Telethon MTProto Telegram, 6 Bots, Focus Shield, 3D Memory Graph).",
+        "- `hud_app/main.js`: Electron main process (top Dynamic Island window `index.html` + Master Control Center `control.html`).",
+        "- `hud_app/index.html`: Top Dynamic Island + Command Deck HUD.",
+        "- `hud_app/control.html`: 8-Tab Master Control Center App.",
+        "",
+        "When returning code upgrades, wrap each updated file with:",
+        "`### FILE: C:\\Jarvis\\path\\to\\file.ext` followed by a codeblock so Jarvis's Arena Patch Applier can install and push it automatically.",
+        "",
+        f"USER UPGRADE REQUEST:\n{user_task or 'Improve and polish the requested module.'}",
+    ]
+    return "\n".join(bundle)
+
+
+PATCH_ALLOWED_EXT = {".py", ".js", ".ts", ".html", ".css", ".json", ".md", ".txt",
+                     ".bat", ".vbs", ".sh", ".yml", ".yaml", ".svg", ".ico", ".toml", ".ps1"}
+PATCH_BLOCKED_DIRS = {".git", "node_modules", "__pycache__", "venv", ".venv", "storage", "creations"}
+
+
+def safe_patch_target(raw_path: str):
+    """Only allow writes inside C:\\Jarvis, never into .git, node_modules or secrets."""
+    try:
+        target = os.path.abspath(raw_path.strip())
+        root = os.path.abspath(PROJECT_ROOT)
+        if os.path.commonpath([target, root]) != root:
+            return None, "outside the Jarvis folder"
+        rel = os.path.relpath(target, root).replace("\\", "/")
+        parts = set(rel.split("/"))
+        if parts & PATCH_BLOCKED_DIRS:
+            return None, "protected folder"
+        if os.path.basename(target).lower() in ("ai_config.json", "api_token.txt"):
+            return None, "secret file"
+        if os.path.splitext(target)[1].lower() not in PATCH_ALLOWED_EXT:
+            return None, "file type not allowed"
+        return target, ""
+    except Exception as e:
+        return None, str(e)
+
+
+def apply_arena_ai_response_patch(raw_response: str) -> dict:
+    fence = "`" * 3
+    pattern = re.compile(
+        r"###\s*FILE:\s*(C:\\Jarvis\\[^\r\n`]+)\s*\r?\n"
+        + fence + r"[a-zA-Z0-9_-]*\r?\n([\s\S]*?)" + fence,
+        re.I,
+    )
+    matches = pattern.findall(raw_response or "")
+    updated_files = []
+    errors = []
+    for fpath, code_body in matches:
+        fpath = fpath.strip()
+        safe_path, reason = safe_patch_target(fpath)
+        if not safe_path:
+            errors.append(f"{fpath}: blocked ({reason})")
+            continue
+        fpath = safe_path
+        try:
+            if os.path.exists(fpath):
+                bname = os.path.basename(fpath) + f".{int(time.time())}.bak"
+                shutil.copy2(fpath, os.path.join(BACKUP_DIR, bname))
+            os.makedirs(os.path.dirname(fpath), exist_ok=True)
+            with open(fpath, "w", encoding="utf-8", newline="\n") as f:
+                f.write(code_body.strip() + "\n")
+            updated_files.append(fpath)
+        except Exception as e:
+            errors.append(f"{fpath}: {e}")
+
+    if updated_files:
+        run_git_cmd(["add", "-A"])
+        run_git_cmd(["commit", "-m", f"Applied Arena AI patch to {len(updated_files)} files"])
+        run_git_auth(["push", "origin", "main"])
+        msg = f"Applied Arena AI patch to: {', '.join(updated_files)} & pushed to GitHub!"
+        if errors:
+            msg += f" ({len(errors)} file(s) failed)"
+        return {"ok": True, "message": msg, "files": updated_files, "errors": errors}
+    return {"ok": False, "message": "No `### FILE: C:\\Jarvis\\...` codeblocks found in pasted text."}
+
+
+# ============================================================================
+# 5. 3D NEURAL MEMORY GRAPH
+# ============================================================================
+CORE_MEMORY = {
+    "nodes": [
+        {"id": "matin", "label": "Matin Kazemi", "group": "core", "importance": 10, "detail": "Creator & Supreme Commander of J.A.R.V.I.S."},
+        {"id": "jarvis", "label": "J.A.R.V.I.S. Mind", "group": "core", "importance": 10, "detail": "Central Hybrid AI Orchestrator & OS Controller"},
+        {"id": "planner", "label": "Habit & Planner", "group": "project", "importance": 9, "detail": "matin-habit-tracker.vercel.app encrypted vault"},
+        {"id": "finance_ai", "label": "Matin Finance AI", "group": "project", "importance": 9, "detail": "matin-finance-ai.vercel.app quant platform"},
+        {"id": "hw_rtx", "label": "RTX 4060 System", "group": "work", "importance": 8, "detail": "Windows 11 Workstation & Local Ollama"},
+        {"id": "coding", "label": "ATLAS (Coding)", "group": "team", "importance": 8, "detail": "3D WebGL, 60FPS Games & Full-Stack Bot"},
+        {"id": "idea", "label": "NOVA (Ventures)", "group": "team", "importance": 8, "detail": "Startup Strategy & Product Architecture Bot"},
+        {"id": "image", "label": "PRISM (4K Art)", "group": "team", "importance": 8, "detail": "Flux 4K Diffusion & Visual Direction Bot"},
+        {"id": "finance", "label": "QUANT (Finance)", "group": "team", "importance": 8, "detail": "Macro Markets, Crypto & Portfolio Risk Bot"},
+        {"id": "research", "label": "ORACLE (Research)", "group": "team", "importance": 8, "detail": "Universal Agent Reach & Deep Web Bot"},
+        {"id": "study", "label": "SOPHIA (Professor)", "group": "team", "importance": 8, "detail": "First-Principles Feynman Study Tutor Bot"},
+    ],
+    "links": [
+        {"source": "matin", "target": "jarvis", "relation": "commands"},
+        {"source": "matin", "target": "planner", "relation": "built"},
+        {"source": "matin", "target": "finance_ai", "relation": "built"},
+        {"source": "matin", "target": "hw_rtx", "relation": "operates"},
+        {"source": "jarvis", "target": "coding", "relation": "commands"},
+        {"source": "jarvis", "target": "idea", "relation": "commands"},
+        {"source": "jarvis", "target": "image", "relation": "commands"},
+        {"source": "jarvis", "target": "finance", "relation": "commands"},
+        {"source": "jarvis", "target": "research", "relation": "commands"},
+        {"source": "jarvis", "target": "study", "relation": "commands"},
+    ],
+}
+
+
+def load_memory_graph() -> dict:
+    data = read_json(MEMORY_FILE, None)
+    if isinstance(data, dict):
+        clean_nodes = [n for n in data.get("nodes", [])
+                       if not re.match(r"^(Art|Build|Coding|Study|Research|Finance|Idea):", n.get("label", ""))]
+        if len(clean_nodes) >= 5:
+            valid_ids = {n["id"] for n in clean_nodes}
+            clean_links = [l for l in data.get("links", [])
+                           if l.get("source") in valid_ids and l.get("target") in valid_ids]
+            return {"nodes": clean_nodes, "links": clean_links}
+    write_json(MEMORY_FILE, CORE_MEMORY)
+    return json.loads(json.dumps(CORE_MEMORY))
+
+
+def add_memory_node(label: str, group="fact", detail="", connect_to="matin", importance=9) -> dict:
+    mem = load_memory_graph()
+    nid = re.sub(r"[^a-z0-9_]", "_", str(label).lower())[:26] or f"n_{int(time.time())}"
+    existing = next((n for n in mem["nodes"] if n["id"] == nid), None)
+    if existing:
+        existing["detail"] = detail or existing.get("detail", "")
+    else:
+        mem["nodes"].append({"id": nid, "label": str(label)[:34], "group": group,
+                             "importance": importance, "detail": detail or str(label)})
+    for tid in [t.strip() for t in str(connect_to).split(",") if t.strip()]:
+        if any(n["id"] == tid for n in mem["nodes"]):
+            if not any(l["source"] == tid and l["target"] == nid for l in mem["links"]):
+                mem["links"].append({"source": tid, "target": nid, "relation": "linked"})
+    write_json(MEMORY_FILE, mem)
+    return mem
+
+
+def delete_memory_node(node_id: str) -> dict:
+    mem = load_memory_graph()
+    if node_id not in ("matin", "jarvis"):
+        mem["nodes"] = [n for n in mem["nodes"] if n["id"] != node_id]
+        mem["links"] = [l for l in mem["links"] if l["source"] != node_id and l["target"] != node_id]
+        write_json(MEMORY_FILE, mem)
+    return mem
+
+
+def get_memory_context_string(query: str = "") -> str:
+    """Memory context ranked semantically (local embeddings) with keyword fallback."""
+    mem = load_memory_graph()
+    nodes = mem.get("nodes", [])
+    try:
+        from core import memory_index
+        model = str(load_ai_config().get("ollama_embed_model") or memory_index.DEFAULT_MODEL)
+        ranked, mode = memory_index.search(query, nodes, top_k=8, model=model)
+        if not ranked:
+            ranked, mode = nodes[:8], "recent"
+        if mode == "recent":
+            ranked = nodes[:10]
+    except Exception:
+        ranked = nodes[:10]
+    return " | ".join([f"{n['label']}: {n.get('detail', '')}" for n in ranked])
+
+
+# ============================================================================
+# 6. HYBRID AI CASCADE (circuit breaker + latency + local-first routing)
+# ============================================================================
+AI_PROVIDER_NAMES = ("openrouter", "groq", "gemini", "nvidia_nim", "openai", "ollama")
+AI_STATS_LOCK = threading.Lock()
+AI_PROVIDER_STATS = {
+    p: {"calls": 0, "ok": 0, "fail": 0, "lastMs": 0, "lastError": "",
+        "cooldownUntil": 0.0, "consecutiveFails": 0, "lastOkAt": 0.0}
+    for p in AI_PROVIDER_NAMES
+}
+TRIVIAL_PROMPT_RE = re.compile(
+    r"^(hi|hey|hello|yo|thanks|thank you|good (morning|night|evening)|how are you|what'?s up|"
+    r"what time|what'?s the time|open |launch |close |play |pause|resume|stop|status)\b")
+
+
+def _ai_stats(prov: str) -> dict:
+    with AI_STATS_LOCK:
+        return dict(AI_PROVIDER_STATS.setdefault(prov, {
+            "calls": 0, "ok": 0, "fail": 0, "lastMs": 0, "lastError": "",
+            "cooldownUntil": 0.0, "consecutiveFails": 0, "lastOkAt": 0.0}))
+
+
+def _ai_provider_ready(prov: str) -> bool:
+    return time.time() >= float(_ai_stats(prov).get("cooldownUntil") or 0)
+
+
+def _ai_record_result(prov: str, ok: bool, ms: float, error: str = ""):
+    with AI_STATS_LOCK:
+        st = AI_PROVIDER_STATS.setdefault(prov, {})
+        st["calls"] = int(st.get("calls", 0)) + 1
+        st["lastMs"] = int(ms)
+        if ok:
+            st["ok"] = int(st.get("ok", 0)) + 1
+            st["consecutiveFails"] = 0
+            st["cooldownUntil"] = 0.0
+            st["lastError"] = ""
+            st["lastOkAt"] = time.time()
+        else:
+            st["fail"] = int(st.get("fail", 0)) + 1
+            fails = int(st.get("consecutiveFails", 0)) + 1
+            st["consecutiveFails"] = fails
+            st["lastError"] = str(error or "provider failed")[:200]
+            if fails >= 2:
+                st["cooldownUntil"] = time.time() + min(600, 30 * (2 ** min(5, fails - 2)))
+
+
+def ai_provider_report() -> dict:
+    report = {}
+    for prov in AI_PROVIDER_NAMES:
+        st = _ai_stats(prov)
+        cd = max(0, int(float(st.get("cooldownUntil") or 0) - time.time()))
+        report[prov] = {
+            "calls": st.get("calls", 0), "ok": st.get("ok", 0), "fail": st.get("fail", 0),
+            "lastMs": st.get("lastMs", 0),
+            "successRate": round(100.0 * st.get("ok", 0) / max(1, st.get("calls", 0)), 1),
+            "cooldownSec": cd, "ready": cd == 0,
+            "lastError": st.get("lastError", ""),
+        }
+    return report
+
 
 def is_ollama_port_open() -> bool:
     try:
@@ -720,25 +2451,35 @@ def is_ollama_port_open() -> bool:
     except Exception:
         return False
 
-def call_single_provider(prov: str, cfg: dict, full_msgs: list, system_prompt: str, messages: list, max_tokens=2400) -> tuple[bool, str, str]:
-    ua = {"User-Agent": "JarvisOS/18.0", "Content-Type": "application/json"}
+
+def call_single_provider(prov: str, cfg: dict, full_msgs: list, system_prompt: str,
+                         messages: list, max_tokens=2400) -> tuple:
+    if requests is None:
+        return False, "", ""
+    ua = {"User-Agent": "JarvisOS/19.0", "Content-Type": "application/json"}
     try:
         if prov == "openrouter" and cfg.get("openrouter_api_key"):
             key = clean_api_key(cfg["openrouter_api_key"])
-            headers = {**ua, "Authorization": f"Bearer {key}", "HTTP-Referer": "http://127.0.0.1:17780", "X-Title": "Jarvis"}
+            headers = {**ua, "Authorization": f"Bearer {key}",
+                       "HTTP-Referer": f"http://127.0.0.1:{API_PORT}", "X-Title": "Jarvis"}
             models_to_try = [
+                cfg.get("openrouter_model") or "deepseek/deepseek-chat",
                 "deepseek/deepseek-chat",
-                "anthropic/claude-3.5-sonnet",
                 "google/gemini-2.5-flash",
+                "anthropic/claude-3.5-sonnet",
                 "meta-llama/llama-3.3-70b-instruct",
                 "openai/gpt-4o",
-                "google/gemini-2.0-flash-001"
             ]
             for m_name in models_to_try:
+                if not m_name:
+                    continue
                 try:
-                    r = requests.post("https://openrouter.ai/api/v1/chat/completions", headers=headers, json={"model": m_name, "messages": full_msgs, "temperature": 0.35, "max_tokens": max_tokens}, timeout=12.0)
+                    r = requests.post("https://openrouter.ai/api/v1/chat/completions", headers=headers,
+                                      json={"model": m_name, "messages": full_msgs,
+                                            "temperature": 0.35, "max_tokens": max_tokens}, timeout=14.0)
                     if r.status_code == 200 and "choices" in r.json():
-                        txt = re.sub(r"<think>.*?</think>", "", r.json()["choices"][0]["message"]["content"], flags=re.DOTALL).strip()
+                        txt = re.sub(r"<think>.*?</think>", "", r.json()["choices"][0]["message"]["content"],
+                                     flags=re.DOTALL).strip()
                         if txt:
                             return True, txt, f"CLOUD // {m_name.split('/')[-1].upper()}"
                 except Exception:
@@ -746,191 +2487,400 @@ def call_single_provider(prov: str, cfg: dict, full_msgs: list, system_prompt: s
 
         elif prov == "groq" and cfg.get("groq_api_key"):
             key = clean_api_key(cfg["groq_api_key"])
-            r = requests.post("https://api.groq.com/openai/v1/chat/completions", headers={**ua, "Authorization": f"Bearer {key}"}, json={"model": "llama-3.3-70b-versatile", "messages": full_msgs, "temperature": 0.3, "max_tokens": max_tokens}, timeout=7.0)
+            r = requests.post("https://api.groq.com/openai/v1/chat/completions",
+                              headers={**ua, "Authorization": f"Bearer {key}"},
+                              json={"model": "llama-3.3-70b-versatile", "messages": full_msgs,
+                                    "temperature": 0.3, "max_tokens": max_tokens}, timeout=9.0)
             if r.status_code == 200 and "choices" in r.json():
                 return True, r.json()["choices"][0]["message"]["content"].strip(), "GROQ // LLAMA-3.3-70B"
 
         elif prov == "gemini" and cfg.get("gemini_api_key"):
             key = clean_api_key(cfg["gemini_api_key"])
-            gem_txt = f"System: {system_prompt}\n\n" + "\n".join([f"{m['role']}: {m['content']}" for m in messages])
-            for gm in ["gemini-2.5-flash", "gemini-2.0-flash"]:
-                r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/{gm}:generateContent?key={key}", headers=ua, json={"contents": [{"parts": [{"text": gem_txt}]}]}, timeout=8.0)
-                if r.status_code == 200 and "candidates" in r.json():
-                    return True, r.json()["candidates"][0]["content"]["parts"][0]["text"].strip(), f"GEMINI // {gm.upper()}"
+            gem_txt = f"System: {system_prompt}\n\n" + "\n".join(
+                [f"{m['role']}: {m['content']}" for m in messages])
+            for gm in ("gemini-2.5-flash", "gemini-2.0-flash"):
+                try:
+                    r = requests.post(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{gm}:generateContent?key={key}",
+                        headers=ua, json={"contents": [{"parts": [{"text": gem_txt}]}]}, timeout=10.0)
+                    if r.status_code == 200 and "candidates" in r.json():
+                        return (True, r.json()["candidates"][0]["content"]["parts"][0]["text"].strip(),
+                                f"GEMINI // {gm.upper()}")
+                except Exception:
+                    continue
 
         elif prov == "nvidia_nim" and cfg.get("nvidia_nim_key"):
             key = clean_api_key(cfg["nvidia_nim_key"])
-            r = requests.post("https://integrate.api.nvidia.com/v1/chat/completions", headers={**ua, "Authorization": f"Bearer {key}"}, json={"model": "nvidia/llama-3.1-nemotron-70b-instruct", "messages": full_msgs, "temperature": 0.35, "max_tokens": max_tokens}, timeout=9.0)
+            r = requests.post("https://integrate.api.nvidia.com/v1/chat/completions",
+                              headers={**ua, "Authorization": f"Bearer {key}"},
+                              json={"model": "nvidia/llama-3.1-nemotron-70b-instruct",
+                                    "messages": full_msgs, "temperature": 0.35, "max_tokens": max_tokens}, timeout=11.0)
             if r.status_code == 200 and "choices" in r.json():
                 return True, r.json()["choices"][0]["message"]["content"].strip(), "NVIDIA // NEMOTRON"
 
         elif prov == "openai" and cfg.get("openai_api_key"):
             key = clean_api_key(cfg["openai_api_key"])
-            r = requests.post("https://api.openai.com/v1/chat/completions", headers={**ua, "Authorization": f"Bearer {key}"}, json={"model": "gpt-4o", "messages": full_msgs, "temperature": 0.3, "max_tokens": max_tokens}, timeout=9.0)
+            r = requests.post("https://api.openai.com/v1/chat/completions",
+                              headers={**ua, "Authorization": f"Bearer {key}"},
+                              json={"model": "gpt-4o", "messages": full_msgs,
+                                    "temperature": 0.3, "max_tokens": max_tokens}, timeout=11.0)
             if r.status_code == 200 and "choices" in r.json():
                 return True, r.json()["choices"][0]["message"]["content"].strip(), "OPENAI // GPT-4O"
 
         elif prov == "ollama" and is_ollama_port_open():
             model_name = cfg.get("ollama_model") or "qwen2.5:7b"
-            r = requests.post(OLLAMA_URL, json={"model": model_name, "messages": full_msgs, "stream": False, "keep_alive": "24h"}, timeout=8.0)
+            r = requests.post(OLLAMA_URL, json={"model": model_name, "messages": full_msgs,
+                                                "stream": False, "keep_alive": "24h"}, timeout=30.0)
             if r.status_code == 200:
-                ans = re.sub(r"<think>.*?</think>", "", r.json().get("message", {}).get("content", ""), flags=re.DOTALL).strip()
-                if ans: return True, ans, f"LOCAL // {model_name.upper()}"
+                ans = re.sub(r"<think>.*?</think>", "", r.json().get("message", {}).get("content", ""),
+                             flags=re.DOTALL).strip()
+                if ans:
+                    return True, ans, f"LOCAL // {model_name.upper()}"
     except Exception:
         pass
     return False, "", ""
 
+
 def universal_agent_reach(query_or_url: str) -> str:
     q = (query_or_url or "").strip()
-    if not q: return ""
+    if not q:
+        return ""
     findings = []
     url_m = re.search(r"(https?://\S+)", q)
     if url_m:
         try:
-            req = urllib.request.Request(f"https://r.jina.ai/{url_m.group(1)}", headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=4.5) as resp:
+            req = urllib.request.Request(f"https://r.jina.ai/{url_m.group(1)}",
+                                         headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=5.0) as resp:
                 findings.append("[Webpage Content]:\n" + resp.read().decode("utf-8", errors="ignore")[:3200])
         except Exception:
             pass
         return "\n".join(findings)
 
-    clean_q = re.sub(r"\b(hey jarvis|jarvis|please|search|research|explain|tell me about)\b", "", q, flags=re.I).strip(" ?.,")[:80]
+    clean_q = re.sub(r"\b(hey jarvis|jarvis|please|search|research|explain|tell me about)\b", "", q,
+                     flags=re.I).strip(" ?.,")[:80]
     if clean_q:
         try:
             nq = urllib.parse.quote(clean_q)
-            req = urllib.request.Request(f"https://news.google.com/rss/search?q={nq}&hl=en-US&gl=US&ceid=US:en", headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=2.5) as resp:
+            req = urllib.request.Request(f"https://news.google.com/rss/search?q={nq}&hl=en-US&gl=US&ceid=US:en",
+                                         headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
                 for item in ET.fromstring(resp.read()).findall(".//item")[:4]:
                     t = item.findtext("title") or ""
-                    if t: findings.append(f"[Live News]: {t}")
+                    if t:
+                        findings.append(f"[Live News]: {t}")
         except Exception:
             pass
     return "\n".join(findings)[:2800]
 
-def query_smart_hybrid_llm(user_prompt: str, system_prompt: str, messages: list, force_cloud=True, mode_override="", max_tokens=2400) -> tuple[str, str]:
+
+def query_smart_hybrid_llm(user_prompt: str, system_prompt: str, messages: list,
+                           force_cloud=True, mode_override="", max_tokens=2400) -> tuple:
     cfg = load_ai_config()
-    tg_summary = " | ".join([f"{t['name']}: {t['messages'][-1]['text']}" for t in TELEGRAM_THREADS[:10] if t.get("messages")])
+    tg_summary = " | ".join([f"{t['name']}: {(t.get('messages') or [{}])[-1].get('text', '')}"
+                             for t in TELEGRAM_THREADS[:10] if t.get("messages")])
     full_sys = (
         f"{system_prompt}\n"
-        f"User Memory: {get_memory_context_string()}\n"
+        f"User Memory: {get_memory_context_string(user_prompt)}\n"
         f"Active Telegram Chats: {tg_summary}\n"
-        "CRITICAL RULE: Never introduce yourself with a generic greeting when given a task—immediately execute the task, solve the problem, or answer the question with deep, expert intelligence."
+        "CRITICAL RULE: Never introduce yourself with a generic greeting when given a task - "
+        "immediately execute the task, solve the problem, or answer the question with deep expert intelligence."
     )
     low = user_prompt.lower()
-    enriched = list(messages)
+    enriched = [dict(m) for m in messages]
 
-    if any(w in low for w in ["latest", "news", "price", "score", "weather", "today", "2026", "http://", "https://", "research", "who won"]):
+    if any(w in low for w in ["latest", "news", "price", "score", "weather", "today",
+                              "http://", "https://", "research", "who won"]):
         reach_ctx = universal_agent_reach(user_prompt)
         if reach_ctx and enriched:
-            last_m = dict(enriched[-1])
-            last_m["content"] = f"{last_m['content']}\n\n[LIVE WEB DATA]:\n{reach_ctx}"
-            enriched[-1] = last_m
+            enriched[-1]["content"] = f"{enriched[-1]['content']}\n\n[LIVE WEB DATA]:\n{reach_ctx}"
 
     full_msgs = [{"role": "system", "content": full_sys}] + enriched
-    cascade = ["openrouter", "groq", "gemini", "nvidia_nim", "openai", "ollama"]
-    if mode_override == "ollama":
-        cascade = ["ollama", "openrouter"]
+    default_order = ["openrouter", "groq", "gemini", "nvidia_nim", "openai", "ollama"]
+    configured = cfg.get("ai_provider_order")
+    if isinstance(configured, str):
+        configured = [x.strip() for x in configured.split(",") if x.strip()]
+    if isinstance(configured, list) and configured:
+        cascade = [p for p in configured if p in AI_PROVIDER_NAMES]
+        cascade += [p for p in default_order if p not in cascade]
+    else:
+        cascade = list(default_order)
+
+    prefer_local = bool(cfg.get("ai_prefer_local")) or str(mode_override).lower() in ("ollama", "local")
+    trivial = bool(TRIVIAL_PROMPT_RE.match(low.strip()))
+    if (prefer_local or trivial) and is_ollama_port_open():
+        cascade = ["ollama"] + [p for p in cascade if p != "ollama"]
+    if mode_override in ("cloud", "smart"):
+        cascade = [p for p in cascade if p != "ollama"] + ["ollama"]
 
     for prov in cascade:
-        ok, text, label = call_single_provider(prov, cfg, full_msgs, full_sys, enriched, max_tokens=max_tokens)
+        if not _ai_provider_ready(prov):
+            continue
+        started = time.time()
+        try:
+            ok, text, label = call_single_provider(prov, cfg, full_msgs, full_sys, enriched,
+                                                   max_tokens=max_tokens)
+        except Exception as e:
+            ok, text, label = False, "", ""
+            _ai_record_result(prov, False, (time.time() - started) * 1000, str(e))
+            continue
+        _ai_record_result(prov, bool(ok and text), (time.time() - started) * 1000,
+                          "" if (ok and text) else "no response / missing key")
         if ok and text:
             STATE["aiProviderBadge"] = label
+            STATE["aiLastProvider"] = prov
             return text, label
 
-    return "At your service, sir. All systems operational.", "HYBRID READY"
+    return "At your service, sir. Add an API key in the Vault tab (or start Ollama) and I will answer with full intelligence.", "HYBRID READY"
+
 
 # ============================================================================
-# 5. 6 SHORT-NAMED MASTER BOTS (ATLAS, NOVA, PRISM, QUANT, ORACLE, SOPHIA)
+# 7. SIX SPECIALIST BOTS + AUTOMATIC HANDOFF + LIVE PROGRESS
 # ============================================================================
 AGENT_COMMS_LOG = []
-TEAM_CHAT_HISTORIES = {k: [] for k in ["coding", "idea", "image", "finance", "research", "study"]}
-ACTIVE_BOT_STEERING = {k: [] for k in ["coding", "idea", "image", "finance", "research", "study"]}
+TEAM_IDS = ["coding", "idea", "image", "finance", "research", "study"]
+TEAM_CHAT_HISTORIES = {k: [] for k in TEAM_IDS}
+ACTIVE_BOT_STEERING = {k: [] for k in TEAM_IDS}
 BOT_PROGRESS = {
-    k: {"busy": False, "pct": 0, "stage": "Standby", "task": "", "lastOutput": ""}
-    for k in ["coding", "idea", "image", "finance", "research", "study"]
+    k: {"busy": False, "pct": 0, "target": 0, "stage": "Standby", "task": "",
+        "lastOutput": "", "startedAt": 0, "updatedAt": 0, "completed": 0}
+    for k in TEAM_IDS
 }
-LATEST_BUILD_HTML = "<!DOCTYPE html><html><body style='background:#03060E;color:#00F0FF;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;'><h1>ATLAS // 3D & Game Sandbox Ready — Ask ATLAS to build any 3D site or game!</h1></body></html>"
+LATEST_BUILD_HTML = (
+    "<!DOCTYPE html><html><body style='background:#03060E;color:#00F0FF;font-family:sans-serif;"
+    "display:flex;align-items:center;justify-content:center;height:100vh;'>"
+    "<h1>ATLAS // 3D &amp; Game Sandbox Ready - Ask ATLAS to build any 3D site or game!</h1>"
+    "</body></html>"
+)
 
 TEAM_BOTS = {
     "coding": {
-        "id": "coding",
-        "shortName": "ATLAS",
-        "botName": "ATLAS // 3D & Code Architect",
-        "color": "#00F0FF",
-        "voice": "en-US-ChristopherNeural",
-        "persona": "You are ATLAS, Matin's Principal 3D WebGL, Game Engine & Full-Stack Coding Bot. Never give generic introductions—always write complete, working code or technical architecture immediately.",
-        "subAgents": [("3D Architect", "Design 3D scene & physics."), ("Principal Engineer", "Write full HTML5/Three.js code."), ("QA Lead", "Verify controls & performance.")]
+        "id": "coding", "shortName": "ATLAS", "botName": "ATLAS // 3D & Code Architect",
+        "color": "#00F0FF", "voice": "en-US-ChristopherNeural", "skin": "dj",
+        "persona": ("You are ATLAS, Matin's Principal 3D WebGL, Game Engine & Full-Stack Coding Bot. "
+                    "Never give generic introductions - always write complete, working code or technical "
+                    "architecture immediately."),
+        "subAgents": [("3D Architect", "Design 3D scene & physics."),
+                      ("Principal Engineer", "Write full HTML5/Three.js code."),
+                      ("QA Lead", "Verify controls & performance.")],
     },
     "idea": {
-        "id": "idea",
-        "shortName": "NOVA",
-        "botName": "NOVA // Venture & Strategy",
-        "color": "#FACC15",
-        "voice": "en-US-GuyNeural",
-        "persona": "You are NOVA, Matin's Startup & Product Strategy Bot. Immediately deliver sharp, original product wedges, monetization models, and execution roadmaps.",
-        "subAgents": [("Strategist", "Formulate product wedges."), ("VC Critic", "Stress-test unit economics."), ("Director", "Deliver 30-60-90 day roadmap.")]
+        "id": "idea", "shortName": "NOVA", "botName": "NOVA // Venture & Strategy",
+        "color": "#FACC15", "voice": "en-US-GuyNeural", "skin": "crown",
+        "persona": ("You are NOVA, Matin's Startup & Product Strategy Bot. Immediately deliver sharp, "
+                    "original product wedges, monetization models, and execution roadmaps."),
+        "subAgents": [("Strategist", "Formulate product wedges."),
+                      ("VC Critic", "Stress-test unit economics."),
+                      ("Director", "Deliver 30-60-90 day roadmap.")],
     },
     "image": {
-        "id": "image",
-        "shortName": "PRISM",
-        "botName": "PRISM // 4K Visual Art",
-        "color": "#EC4899",
-        "voice": "en-GB-SoniaNeural",
+        "id": "image", "shortName": "PRISM", "botName": "PRISM // 4K Visual Art",
+        "color": "#EC4899", "voice": "en-GB-SoniaNeural", "skin": "wizard",
         "persona": "You are PRISM, Matin's Digital Art Director and Flux 4K Prompt Alchemist.",
-        "subAgents": [("Cinematographer", "Define lens & lighting."), ("Flux Alchemist", "Craft 4K diffusion prompt.")]
+        "subAgents": [("Cinematographer", "Define lens & lighting."),
+                      ("Flux Alchemist", "Craft 4K diffusion prompt.")],
     },
     "finance": {
-        "id": "finance",
-        "shortName": "QUANT",
-        "botName": "QUANT // Wall Street & Crypto",
-        "color": "#10B981",
-        "voice": "en-US-EricNeural",
-        "persona": "You are QUANT, Matin's Quantitative Hedge Fund Strategist analyzing macro liquidity, crypto, equities, valuation, and asymmetric setups.",
-        "subAgents": [("Macro Analyst", "Analyze market drivers."), ("Risk Modeler", "Evaluate valuation & risk."), ("CIO", "Deliver bull/base/bear thesis.")]
+        "id": "finance", "shortName": "QUANT", "botName": "QUANT // Wall Street & Crypto",
+        "color": "#10B981", "voice": "en-US-EricNeural", "skin": "tophat",
+        "persona": ("You are QUANT, Matin's Quantitative Hedge Fund Strategist analyzing macro liquidity, "
+                    "crypto, equities, valuation, and asymmetric setups."),
+        "subAgents": [("Macro Analyst", "Map liquidity & rates."),
+                      ("Risk Modeler", "Size positions & drawdown."),
+                      ("CIO", "Deliver the actionable trade plan.")],
     },
     "research": {
-        "id": "research",
-        "shortName": "ORACLE",
-        "botName": "ORACLE // Deep Web Intelligence",
-        "color": "#A855F7",
-        "voice": "en-AU-WilliamNeural",
-        "persona": "You are ORACLE, Matin's Principal Research Director with Universal Agent Reach across the web, papers, YouTube, and social media.",
-        "subAgents": [("Harvester", "Extract live web data."), ("Fact-Checker", "Verify claims."), ("Lead", "Compile executive briefing.")]
+        "id": "research", "shortName": "ORACLE", "botName": "ORACLE // Deep Web Intelligence",
+        "color": "#A855F7", "voice": "en-GB-RyanNeural", "skin": "detective",
+        "persona": ("You are ORACLE, Matin's Principal Research Director with Universal Agent Reach across "
+                    "the web, papers, YouTube, and social media."),
+        "subAgents": [("Harvester", "Collect primary sources."),
+                      ("Fact-Checker", "Cross-verify claims."),
+                      ("Lead", "Synthesize the intelligence brief.")],
     },
     "study": {
-        "id": "study",
-        "shortName": "SOPHIA",
-        "botName": "SOPHIA // Feynman Professor",
-        "color": "#3B82F6",
-        "voice": "en-GB-LibbyNeural",
-        "persona": "You are SOPHIA, Matin's MIT/Oxford Professor Bot who teaches advanced math, physics, CS, or science from first principles with crystal clarity.",
-        "subAgents": [("Lecturer", "Derive core theory."), ("Intuition Builder", "Create real-world analogy."), ("Quizmaster", "Provide 2 active-recall questions.")]
-    }
+        "id": "study", "shortName": "SOPHIA", "botName": "SOPHIA // Feynman Professor",
+        "color": "#3B82F6", "voice": "en-GB-SoniaNeural", "skin": "halo",
+        "persona": ("You are SOPHIA, Matin's MIT/Oxford Professor Bot who teaches advanced math, physics, "
+                    "CS, or science from first principles with crystal clarity."),
+        "subAgents": [("Lecturer", "Derive core theory."),
+                      ("Intuition Builder", "Create real-world analogy."),
+                      ("Quizmaster", "Provide 2 active-recall questions.")],
+    },
 }
 
+STATE["botHistories"] = TEAM_CHAT_HISTORIES
+STATE["botProgress"] = BOT_PROGRESS
+
+# Auto-handoff intents: the first matching rule wins.
+HANDOFF_RULES = [
+    ("coding", [r"\b(build|code|coding|program|script|website|web ?app|landing page|game|three\.?js|shader|"
+                r"python|javascript|typescript|react|node|api|backend|frontend|html|css|bug|debug|refactor|"
+                r"app|dashboard|deploy|electron)\b"]),
+    ("image", [r"\b(image|art|artwork|draw|paint|paint me|logo|wallpaper|thumbnail|poster|illustration|"
+               r"render|diffusion|midjourney|design a cover|photo of|4k art|concept art)\b"]),
+    ("finance", [r"\b(stock|stocks|crypto|bitcoin|btc|eth|solana|market|markets|portfolio|invest|investing|"
+                 r"trade|trading|nasdaq|s&p|forex|options|valuation|hedge|earnings|interest rate)\b"]),
+    ("study", [r"\b(teach|tutor|explain|derive|prove|homework|exam|quiz|revise|learn|study|"
+               r"math|physics|chemistry|biology|calculus|algebra|geometry|algorithm|thesis)\b"]),
+    ("idea", [r"\b(startup|business|venture|pitch|monetiz|monetize|product strategy|saas|market fit|"
+              r"business model|mvp|investor|revenue|brand)\b"]),
+    ("research", [r"\b(research|paper|papers|find out|look up|who is|what is the latest|news about|"
+                  r"compare|sources|cite|investigate|deep dive|latest on)\b"]),
+]
+
+HANDOFF_BLOCKERS = re.compile(
+    r"^\s*(hi|hey|hello|yo|sup|thanks|thank you|ok|okay|stop|cancel|pause|resume|"
+    r"switch|come back|jarvis)\b", re.I)
+
+
+def detect_specialist(text: str):
+    """Return (team_id, matched_keyword) when a task should be handed to a specialist bot."""
+    low = (text or "").lower()
+    if len(low.strip()) < 6 or HANDOFF_BLOCKERS.match(low):
+        return None
+    # Explicit mention always wins.
+    for tid, bot in TEAM_BOTS.items():
+        if re.search(rf"\b{bot['shortName'].lower()}\b", low):
+            return tid, bot["shortName"]
+    for tid, patterns in HANDOFF_RULES:
+        for pat in patterns:
+            m = re.search(pat, low)
+            if m:
+                return tid, m.group(0)
+    return None
+
+
+BOT_CANCEL = set()
+BOT_STATE_FILE = os.path.join(STORAGE_DIR, "bot_state.json")
+
+
+def save_bot_state():
+    """Persist bot progress so a restart does not wipe mission status."""
+    try:
+        write_json(BOT_STATE_FILE, {
+            "progress": {k: dict(v) for k, v in BOT_PROGRESS.items()},
+            "histories": {k: (v or [])[-12:] for k, v in TEAM_CHAT_HISTORIES.items()},
+            "savedAt": int(time.time() * 1000),
+        })
+    except Exception:
+        pass
+
+
+def load_bot_state():
+    data = read_json(BOT_STATE_FILE, None)
+    if not isinstance(data, dict):
+        return
+    try:
+        for team_id, stored in (data.get("progress") or {}).items():
+            if team_id in BOT_PROGRESS and isinstance(stored, dict):
+                BOT_PROGRESS[team_id].update({k: stored[k] for k in
+                                              ("task", "lastOutput", "completed", "stage", "pct", "target")
+                                              if k in stored})
+                BOT_PROGRESS[team_id]["busy"] = False
+        for team_id, history in (data.get("histories") or {}).items():
+            if team_id in TEAM_CHAT_HISTORIES and isinstance(history, list):
+                TEAM_CHAT_HISTORIES[team_id] = history[-12:]
+        STATE["botProgress"] = dict(BOT_PROGRESS)
+    except Exception as e:
+        log_msg("bot state restore note: %s" % e)
+
+
+def bot_cancelled(team_id: str) -> bool:
+    return team_id in BOT_CANCEL
+
+
+def set_bot_progress(team_id: str, busy: bool, pct: int, stage: str, task: str = None):
+    bot = BOT_PROGRESS.get(team_id)
+    if not bot:
+        return
+    bot["busy"] = bool(busy)
+    bot["target"] = max(0, min(100, int(pct)))
+    bot["stage"] = stage
+    bot["updatedAt"] = int(time.time() * 1000)
+    if task is not None:
+        bot["task"] = task
+    if busy:
+        if not bot.get("startedAt"):
+            bot["startedAt"] = time.time()
+        if bot["pct"] > bot["target"]:
+            bot["pct"] = bot["target"]
+    else:
+        bot["pct"] = bot["target"]
+        bot["startedAt"] = 0
+        if int(pct) >= 100:
+            bot["completed"] = int(bot.get("completed", 0)) + 1
+    STATE["botProgress"] = dict(BOT_PROGRESS)
+
+
+def bot_progress_worker():
+    """Eases every busy bot's percentage toward its current stage target (live progress)."""
+    while True:
+        time.sleep(0.5)
+        try:
+            changed = False
+            for tid, b in BOT_PROGRESS.items():
+                if b.get("busy") and b["pct"] < b.get("target", 0):
+                    # Ease toward the stage target so the HUD always shows live percentages.
+                    gap = b["target"] - b["pct"]
+                    b["pct"] = min(b["target"], b["pct"] + max(1, gap // 6))
+                    b["updatedAt"] = int(time.time() * 1000)
+                    changed = True
+            if changed:
+                STATE["botProgress"] = dict(BOT_PROGRESS)
+        except Exception:
+            pass
+
+
+def bot_elapsed(team_id: str) -> int:
+    started = BOT_PROGRESS.get(team_id, {}).get("startedAt") or 0
+    return int(time.time() - started) if started else 0
+
+
 def extract_html_if_present(text: str) -> str:
-    m = re.search(r"```(?:html)?\s*\n(<!DOCTYPE html[\s\S]*?</html>)\s*```", text, re.I)
-    if m: return m.group(1).strip()
-    idx = text.lower().find("<!doctype html")
-    if idx != -1 and "</html>" in text.lower():
-        return text[idx : text.lower().rfind("</html>") + 7].strip()
+    m = re.search(r"`{3}(?:html)?\s*\n(<!DOCTYPE html[\s\S]*?</html>)\s*`{3}", text, re.I)
+    if m:
+        return m.group(1).strip()
+    low = text.lower()
+    idx = low.find("<!doctype html")
+    if idx != -1 and "</html>" in low:
+        return text[idx: low.rfind("</html>") + 7].strip()
     return ""
 
-def set_bot_progress(team_id: str, busy: bool, pct: int, stage: str):
-    BOT_PROGRESS[team_id]["busy"] = busy
-    BOT_PROGRESS[team_id]["pct"] = pct
-    BOT_PROGRESS[team_id]["stage"] = stage
-    STATE["botProgress"] = dict(BOT_PROGRESS)
+
+def _push_agent_step(agent_name: str, model_lbl: str, text: str,
+                     html_prev: str = "", img_url: str = "", team_id: str = None):
+    global AGENT_COMMS_LOG
+    if team_id not in TEAM_BOTS:
+        agent_low = str(agent_name or "").lower()
+        team_id = next((tid for tid, b in TEAM_BOTS.items()
+                        if b["shortName"].lower() in agent_low), "coding")
+    bot = TEAM_BOTS[team_id]
+    entry = {
+        "ts": time.strftime("%H:%M:%S"), "teamId": team_id, "team": bot["botName"],
+        "color": bot["color"], "agent": agent_name, "model": model_lbl, "text": text,
+    }
+    AGENT_COMMS_LOG.append(entry)
+    AGENT_COMMS_LOG = AGENT_COMMS_LOG[-60:]
+    STATE["agentComms"] = AGENT_COMMS_LOG[-24:]
+    TEAM_CHAT_HISTORIES.setdefault(team_id, []).append({
+        "role": "assistant", "agent": agent_name, "model": model_lbl, "content": text,
+        "htmlPreview": html_prev, "imageUrl": img_url, "ts": entry["ts"],
+    })
+    STATE["botHistories"] = TEAM_CHAT_HISTORIES
+
 
 def interact_with_active_bot(team_id: str, user_msg: str) -> str:
     bot = TEAM_BOTS.get(team_id, TEAM_BOTS["coding"])
     prog = BOT_PROGRESS.get(team_id, {})
-    low = user_msg.lower()
+    low = (user_msg or "").lower()
 
-    if any(k in low for k in ["how much", "progress", "status", "are you done", "how far", "what step", "report"]):
+    if any(k in low for k in ["how much", "progress", "status", "are you done", "how far",
+                              "what step", "report", "percentage", "percent"]):
         if prog.get("busy"):
-            rep = f"{bot['shortName']}: I am at {prog['pct']}% completion ({prog['stage']}), sir."
-        elif prog.get("pct") == 100:
+            rep = (f"{bot['shortName']}: {prog.get('pct', 0)}% complete - {prog.get('stage')} "
+                   f"({bot_elapsed(team_id)}s elapsed), sir.")
+        elif int(prog.get("pct", 0)) >= 100:
             rep = f"{bot['shortName']}: Mission is 100% complete, sir. Ready for your next instruction."
         else:
             rep = f"{bot['shortName']} standing by, sir."
@@ -940,73 +2890,152 @@ def interact_with_active_bot(team_id: str, user_msg: str) -> str:
 
     if prog.get("busy"):
         ACTIVE_BOT_STEERING.setdefault(team_id, []).append(user_msg)
-        steer_entry = {"ts": time.strftime("%H:%M:%S"), "team": bot["botName"], "color": "#FACC15", "agent": f"{bot['shortName']} // LIVE STEERING", "model": "MID-FLIGHT OVERRIDE", "text": f"Adapting live to: \"{user_msg}\""}
-        AGENT_COMMS_LOG.append(steer_entry)
+        AGENT_COMMS_LOG.append({
+            "ts": time.strftime("%H:%M:%S"), "teamId": team_id, "team": bot["botName"],
+            "color": "#FACC15", "agent": f"{bot['shortName']} // LIVE STEERING",
+            "model": "MID-FLIGHT OVERRIDE", "text": f"Adapting live to: \"{user_msg}\"",
+        })
         STATE["agentComms"] = AGENT_COMMS_LOG[-24:]
-        TEAM_CHAT_HISTORIES.setdefault(team_id, []).append({"role": "user", "content": f"[Live Steering]: {user_msg}"})
-        rep = f"{bot['shortName']} copy that! Adapting work at {prog['pct']}% to include: {user_msg}."
+        TEAM_CHAT_HISTORIES.setdefault(team_id, []).append(
+            {"role": "user", "content": f"[Live Steering]: {user_msg}"})
+        STATE["botHistories"] = TEAM_CHAT_HISTORIES
+        rep = f"{bot['shortName']} copy that. Adapting work at {prog.get('pct', 0)}% to include: {user_msg}."
         STATE["reply"] = rep
         speak_async(rep, bot["voice"])
         return rep
 
-    threading.Thread(target=run_team_bot_mission, args=(team_id, user_msg, "smart", False, "hd", "Cyberpunk Neon", True), daemon=True).start()
+    threading.Thread(
+        target=run_team_bot_mission,
+        args=(team_id, user_msg, "smart", False, "hd", "Cyberpunk Neon", True),
+        daemon=True,
+    ).start()
     rep = f"{bot['shortName']} executing your task now, sir."
     STATE["reply"] = rep
     speak_async(rep, bot["voice"])
     return rep
 
-def run_team_bot_mission(team_id: str, user_msg: str, exec_mode="smart", run_sub_swarm=False, img_quality="hd", img_style="Cyberpunk Neon", speak_out=True) -> dict:
-    global AGENT_COMMS_LOG, LATEST_BUILD_HTML
+
+def dispatch_specialist(team_id: str, prompt: str, reason: str = "", announce: bool = True) -> str:
+    """Hand a task to a specialist bot and swap the HUD persona without blocking Jarvis."""
+    team_id = team_id if team_id in TEAM_BOTS else "coding"
+    bot = TEAM_BOTS[team_id]
+    STATE["activePersona"] = team_id
+    STATE["activeBotLink"] = team_id
+    STATE["botHandoff"] = {
+        "team": team_id, "bot": bot["shortName"], "reason": reason,
+        "task": prompt[:180], "ts": int(time.time() * 1000),
+    }
+    set_bot_progress(team_id, False, BOT_PROGRESS[team_id].get("pct", 0), "Handoff accepted from Jarvis", prompt)
+    threading.Thread(
+        target=run_team_bot_mission,
+        args=(team_id, prompt, "smart", False, "hd", "Cyberpunk Neon", announce),
+        daemon=True,
+    ).start()
+    ack = (f"Handing this to {bot['shortName']} ({bot['botName'].split('//')[1].strip() if '//' in bot['botName'] else 'specialist'}), sir. "
+           f"Say 'back to Jarvis' any time - {bot['shortName']} keeps working in the background.")
+    STATE["reply"] = ack
+    if announce:
+        speak_async(ack, DEFAULT_VOICE)
+    return ack
+
+
+def switch_persona(target: str) -> str:
+    target = (target or "jarvis").lower()
+    if target in TEAM_BOTS:
+        STATE["activePersona"] = target
+        STATE["activeBotLink"] = target
+        msg = f"Direct comms linked to {TEAM_BOTS[target]['shortName']}, sir."
+    else:
+        STATE["activePersona"] = "jarvis"
+        STATE["activeBotLink"] = ""
+        busy = [TEAM_BOTS[t]["shortName"] for t in TEAM_IDS if BOT_PROGRESS[t].get("busy")]
+        if busy:
+            msg = (f"Switched comms back to J.A.R.V.I.S. Master Mind. "
+                   f"{', '.join(busy)} continues in the background, sir.")
+        else:
+            msg = "Switched comms to J.A.R.V.I.S. Master Mind, sir."
+    STATE["reply"] = msg
+    return msg
+
+
+class BotCancelled(Exception):
+    """Raised inside a mission when the user asks the specialist to stop."""
+
+
+def _check_cancel(team_id: str):
+    if team_id in BOT_CANCEL:
+        BOT_CANCEL.discard(team_id)
+        raise BotCancelled(team_id)
+
+
+def run_team_bot_mission(team_id: str, user_msg: str, exec_mode="smart", run_sub_swarm=False,
+                         img_quality="hd", img_style="Cyberpunk Neon", speak_out=True) -> dict:
+    global LATEST_BUILD_HTML
     bot = TEAM_BOTS.get(team_id, TEAM_BOTS["coding"])
     hist = TEAM_CHAT_HISTORIES.setdefault(team_id, [])
 
-    if BOT_PROGRESS[team_id]["busy"]:
+    if BOT_PROGRESS[team_id]["busy"] and BOT_PROGRESS[team_id].get("task") != user_msg:
         interact_with_active_bot(team_id, user_msg)
-        return {"ok": True, "steered": True, "bot": bot, "history": hist[-18:], "comms": AGENT_COMMS_LOG[-24:]}
+        return {"ok": True, "steered": True, "bot": bot, "history": hist[-18:],
+                "comms": AGENT_COMMS_LOG[-24:]}
 
     ACTIVE_BOT_STEERING[team_id] = []
-    hist.append({"role": "user", "content": user_msg})
-    set_bot_progress(team_id, True, 20, "Analyzing & Gathering Intelligence")
-
-    def push_step(agent_name, model_lbl, text, html_prev="", img_url=""):
-        entry = {"ts": time.strftime("%H:%M:%S"), "teamId": team_id, "team": bot["botName"], "color": bot["color"], "agent": agent_name, "model": model_lbl, "text": text}
-        AGENT_COMMS_LOG.append(entry)
-        STATE["agentComms"] = AGENT_COMMS_LOG[-24:]
-        hist.append({"role": "assistant", "agent": agent_name, "model": model_lbl, "content": text, "htmlPreview": html_prev, "imageUrl": img_url})
-        STATE["botHistories"] = TEAM_CHAT_HISTORIES
+    hist.append({"role": "user", "content": user_msg, "ts": time.strftime("%H:%M:%S")})
+    STATE["botHistories"] = TEAM_CHAT_HISTORIES
+    set_bot_progress(team_id, True, 12, "Analyzing & Gathering Intelligence", user_msg)
+    save_bot_state()
 
     try:
+        _check_cancel(team_id)
         if team_id == "image":
-            set_bot_progress(team_id, True, 50, "Crafting 4K Diffusion Prompt")
-            alch_sys = f"{bot['persona']} Output ONLY a vivid, comma-separated English prompt (max 55 words) for Flux 4K."
-            enhanced, m_lbl = query_smart_hybrid_llm(user_msg, alch_sys, [{"role": "user", "content": f"Style: {img_style}. Subject: {user_msg}"}], force_cloud=True)
+            set_bot_progress(team_id, True, 40, "Crafting 4K Diffusion Prompt")
+            alch_sys = (f"{bot['persona']} Output ONLY a vivid, comma-separated English prompt "
+                        "(max 55 words) for Flux 4K.")
+            _check_cancel(team_id)
+            enhanced, m_lbl = query_smart_hybrid_llm(
+                user_msg, alch_sys,
+                [{"role": "user", "content": f"Style: {img_style}. Subject: {user_msg}"}])
             if ACTIVE_BOT_STEERING.get(team_id):
                 enhanced += ", " + ", ".join(ACTIVE_BOT_STEERING[team_id])
-            enhanced = re.sub(r'["\n\r]', ' ', enhanced or f"{user_msg}, {img_style}, 8k masterpiece").strip()
+            enhanced = re.sub(r'["\n\r]', " ", enhanced or f"{user_msg}, {img_style}, 8k masterpiece").strip()
             set_bot_progress(team_id, True, 85, "Rendering 4K Artwork")
             dims = {"draft": (512, 512), "hd": (1024, 1024), "ultra": (1536, 1536)}.get(img_quality, (1024, 1024))
             seed = int(time.time()) % 999999
-            img_url = f"https://image.pollinations.ai/prompt/{urllib.parse.quote(enhanced + ', ' + img_style)}?width={dims[0]}&height={dims[1]}&seed={seed}&nologo=true&model=flux"
+            img_url = (f"https://image.pollinations.ai/prompt/{urllib.parse.quote(enhanced + ', ' + img_style)}"
+                       f"?width={dims[0]}&height={dims[1]}&seed={seed}&nologo=true&model=flux")
             reply_txt = f"Rendered {img_quality.upper()} ({dims[0]}x{dims[1]}) artwork.\nPrompt: {enhanced}"
-            push_step("PRISM • Flux 4K Engine", m_lbl, reply_txt, img_url=img_url)
+            _push_agent_step("PRISM - Flux 4K Engine", m_lbl, reply_txt, img_url=img_url, team_id=team_id)
             set_bot_progress(team_id, False, 100, "Complete")
-            STATE["reply"] = f"PRISM: Artwork rendered, sir."
-            if speak_out: speak_async(STATE["reply"], bot["voice"])
-            return {"ok": True, "bot": bot, "reply": reply_txt, "imageUrl": img_url, "history": hist[-18:], "comms": AGENT_COMMS_LOG[-24:]}
+            STATE["reply"] = "PRISM: Artwork rendered, sir."
+            if speak_out:
+                speak_async(STATE["reply"], bot["voice"])
+            return {"ok": True, "bot": bot, "reply": reply_txt, "imageUrl": img_url,
+                    "history": hist[-18:], "comms": AGENT_COMMS_LOG[-24:]}
 
         low_msg = user_msg.lower()
-        wants_build = team_id == "coding" and any(k in low_msg for k in ["3d", "landing page", "website", "game", "build", "create", "design", "app", "three.js", "shader", "arcade", "play"])
+        wants_build = team_id == "coding" and any(
+            k in low_msg for k in ["3d", "landing page", "website", "game", "build", "create",
+                                   "design", "app", "three.js", "shader", "arcade", "play", "dashboard"])
         if wants_build:
             set_bot_progress(team_id, True, 45, "Writing Three.js 3D / 60FPS Game Code")
-            push_step("ATLAS • Principal Engineer", "COMPILING", f"Building complete interactive HTML5 + Three.js 3D / Game for '{user_msg}'...")
-            steer_extra = ("\nLIVE USER MODIFICATIONS: " + " | ".join(ACTIVE_BOT_STEERING[team_id])) if ACTIVE_BOT_STEERING.get(team_id) else ""
+            _push_agent_step("ATLAS - Principal Engineer", "COMPILING",
+                             f"Building complete interactive HTML5 + Three.js 3D / Game for '{user_msg}'...",
+                             team_id=team_id)
+            steer_extra = ("\nLIVE USER MODIFICATIONS: " + " | ".join(ACTIVE_BOT_STEERING[team_id])
+                           if ACTIVE_BOT_STEERING.get(team_id) else "")
             build_sys = (
                 f"{bot['persona']}\n"
-                "Write a COMPLETE, single-file HTML5 application (`<!DOCTYPE html><html>...</html>`) inside ```html ... ```.\n"
-                "- For 3D Landing Pages: include `<script src=\"https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js\"></script>` and `<script src=\"https://cdn.tailwindcss.com\"></script>`. Build an interactive Three.js 3D canvas background behind glassmorphic hero cards and glowing CTAs.\n"
-                "- For Games: build a 60FPS playable game with WASD/Arrow/Mouse controls, particle explosions, score HUD, and Restart button."
+                "Write a COMPLETE, single-file HTML5 application (`<!DOCTYPE html><html>...</html>`) inside a html code block.\n"
+                "- For 3D Landing Pages: include `<script src=\"https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js\"></script>` "
+                "and `<script src=\"https://cdn.tailwindcss.com\"></script>`. Build an interactive Three.js 3D canvas "
+                "background behind glassmorphic hero cards and glowing CTAs.\n"
+                "- For Games: build a 60FPS playable game with WASD/Arrow/Mouse controls, particle explosions, "
+                "score HUD, and Restart button."
             )
-            raw_out, m_used = query_smart_hybrid_llm(user_msg + steer_extra, build_sys, [{"role": "user", "content": f"Build complete runnable HTML5 code now for: {user_msg}{steer_extra}"}], force_cloud=True, max_tokens=3200)
+            raw_out, m_used = query_smart_hybrid_llm(
+                user_msg + steer_extra, build_sys,
+                [{"role": "user", "content": f"Build complete runnable HTML5 code now for: {user_msg}{steer_extra}"}],
+                max_tokens=3200)
             set_bot_progress(team_id, True, 90, "Mounting Live Sandbox")
             html_code = extract_html_if_present(raw_out)
             saved_path = ""
@@ -1014,57 +3043,485 @@ def run_team_bot_mission(team_id: str, user_msg: str, exec_mode="smart", run_sub
                 LATEST_BUILD_HTML = html_code
                 fname = f"atlas_{int(time.time())}.html"
                 saved_path = os.path.join(CREATIONS_DIR, fname)
-                with open(saved_path, "w", encoding="utf-8") as f: f.write(html_code)
-                summary_txt = f"Interactive 3D / Game Build Compiled ({len(html_code)} bytes) & mounted in live preview and at http://127.0.0.1:17779!"
-                push_step("ATLAS • Principal Engineer", m_used, summary_txt, html_prev=html_code)
+                try:
+                    with open(saved_path, "w", encoding="utf-8") as f:
+                        f.write(html_code)
+                except Exception:
+                    pass
+                summary_txt = (f"Interactive 3D / Game Build Compiled ({len(html_code)} bytes) and mounted "
+                               f"in the live preview (http://127.0.0.1:{API_PORT}/studio).")
+                _push_agent_step("ATLAS - Principal Engineer", m_used, summary_txt, html_prev=html_code, team_id=team_id)
             else:
-                push_step("ATLAS • Principal Engineer", m_used, raw_out)
+                _push_agent_step("ATLAS - Principal Engineer", m_used, raw_out, team_id=team_id)
             set_bot_progress(team_id, False, 100, "Complete")
-            STATE["reply"] = f"ATLAS: Interactive 3D build is live in the viewport, sir."
-            if speak_out: speak_async(STATE["reply"], bot["voice"])
-            return {"ok": True, "bot": bot, "reply": raw_out, "htmlPreview": html_code, "savedPath": saved_path, "history": hist[-18:], "comms": AGENT_COMMS_LOG[-24:]}
+            STATE["reply"] = "ATLAS: Interactive 3D build is live in the viewport, sir."
+            if speak_out:
+                speak_async(STATE["reply"], bot["voice"])
+            return {"ok": True, "bot": bot, "reply": raw_out, "htmlPreview": html_code,
+                    "savedPath": saved_path, "history": hist[-18:], "comms": AGENT_COMMS_LOG[-24:]}
 
-        set_bot_progress(team_id, True, 60, f"Synthesizing {bot['shortName']} Master Solution")
-        steer_extra = ("\nLIVE USER STEERING: " + " | ".join(ACTIVE_BOT_STEERING[team_id])) if ACTIVE_BOT_STEERING.get(team_id) else ""
+        set_bot_progress(team_id, True, 65, f"Synthesizing {bot['shortName']} Master Solution")
+        steer_extra = ("\nLIVE USER STEERING: " + " | ".join(ACTIVE_BOT_STEERING[team_id])
+                       if ACTIVE_BOT_STEERING.get(team_id) else "")
         sys_p = (
-            f"{bot['persona']} Execute the user's request directly and thoroughly (do NOT just introduce yourself!). "
+            f"{bot['persona']} Execute the user's request directly and thoroughly (do NOT just introduce yourself). "
             "Cover all key angles with concrete facts, numbers, code, or strategy:"
         )
-        out_txt, m_used = query_smart_hybrid_llm(user_msg + steer_extra, sys_p, hist[-6:] + [{"role": "user", "content": user_msg + steer_extra}], force_cloud=True, mode_override=exec_mode)
+        _check_cancel(team_id)
+        out_txt, m_used = query_smart_hybrid_llm(
+            user_msg + steer_extra, sys_p,
+            hist[-6:] + [{"role": "user", "content": user_msg + steer_extra}],
+            mode_override=exec_mode)
         out_txt = out_txt or "Task complete, sir."
-        push_step(bot["shortName"], m_used, out_txt)
+        set_bot_progress(team_id, True, 92, "Final verification & delivery")
+        _push_agent_step(bot["shortName"], m_used, out_txt, team_id=team_id)
         set_bot_progress(team_id, False, 100, "Complete")
         short_spoken = re.sub(r"[*`#_\-]", "", out_txt).split("\n")[0][:180]
         STATE["reply"] = f"{bot['shortName']}: {short_spoken}"
         if speak_out:
             speak_async(short_spoken, bot["voice"])
-        return {"ok": True, "bot": bot, "reply": out_txt, "history": hist[-18:], "comms": AGENT_COMMS_LOG[-24:]}
+        return {"ok": True, "bot": bot, "reply": out_txt, "history": hist[-18:],
+                "comms": AGENT_COMMS_LOG[-24:]}
+    except BotCancelled:
+        cancel_msg = f"{bot['shortName']} mission cancelled, sir. No further tokens will be spent."
+        BOT_PROGRESS[team_id]["stage"] = "Cancelled"
+        BOT_PROGRESS[team_id]["target"] = 0
+        STATE["reply"] = cancel_msg
+        log_msg(cancel_msg)
+        audit("bots.cancel", team_id, "done")
+        save_bot_state()
+        return {"ok": False, "cancelled": True, "bot": bot, "reply": cancel_msg,
+                "history": hist[-18:], "comms": AGENT_COMMS_LOG[-24:]}
+    except Exception as e:
+        log_msg(f"Bot mission error ({team_id}): {e}")
+        _push_agent_step(bot["shortName"], "ERROR", f"Mission interrupted: {e}", team_id=team_id)
+        STATE["reply"] = f"{bot['shortName']} hit an error, sir: {e}"
+        return {"ok": False, "error": str(e), "bot": bot, "history": hist[-18:]}
     finally:
         BOT_PROGRESS[team_id]["busy"] = False
+        BOT_PROGRESS[team_id]["target"] = 100
+        BOT_PROGRESS[team_id]["pct"] = 100
+        BOT_PROGRESS[team_id]["startedAt"] = 0
         STATE["botProgress"] = dict(BOT_PROGRESS)
+        save_bot_state()
 
-defjarvis_auto_reply = jarvis_auto_reply_telegram
+
+def report_bot_progress() -> str:
+    busy = [tid for tid in TEAM_IDS if BOT_PROGRESS[tid].get("busy")]
+    if busy:
+        parts = []
+        for tid in busy:
+            b = BOT_PROGRESS[tid]
+            parts.append(f"{TEAM_BOTS[tid]['shortName']} {b['pct']}% - {b['stage']} ({bot_elapsed(tid)}s)")
+        return "Live bot progress, sir: " + " | ".join(parts)
+    done = [tid for tid in TEAM_IDS if int(BOT_PROGRESS[tid].get("pct", 0)) >= 100]
+    if done:
+        return ("All missions complete, sir: "
+                + ", ".join(f"{TEAM_BOTS[t]['shortName']} 100%" for t in done) + ".")
+    return "All six specialist bots are standing by, sir. No missions in flight."
+
 
 # ============================================================================
-# 6. FASTAPI ENDPOINTS (TELEGRAM QR + PHONE AUTH, GITHUB SYNC & ARENA AI)
+# 8. JARVIS COMMAND ROUTER (voice, HUD chat, Telegram commands)
 # ============================================================================
-api = FastAPI()
-api.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+_BRAIN_ROUTER = None
+_BRAIN_TRIED = False
+
+
+def _get_brain_router():
+    global _BRAIN_ROUTER, _BRAIN_TRIED
+    if _BRAIN_TRIED:
+        return _BRAIN_ROUTER
+    _BRAIN_TRIED = True
+    try:
+        if PROJECT_ROOT not in sys.path:
+            sys.path.insert(0, PROJECT_ROOT)
+        if PROJECT_ROOT + os.sep + "core" not in sys.path:
+            sys.path.insert(0, PROJECT_ROOT + os.sep + "core")
+        try:
+            import planner_engine  # noqa: F401  (brain expects this on sys.path)
+        except Exception as planner_err:
+            # Keep system control alive even if the planner vault crypto is unavailable.
+            import types
+            _planner_reason = str(planner_err)
+            stub = types.ModuleType("planner_engine")
+            stub.mutate_vault = lambda payload, _reason=_planner_reason: (
+                False, f"Planner vault offline ({_reason}).", {})
+            stub.sync_vault = lambda: {"tasks": [], "eventsToday": []}
+            sys.modules["planner_engine"] = stub
+            log_msg(f"Planner engine stub installed: {_planner_reason}")
+        from core.brain import route_intent
+        _BRAIN_ROUTER = route_intent
+        log_msg("Brain intent router linked.")
+    except Exception as e:
+        log_msg(f"Brain router unavailable ({e}); using server-side routing.")
+        _BRAIN_ROUTER = None
+    return _BRAIN_ROUTER
+
+
+def _fast_llm_reply(prompt: str) -> str:
+    sys_p = ("You are J.A.R.V.I.S., Matin's calm British AI butler and operating system mind. "
+             "Answer directly, precisely and briefly (2-5 sentences). Address him as 'sir'.")
+    out, _label = query_smart_hybrid_llm(prompt, sys_p, [{"role": "user", "content": prompt}], max_tokens=700)
+    return out
+
+
+def _focus_voice_control(low: str):
+    """Handle spoken focus commands. Returns a reply string or None."""
+    if re.search(r"\b(stop|end|cancel|exit|kill|deactivate)\b.{0,18}\bfocus\b", low) or \
+       re.search(r"\bfocus\b.{0,12}\b(off|stop|end)\b", low):
+        control_focus_timer("stop")
+        return "Focus Mode deactivated. Notifications and apps unlocked, sir."
+
+    if re.search(r"\bfocus\b.{0,20}\b(pause|hold)\b", low) or "pause focus" in low:
+        control_focus_timer("pause")
+        return STATE["reply"]
+
+    if re.search(r"(how (long|much)|time).{0,24}(focus|left|remaining)", low) or "focus status" in low:
+        if not FOCUS_STATE.get("active"):
+            return f"No focus session is running, sir. {FOCUS_STATE.get('sessionsCompleted', 0)} sessions completed so far."
+        m, s = divmod(int(FOCUS_STATE.get("remainingSec", 0)), 60)
+        return (f"{m} minutes {s} seconds left of your {FOCUS_STATE['label']} session on "
+                f"'{FOCUS_STATE['goal']}'. {FOCUS_STATE.get('blockedCount', 0)} distractions blocked.")
+
+    if re.search(r"\b(shield|focus)\s+(level|mode)\s+(light|standard|deep|maximum)\b", low) or \
+       re.search(r"\b(deep|light|standard)\s+shield\b", low):
+        m = re.search(r"\b(light|standard|deep|maximum)\b", low)
+        level = {"maximum": "deep"}.get(m.group(1), m.group(1)) if m else "standard"
+        control_focus_timer("configure", payload={"shieldLevel": level})
+        return STATE["reply"]
+
+    if re.search(r"\b(focus|study)\s+(stats|statistics|progress|streak)\b", low):
+        stats = load_focus_stats()
+        today = time.strftime("%Y-%m-%d")
+        day = stats.get(today) or {}
+        return ("Today you logged %d focused minutes across %d session(s), sir. "
+                "Streak: %d day(s). Total distractions blocked this session: %d."
+                % (int(day.get("minutes", 0)), int(day.get("sessions", 0)),
+                   focus_streak(stats), int(FOCUS_STATE.get("blockedCount", 0))))
+
+    if re.search(r"\b(start|begin|enter|activate|run|give me|engage)\b.{0,28}"
+                 r"\b(focus|focus mode|study timer|study session|study mode|pomodoro|deep work|deep study)\b", low) or \
+       re.search(r"^(focus|pomodoro)\b", low):
+        mins = 25
+        m = re.search(r"(\d{1,3})\s*(?:min|minute|minutes|m)\b", low)
+        if m:
+            mins = max(1, min(240, int(m.group(1))))
+        else:
+            m2 = re.search(r"\b(\d{1,3})\b", low)
+            if m2 and 5 <= int(m2.group(1)) <= 240:
+                mins = int(m2.group(1))
+        goal_m = re.search(r"\b(?:to|for|on)\s+(.+)$", low)
+        goal = goal_m.group(1).strip(" .") if goal_m else ""
+        label = "Exam Lock" if mins >= 90 else ("Deep Work" if "work" in low else "Deep Study")
+        start_focus_timer(mins, "work" if "work" in low else "study", label, goal)
+        return STATE["reply"]
+
+    return None
+
+
+def _telegram_voice_send(raw: str, low: str):
+    """Parse 'send telegram to <chat> saying <text>' style commands."""
+    m = re.search(r"(?:send|message|text|tell)\s+(?:a\s+)?(?:telegram|tg)\s+(?:to\s+)?(.+?)\s+(?:saying|that|:|-)\s+(.+)$",
+                  raw, re.I)
+    if not m:
+        m = re.search(r"(?:telegram|tg)\s+(?:to\s+)?([\w @.\-]+?)\s*[:,]\s*(.+)$", raw, re.I)
+    if not m:
+        return None
+    chat_name, msg = m.group(1).strip(), m.group(2).strip()
+    if not msg:
+        return None
+    try:
+        ok, status = run_tg_coro(_async_send_tg_message(chat_name, msg), timeout=25)
+    except Exception as e:
+        ok, status = False, str(e)
+    return status if ok else f"Telegram send failed, sir: {status}"
+
+
+def route_jarvis_command(user_input: str, media_fn=None) -> str:
+    raw = (user_input or "").strip()
+    if not raw:
+        return "At your service, sir."
+    low = raw.lower()
+    STATE["mode"] = "thinking"
+    STATE["lastCommand"] = raw[:400]
+    try:
+        # 1) Persona switching / returning to Jarvis
+        if re.search(r"\b(back to jarvis|switch (back )?to jarvis|jarvis come back|return to jarvis)\b", low):
+            return switch_persona("jarvis")
+        m_persona = re.search(r"\b(?:switch|talk|link|connect)\s+(?:me\s+)?(?:to|with)\s+(\w+)", low)
+        if m_persona:
+            name = m_persona.group(1).upper()
+            for tid, bot in TEAM_BOTS.items():
+                if bot["shortName"] == name:
+                    return switch_persona(tid)
+
+        # 2) Bot progress questions (always fast, never block on a busy bot)
+        if any(k in low for k in ["how much is done", "how far", "progress", "bot status",
+                                  "status report", "what step", "percentage", "percent done"]):
+            return report_bot_progress()
+
+        # 3) Focus shield voice control
+        focus_reply = _focus_voice_control(low)
+        if focus_reply:
+            return focus_reply
+
+        # 3b) A bot has comms and is mid-mission -> live steering (Jarvis never blocks it)
+        active_persona = STATE.get("activePersona", "jarvis")
+        if active_persona in TEAM_BOTS and BOT_PROGRESS[active_persona].get("busy"):
+            if not re.search(r"\b(focus|telegram|remember|memorize)\b", low):
+                return interact_with_active_bot(active_persona, raw)
+
+        # 4) Explicit "ask <bot> to ..." handoff
+        m_ask = re.search(r"\b(?:ask|tell|have|let|get)\s+(atlas|nova|prism|quant|oracle|sophia)\b\s*(?:to\s+)?(.+)$",
+                          raw, re.I)
+        if m_ask:
+            wanted = m_ask.group(1).upper()
+            task = (m_ask.group(2) or "").strip() or raw
+            for tid, bot in TEAM_BOTS.items():
+                if bot["shortName"] == wanted:
+                    return dispatch_specialist(tid, task, f"explicit request to {wanted}")
+
+        # 5) Telegram send command
+        tg_reply = _telegram_voice_send(raw, low)
+        if tg_reply:
+            return tg_reply
+
+        # 6) Telegram read-out
+        if "telegram" in low and any(k in low for k in ["read", "inbox", "unread", "messages", "who texted"]):
+            try:
+                unread = [t for t in TELEGRAM_THREADS if int(t.get("unread", 0)) > 0]
+            except Exception:
+                unread = []
+            if not unread:
+                return "No unread Telegram chats, sir. All conversations are up to date."
+            top = unread[:4]
+            return "Unread Telegram: " + " | ".join(
+                f"{t['name']} ({t.get('unread', 0)})" for t in top) + "."
+
+        # 7) Memory capture
+        m_rem = re.match(r"^(?:remember|note|memorize)\s+(?:that\s+)?(.+)$", raw, re.I)
+        if m_rem:
+            fact = m_rem.group(1).strip()
+            add_memory_node(fact[:34], "fact", fact, "matin,jarvis")
+            return f"Committed to the neural memory graph, sir: {fact[:110]}"
+
+        # 8) Auto handoff to the best specialist bot
+        detected = detect_specialist(raw)
+        if detected:
+            tid, reason = detected
+            return dispatch_specialist(tid, raw, f"matched '{reason}'")
+
+        # 9) Brain intent router (system control, planner, media, apps, tabs, vision)
+        router = _get_brain_router()
+        if router is not None:
+            try:
+                answer = router(raw, media_fn or trigger_media)
+                if answer:
+                    return answer
+            except Exception as e:
+                log_msg(f"Brain route error: {e}")
+
+        # 10) Hybrid LLM fallback
+        return _fast_llm_reply(raw)
+    finally:
+        if STATE.get("mode") == "thinking":
+            STATE["mode"] = "listening" if CONVERSATION_MODE_ACTIVE else "idle"
+
+
+def execute_command_async(cmd: str):
+    def _run():
+        try:
+            reply = route_jarvis_command(cmd, media_fn=trigger_media)
+            STATE["reply"] = reply
+            speak_async(reply, _voice_for_persona(STATE.get("activePersona", "jarvis")))
+        except Exception as e:
+            log_msg(f"Command error: {e}")
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def jarvis_auto_reply_telegram(thread_id: str, instruction: str = "") -> dict:
+    """Read a Telegram conversation and reply as Matin, through the Telethon user client."""
+    tid = str(thread_id or "").strip()
+    th = _find_thread(tid)
+    if not th:
+        return {"ok": False, "reply": "Select a Telegram chat first, sir.", "threads": TELEGRAM_THREADS}
+
+    msgs = th.get("messages") or []
+    if len(msgs) < 2:
+        try:
+            msgs = run_tg_coro(_async_load_chat_history(tid, limit=40), timeout=25) or msgs
+        except Exception as e:
+            log_msg(f"Auto-reply history error: {e}")
+
+    if not msgs:
+        return {"ok": False,
+                "reply": f"No messages in {th['name']} yet, sir. Sign in with QR/phone code to load history.",
+                "threads": TELEGRAM_THREADS}
+
+    transcript = "\n".join(
+        f"{m.get('from', '?')}: {m.get('text', '')}" for m in msgs[-20:] if m.get("text"))
+    sys_p = (
+        "You are J.A.R.V.I.S., writing a Telegram reply on behalf of Matin Kazemi. "
+        "Sound natural and human, warm but brief (1-3 sentences), and mirror the language of the chat "
+        "(English or Persian). Never mention being an AI or an assistant. Output ONLY the message text."
+    )
+    if instruction:
+        sys_p += f" Follow Matin's instruction exactly: {instruction}"
+    prompt = (f"Chat: {th.get('name')} ({th.get('type')})\n"
+              f"Recent messages:\n{transcript}\n\nWrite the next reply from Matin.")
+    reply_txt, _lbl = query_smart_hybrid_llm(prompt, sys_p,
+                                             [{"role": "user", "content": prompt}], max_tokens=400)
+    reply_txt = re.sub(r"^(jarvis|matin)\s*:\s*", "", (reply_txt or "").strip(), flags=re.I)
+    reply_txt = reply_txt.strip().strip('"').strip()
+    if not reply_txt:
+        return {"ok": False, "reply": "I could not compose a reply, sir.", "threads": TELEGRAM_THREADS}
+
+    try:
+        ok, status = run_tg_coro(_async_send_tg_message(tid, reply_txt), timeout=25)
+    except Exception as e:
+        ok, status = False, str(e)
+
+    STATE["reply"] = (f"Replied to {th['name']}: {reply_txt[:90]}" if ok else f"Telegram reply failed: {status}")
+    if not ok:
+        return {"ok": False, "reply": status, "draft": reply_txt, "threads": TELEGRAM_THREADS}
+    return {"ok": True, "reply": reply_txt, "status": status,
+            "threadId": tid, "threads": TELEGRAM_THREADS}
+
+
+# ============================================================================
+# 9. FASTAPI ENDPOINTS
+# ============================================================================
+api = FastAPI(title="J.A.R.V.I.S. Core", version="19.4",
+              docs_url=None, redoc_url=None, openapi_url=None)
+
+PUBLIC_PATHS = {"/", "/studio", "/api/health"}
+
+
+@api.middleware("http")
+async def jarvis_auth_middleware(request, call_next):
+    """Every API call needs the local token; the HUD gets it through the Electron preload."""
+    path = request.url.path
+    if path in PUBLIC_PATHS or not (path.startswith("/api") or path.startswith("/ws")):
+        return await call_next(request)
+    supplied = request.headers.get("x-jarvis-token") or ""
+    if not supplied and request.method in ("GET", "HEAD"):
+        # Query tokens are only tolerated for read-only requests; they leak into logs.
+        supplied = request.query_params.get("token") or ""
+    if secrets.compare_digest(str(supplied), str(API_TOKEN)):
+        return await call_next(request)
+    return JSONResponse(
+        {"ok": False, "error": "unauthorized",
+         "hint": "Send X-Jarvis-Token (value is in C:\\Jarvis\\storage\\api_token.txt)."},
+        status_code=401)
+
+
+RATE_LIMIT_LOCK = threading.Lock()
+RATE_LIMIT_BUCKETS = {}
+RATE_LIMIT_DEFAULT = (120, 60)          # 120 requests / 60 s
+RATE_LIMIT_RULES = (
+    ("/api/chat_stream", 30, 60),
+    ("/api/chat_sync", 30, 60),
+    ("/api/command", 60, 60),
+    ("/api/telegram", 60, 60),
+    ("/api/doctor", 10, 60),
+    ("/api/backup", 6, 60),
+    ("/api/tools", 30, 60),
+)
+
+
+def _rate_limit_for(path: str):
+    for prefix, limit, window in RATE_LIMIT_RULES:
+        if path.startswith(prefix):
+            return limit, window
+    return RATE_LIMIT_DEFAULT
+
+
+@api.middleware("http")
+async def jarvis_rate_limit_middleware(request, call_next):
+    path = request.url.path
+    if not path.startswith("/api"):
+        return await call_next(request)
+    limit, window = _rate_limit_for(path)
+    bucket_key = (request.client.host if request.client else "local", path.split("/")[2] if path.count("/") > 2 else path)
+    now = time.time()
+    with RATE_LIMIT_LOCK:
+        stamps = RATE_LIMIT_BUCKETS.setdefault(bucket_key, [])
+        cutoff = now - window
+        while stamps and stamps[0] < cutoff:
+            stamps.pop(0)
+        if len(stamps) >= limit:
+            retry = max(1, int(window - (now - stamps[0])))
+            return JSONResponse({"ok": False, "error": "rate_limited",
+                                 "retryAfterSec": retry,
+                                 "message": "Slow down, sir - too many requests on %s." % path},
+                                status_code=429, headers={"Retry-After": str(retry)})
+        stamps.append(now)
+        if len(RATE_LIMIT_BUCKETS) > 500:
+            for key in list(RATE_LIMIT_BUCKETS)[:200]:
+                RATE_LIMIT_BUCKETS.pop(key, None)
+    return await call_next(request)
+
+
+api.add_middleware(
+    CORSMiddleware,
+    allow_origins=["null", f"http://127.0.0.1:{API_PORT}", f"http://localhost:{API_PORT}"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+    allow_credentials=False,
+)
+
 
 @api.get("/api/health")
-def get_health(): return JSONResponse({"ok": True, "mode": STATE["mode"], "aiBadge": STATE["aiProviderBadge"]})
+def get_health():
+    return JSONResponse({
+        "ok": True, "mode": STATE["mode"], "aiBadge": STATE["aiProviderBadge"],
+        "telegram": {"installed": HAS_TELETHON, "authorized": TG_AUTH_STATE.get("authorized", False)},
+        "focusActive": FOCUS_STATE.get("active", False),
+        "version": "19.4",
+        "apiAuth": bool(API_TOKEN),
+        "doctor": STATE.get("doctor"),
+        "secretsEncrypted": bool(HAS_WIN32),
+    })
+
+
+@api.get("/api/doctor")
+def get_doctor():
+    try:
+        from core.diagnostics import collect_report
+        report = collect_report(deep=True)
+    except Exception as e:
+        report = {"ok": False, "error": str(e), "checks": []}
+    report["apiTokenFile"] = API_TOKEN_FILE
+    report["dpapi"] = bool(HAS_WIN32)
+    return JSONResponse(report)
+
+
+@api.get("/api/status")
+def get_status():
+    STATE["focus"] = dict(FOCUS_STATE)
+    return JSONResponse({"ok": True, "state": STATE, "focus": FOCUS_STATE,
+                         "telegramAuth": TG_AUTH_STATE, "progress": BOT_PROGRESS})
+
 
 @api.get("/", response_class=HTMLResponse)
 @api.get("/studio", response_class=HTMLResponse)
 def get_studio_sandbox():
     return HTMLResponse(LATEST_BUILD_HTML)
 
+
 @api.post("/api/shutdown")
-def post_shutdown():
+def post_shutdown(payload: dict = None):
+    if str((payload or {}).get("confirm", "")).upper() != "SHUTDOWN":
+        return JSONResponse({"ok": False, "error": "confirmation_required",
+                             "message": "Send {\"confirm\": \"SHUTDOWN\"} to stop the Jarvis core."},
+                            status_code=400)
+    audit("core.shutdown", "api", "ok")
     stop_speaking_immediately()
     set_windows_notifications_enabled(True)
-    threading.Timer(0.1, lambda: os._exit(0)).start()
+    threading.Timer(0.15, lambda: os._exit(0)).start()
     return JSONResponse({"ok": True})
+
 
 @api.post("/api/stop_speaking")
 def post_stop_speaking():
@@ -1072,23 +3529,34 @@ def post_stop_speaking():
     STATE["reply"] = "Speech stopped, sir."
     return JSONResponse({"ok": True})
 
-@api.post("/api/switch_persona")
-def post_switch_persona(payload: dict):
-    target = payload.get("persona", "jarvis")
-    STATE["activePersona"] = target
-    if target == "jarvis":
-        STATE["reply"] = "Switched comms to J.A.R.V.I.S. Master Mind. Bots continue in background, sir."
-    elif target in TEAM_BOTS:
-        STATE["activeBotLink"] = target
-        STATE["reply"] = f"Direct comms linked to {TEAM_BOTS[target]['shortName']}, sir."
-    return JSONResponse({"ok": True, "activePersona": target})
 
+@api.post("/api/switch_persona")
+def post_switch_persona(payload: dict = None):
+    target = (payload or {}).get("persona", "jarvis")
+    msg = switch_persona(target)
+    return JSONResponse({"ok": True, "activePersona": STATE["activePersona"], "reply": msg,
+                         "progress": BOT_PROGRESS})
+
+
+# ---------------------------------------------------------------- focus shield
 @api.get("/api/focus")
-def get_focus(): return JSONResponse({"ok": True, "focus": FOCUS_STATE})
+def get_focus():
+    return JSONResponse({"ok": True, "focus": FOCUS_STATE,
+                         "shield": {"tickMs": 400, "blockedProcs": sorted(DISTRACTING_PROCS)[:40],
+                                    "notificationsSilenced": bool(FOCUS_STATE.get("active") and FOCUS_STATE.get("blockNotifications")),
+                                    "level": FOCUS_STATE.get("shieldLevel", "standard"),
+                                    "blockApps": FOCUS_STATE.get("blockApps", True),
+                                    "blockTabs": FOCUS_STATE.get("blockTabs", True),
+                                    "allowedProcs": FOCUS_STATE.get("allowedProcs", []),
+                                    "pauseBudgetSec": FOCUS_STATE.get("pauseBudgetSec", 600),
+                                    "pausedTotalSec": FOCUS_STATE.get("pausedTotalSec", 0),
+                                    "status": FOCUS_STATE.get("shieldStatus", "")}})
+
 
 @api.post("/api/focus")
 def post_focus(payload: dict):
-    act = payload.get("action", "start")
+    payload = payload or {}
+    act = str(payload.get("action", "start")).lower()
     if act == "start":
         st = start_focus_timer(
             payload.get("minutes", 25),
@@ -1097,51 +3565,997 @@ def post_focus(payload: dict):
             payload.get("goal", ""),
             payload.get("blockDistractions", True),
             payload.get("blockNotifications", True),
-            payload.get("customKeywords", "")
+            payload.get("customKeywords", ""),
+            payload.get("shieldLevel", "standard"),
+            payload.get("blockApps", True),
+            payload.get("blockTabs", True),
+            payload.get("allowedProcs") or [],
         )
     else:
-        st = control_focus_timer(act, int(payload.get("extraMinutes", 5)))
-    return JSONResponse({"ok": True, "focus": st})
+        st = control_focus_timer(act, int(payload.get("extraMinutes", 5) or 5), payload)
+    return JSONResponse({"ok": True, "focus": st, "reply": STATE.get("reply", "")})
+
+
+AUTOSTART_KEY = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
+AUTOSTART_NAME = "JarvisOS"
+
+
+def _autostart_command() -> str:
+    launcher = os.path.join(PROJECT_ROOT, "Launch_Jarvis.vbs")
+    return 'wscript.exe "%s"' % launcher
+
+
+@api.get("/api/autostart")
+def get_autostart():
+    enabled = False
+    current = ""
+    if HAS_WIN32:
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Run") as key:
+                try:
+                    current, _ = winreg.QueryValueEx(key, AUTOSTART_NAME)
+                    enabled = True
+                except FileNotFoundError:
+                    enabled = False
+        except Exception as e:
+            return JSONResponse({"ok": False, "error": str(e), "enabled": False})
+    return JSONResponse({"ok": True, "enabled": enabled, "value": current,
+                         "command": _autostart_command(), "supported": bool(HAS_WIN32)})
+
+
+@api.post("/api/autostart")
+def post_autostart(payload: dict = None):
+    p = payload or {}
+    if not HAS_WIN32:
+        return JSONResponse({"ok": False, "error": "windows_only",
+                             "message": "Autostart uses the Windows Run key."}, status_code=400)
+    enable = bool(p.get("enabled", True))
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Run", 0,
+                            winreg.KEY_SET_VALUE) as key:
+            if enable:
+                winreg.SetValueEx(key, AUTOSTART_NAME, 0, winreg.REG_SZ, _autostart_command())
+            else:
+                try:
+                    winreg.DeleteValue(key, AUTOSTART_NAME)
+                except FileNotFoundError:
+                    pass
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    audit("system.autostart", "enabled" if enable else "disabled", "ok")
+    return JSONResponse({"ok": True, "enabled": enable, "command": _autostart_command()})
+
+
+@api.get("/api/update")
+def get_update_status():
+    """Compare the local checkout with origin without changing anything."""
+    info = {"ok": False, "currentSha": "", "remoteSha": "", "behind": 0, "ahead": 0}
+    try:
+        def _git(*args):
+            out = subprocess.run(["git", "-C", PROJECT_ROOT] + list(args),
+                                 capture_output=True, text=True, timeout=25)
+            return out.returncode, (out.stdout or "").strip(), (out.stderr or "").strip()
+        code, current, _ = _git("rev-parse", "HEAD")
+        if code == 0:
+            info["currentSha"] = current[:12]
+        info["branch"] = _git("rev-parse", "--abbrev-ref", "HEAD")[1]
+        cfg = load_ai_config()
+        user = cfg.get("github_username") or "Not-MTN"
+        repo_url = "https://github.com/%s/Jarvis.git" % user
+        fetched, fetch_out = run_git_auth(["fetch", "--quiet", repo_url, "main:refs/remotes/jarvis/main"])
+        if not fetched:
+            info["error"] = fetch_out or "git fetch failed"
+            return JSONResponse(info)
+        code, remote, _ = _git("rev-parse", "refs/remotes/jarvis/main")
+        if code == 0:
+            info["remoteSha"] = remote[:12]
+        code, counts, _ = _git("rev-list", "--left-right", "--count", "HEAD...refs/remotes/jarvis/main")
+        if code == 0 and counts:
+            left, _, right = counts.partition("\t")
+            info["ahead"] = int(left or 0)
+            info["behind"] = int(right or 0)
+        info["ok"] = True
+    except Exception as e:
+        info["error"] = str(e)
+    return JSONResponse(info)
+
+
+@api.post("/api/update")
+def post_update(payload: dict = None):
+    p = payload or {}
+    if str(p.get("action") or "pull").lower() == "pull":
+        if str(p.get("confirm") or "").upper() != "PULL":
+            return JSONResponse({"ok": False, "error": "confirmation_required",
+                                 "message": "Send {\"action\": \"pull\", \"confirm\": \"PULL\"} to update."},
+                                status_code=400)
+        result = github_pull_latest()
+        audit("system.update", "git pull", "ok" if result.get("ok") else "error",
+              {"message": result.get("message", "")[:200]})
+        return JSONResponse(result)
+    return JSONResponse({"ok": False, "error": "unknown_action"}, status_code=400)
+
+
+@api.get("/api/screen/capture")
+def get_screen_capture():
+    try:
+        from tools.screen_tools import capture_screen_base64
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": "screen tools unavailable: %s" % e,
+                             "hint": 'pip install mss pillow'}, status_code=503)
+    try:
+        b64 = capture_screen_base64()
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    audit("screen.capture", "desktop", "ok")
+    return JSONResponse({"ok": True, "image": b64, "format": "jpeg"})
+
+
+@api.post("/api/screen/diagnose")
+def post_screen_diagnose(payload: dict = None):
+    """Read the screen, find an error/traceback and let the brain propose a fix."""
+    try:
+        from tools.screen_tools import extract_error_from_screen
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": "screen tools unavailable: %s" % e,
+                             "hint": 'pip install mss pillow'}, status_code=503)
+    try:
+        findings = extract_error_from_screen()
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    audit("screen.diagnose", "desktop", "ok", {"chars": len(str(findings or ""))})
+    return JSONResponse({"ok": True, "findings": findings})
+
+
+@api.post("/api/tools/shell")
+def post_tools_shell(payload: dict = None):
+    """Sandboxed shell for bots. Requires an explicit confirmation flag."""
+    p = payload or {}
+    command = str(p.get("command") or "").strip()
+    if not command:
+        return JSONResponse({"ok": False, "error": "empty_command"}, status_code=400)
+    if str(p.get("confirm") or "").upper() != "RUN":
+        return JSONResponse({"ok": False, "error": "confirmation_required",
+                             "message": "Send {\"confirm\": \"RUN\"} to execute a shell command."},
+                            status_code=400)
+    blocked = ("format ", "del /f", "rmdir /s", "rd /s", "shutdown", "diskpart",
+               "reg delete", "cipher /w", "bcdedit")
+    if any(token in command.lower() for token in blocked):
+        audit("tools.shell", command, "blocked")
+        return JSONResponse({"ok": False, "error": "blocked_command",
+                             "message": "That command is on the destructive blocklist."}, status_code=400)
+    try:
+        from tools.os_tools import run_shell
+        result = run_shell(command, timeout=int(p.get("timeout") or 45))
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    audit("tools.shell", command, "ok" if result.get("success") else "error",
+          {"returncode": result.get("returncode")})
+    return JSONResponse({"ok": bool(result.get("success")), **result})
+
+
+@api.post("/api/tools/read_file")
+def post_tools_read_file(payload: dict = None):
+    p = payload or {}
+    target = str(p.get("path") or "")
+    ok, reason = safe_patch_target(target)
+    if not ok:
+        audit("tools.read", target, "blocked", reason)
+        return JSONResponse({"ok": False, "error": reason or "path not allowed"}, status_code=400)
+    try:
+        from tools.os_tools import read_file
+        result = read_file(target, max_lines=int(p.get("maxLines") or 200))
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    return JSONResponse({"ok": bool(result.get("success")), **result})
+
+
+def _agent_cloud_ready() -> tuple:
+    """(ready, label) - does the provider cascade actually have a usable key?"""
+    cfg = load_ai_config()
+    for prov, label in (("openrouter", "OPENROUTER"), ("groq", "GROQ"),
+                        ("gemini", "GEMINI"), ("nvidia_nim", "NVIDIA NIM"),
+                        ("openai", "OPENAI")):
+        if clean_api_key(cfg.get(f"{prov}_api_key", "")):
+            return True, label
+    return False, "HYBRID READY"
+
+
+def _agent_llm_callable():
+    """Bridge the agent loop to the existing multi-provider cascade."""
+    ready, _ = _agent_cloud_ready()
+    if not ready:
+        return None
+
+    def call(messages):
+        system = ""
+        parts = []
+        for message in messages:
+            role = message.get("role")
+            if role == "system":
+                system = message.get("content", "")
+            else:
+                parts.append("%s: %s" % (role.upper(), message.get("content", "")))
+        user = "\n\n".join(parts)
+        text, label = query_smart_hybrid_llm(user, system, [{"role": "user", "content": user}],
+                                             max_tokens=900)
+        if not text or text.startswith("At your service, sir. Add an API key"):
+            return ""
+        STATE["aiProviderBadge"] = label or STATE.get("aiProviderBadge", "")
+        return text
+
+    return call
+
+
+STATE.setdefault("notifications", [])
+
+
+def _daemon_notify(payload: dict):
+    """Turn a daemon finding into a HUD toast, a log line and an audit row."""
+    try:
+        item = dict(payload or {})
+        item.setdefault("at", int(time.time() * 1000))
+        STATE.setdefault("notifications", [])
+        STATE["notifications"].append(item)
+        STATE["notifications"] = STATE["notifications"][-40:]
+        log_msg("Daemon [%s] %s: %s" % (item.get("job", "?"), item.get("title", ""),
+                                        item.get("message", "")))
+        audit("daemon.notify", item.get("job", ""), "ok",
+              {"title": item.get("title", ""), "level": item.get("level", "")})
+        cfg = load_ai_config()
+        if str(cfg.get("daemons_speak", "")).lower() in ("1", "true", "yes") and item.get("message"):
+            speak_async(item["message"], blocking=False)
+    except Exception as e:
+        log_msg("Daemon notify failed: %s" % e)
+
+
+@api.get("/api/daemons")
+def get_daemons():
+    from core import daemons
+    return JSONResponse({"ok": True, **daemons.status(),
+                         "notifications": STATE.get("notifications", [])[-15:]})
+
+
+@api.post("/api/daemons")
+def post_daemons(payload: dict = None):
+    from core import daemons
+    cfg = daemons.save_config(payload or {})
+    audit("daemons.configure", "config", "ok",
+          {k: cfg[k] for k in ("enabled", "intervalMin", "quietStart", "quietEnd")})
+    return JSONResponse({"ok": True, "config": cfg, "status": daemons.status()})
+
+
+@api.post("/api/daemons/run")
+def post_daemons_run(payload: dict = None):
+    from core import daemons
+    job = str((payload or {}).get("job") or "").strip()
+    if job and job not in daemons.JOBS:
+        return JSONResponse({"ok": False, "error": "unknown_job", "jobs": list(daemons.JOBS)},
+                            status_code=400)
+    if job:
+        result = daemons.run_job(job)
+    else:
+        result = daemons.tick()
+    audit("daemons.run", job or "all", "ok")
+    return JSONResponse({"ok": True, **result, "status": daemons.status()})
+
+
+@api.post("/api/daemons/flush")
+def post_daemons_flush():
+    from core import daemons
+    return JSONResponse({"ok": True, **daemons.flush_deferred()})
+
+
+def _wake_transcribe(chunks):
+    """Faster-Whisper transcription for the ambient listener."""
+    try:
+        import numpy as _np
+        flat = []
+        for chunk in chunks:
+            if isinstance(chunk, (list, tuple)):
+                flat.extend(float(x) for x in chunk)
+            else:
+                flat.append(float(chunk))
+        audio = _np.asarray(flat, dtype=_np.float32)
+        if audio.size < 1600:
+            return ""
+        with WHISPER_LOCK:
+            if WHISPER_MODEL is None:
+                load_whisper_background()
+            model = WHISPER_MODEL
+        if model is None:
+            return ""
+        segments, _info = model.transcribe(audio, beam_size=1, vad_filter=True,
+                                          vad_parameters=dict(min_silence_duration_ms=300))
+        return " ".join(seg.text for seg in segments).strip()
+    except Exception as e:
+        log_msg("Wake transcription failed: %s" % e)
+        return ""
+
+
+def _on_wake(transcript, command):
+    """Wake phrase heard: acknowledge, then execute whatever followed it."""
+    try:
+        STATE["wake"] = {"heard": transcript[:240], "command": command[:240],
+                         "at": int(time.time() * 1000)}
+        log_msg("Wake word: %s" % transcript[:120])
+        audit("wake.detected", command[:120] or transcript[:120], "ok")
+        if not command:
+            speak_async("Yes, sir?", _voice_for_persona(STATE.get("activePersona", "jarvis")))
+            return
+        reply = route_jarvis_command(command, media_fn=trigger_media)
+        STATE["reply"] = reply
+        speak_async(reply, _voice_for_persona(STATE.get("activePersona", "jarvis")))
+    except Exception as e:
+        log_msg("Wake handler failed: %s" % e)
+
+
+def _wake_listener():
+    from core import wake_word
+    cfg = load_ai_config()
+    try:
+        sensitivity = float(cfg.get("wake_sensitivity", 0.5))
+    except Exception:
+        sensitivity = 0.5
+    return wake_word.configure(transcribe=_wake_transcribe, on_wake=_on_wake,
+                               phrase=str(cfg.get("wake_phrase") or "jarvis"),
+                               sensitivity=sensitivity)
+
+
+@api.get("/api/wake")
+def get_wake():
+    try:
+        status = _wake_listener().status()
+    except Exception as e:
+        status = {"state": "unavailable", "error": str(e), "running": False}
+    cfg = load_ai_config()
+    status["enabled"] = bool(cfg.get("wake_enabled"))
+    status["ok"] = True
+    return JSONResponse(status)
+
+
+@api.post("/api/wake")
+def post_wake(payload: dict = None):
+    """Enable/disable ambient listening, or change the phrase and sensitivity."""
+    from core import wake_word
+    p = payload or {}
+    cfg = load_ai_config()
+    if "phrase" in p and str(p["phrase"]).strip():
+        cfg["wake_phrase"] = str(p["phrase"]).strip()[:40]
+    if "sensitivity" in p:
+        try:
+            cfg["wake_sensitivity"] = max(0.0, min(1.0, float(p["sensitivity"])))
+        except Exception:
+            pass
+    wants_enabled = p.get("enabled")
+    if wants_enabled is not None:
+        cfg["wake_enabled"] = bool(wants_enabled)
+    # Persist first: the listener is rebuilt from the saved config.
+    save_ai_config({"wake_enabled": cfg["wake_enabled"],
+                    "wake_phrase": cfg["wake_phrase"],
+                    "wake_sensitivity": cfg["wake_sensitivity"]})
+    listener = _wake_listener()
+    result = {"ok": True}
+    if wants_enabled is not None:
+        if wants_enabled:
+            result.update(listener.start())
+        else:
+            result.update(listener.stop())
+    audit("wake.configure", "enabled" if cfg["wake_enabled"] else "disabled", "ok",
+          {"phrase": cfg["wake_phrase"], "sensitivity": cfg["wake_sensitivity"]})
+    result["status"] = listener.status()
+    result["status"]["enabled"] = bool(cfg["wake_enabled"])
+    return JSONResponse(result)
+
+
+@api.post("/api/wake/test")
+def post_wake_test(payload: dict = None):
+    """Feed a phrase as if the microphone heard it (also used by the HUD)."""
+    text = str((payload or {}).get("text") or "").strip()
+    if not text:
+        return JSONResponse({"ok": False, "error": "text_required"}, status_code=400)
+    result = _wake_listener().process_transcript(text)
+    return JSONResponse({"ok": True, **result})
+
+
+def _init_vision_bridge():
+    """Let core.vision decrypt API keys through the server's own config loader."""
+    try:
+        from core import vision
+        vision.set_config_loader(load_ai_config)
+    except Exception as e:
+        log_msg("Vision bridge init failed: %s" % e)
+
+
+@api.get("/api/vision/status")
+def get_vision_status():
+    from core import vision
+    _init_vision_bridge()
+    return JSONResponse({"ok": True, **vision.status()})
+
+
+@api.post("/api/vision/describe")
+def post_vision_describe(payload: dict = None):
+    """Look at a path or the live screen and answer a question about it."""
+    from core import vision
+    _init_vision_bridge()
+    p = payload or {}
+    question = str(p.get("question") or "").strip() or "Describe this screen and point out any problem."
+    path = str(p.get("path") or "").strip()
+    try:
+        result = vision.describe(question, image_path=path)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    audit("vision.describe", path or "screen", "ok" if result.get("ok") else "attention",
+          {"question": question[:160], "provider": result.get("provider")})
+    return JSONResponse(result)
+
+
+@api.get("/api/forge")
+def get_forge():
+    from core import tool_forge
+    return JSONResponse({"ok": True, "installed": tool_forge.list_installed(),
+                         "generatedDir": tool_forge.GENERATED_DIR,
+                         "rules": {"namePattern": tool_forge.NAME_RE.pattern,
+                                   "maxBytes": tool_forge.MAX_CODE_BYTES,
+                                   "confirmInstall": "INSTALL", "confirmRemove": "REMOVE"}})
+
+
+@api.post("/api/forge/propose")
+def post_forge_propose(payload: dict = None):
+    """Draft a new tool with the cloud model (falls back to a safe template)."""
+    from core import tool_forge
+    p = payload or {}
+    result = tool_forge.propose(p.get("name") or p.get("goal") or "", p.get("description") or p.get("goal") or "",
+                                parameters=p.get("parameters"), llm=_agent_llm_callable(),
+                                sample_args=p.get("sampleArgs"))
+    audit("forge.propose", str(result.get("name") or "")[:60], "ok" if result.get("ok") else "attention",
+          {"source": result.get("source")})
+    return JSONResponse(result)
+
+
+@api.post("/api/forge/test")
+def post_forge_test(payload: dict = None):
+    """Run a draft in an isolated process before it is allowed near the registry."""
+    from core import tool_forge
+    p = payload or {}
+    result = tool_forge.test_tool(str(p.get("code") or ""), sample_args=p.get("sampleArgs") or {})
+    audit("forge.test", str(result.get("name") or "draft"), "ok" if result.get("ok") else "failed")
+    return JSONResponse(result)
+
+
+@api.post("/api/forge/install")
+def post_forge_install(payload: dict = None):
+    from core import tool_forge
+    p = payload or {}
+    result = tool_forge.install(str(p.get("code") or ""), confirm=str(p.get("confirm") or ""))
+    audit("forge.install", str(result.get("name") or ""), "ok" if result.get("ok") else "attention")
+    return JSONResponse(result, status_code=200 if result.get("ok") else 400)
+
+
+@api.post("/api/forge/remove")
+def post_forge_remove(payload: dict = None):
+    from core import tool_forge
+    p = payload or {}
+    result = tool_forge.remove(str(p.get("name") or ""), confirm=str(p.get("confirm") or ""))
+    audit("forge.remove", str(p.get("name") or ""), "ok" if result.get("ok") else "attention")
+    return JSONResponse(result)
+
+
+BROWSER_CONFIRM_ACTIONS = {"click", "type", "submit"}
+
+
+@api.get("/api/browser/status")
+def get_browser_status():
+    try:
+        from core import tools_browser
+        status = tools_browser.browser_status()
+    except Exception as e:
+        status = {"state": "unavailable", "error": str(e)}
+    return JSONResponse({"ok": True, **status})
+
+
+@api.post("/api/browser/action")
+def post_browser_action(payload: dict = None):
+    """Drive the Chromium bridge directly (the agent uses the same tools)."""
+    from core import tool_registry, tools_browser
+    p = payload or {}
+    action = str(p.get("action") or "").strip().lower()
+    if not action:
+        return JSONResponse({"ok": False, "error": "action_required",
+                             "actions": ["open", "extract", "links", "screenshot", "click",
+                                         "type", "back", "status", "close"]}, status_code=400)
+    if action == "status":
+        return JSONResponse({"ok": True, **tools_browser.browser_status()})
+    if action == "close":
+        try:
+            tools_browser._BACKEND.close()
+        except Exception:
+            pass
+        audit("browser.close", "session", "ok")
+        return JSONResponse({"ok": True, "closed": True})
+    tool_name = "browser_" + action
+    if tool_registry.get(tool_name) is None:
+        return JSONResponse({"ok": False, "error": "unknown_action", "action": action},
+                            status_code=400)
+    confirmed = bool(p.get("confirm")) or action not in BROWSER_CONFIRM_ACTIONS
+    result = tool_registry.execute(tool_name, dict(p.get("args") or {}),
+                                   ctx={"audit": audit}, confirmed=confirmed)
+    audit("browser.action", action, "ok" if result.get("ok") else "attention",
+          {"args": p.get("args") or {}, "needsConfirm": bool(result.get("needsConfirm"))})
+    return JSONResponse(result)
+
+
+@api.get("/api/agent/tools")
+def get_agent_tools():
+    from core import agent_loop
+    return JSONResponse({"ok": True, "tools": agent_loop.list_tools(),
+                         "summary": agent_loop.tool_registry.summary()})
+
+
+@api.get("/api/agent/capabilities")
+def get_agent_capabilities():
+    from core import agent_loop
+    ready, label = _agent_cloud_ready()
+    caps = agent_loop.capabilities(cloud_ready=ready, cloud_label=label)
+    caps["ok"] = True
+    caps["agentRuns"] = STATE.get("agentLastRun") or {}
+    return JSONResponse(caps)
+
+
+AGENT_PREFIX_RE = re.compile(r"^(agent[:\s]+|use the agent to\s+|let the agent\s+|go agent[:\s]*)", re.I)
+
+
+def agent_goal_from_command(cmd: str) -> str:
+    """'agent: tidy my downloads' -> 'tidy my downloads' (or '' when not an agent ask)."""
+    text = str(cmd or "").strip()
+    if not AGENT_PREFIX_RE.match(text):
+        return ""
+    return AGENT_PREFIX_RE.sub("", text).strip()
+
+
+def run_agent_for_chat(goal: str, session_id: str = "main") -> dict:
+    """Shared agent execution for /api/chat_sync, /api/chat_stream and voice."""
+    from core import agent_loop
+    result = agent_loop.run_agent(goal, llm=_agent_llm_callable(), max_steps=6,
+                                  ctx={"audit": audit}, session_id=session_id)
+    answer = result.get("answer") or result.get("message") or "Agent finished, sir."
+    STATE["reply"] = answer
+    audit("agent.run", goal[:200], "ok" if result.get("ok") else "attention",
+          {"steps": len(result.get("steps") or []), "backend": result.get("backend"),
+           "needsConfirmation": [x.get("tool") for x in (result.get("needsConfirmation") or [])]})
+    result["reply"] = answer
+    return result
+
+
+@api.post("/api/agent/run")
+def post_agent_run(payload: dict = None):
+    """Run one autonomous goal with tool calls, approvals and an audit trail."""
+    from core import agent_loop
+    p = payload or {}
+    goal = str(p.get("goal") or p.get("command") or "").strip()
+    if not goal:
+        return JSONResponse({"ok": False, "error": "empty_goal"}, status_code=400)
+    try:
+        max_steps = max(1, min(12, int(p.get("maxSteps") or 6)))
+    except Exception:
+        max_steps = 6
+    confirmed = [str(x) for x in (p.get("confirmed") or [])]
+    allow_all = bool(p.get("allowConfirmation") or p.get("approveAll"))
+    if allow_all:
+        try:
+            confirmed = [t["name"] for t in agent_loop.list_tools()]
+        except Exception:
+            confirmed = []
+    session_id = str(p.get("sessionId") or "main")
+    mode = str(p.get("mode") or "auto").lower()
+
+    def _audit(action, target, result, detail=None):
+        audit(action, target, result, detail)
+
+    try:
+        result = agent_loop.run_agent(goal, llm=_agent_llm_callable(), max_steps=max_steps,
+                                      confirmed=confirmed, ctx={"audit": _audit},
+                                      session_id=session_id, mode=mode)
+    except Exception as e:
+        log_msg("Agent run error: %s" % e)
+        return JSONResponse({"ok": False, "error": str(e), "steps": []}, status_code=500)
+
+    audit("agent.run", goal[:200], "ok" if result.get("ok") else "attention",
+          {"steps": len(result.get("steps") or []), "backend": result.get("backend"),
+           "needsConfirmation": [x.get("tool") for x in (result.get("needsConfirmation") or [])]})
+    STATE["agentLastRun"] = {
+        "goal": goal[:200], "ok": bool(result.get("ok")),
+        "backend": result.get("backend"), "steps": len(result.get("steps") or []),
+        "at": int(time.time() * 1000),
+    }
+    if result.get("answer"):
+        STATE["reply"] = str(result["answer"])[:1000]
+        remember_turn(session_id, goal, result["answer"])
+    result["sessionId"] = session_id
+    return JSONResponse(result)
+
+
+@api.get("/api/logs")
+def get_logs(tail: int = 200, source: str = "server"):
+    from core.logging_utils import tail as tail_lines
+    choice = str(source or "server").lower()
+    if choice == "studio":
+        path = os.path.join(STORAGE_DIR, "studio_daemon.log")
+    elif choice == "spotify":
+        path = os.path.join(STORAGE_DIR, "spotify_daemon.log")
+    else:
+        path = LOG_FILE
+    lines = tail_lines(path, tail)
+    return JSONResponse({"ok": True, "source": choice, "path": path, "lines": lines,
+                         "sizeBytes": os.path.getsize(path) if os.path.exists(path) else 0})
+
+
+@api.get("/api/audit")
+def get_audit(limit: int = 100):
+    from core.logging_utils import tail as tail_lines
+    try:
+        count = max(1, min(1000, int(limit)))
+    except Exception:
+        count = 100
+    rows = []
+    for line in tail_lines(AUDIT_FILE, count)[-count:]:
+        try:
+            rows.append(json.loads(line))
+        except Exception:
+            continue
+    rows.reverse()
+    return JSONResponse({"ok": True, "entries": rows, "count": len(rows), "path": AUDIT_FILE})
+
+
+@api.get("/api/backup")
+def get_backups():
+    from core import backup as backup_mod
+    return JSONResponse({"ok": True, "backups": backup_mod.list_backups(),
+                         "dir": backup_mod.BACKUP_DIR, "max": backup_mod.MAX_BACKUPS})
+
+
+@api.post("/api/backup")
+def post_backup(payload: dict = None):
+    from core import backup as backup_mod
+    p = payload or {}
+    action = str(p.get("action") or "create").lower()
+    if action == "create":
+        res = backup_mod.create_backup(include_secrets=bool(p.get("includeSecrets")),
+                                       note=str(p.get("note") or "")[:120])
+        audit("backup.create", res.get("path", ""), "ok" if res.get("ok") else "error",
+              {"files": res.get("files"), "secrets": res.get("secrets")})
+        return JSONResponse(res)
+    if action == "restore":
+        if str(p.get("confirm") or "").upper() != "RESTORE":
+            return JSONResponse({"ok": False, "error": "confirmation_required",
+                                 "message": "Send {\"confirm\": \"RESTORE\"} with the backup name."},
+                                status_code=400)
+        res = backup_mod.restore_backup(str(p.get("name") or ""), include_secrets=bool(p.get("includeSecrets")))
+        audit("backup.restore", str(p.get("name") or ""), "ok" if res.get("ok") else "error",
+              {"restored": res.get("restored")})
+        if res.get("ok"):
+            STATE["reply"] = "Storage restored from %s. Restart Jarvis to reload cached state." % p.get("name")
+            reload_cached_state()
+        return JSONResponse(res)
+    return JSONResponse({"ok": False, "error": "unknown_action"}, status_code=400)
+
+
+def reload_cached_state():
+    """Re-read the JSON caches after a restore."""
+    global TELEGRAM_THREADS
+    try:
+        TELEGRAM_THREADS = load_tg_threads()
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+    except Exception:
+        pass
+    try:
+        load_briefing_state()
+    except Exception:
+        pass
+    try:
+        STATE["focus"] = dict(FOCUS_STATE)
+    except Exception:
+        pass
+
+
+def _auto_backup_worker():
+    time.sleep(25)
+    try:
+        from core import backup as backup_mod
+        res = backup_mod.maybe_auto_backup(24)
+        if res.get("ok") and not res.get("skipped"):
+            log_msg("Automatic storage backup written to %s" % res.get("path"))
+    except Exception as e:
+        log_msg("Auto backup note: %s" % e)
+
+
+@api.get("/api/ai_health")
+def get_ai_health():
+    cfg = load_ai_config()
+    keys = {prov: bool(clean_api_key(cfg.get(f"{prov}_api_key", "")))
+            for prov in ("openrouter", "groq", "gemini", "nvidia_nim", "openai")}
+    keys["ollama"] = is_ollama_port_open()
+    return JSONResponse({
+        "ok": True,
+        "badge": STATE.get("aiProviderBadge", ""),
+        "lastProvider": STATE.get("aiLastProvider", ""),
+        "providers": ai_provider_report(),
+        "credentials": keys,
+        "preferLocal": bool(cfg.get("ai_prefer_local")),
+        "order": cfg.get("ai_provider_order") or "openrouter,groq,gemini,nvidia_nim,openai,ollama",
+    })
+
+
+@api.post("/api/ai_route")
+def post_ai_route(payload: dict = None):
+    p = payload or {}
+    cfg = load_ai_config()
+    if "preferLocal" in p:
+        cfg["ai_prefer_local"] = bool(p.get("preferLocal"))
+    if "order" in p:
+        order = p.get("order")
+        if isinstance(order, str):
+            order = [x.strip() for x in order.split(",") if x.strip()]
+        valid = [x for x in (order or []) if x in AI_PROVIDER_NAMES]
+        if valid:
+            cfg["ai_provider_order"] = valid
+    if "resetCooldowns" in p and p.get("resetCooldowns"):
+        with AI_STATS_LOCK:
+            for prov in AI_PROVIDER_NAMES:
+                st = AI_PROVIDER_STATS.setdefault(prov, {})
+                st["cooldownUntil"] = 0.0
+                st["consecutiveFails"] = 0
+    save_ai_config(cfg)
+    return JSONResponse({"ok": True, "preferLocal": bool(cfg.get("ai_prefer_local")),
+                         "order": cfg.get("ai_provider_order"), "providers": ai_provider_report()})
+
+
+@api.get("/api/briefing")
+def get_briefing():
+    load_briefing_state()
+    return JSONResponse({"ok": True, "briefing": BRIEFING_STATE,
+                         "preview": compose_briefing(),
+                         "last": STATE.get("briefing")})
+
+
+@api.post("/api/briefing")
+def post_briefing(payload: dict = None):
+    p = payload or {}
+    load_briefing_state()
+    if "enabled" in p:
+        BRIEFING_STATE["enabled"] = bool(p.get("enabled"))
+    if p.get("time"):
+        t = str(p.get("time")).strip()
+        if re.fullmatch(r"\d{1,2}:\d{2}", t):
+            BRIEFING_STATE["time"] = t
+    if p.get("sendNow"):
+        text = compose_briefing()
+        BRIEFING_STATE["lastSentDate"] = time.strftime("%Y-%m-%d")
+        STATE["reply"] = text
+        STATE["briefing"] = {"text": text, "at": int(time.time() * 1000)}
+        speak_async(text)
+    save_briefing_state()
+    return JSONResponse({"ok": True, "briefing": BRIEFING_STATE, "preview": compose_briefing()})
+
+
+@api.get("/api/memory/search")
+def get_memory_search(q: str = "", limit: int = 25):
+    query = (q or "").strip()
+    mem = load_memory_graph()
+    if not query:
+        return JSONResponse({"ok": True, "nodes": mem.get("nodes", [])[:20], "query": "",
+                             "mode": "recent"})
+    try:
+        from core import memory_index
+        model = str(load_ai_config().get("ollama_embed_model") or memory_index.DEFAULT_MODEL)
+        ranked, mode = memory_index.search(query, mem.get("nodes", []), top_k=max(1, min(50, int(limit or 25))),
+                                          model=model)
+    except Exception:
+        ranked, mode = mem.get("nodes", [])[:25], "recent"
+    return JSONResponse({"ok": True, "query": query, "mode": mode, "nodes": ranked})
+
+
+@api.get("/api/memory/plans")
+def get_plan_memory():
+    from core import plan_memory
+    return JSONResponse({"ok": True, "plans": plan_memory.list_plans(),
+                         "stats": plan_memory.stats()})
+
+
+@api.post("/api/memory/plans/forget")
+def post_plan_memory_forget(payload: dict = None):
+    from core import plan_memory
+    p = payload or {}
+    if p.get("all"):
+        if str(p.get("confirm") or "").upper() != "FORGET":
+            return JSONResponse({"ok": False, "error": "confirm_required",
+                                 "hint": "send {all: true, confirm: 'FORGET'}"}, status_code=400)
+        removed = plan_memory.clear()
+        audit("plan_memory.clear", "all", "ok", {"removed": removed})
+        return JSONResponse({"ok": True, "removed": removed})
+    plan_id = str(p.get("id") or "")
+    if not plan_id:
+        return JSONResponse({"ok": False, "error": "id_required"}, status_code=400)
+    removed = plan_memory.forget(plan_id)
+    audit("plan_memory.forget", plan_id, "ok" if removed else "not_found")
+    return JSONResponse({"ok": removed, "id": plan_id})
+
+
+@api.get("/api/memory/index_status")
+def get_memory_index_status():
+    try:
+        from core import memory_index
+        return JSONResponse({"ok": True, **memory_index.status()})
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)})
+
+
+@api.get("/api/focus/schedule")
+def get_focus_schedule():
+    from core import focus_schedule
+    data = focus_schedule.load()
+    return JSONResponse({"ok": True, "blocks": data["blocks"],
+                         "autoPomodoro": data["autoPomodoro"],
+                         "upcoming": focus_schedule.upcoming(6),
+                         "pomodoroActive": bool(POMODORO_ACTIVE)})
+
+
+@api.post("/api/focus/schedule")
+def post_focus_schedule(payload: dict = None):
+    from core import focus_schedule
+    p = payload or {}
+    action = str(p.get("action") or "add").lower()
+    if action == "add":
+        block = {
+            "label": p.get("label"), "goal": p.get("goal"), "days": p.get("days"),
+            "start": p.get("start"), "end": p.get("end"),
+            "minutes": p.get("minutes"), "level": p.get("level"),
+            "enabled": p.get("enabled", True),
+        }
+        before = len(focus_schedule.load()["blocks"])
+        data = focus_schedule.add_block(block)
+        if len(data["blocks"]) == before:
+            return JSONResponse({"ok": False, "error": "invalid_block",
+                                 "message": "start must be before end (HH:MM)."}, status_code=400)
+        audit("focus.schedule_add", str(p.get("label") or ""), "ok")
+    elif action == "remove":
+        data = focus_schedule.remove_block(str(p.get("id") or ""))
+        audit("focus.schedule_remove", str(p.get("id") or ""), "ok")
+    elif action in ("auto", "configure", "update_auto"):
+        data = focus_schedule.set_auto_pomodoro(p.get("enabled"), p.get("workMin"),
+                                                p.get("breakMin"), p.get("cycles"))
+    elif action == "start_now":
+        block_id = str(p.get("id") or "")
+        block = next((b for b in focus_schedule.load()["blocks"] if b["id"] == block_id), None)
+        if not block:
+            return JSONResponse({"ok": False, "error": "unknown_block"}, status_code=404)
+        start_focus_timer(block["minutes"], "study", block["label"], block.get("goal") or "",
+                          True, True, "", block.get("level") or "standard", True, True, [])
+        data = focus_schedule.load()
+    else:
+        return JSONResponse({"ok": False, "error": "unknown_action"}, status_code=400)
+    return JSONResponse({"ok": True, "blocks": data["blocks"], "autoPomodoro": data["autoPomodoro"],
+                         "upcoming": focus_schedule.upcoming(6), "reply": STATE.get("reply", "")})
+
+
+@api.get("/api/focus/stats")
+def get_focus_stats():
+    stats = load_focus_stats()
+    today = time.strftime("%Y-%m-%d")
+    day = stats.get(today) if isinstance(stats.get(today), dict) else {}
+    week = {}
+    now_t = time.time()
+    for offset in range(6, -1, -1):
+        key = time.strftime("%Y-%m-%d", time.localtime(now_t - offset * 86400))
+        week[key] = int((stats.get(key) or {}).get("minutes", 0))
+    return JSONResponse({"ok": True, "today": day, "streakDays": focus_streak(stats),
+                         "week": week, "sessionsCompleted": FOCUS_STATE.get("sessionsCompleted", 0),
+                         "xp": FOCUS_STATE.get("xp", 0)})
+
 
 @api.post("/api/conversation_mode")
 def post_conv_mode(payload: dict = None):
     global CONVERSATION_MODE_ACTIVE, CONTINUOUS_SESSION_ACTIVE
-    CONVERSATION_MODE_ACTIVE = not CONVERSATION_MODE_ACTIVE if payload is None or "enable" not in payload else bool(payload["enable"])
+    if payload is None or "enable" not in payload:
+        CONVERSATION_MODE_ACTIVE = not CONVERSATION_MODE_ACTIVE
+    else:
+        CONVERSATION_MODE_ACTIVE = bool(payload.get("enable"))
     if not CONVERSATION_MODE_ACTIVE:
         CONTINUOUS_SESSION_ACTIVE = False
     STATE["conversationMode"] = CONVERSATION_MODE_ACTIVE
     STATE["continuousSession"] = CONTINUOUS_SESSION_ACTIVE
     STATE["mode"] = "listening" if CONVERSATION_MODE_ACTIVE else "idle"
-    STATE["reply"] = "Conversation Mode ON — speak freely without wake words, sir." if CONVERSATION_MODE_ACTIVE else "Conversation Mode OFF."
+    STATE["reply"] = ("Conversation Mode ON - speak freely without wake words, sir."
+                      if CONVERSATION_MODE_ACTIVE else "Conversation Mode OFF.")
     if CONVERSATION_MODE_ACTIVE:
         play_cached_phrase("conv_on")
     else:
         stop_speaking_immediately()
     return JSONResponse({"ok": True, "conversationMode": CONVERSATION_MODE_ACTIVE})
 
+
+# ---------------------------------------------------------------- config
 @api.get("/api/ai_config")
-def get_ai_cfg(): return JSONResponse({"ok": True, "config": load_ai_config()})
+def get_ai_cfg():
+    return JSONResponse({"ok": True, "config": load_ai_config()})
+
 
 @api.post("/api/ai_config")
 def post_ai_cfg(payload: dict):
-    return JSONResponse({"ok": True, "config": save_ai_config(payload)})
+    audit("config.save", "ai_config", "ok",
+          {"keys": sorted([k for k in (payload or {}).keys() if not _is_secret_key(k)])})
+    return JSONResponse({"ok": True, "config": save_ai_config(payload or {})})
 
+
+# ---------------------------------------------------------------- team bots
 @api.get("/api/team_bots")
-def get_team_bots(): return JSONResponse({"ok": True, "bots": TEAM_BOTS, "histories": TEAM_CHAT_HISTORIES, "comms": AGENT_COMMS_LOG[-24:], "progress": BOT_PROGRESS})
+def get_team_bots():
+    return JSONResponse({
+        "ok": True, "bots": TEAM_BOTS, "histories": TEAM_CHAT_HISTORIES,
+        "comms": AGENT_COMMS_LOG[-24:], "progress": BOT_PROGRESS,
+        "activePersona": STATE.get("activePersona", "jarvis"), "handoff": STATE.get("botHandoff", {}),
+    })
+
+
+@api.get("/api/bot_progress")
+def get_bot_progress():
+    return JSONResponse({"ok": True, "progress": BOT_PROGRESS,
+                         "activePersona": STATE.get("activePersona", "jarvis"),
+                         "summary": report_bot_progress()})
+
+
+@api.post("/api/team_cancel")
+def post_team_cancel(payload: dict = None):
+    p = payload or {}
+    team_id = str(p.get("teamId") or "").strip().lower()
+    if team_id in ("all", "*", ""):
+        targets = list(TEAM_IDS)
+    elif team_id in TEAM_IDS:
+        targets = [team_id]
+    else:
+        return JSONResponse({"ok": False, "error": "unknown_team", "bots": TEAM_IDS}, status_code=400)
+    BOT_CANCEL.update(targets)
+    for tid in targets:
+        if not BOT_PROGRESS[tid].get("busy"):
+            BOT_PROGRESS[tid]["stage"] = "Cancelled"
+    names = ", ".join(TEAM_BOTS[t]["shortName"] for t in targets)
+    STATE["reply"] = f"Cancellation requested for {names}, sir."
+    audit("bots.cancel", names, "requested")
+    save_bot_state()
+    return JSONResponse({"ok": True, "cancelled": targets, "reply": STATE["reply"],
+                         "progress": BOT_PROGRESS})
+
 
 @api.post("/api/team_dispatch")
 def post_team_dispatch(payload: dict):
+    payload = payload or {}
     tid = payload.get("team", "coding")
-    prompt = payload.get("prompt", "")
-    STATE["activePersona"] = tid
-    STATE["activeBotLink"] = tid
-    if payload.get("asyncStream", False):
-        threading.Thread(target=run_team_bot_mission, args=(tid, prompt, payload.get("mode", "smart"), bool(payload.get("swarm", False)), payload.get("quality", "hd"), payload.get("style", "Cyberpunk Neon"), True), daemon=True).start()
-        return JSONResponse({"ok": True, "streaming": True})
-    return JSONResponse(run_team_bot_mission(tid, prompt, payload.get("mode", "smart"), bool(payload.get("swarm", False)), payload.get("quality", "hd"), payload.get("style", "Cyberpunk Neon"), True))
+    prompt = (payload.get("prompt") or "").strip()
+    if tid not in TEAM_BOTS:
+        tid = "coding"
+    if not prompt:
+        return JSONResponse({"ok": False, "reply": "Give the bot a task first, sir."})
+    switch_persona(tid)
+    if payload.get("asyncStream", False) or payload.get("async", False):
+        threading.Thread(
+            target=run_team_bot_mission,
+            args=(tid, prompt, payload.get("mode", "smart"), bool(payload.get("swarm", False)),
+                  payload.get("quality", "hd"), payload.get("style", "Cyberpunk Neon"), True),
+            daemon=True,
+        ).start()
+        return JSONResponse({"ok": True, "streaming": True, "activePersona": tid})
+    return JSONResponse(run_team_bot_mission(
+        tid, prompt, payload.get("mode", "smart"), bool(payload.get("swarm", False)),
+        payload.get("quality", "hd"), payload.get("style", "Cyberpunk Neon"), True))
+
 
 @api.post("/api/workflow_run")
 def post_workflow_run(payload: dict):
+    payload = payload or {}
     steps = payload.get("steps", ["idea", "coding"])
     goal = payload.get("goal", "")
     ctx = f"WORKFLOW GOAL: {goal}\n"
@@ -1151,214 +4565,682 @@ def post_workflow_run(payload: dict):
         t0 = time.time()
         if st in TEAM_BOTS:
             res = run_team_bot_mission(st, ctx, exec_mode="smart", run_sub_swarm=False, speak_out=False)
-            if res.get("htmlPreview"): last_html = res["htmlPreview"]
-            ctx += f"\n\n[{TEAM_BOTS[st]['botName']}]:\n{res.get('reply','')}"
-            out_steps.append({"step": TEAM_BOTS[st]["botName"], "color": TEAM_BOTS[st]["color"], "ms": int((time.time()-t0)*1000), "output": res.get("reply","")})
+            if res.get("htmlPreview"):
+                last_html = res["htmlPreview"]
+            ctx += f"\n\n[{TEAM_BOTS[st]['botName']}]:\n{res.get('reply', '')}"
+            out_steps.append({"step": TEAM_BOTS[st]["botName"], "color": TEAM_BOTS[st]["color"],
+                              "ms": int((time.time() - t0) * 1000), "output": res.get("reply", "")})
     return JSONResponse({"ok": True, "steps": out_steps, "htmlPreview": last_html})
 
+
+# ---------------------------------------------------------------- memory graph
 @api.get("/api/memory")
-def get_memory(): return JSONResponse({"ok": True, "memory": load_memory_graph()})
+def get_memory():
+    return JSONResponse({"ok": True, "memory": load_memory_graph()})
+
 
 @api.post("/api/memory_add")
 def post_memory_add(payload: dict):
-    return JSONResponse({"ok": True, "memory": add_memory_node(payload.get("label", "Fact"), payload.get("group", "fact"), payload.get("detail", ""), payload.get("connectTo", "matin"))})
+    payload = payload or {}
+    return JSONResponse({"ok": True, "memory": add_memory_node(
+        payload.get("label", "Fact"), payload.get("group", "fact"),
+        payload.get("detail", ""), payload.get("connectTo", "matin"))})
+
 
 @api.post("/api/memory_delete")
 def post_memory_delete(payload: dict):
+    payload = payload or {}
     return JSONResponse({"ok": True, "memory": delete_memory_node(payload.get("id", ""))})
 
+
+# ---------------------------------------------------------------- git / arena
 @api.post("/api/git_sync")
 def post_git_sync(payload: dict):
+    payload = payload or {}
     act = payload.get("action", "push")
+    audit("git." + str(act), str(payload.get("repoName") or "repo"), "requested")
     if act == "init_and_push":
-        return JSONResponse(github_init_and_push_repo(payload.get("repoName", "jarvis-os"), payload.get("commitMsg", "Jarvis OS Sync")))
-    elif act == "pull":
+        return JSONResponse(github_init_and_push_repo(payload.get("repoName", "jarvis-os"),
+                                                      payload.get("commitMsg", "Jarvis OS Sync")))
+    if act == "pull":
         return JSONResponse(github_pull_latest())
-    elif act == "export_arena":
+    if act == "export_arena":
         prompt_txt = build_arena_ai_prompt_bundle(payload.get("task", ""))
-        pyperclip.copy(prompt_txt)
-        return JSONResponse({"ok": True, "message": "Copied full Jarvis codebase prompt to clipboard! Paste (Ctrl+V) in Arena AI.", "prompt": prompt_txt})
-    elif act == "apply_arena":
+        if pyperclip is not None:
+            try:
+                pyperclip.copy(prompt_txt)
+            except Exception:
+                pass
+        return JSONResponse({"ok": True,
+                             "message": "Copied the full Jarvis codebase prompt to your clipboard. Paste it in Arena AI.",
+                             "prompt": prompt_txt})
+    if act == "apply_arena":
         return JSONResponse(apply_arena_ai_response_patch(payload.get("patch", "")))
     return JSONResponse({"ok": False, "message": "Unknown git_sync action."})
 
+
+# ---------------------------------------------------------------- telegram
 @api.post("/api/telegram_qr_login")
 def post_tg_qr_login():
-    async def _start_qr():
-        client = await _ensure_tg_connected()
-        if await client.is_user_authorized():
-            await _async_sync_dialogs(limit=75)
-            return {"ok": True, "authorized": True, "status": TG_AUTH_STATE["status"], "threads": TELEGRAM_THREADS}
-        qr_login = await client.qr_login()
-        TG_AUTH_STATE["qr_url"] = qr_login.url
-        TG_AUTH_STATE["status"] = "Scan this QR Code with your phone: Telegram -> Settings -> Devices -> Link Desktop Device"
-        STATE["tgAuth"] = dict(TG_AUTH_STATE)
-
-        async def _wait_scan():
-            try:
-                await qr_login.wait(timeout=120)
-                TG_AUTH_STATE["qr_url"] = ""
-                await _async_sync_dialogs(limit=75)
-            except Exception as e:
-                log_msg(f"QR wait ended: {e}")
-
-        asyncio.create_task(_wait_scan())
-        return {"ok": True, "qr_url": qr_login.url, "status": TG_AUTH_STATE["status"]}
     try:
-        return JSONResponse(run_tg_coro(_start_qr(), timeout=15))
+        return JSONResponse(run_tg_coro(_async_qr_login(), timeout=25))
     except Exception as e:
-        return JSONResponse({"ok": False, "status": f"QR Login error: {e}"})
+        _publish_tg_auth(f"QR login error: {e}")
+        return JSONResponse({"ok": False, "status": f"QR login error: {e}", "auth": TG_AUTH_STATE})
+
+
+@api.get("/api/telegram_auth_status")
+def get_tg_auth_status():
+    try:
+        if TG_AUTH_STATE.get("authorized"):
+            sync_dialogs_throttled(limit=200, min_interval=6.0, timeout=18)
+    except Exception:
+        pass
+    return JSONResponse({"ok": True, "auth": TG_AUTH_STATE, "threads": TELEGRAM_THREADS})
+
 
 @api.post("/api/telegram_auth_send_code")
 def post_tg_send_code(payload: dict):
-    raw_phone = (payload.get("phone") or "").strip().replace(" ", "").replace("-", "")
+    payload = payload or {}
+    raw_phone = re.sub(r"[\s\-()]", "", str(payload.get("phone") or "").strip())
     if raw_phone and not raw_phone.startswith("+"):
         raw_phone = "+" + raw_phone
     if not raw_phone:
         return JSONResponse({"ok": False, "status": "Enter your phone number with country code (e.g. +98912... or +905...)."})
-
-    async def _send():
-        client = await _ensure_tg_connected()
-        res = await client.send_code_request(raw_phone)
-        TG_AUTH_STATE["phone"] = raw_phone
-        TG_AUTH_STATE["phone_code_hash"] = res.phone_code_hash
-        code_type = type(res.type).__name__
-        where = "inside your Telegram App (check the 'Telegram' service chat on your phone!)" if "App" in code_type else f"via {code_type}"
-        TG_AUTH_STATE["status"] = f"Code sent {where}! Enter the 5-digit code and click Verify."
-        STATE["tgAuth"] = dict(TG_AUTH_STATE)
-        return {"ok": True, "status": TG_AUTH_STATE["status"]}
     try:
-        return JSONResponse(run_tg_coro(_send(), timeout=18))
+        res = run_tg_coro(_async_send_code(raw_phone, bool(payload.get("forceSms", False))), timeout=25)
+        res["auth"] = TG_AUTH_STATE
+        return JSONResponse(res)
     except Exception as e:
-        err_str = f"Telegram error: {e} — Tip: Click 'QR Login' right next to Send Code to link immediately without waiting for a code!"
-        TG_AUTH_STATE["status"] = err_str
-        STATE["tgAuth"] = dict(TG_AUTH_STATE)
-        return JSONResponse({"ok": False, "status": err_str})
+        err = (f"Telegram error: {e} - Tip: click 'QR Login' to link instantly without waiting for a code.")
+        _publish_tg_auth(err)
+        return JSONResponse({"ok": False, "status": err, "auth": TG_AUTH_STATE})
+
 
 @api.post("/api/telegram_auth_sign_in")
 def post_tg_sign_in(payload: dict):
-    raw_phone = (payload.get("phone") or TG_AUTH_STATE.get("phone") or "").strip().replace(" ", "").replace("-", "")
+    payload = payload or {}
+    raw_phone = re.sub(r"[\s\-()]", "", str(payload.get("phone") or TG_AUTH_STATE.get("phone") or "").strip())
     if raw_phone and not raw_phone.startswith("+"):
         raw_phone = "+" + raw_phone
-    code = (payload.get("code") or "").strip()
-    pwd  = (payload.get("password") or "").strip()
-    async def _signin():
-        client = await _ensure_tg_connected()
-        try:
-            if code:
-                await client.sign_in(phone=raw_phone, code=code, phone_code_hash=TG_AUTH_STATE.get("phone_code_hash"))
-            elif pwd:
-                await client.sign_in(password=pwd)
-        except SessionPasswordNeededError:
-            if pwd:
-                await client.sign_in(password=pwd)
-            else:
-                TG_AUTH_STATE["needs_2fa"] = True
-                TG_AUTH_STATE["status"] = "2FA Password required! Type your Telegram 2FA Cloud Password in the 2FA box and click Verify again."
-                STATE["tgAuth"] = dict(TG_AUTH_STATE)
-                return {"ok": False, "needs_2fa": True, "status": TG_AUTH_STATE["status"]}
-        threads = await _async_sync_dialogs(limit=75)
-        return {"ok": True, "authorized": True, "status": TG_AUTH_STATE["status"], "threads": threads}
+    code = str(payload.get("code") or "").strip()
+    pwd = str(payload.get("password") or "").strip()
+    if not code and not pwd:
+        return JSONResponse({"ok": False, "status": "Enter the 5-digit code or your 2FA password."})
     try:
-        return JSONResponse(run_tg_coro(_signin(), timeout=25))
+        res = run_tg_coro(_async_sign_in(raw_phone, code, pwd), timeout=35)
+        res["auth"] = TG_AUTH_STATE
+        return JSONResponse(res)
     except Exception as e:
-        return JSONResponse({"ok": False, "status": f"Sign-in error: {e}"})
+        return JSONResponse({"ok": False, "status": f"Sign-in error: {e}", "auth": TG_AUTH_STATE})
+
+
+@api.post("/api/telegram_auth")
+def post_tg_auth(payload: dict):
+    """Backwards-compatible multiplexer used by older HUD builds."""
+    payload = payload or {}
+    action = str(payload.get("action", "status")).lower()
+    if action in ("send_code", "sendcode"):
+        return post_tg_send_code(payload)
+    if action in ("verify_code", "verify", "sign_in"):
+        return post_tg_sign_in(payload)
+    if action in ("qr", "qr_login"):
+        return post_tg_qr_login()
+    if action == "logout":
+        return post_tg_logout()
+    return JSONResponse({"ok": True, "status": TG_AUTH_STATE.get("status", ""),
+                         "auth": TG_AUTH_STATE, "threads": TELEGRAM_THREADS})
+
+
+@api.post("/api/telegram_logout")
+def post_tg_logout():
+    try:
+        return JSONResponse(run_tg_coro(_async_logout(), timeout=20))
+    except Exception as e:
+        return JSONResponse({"ok": False, "status": str(e)})
+
 
 @api.get("/api/telegram_inbox")
 def get_tg_inbox():
     try:
         if TG_AUTH_STATE.get("authorized"):
-            run_tg_coro(_async_sync_dialogs(limit=75), timeout=12)
-    except Exception:
-        pass
-    return JSONResponse({"ok": True, "auth": TG_AUTH_STATE, "threads": TELEGRAM_THREADS, "inbox": TELEGRAM_MESSAGES[-35:]})
+            sync_dialogs_throttled(limit=200, min_interval=18.0, timeout=22)
+    except Exception as e:
+        log_msg(f"Inbox sync note: {e}")
+    return JSONResponse({
+        "ok": True, "auth": TG_AUTH_STATE, "authorized": TG_AUTH_STATE.get("authorized", False),
+        "user": TG_AUTH_STATE.get("user", {}), "threads": TELEGRAM_THREADS,
+        "inbox": TELEGRAM_MESSAGES[-35:],
+    })
+
 
 @api.post("/api/telegram_select")
 def post_tg_select(payload: dict):
+    payload = payload or {}
     tid = str(payload.get("threadId", ""))
+    try:
+        depth = max(20, min(200, int(payload.get("limit", 60))))
+    except Exception:
+        depth = 60
+    before_id = payload.get("beforeId") or None
     msgs = []
     try:
-        msgs = run_tg_coro(_async_load_chat_history(tid, limit=50), timeout=12) or []
+        msgs = run_tg_coro(_async_load_chat_history(tid, limit=depth, before_id=before_id), timeout=25) or []
     except Exception as e:
         log_msg(f"History load error: {e}")
+        th = _find_thread(tid)
+        msgs = th.get("messages", []) if th else []
     return JSONResponse({"ok": True, "threadId": tid, "messages": msgs, "threads": TELEGRAM_THREADS})
+
 
 @api.post("/api/telegram_test")
 def post_tg_test():
     try:
-        if TG_AUTH_STATE.get("authorized"):
-            threads = run_tg_coro(_async_sync_dialogs(limit=75), timeout=15)
-            return JSONResponse({"ok": True, "status": f"Synced {len(threads)} live chats & groups from {TG_AUTH_STATE['user_name']}!", "threads": threads, "auth": TG_AUTH_STATE})
+        if TG_AUTH_STATE.get("authorized") or TG_AUTH_STATE.get("connected"):
+            threads = run_tg_coro(_async_sync_dialogs(limit=200), timeout=25)
+            if TG_AUTH_STATE.get("authorized"):
+                return JSONResponse({"ok": True,
+                                     "status": f"Synced {len(threads)} live chats and groups from {TG_AUTH_STATE['user_name']}.",
+                                     "threads": threads, "auth": TG_AUTH_STATE})
     except Exception as e:
-        return JSONResponse({"ok": False, "status": str(e)})
-    return JSONResponse({"ok": False, "status": "Click 'QR Login' or enter your phone number and click 'Send Code' to link your personal Telegram account."})
+        return JSONResponse({"ok": False, "status": str(e), "auth": TG_AUTH_STATE})
+    return JSONResponse({"ok": False,
+                         "status": "Click 'QR Login' or enter your phone number and press Send Code to link your personal Telegram.",
+                         "auth": TG_AUTH_STATE})
+
 
 @api.post("/api/telegram")
 def post_telegram(payload: dict):
-    rec = str(payload.get("recipient", ""))
+    payload = payload or {}
+    rec = str(payload.get("recipient", payload.get("threadId", "")) or "")
     msg = (payload.get("message") or "").strip()
+    if not rec or not msg:
+        return JSONResponse({"ok": False, "reply": "Select a chat and type a message first, sir.",
+                             "threads": TELEGRAM_THREADS})
+    reply_to = payload.get("replyTo") or None
     try:
-        ok, status = run_tg_coro(_async_send_tg_message(rec, msg), timeout=12)
+        ok, status = run_tg_coro(_async_send_tg_message(rec, msg, reply_to=reply_to), timeout=25)
     except Exception as e:
         ok, status = False, str(e)
     return JSONResponse({"ok": ok, "reply": status, "threads": TELEGRAM_THREADS})
 
+
 @api.post("/api/telegram_ai_reply")
 def post_tg_ai_reply(payload: dict = None):
     p = payload or {}
-    return JSONResponse(jarvis_auto_reply_telegram(str(p.get("threadId", "")), p.get("instruction", "")))
-
-@api.websocket("/ws")
-async def websocket_endpoint(ws: WebSocket):
-    await ws.accept()
     try:
-        while True:
-            await ws.send_json(STATE)
-            await asyncio.sleep(0.12)
+        return JSONResponse(jarvis_auto_reply_telegram(str(p.get("threadId", "")), p.get("instruction", "")))
+    except Exception as e:
+        return JSONResponse({"ok": False, "reply": f"Auto-reply error: {e}", "threads": TELEGRAM_THREADS})
+
+
+@api.post("/api/telegram_search")
+def post_tg_search(payload: dict = None):
+    p = payload or {}
+    q = (p.get("query") or "").strip()
+    if len(q) < 2:
+        return JSONResponse({"ok": False, "reply": "Type at least two characters to search.",
+                             "messages": [], "chats": []})
+    try:
+        limit = max(5, min(60, int(p.get("limit", 25))))
+    except Exception:
+        limit = 25
+    try:
+        res = run_tg_coro(_async_tg_search(q, limit), timeout=30)
+        return JSONResponse({"ok": True, "query": q, **res})
+    except Exception as e:
+        return JSONResponse({"ok": False, "reply": str(e), "messages": [], "chats": []})
+
+
+@api.post("/api/telegram_mark_read")
+def post_tg_mark_read(payload: dict = None):
+    tid = str((payload or {}).get("threadId", ""))
+    try:
+        run_tg_coro(_async_tg_mark_read(tid), timeout=20)
+        return JSONResponse({"ok": True, "threads": TELEGRAM_THREADS})
+    except Exception as e:
+        return JSONResponse({"ok": False, "reply": str(e), "threads": TELEGRAM_THREADS})
+
+
+@api.post("/api/telegram_delete")
+def post_tg_delete(payload: dict = None):
+    p = payload or {}
+    try:
+        n = run_tg_coro(_async_tg_delete(str(p.get("threadId", "")), p.get("messageIds") or []), timeout=25)
+        return JSONResponse({"ok": True, "deleted": n, "threads": TELEGRAM_THREADS})
+    except Exception as e:
+        return JSONResponse({"ok": False, "reply": str(e), "threads": TELEGRAM_THREADS})
+
+
+@api.post("/api/telegram_forward")
+def post_tg_forward(payload: dict = None):
+    p = payload or {}
+    try:
+        n = run_tg_coro(_async_tg_forward(str(p.get("threadId", "")), str(p.get("fromThreadId", "")),
+                                          p.get("messageIds") or []), timeout=30)
+        return JSONResponse({"ok": True, "forwarded": n, "threads": TELEGRAM_THREADS})
+    except Exception as e:
+        return JSONResponse({"ok": False, "reply": str(e), "threads": TELEGRAM_THREADS})
+
+
+@api.post("/api/telegram_typing")
+def post_tg_typing(payload: dict = None):
+    tid = str((payload or {}).get("threadId", ""))
+    if not tid:
+        return JSONResponse({"ok": False, "reply": "No chat selected."})
+    threading.Thread(target=lambda: _safe_tg_coro(_async_tg_typing(tid)), daemon=True).start()
+    return JSONResponse({"ok": True})
+
+
+def _safe_tg_coro(coro_fn):
+    try:
+        run_tg_coro(coro_fn, timeout=15)
     except Exception:
         pass
 
+
+@api.get("/api/tg_media")
+def get_tg_media(threadId: str = "", messageId: int = 0):
+    if not str(threadId) or not messageId:
+        return JSONResponse({"ok": False, "error": "threadId and messageId are required"}, status_code=400)
+    try:
+        path = run_tg_coro(_async_tg_download_media(str(threadId), int(messageId)), timeout=40)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=404)
+    if not os.path.exists(path):
+        return JSONResponse({"ok": False, "error": "media not found"}, status_code=404)
+    return FileResponse(path, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@api.get("/api/tg_media/{fname}")
+def get_tg_media_file(fname: str):
+    safe_name = os.path.basename(fname or "")
+    path = os.path.join(TG_MEDIA_DIR, safe_name)
+    if not safe_name or not os.path.exists(path):
+        return JSONResponse({"ok": False, "error": "media not found"}, status_code=404)
+    return FileResponse(path, headers={"Cache-Control": "private, max-age=3600"})
+
+
+# ---------------------------------------------------------------- audio / chat
 @api.post("/api/audio_phrase")
 def post_audio_phrase(payload: dict):
+    payload = payload or {}
     b64 = payload.get("pcm_b64", "")
     force_ex = bool(payload.get("force_execute", False))
-    if b64:
+    if b64 and np is not None:
         try:
             audio_16k = np.frombuffer(base64.b64decode(b64), dtype=np.float32).copy()
             threading.Thread(target=handle_pcm_utterance, args=(audio_16k, force_ex), daemon=True).start()
-        except Exception:
-            pass
+        except Exception as e:
+            log_msg(f"audio_phrase error: {e}")
     return JSONResponse({"ok": True})
+
+
+SESSIONS = {}
+SESSION_LOCK = threading.Lock()
+SESSION_MAX_TURNS = 40
+
+
+def get_session(session_id: str = "main") -> dict:
+    sid = str(session_id or "main")[:48]
+    with SESSION_LOCK:
+        session = SESSIONS.get(sid)
+        if session is None:
+            session = {"id": sid, "reply": "", "history": [], "createdAt": int(time.time() * 1000),
+                       "updatedAt": int(time.time() * 1000)}
+            SESSIONS[sid] = session
+        return session
+
+
+def remember_turn(session_id: str, user_text: str, reply_text: str) -> dict:
+    session = get_session(session_id)
+    with SESSION_LOCK:
+        history = session.setdefault("history", [])
+        if user_text:
+            history.append({"role": "user", "text": str(user_text)[:2000],
+                            "ts": int(time.time() * 1000)})
+        if reply_text:
+            history.append({"role": "jarvis", "text": str(reply_text)[:4000],
+                            "ts": int(time.time() * 1000)})
+        session["history"] = history[-SESSION_MAX_TURNS:]
+        session["reply"] = str(reply_text or "")[:4000]
+        session["updatedAt"] = int(time.time() * 1000)
+        if len(SESSIONS) > 40:
+            oldest = sorted(SESSIONS.values(), key=lambda x: x.get("updatedAt", 0))[:20]
+            for item in oldest:
+                if item["id"] != "main":
+                    SESSIONS.pop(item["id"], None)
+        return dict(session)
+
+
+@api.get("/api/sessions")
+def get_sessions():
+    with SESSION_LOCK:
+        items = [{"id": s["id"], "turns": len(s.get("history") or []),
+                  "updatedAt": s.get("updatedAt", 0), "reply": (s.get("reply") or "")[:200]}
+                 for s in SESSIONS.values()]
+    items.sort(key=lambda x: -x["updatedAt"])
+    return JSONResponse({"ok": True, "sessions": items})
+
+
+@api.post("/api/sessions/clear")
+def post_sessions_clear(payload: dict = None):
+    sid = str((payload or {}).get("sessionId") or "main")
+    with SESSION_LOCK:
+        SESSIONS.pop(sid, None)
+    return JSONResponse({"ok": True, "cleared": sid})
+
 
 @api.post("/api/chat_sync")
 def post_chat_sync(payload: dict):
-    cmd = payload.get("command", "").strip()
-    if not cmd: return JSONResponse({"ok": False, "reply": ""})
+    raw_cmd = str((payload or {}).get("command") or "").strip()
+    session_for_agent = str((payload or {}).get("sessionId") or "main")
+    agent_goal = agent_goal_from_command(raw_cmd)
+    if agent_goal:
+        try:
+            result = run_agent_for_chat(agent_goal, session_for_agent)
+            remember_turn(session_for_agent, raw_cmd, result["reply"])
+            return JSONResponse({"ok": True, "reply": result["reply"], "agent": True,
+                                 "steps": result.get("steps") or [],
+                                 "needsConfirmation": result.get("needsConfirmation") or [],
+                                 "backend": result.get("backend"),
+                                 "sessionId": session_for_agent,
+                                 "activePersona": "jarvis", "botProgress": BOT_PROGRESS})
+        except Exception as e:
+            log_msg("Agent chat route error: %s" % e)
+    cmd = ((payload or {}).get("command") or "").strip()
+    if not cmd:
+        return JSONResponse({"ok": False, "reply": ""})
+    session_id = str((payload or {}).get("sessionId") or "main")
     reply = route_jarvis_command(cmd, media_fn=trigger_media)
     STATE["reply"] = reply
-    persona = STATE.get("activePersona", "jarvis")
-    voice = TEAM_BOTS[persona]["voice"] if persona in TEAM_BOTS else "en-GB-RyanNeural"
-    speak_async(reply, voice)
-    return JSONResponse({"ok": True, "reply": reply})
+    session = remember_turn(session_id, cmd, reply)
+    return JSONResponse({"ok": True, "reply": reply, "sessionId": session["id"],
+                         "sessionTurns": len(session.get("history") or []),
+                         "activePersona": STATE.get("activePersona", "jarvis"),
+                         "botProgress": BOT_PROGRESS})
+
+
+@api.post("/api/chat_stream")
+def post_chat_stream(payload: dict = None):
+    """Server-Sent Events chat: instant ack, heartbeats, then the reply typed out."""
+    cmd = ((payload or {}).get("command") or "").strip()
+
+    def sse(event: dict) -> str:
+        return "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+
+    def generator():
+        if not cmd:
+            yield sse({"type": "done", "ok": False, "reply": ""})
+            return
+        yield sse({"type": "ack", "at": int(time.time() * 1000), "command": cmd})
+        result = {}
+        agent_goal = agent_goal_from_command(cmd)
+
+        def worker():
+            try:
+                if agent_goal:
+                    agent_result = run_agent_for_chat(agent_goal,
+                                                      str((payload or {}).get("sessionId") or "main"))
+                    steps = agent_result.get("steps") or []
+                    summary = " ".join("[%s%s]" % (st.get("tool"), "" if st.get("ok") else " failed")
+                                       for st in steps[:6])
+                    reply = agent_result["reply"]
+                    result["reply"] = (reply + ("\n\nAgent steps: " + summary if summary else ""))
+                    result["agent"] = True
+                    result["steps"] = steps
+                else:
+                    result["reply"] = route_jarvis_command(cmd, media_fn=trigger_media)
+            except Exception as e:
+                result["error"] = str(e)
+
+        thread = threading.Thread(target=worker, daemon=True)
+        started = time.time()
+        thread.start()
+        while thread.is_alive():
+            thread.join(1.5)
+            if thread.is_alive():
+                yield sse({"type": "heartbeat", "elapsedMs": int((time.time() - started) * 1000)})
+
+        if "error" in result and not result.get("reply"):
+            error_text = "That step failed, sir: " + str(result["error"])
+            yield sse({"type": "delta", "text": error_text})
+            yield sse({"type": "done", "ok": False, "reply": error_text,
+                       "elapsedMs": int((time.time() - started) * 1000)})
+            return
+
+        reply = result.get("reply") or STATE.get("reply") or "Done, sir."
+        session_id = str((payload or {}).get("sessionId") or "main")
+        remember_turn(session_id, cmd, reply)
+        # Deliver in readable slices so the HUD can render progressively.
+        for index in range(0, len(reply), 90):
+            yield sse({"type": "delta", "text": reply[index:index + 90]})
+            time.sleep(0.012)
+        yield sse({"type": "done", "ok": True, "reply": reply, "agent": bool(result.get("agent")),
+                   "steps": result.get("steps") or [],
+                   "elapsedMs": int((time.time() - started) * 1000),
+                   "sessionId": str((payload or {}).get("sessionId") or "main"),
+                   "activePersona": STATE.get("activePersona", "jarvis"),
+                   "botProgress": BOT_PROGRESS})
+
+    return StreamingResponse(generator(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no",
+                                      "Connection": "keep-alive"})
+
 
 @api.post("/api/command")
 def post_command(payload: dict):
-    cmd = payload.get("command", "").strip()
-    if cmd: execute_command_async(cmd)
+    cmd = ((payload or {}).get("command") or "").strip()
+    if cmd:
+        execute_command_async(cmd)
     return JSONResponse({"ok": True, "reply": f"Processing: {cmd}..."})
+
 
 @api.post("/api/media")
 def post_media(payload: dict):
-    trigger_media(payload.get("action", "toggle"))
+    payload = payload or {}
+    trigger_media(payload.get("action", "toggle"), payload.get("extra") or {})
     return JSONResponse({"ok": True})
+
+
+@api.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket):
+    supplied = ws.headers.get("x-jarvis-token") or ws.query_params.get("token") or ""
+    if not secrets.compare_digest(str(supplied), str(API_TOKEN)):
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    last_sig = None
+    last_comms = -1
+    last_hist_sig = None
+    try:
+        while True:
+            STATE["focus"] = dict(FOCUS_STATE)
+            STATE["updatedAt"] = int(time.time() * 1000)
+            payload = dict(STATE)
+
+            # Chat lists and transcripts are heavy - only stream them when they change.
+            sig = "|".join(
+                f"{t.get('id')}:{t.get('time')}:{t.get('unread')}:{len(t.get('messages') or [])}"
+                for t in TELEGRAM_THREADS)
+            if sig != last_sig:
+                payload["telegramThreads"] = TELEGRAM_THREADS
+                last_sig = sig
+            else:
+                payload.pop("telegramThreads", None)
+
+            if len(AGENT_COMMS_LOG) != last_comms:
+                payload["agentComms"] = AGENT_COMMS_LOG[-24:]
+                last_comms = len(AGENT_COMMS_LOG)
+            else:
+                payload.pop("agentComms", None)
+
+            hist_sig = "|".join(f"{k}:{len(v)}" for k, v in TEAM_CHAT_HISTORIES.items())
+            if hist_sig != last_hist_sig:
+                payload["botHistories"] = TEAM_CHAT_HISTORIES
+                last_hist_sig = hist_sig
+            else:
+                payload.pop("botHistories", None)
+
+            await ws.send_json(payload)
+            await asyncio.sleep(0.12)
+    except (WebSocketDisconnect, Exception):
+        pass
+
+
+# ============================================================================
+# 10. ENTRY POINT
+# ============================================================================
+BRIEFING_FILE = os.path.join(STORAGE_DIR, "briefing.json")
+BRIEFING_STATE = {
+    "enabled": True, "time": "08:00", "lastSentDate": "",
+}
+
+
+def load_briefing_state():
+    data = read_json(BRIEFING_FILE, None)
+    if isinstance(data, dict):
+        BRIEFING_STATE.update({k: data[k] for k in ("enabled", "time", "lastSentDate") if k in data})
+    return BRIEFING_STATE
+
+
+def save_briefing_state():
+    write_json(BRIEFING_FILE, BRIEFING_STATE)
+    return BRIEFING_STATE
+
+
+def compose_briefing() -> str:
+    """Short, genuinely useful morning brief from local state only."""
+    stats = load_focus_stats()
+    today = stats.get(time.strftime("%Y-%m-%d")) or {}
+    unread = sum(int(t.get("unread", 0) or 0) for t in TELEGRAM_THREADS)
+    pending_bots = [k for k in TEAM_IDS if BOT_PROGRESS.get(k, {}).get("busy")]
+    hour = time.localtime().tm_hour
+    part = "morning" if hour < 12 else ("afternoon" if hour < 18 else "evening")
+    lines = ["Good %s, sir. Systems are online and the hybrid brain is ready." % part]
+    if int(today.get("minutes", 0)):
+        lines.append("You have already logged %d focused minutes today." % int(today.get("minutes", 0)))
+    else:
+        lines.append("No focus session logged yet today - say 'start focus for 25 minutes' when ready.")
+    if focus_streak(stats):
+        lines.append("Focus streak: %d day(s)." % focus_streak(stats))
+    if unread:
+        lines.append("%d unread Telegram message(s) waiting in %d chat(s)." % (
+            unread, len([t for t in TELEGRAM_THREADS if int(t.get("unread", 0) or 0)])))
+    if pending_bots:
+        lines.append("Specialist bots still running: %s." % ", ".join(pending_bots))
+    doctor = STATE.get("doctor") or {}
+    if doctor and int(doctor.get("requiredFailed", 0) or 0):
+        lines.append("Doctor reports %d required issue(s) - run python doctor.py." %
+                     int(doctor.get("requiredFailed", 0)))
+    return " ".join(lines)
+
+
+def briefing_worker():
+    load_briefing_state()
+    while True:
+        try:
+            time.sleep(45)
+            if not BRIEFING_STATE.get("enabled"):
+                continue
+            now = time.localtime()
+            stamp = "%04d-%02d-%02d" % (now.tm_year, now.tm_mon, now.tm_mday)
+            if BRIEFING_STATE.get("lastSentDate") == stamp:
+                continue
+            hh, _, mm = str(BRIEFING_STATE.get("time") or "08:00").partition(":")
+            try:
+                due_minutes = int(hh) * 60 + int(mm or 0)
+            except Exception:
+                due_minutes = 8 * 60
+            if now.tm_hour * 60 + now.tm_min < due_minutes:
+                continue
+            text = compose_briefing()
+            BRIEFING_STATE["lastSentDate"] = stamp
+            save_briefing_state()
+            STATE["reply"] = text
+            STATE["briefing"] = {"text": text, "at": int(time.time() * 1000)}
+            speak_async(text)
+            log_msg("Daily briefing delivered.")
+        except Exception:
+            pass
+
+
+def _startup_doctor_probe():
+    """Cheap boot-time self test: log a one-line verdict, expose it on /api/health."""
+    try:
+        from core.diagnostics import collect_report
+        report = collect_report(deep=False)
+        summary = report.get("summary", {})
+        failed = list(report.get("failed") or [])[:8]
+        STATE["doctor"] = {
+            "ok": bool(report.get("ok")),
+            "total": summary.get("total", 0),
+            "requiredFailed": summary.get("requiredFailed", 0),
+            "optionalFailed": summary.get("optionalFailed", 0),
+            "generatedAt": report.get("generatedAt"),
+        }
+        if failed:
+            names = ", ".join(c.get("name") if isinstance(c, dict) else str(c) for c in failed)
+            log_msg("Doctor: %d required / %d optional issue(s): %s" %
+                    (summary.get("requiredFailed", 0), summary.get("optionalFailed", 0), names))
+        else:
+            log_msg("Doctor: all checks passed.")
+    except Exception as e:
+        STATE["doctor"] = {"ok": False, "error": str(e)}
+        log_msg("Doctor probe failed: %s" % e)
+
+
+def _start_background_services():
+    _init_vision_bridge()
+    try:
+        from core import tool_forge
+        loaded = tool_forge.load_installed()
+        if loaded["loaded"] or loaded["failed"]:
+            log_msg("Forge: %d tool(s) loaded, %d missing." %
+                    (len(loaded["loaded"]), len(loaded["failed"])))
+    except Exception as e:
+        log_msg("Forge load failed: %s" % e)
+    try:
+        from core import wake_word  # noqa: F401
+        cfg = load_ai_config()
+        if bool(cfg.get("wake_enabled")):
+            started = _wake_listener().start()
+            log_msg("Wake word: %s" % ("listening" if started.get("ok") else
+                                       "not started (%s)" % started.get("reason")))
+    except Exception as e:
+        log_msg("Wake word init failed: %s" % e)
+    try:
+        from core import daemons as daemon_core
+        daemon_core.start(notify=_daemon_notify)
+        log_msg("Daemons: proactive checks started.")
+    except Exception as e:
+        log_msg("Daemons failed to start: %s" % e)
+    threading.Thread(target=_startup_doctor_probe, daemon=True).start()
+    threading.Thread(target=briefing_worker, daemon=True).start()
+    threading.Thread(target=_auto_backup_worker, daemon=True).start()
+    threading.Thread(target=focus_schedule_worker, daemon=True).start()
+    threading.Thread(target=load_whisper_background, daemon=True).start()
+    threading.Thread(target=focus_timer_worker, daemon=True).start()
+    threading.Thread(target=bot_progress_worker, daemon=True).start()
+    threading.Thread(target=start_telethon_background_loop, daemon=True).start()
+
 
 if __name__ == "__main__":
     lock_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try: lock_sock.bind(("127.0.0.1", 17777))
-    except socket.error: sys.exit(0)
-    threading.Thread(target=load_whisper_background, daemon=True).start()
-    threading.Thread(target=focus_timer_worker, daemon=True).start()
-    threading.Thread(target=start_telethon_background_loop, daemon=True).start()
-    threading.Thread(target=lambda: uvicorn.run(api, host="127.0.0.1", port=17779, log_config=None), daemon=True).start()
-    log_msg("J.A.R.V.I.S. Core Server v18.0 (Telethon QR + Phone + GitHub Sync) online at http://127.0.0.1:17780 & 17779")
-    uvicorn.run(api, host="127.0.0.1", port=17780, log_config=None)
+    try:
+        lock_sock.bind(("127.0.0.1", 17777))
+    except OSError:
+        log_msg("Another Jarvis core instance is already running - exiting.")
+        sys.exit(0)
+
+    STATE["focus"] = dict(FOCUS_STATE)
+    migrate_secret_storage()
+    scrub_token_from_git_remote()
+    restore_focus_after_crash()
+    load_bot_state()
+    _start_background_services()
+    log_msg(f"J.A.R.V.I.S. Core Server v19.0 online at http://127.0.0.1:{API_PORT}")
+    if uvicorn is not None:
+        uvicorn.run(api, host="127.0.0.1", port=API_PORT, log_config=None)
+    else:
+        log_msg("uvicorn is missing - run: pip install uvicorn fastapi")

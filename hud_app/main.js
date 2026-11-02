@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, shell, globalShortcut, Tray, Menu, systemPreferences } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, shell, globalShortcut, Tray, Menu, session, systemPreferences } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { exec, execSync, spawn } = require('node:child_process');
@@ -6,6 +6,49 @@ const http = require('node:http');
 
 process.on('uncaughtException', () => {});
 process.on('unhandledRejection', () => {});
+
+// ---------- local API token (created by core/server.py on first boot) ----------
+const API_TOKEN_FILE = 'C:\\Jarvis\\storage\\api_token.txt';
+let API_TOKEN = '';
+function refreshApiToken() {
+  try { API_TOKEN = fs.readFileSync(API_TOKEN_FILE, 'utf8').trim(); } catch { API_TOKEN = ''; }
+  return API_TOKEN;
+}
+function apiHeaders(extra) {
+  if (!API_TOKEN) refreshApiToken();
+  const headers = Object.assign({}, extra || {});
+  if (API_TOKEN) headers['X-Jarvis-Token'] = API_TOKEN;
+  return headers;
+}
+refreshApiToken();
+
+function hardenWindow(win) {
+  if (!win || !win.webContents) return;
+  try {
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      if (/^https?:\/\/(127\.0\.0\.1|localhost)/.test(url) || url.startsWith('file:')) return { action: 'allow' };
+      try { shell.openExternal(url); } catch {}
+      return { action: 'deny' };
+    });
+    win.webContents.on('will-navigate', (event, url) => {
+      const isLocal = url.startsWith('file:') || /^https?:\/\/(127\.0\.0\.1|localhost)([:/]|$)/.test(url);
+      if (!isLocal) {
+        event.preventDefault();
+        try { shell.openExternal(url); } catch {}
+      }
+    });
+  } catch {}
+}
+
+function installApiTokenInjector() {
+  // Every renderer request to the local API gets the token, without exposing it to page JS.
+  try {
+    const filter = { urls: ['http://127.0.0.1:17780/*', 'http://localhost:17780/*', 'ws://127.0.0.1:17780/*'] };
+    session.defaultSession.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
+      callback({ requestHeaders: apiHeaders(details.requestHeaders) });
+    });
+  } catch {}
+}
 
 let isQuittingApp = false;
 
@@ -34,6 +77,7 @@ let uiSettings = {
   vinylSpeed: 6.5,
   pillRadius: 999,
   hudPosition: 'top-center',
+  hudDisplay: 0,
   voiceSpeedPct: 8,
   highContrast: false,
   chameleonSync: true,
@@ -53,6 +97,7 @@ function sanitizeSettings(raw) {
   s.vinylSpeed = Math.max(2, Math.min(14, Number(s.vinylSpeed) || 6.5));
   s.pillRadius = Number(s.pillRadius) || 999;
   s.voiceSpeedPct = Math.max(-20, Math.min(40, Number(s.voiceSpeedPct) ?? 8));
+  s.hudDisplay = Math.max(0, Math.floor(Number(s.hudDisplay) || 0));
   return s;
 }
 
@@ -66,16 +111,38 @@ function loadUiSettings() {
   return uiSettings;
 }
 
+function hudDisplay() {
+  const displays = screen.getAllDisplays();
+  if (!displays.length) return screen.getPrimaryDisplay();
+  const index = Math.min(Math.max(0, Number(uiSettings.hudDisplay) || 0), displays.length - 1);
+  return displays[index];
+}
+
 function applyHudPosition(posMode) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  const primaryDisplay = screen.getPrimaryDisplay();
-  const { width: screenW, height: screenH } = primaryDisplay.workAreaSize;
-  let x = Math.round((screenW - WIN_W) / 2);
-  let y = 0;
-  if (posMode === 'top-left') x = 16;
-  else if (posMode === 'top-right') x = Math.max(0, screenW - WIN_W - 16);
-  else if (posMode === 'bottom-center') y = Math.max(0, screenH - 125);
+  const display = hudDisplay();
+  const bounds = display.bounds || display.workArea || { x: 0, y: 0, width: 1920, height: 1080 };
+  const { width: screenW, height: screenH } = display.workAreaSize || { width: bounds.width, height: bounds.height };
+  let x = bounds.x + Math.round((screenW - WIN_W) / 2);
+  let y = bounds.y;
+  if (posMode === 'top-left') x = bounds.x + 16;
+  else if (posMode === 'top-right') x = bounds.x + Math.max(0, screenW - WIN_W - 16);
+  else if (posMode === 'bottom-center') y = bounds.y + Math.max(0, screenH - 125);
   mainWindow.setPosition(x, y);
+}
+
+function moveHudToNextDisplay() {
+  const displays = screen.getAllDisplays();
+  if (displays.length < 2) {
+    applyHudPosition(uiSettings.hudPosition);
+    return;
+  }
+  const next = ((Number(uiSettings.hudDisplay) || 0) + 1) % displays.length;
+  saveUiSettings({ hudDisplay: next });
+  applyHudPosition(uiSettings.hudPosition);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('ui-settings-update', uiSettings);
+  }
 }
 
 function saveUiSettings(patch) {
@@ -114,6 +181,18 @@ function getPythonwPath() {
   if (fs.existsSync(venvPyw)) return venvPyw;
   if (fs.existsSync(venvPy)) return venvPy;
   return 'pythonw';
+}
+
+function getCoreLaunch() {
+  // Packaged install: the PyInstaller core ships in resources/jarvis-core.
+  const candidates = [
+    path.join(process.resourcesPath || '', 'jarvis-core', 'jarvis-core.exe'),
+    path.join(process.resourcesPath || '', 'jarvis-core', 'jarvis-core')
+  ];
+  for (const exe of candidates) {
+    try { if (exe && fs.existsSync(exe)) return { cmd: exe, args: [] }; } catch { }
+  }
+  return { cmd: getPythonwPath(), args: ['C:\\Jarvis\\core\\server.py'] };
 }
 
 function spawnSpotifyDaemonNow() {
@@ -155,11 +234,12 @@ function ensureBackendDaemons() {
     }
   } catch {}
 
-  const req = http.get('http://127.0.0.1:17780/api/health', (res) => { res.resume(); });
+  const req = http.get('http://127.0.0.1:17780/api/health', { headers: apiHeaders() }, (res) => { res.resume(); });
   req.on('error', () => {
     if (isQuittingApp) return;
     try {
-      spawn(getPythonwPath(), ['C:\\Jarvis\\core\\server.py'], { detached: true, stdio: 'ignore', windowsHide: true });
+      const core = getCoreLaunch();
+      spawn(core.cmd, core.args, { detached: true, stdio: 'ignore', windowsHide: true });
     } catch {}
   });
 }
@@ -204,7 +284,7 @@ const WIN_H = 580;
 function fullShutdownAndQuit() {
   isQuittingApp = true;
   try {
-    safePostRequest('/api/shutdown', {});
+    safePostRequest('/api/shutdown', { confirm: 'SHUTDOWN' });
   } catch {}
   try {
     if (tray) {
@@ -249,12 +329,16 @@ function openControlCenterApp() {
     icon: fs.existsSync(icoPath) ? icoPath : undefined,
     title: 'J.A.R.V.I.S. // Master Control Center',
     webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false,
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: false,
+      webSecurity: true,
       backgroundThrottling: false
     }
   });
 
+  hardenWindow(controlWindow);
   controlWindow.loadFile(path.join(__dirname, 'control.html'));
   controlWindow.on('closed', () => {
     controlWindow = null;
@@ -281,12 +365,16 @@ function createHudWindow() {
     icon: fs.existsSync(icoPath) ? icoPath : undefined,
     hasShadow: false,
     webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false,
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: false,
+      webSecurity: true,
       backgroundThrottling: false
     }
   });
 
+  hardenWindow(mainWindow);
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   mainWindow.setIgnoreMouseEvents(true, { forward: true });
@@ -371,10 +459,10 @@ function safePostRequest(pathStr, payload, callback) {
       port: 17780,
       path: pathStr,
       method: 'POST',
-      headers: {
+      headers: apiHeaders({
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(dataToSend)
-      },
+      }),
       timeout: 5000
     }, (res) => {
       let body = '';
@@ -444,6 +532,8 @@ ipcMain.on('system-action', (_event, act) => {
 });
 
 app.whenReady().then(async () => {
+  installApiTokenInjector();
+  refreshApiToken();
   createHudWindow();
   if (process.argv.includes('--control-center')) {
     setTimeout(() => openControlCenterApp(), 400);
@@ -456,6 +546,9 @@ app.whenReady().then(async () => {
   try {
     globalShortcut.register('F8', () => {
       if (mainWindow) mainWindow.webContents.send('f8-pressed');
+    });
+    globalShortcut.register('Control+Alt+M', () => {
+      moveHudToNextDisplay();
     });
     globalShortcut.register('Alt+J', () => {
       openControlCenterApp();
