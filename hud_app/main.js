@@ -183,6 +183,18 @@ function getPythonwPath() {
   return 'pythonw';
 }
 
+function getCoreLaunch() {
+  // Packaged install: the PyInstaller core ships in resources/jarvis-core.
+  const candidates = [
+    path.join(process.resourcesPath || '', 'jarvis-core', 'jarvis-core.exe'),
+    path.join(process.resourcesPath || '', 'jarvis-core', 'jarvis-core')
+  ];
+  for (const exe of candidates) {
+    try { if (exe && fs.existsSync(exe)) return { cmd: exe, args: [] }; } catch { }
+  }
+  return { cmd: getPythonwPath(), args: ['C:\\Jarvis\\core\\server.py'] };
+}
+
 function spawnSpotifyDaemonNow() {
   if (isQuittingApp) return;
   lastSpotifySpawnTs = Date.now();
@@ -226,7 +238,8 @@ function ensureBackendDaemons() {
   req.on('error', () => {
     if (isQuittingApp) return;
     try {
-      spawn(getPythonwPath(), ['C:\\Jarvis\\core\\server.py'], { detached: true, stdio: 'ignore', windowsHide: true });
+      const core = getCoreLaunch();
+      spawn(core.cmd, core.args, { detached: true, stdio: 'ignore', windowsHide: true });
     } catch {}
   });
 }

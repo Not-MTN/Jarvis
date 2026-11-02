@@ -1,0 +1,65 @@
+{
+  "name": "jarvis-hud",
+  "productName": "J.A.R.V.I.S.",
+  "version": "19.4.0",
+  "description": "J.A.R.V.I.S. - a PC-native agent with a HUD, tools, vision, browser control and a local brain.",
+  "main": "hud_app/main.js",
+  "author": "Not-MTN",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "start:core": "python core/server.py",
+    "dist": "electron-builder --win nsis",
+    "dist:dir": "electron-builder --win --dir",
+    "pack:core": "pyinstaller --clean --noconfirm packaging/jarvis.spec"
+  },
+  "devDependencies": {
+    "electron": "^32.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.notmtn.jarvis",
+    "productName": "Jarvis",
+    "copyright": "Not-MTN",
+    "directories": {
+      "output": "dist/installer",
+      "buildResources": "packaging"
+    },
+    "files": [
+      "hud_app/**/*",
+      "jarvis.ico",
+      "package.json",
+      "!**/*.map",
+      "!**/__pycache__/**"
+    ],
+    "extraResources": [
+      {
+        "from": "dist/jarvis-core",
+        "to": "jarvis-core",
+        "filter": ["**/*"]
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "jarvis.ico",
+      "artifactName": "Jarvis-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Jarvis",
+      "installerIcon": "jarvis.ico",
+      "uninstallDisplayName": "J.A.R.V.I.S."
+    },
+    "publish": null
+  }
+}
