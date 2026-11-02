@@ -198,6 +198,225 @@
   input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #FFF; border: 2px solid var(--accent-hex); }
   ::-webkit-scrollbar { width: 5px; }
   ::-webkit-scrollbar-thumb { background: rgba(var(--accent-rgb), 0.35); border-radius: 99px; }
+
+  /* =====================================================================
+     v19.7 MASTER CONTROL CENTER DESIGN SYSTEM
+     ===================================================================== */
+  :root {
+    --surface-1: rgba(10, 17, 34, 0.72);
+    --surface-2: rgba(16, 26, 50, 0.78);
+    --hairline: rgba(255, 255, 255, 0.07);
+    --radius-lg: 18px; --radius-md: 13px; --radius-sm: 9px;
+    --font-scale: 1;
+  }
+  body.high-contrast { --text-secondary: #E2E8F0; --text-muted: #CBD5E1; }
+  body.high-contrast .card { border-color: rgba(var(--accent-rgb), 0.75); background: #02050D; }
+  body.reduce-motion *, body.reduce-motion *::before, body.reduce-motion *::after {
+    animation-duration: 0.001ms !important; transition-duration: 0.001ms !important;
+  }
+  html { font-size: calc(16px * var(--font-scale)); }
+  input, textarea, select, [contenteditable="true"] { user-select: text; }
+  .muted-txt { color: var(--text-secondary); }
+  .tiny { font-size: 10px; }
+  .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .grow { flex: 1; min-width: 0; }
+  .ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .sec-title { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 11.5px; font-weight: 800; letter-spacing: 0.08em; color: var(--accent-hex); text-transform: uppercase; display: flex; align-items: center; gap: 8px; }
+  .sec-title .sub { color: var(--text-muted); font-weight: 700; letter-spacing: 0.02em; text-transform: none; font-size: 10.5px; }
+  .divider { height: 1px; background: var(--hairline); margin: 4px 0; }
+
+  /* Aurora backdrop */
+  .aurora { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+  .aurora::before, .aurora::after {
+    content: ''; position: absolute; width: 60vw; height: 60vw; border-radius: 50%;
+    filter: blur(90px); opacity: 0.16; animation: auroraDrift 26s ease-in-out infinite alternate;
+  }
+  .aurora::before { background: rgb(var(--accent-rgb)); top: -25vw; left: -10vw; }
+  .aurora::after { background: var(--accent2); bottom: -30vw; right: -15vw; animation-delay: -9s; }
+  @keyframes auroraDrift { 0% { transform: translate3d(0,0,0) scale(1); } 100% { transform: translate3d(6vw,4vw,0) scale(1.15); } }
+
+  /* Live status bar */
+  .statusbar {
+    height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 14px;
+    background: rgba(3, 7, 18, 0.88); border-bottom: 1px solid var(--hairline);
+    position: relative; z-index: 9; overflow: hidden;
+  }
+  .sb-chip {
+    height: 26px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 99px;
+    background: var(--surface-1); border: 1px solid var(--hairline); color: #CBD5E1;
+    font-size: 10.5px; font-weight: 700; white-space: nowrap; min-width: 0; flex-shrink: 0;
+    font-family: 'JetBrains Mono', Consolas, monospace;
+  }
+  button.sb-chip { cursor: pointer; transition: all 0.16s ease; }
+  button.sb-chip:hover { border-color: rgba(var(--accent-rgb), 0.6); color: #FFF; }
+  .sb-chip.on { background: rgba(var(--accent-rgb), 0.18); border-color: rgba(var(--accent-rgb), 0.7); color: #FFF; }
+  .sb-chip.warn { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.6); color: #FDE68A; }
+  .sb-chip.rec { background: rgba(239, 68, 68, 0.22); border-color: #EF4444; color: #FECACA; animation: recPulse 1.1s ease-in-out infinite; }
+  @keyframes recPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(239,68,68,0.5); } 50% { box-shadow: 0 0 0 5px rgba(239,68,68,0); } }
+  .sb-dot { width: 7px; height: 7px; border-radius: 50%; background: #64748B; flex-shrink: 0; }
+  .sb-dot.ok { background: var(--success); box-shadow: 0 0 8px var(--success); }
+  .sb-dot.err { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+  .sb-dot.busy { background: var(--warning); box-shadow: 0 0 8px var(--warning); }
+  .sb-meter { width: 46px; height: 5px; border-radius: 99px; background: rgba(255,255,255,0.1); overflow: hidden; }
+  .sb-meter > i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent-hex), var(--accent2)); transition: width 0.6s ease; }
+  .sb-spacer { flex: 1; min-width: 0; }
+  kbd { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 9.5px; padding: 1px 5px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.06); color: #CBD5E1; }
+
+  /* Sidebar */
+  .side-scroll { overflow-y: auto; min-height: 0; padding-right: 2px; }
+  .nav-group { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 9.5px; font-weight: 800; letter-spacing: 0.16em; color: var(--text-muted); padding: 10px 6px 4px; text-transform: uppercase; }
+  .sidebar-btn { height: 36px; }
+  .sidebar-btn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .sidebar-btn .nav-badge { margin-left: auto; font-size: 9.5px; font-weight: 900; padding: 1px 6px; border-radius: 99px; background: var(--accent-hex); color: #020617; flex-shrink: 0; }
+  .sidebar-btn .nav-badge:empty { display: none; }
+  .mini-reactor { display: flex; align-items: center; gap: 10px; padding: 9px; border-radius: 14px; background: var(--surface-1); border: 1px solid rgba(var(--accent-rgb), 0.25); cursor: pointer; }
+  .mini-reactor canvas { width: 54px; height: 54px; flex-shrink: 0; }
+
+  /* Cards & tiles */
+  .glass { background: linear-gradient(180deg, var(--surface-2), rgba(5, 9, 20, 0.86)); border: 1px solid rgba(var(--accent-rgb), 0.2); border-radius: var(--radius-lg); padding: 14px; box-shadow: 0 10px 30px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.06); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); min-width: 0; }
+  .ws-grid { display: grid; gap: 14px; min-width: 0; }
+  .kpi { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: var(--radius-md); background: var(--surface-1); border: 1px solid var(--hairline); min-width: 0; }
+  .kpi .k-lbl { font-size: 10px; font-weight: 800; letter-spacing: 0.1em; color: var(--text-muted); text-transform: uppercase; font-family: 'JetBrains Mono', Consolas, monospace; }
+  .kpi .k-val { font-size: 22px; font-weight: 900; color: #FFF; font-variant-numeric: tabular-nums; }
+  .kpi .k-sub { font-size: 10.5px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar { height: 6px; border-radius: 99px; background: rgba(255,255,255,0.08); overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0%; border-radius: 99px; background: linear-gradient(90deg, var(--accent-hex), var(--accent2)); transition: width 0.6s ease; }
+  .bar.hot > i { background: linear-gradient(90deg, #F59E0B, #EF4444); }
+  .qa-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .qa { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 11px 12px; border-radius: var(--radius-md); background: var(--surface-1); border: 1px solid var(--hairline); color: #E2E8F0; cursor: pointer; text-align: left; transition: all 0.16s ease; min-width: 0; }
+  .qa:hover { border-color: rgba(var(--accent-rgb), 0.6); background: rgba(var(--accent-rgb), 0.1); transform: translateY(-2px); }
+  .qa .qa-ico { font-size: 17px; }
+  .qa .qa-t { font-size: 11.5px; font-weight: 800; }
+  .qa .qa-s { font-size: 10px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .qa.on { border-color: var(--accent-hex); background: rgba(var(--accent-rgb), 0.16); }
+
+  /* Switch / segmented */
+  .switch { position: relative; width: 36px; height: 20px; flex-shrink: 0; display: inline-block; }
+  .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+  .switch .slider { position: absolute; inset: 0; border-radius: 99px; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.12); transition: all 0.18s ease; cursor: pointer; }
+  .switch .slider::before { content: ''; position: absolute; width: 14px; height: 14px; left: 2px; top: 2px; border-radius: 50%; background: #FFF; transition: transform 0.18s ease; }
+  .switch input:checked + .slider { background: var(--accent-hex); border-color: var(--accent-hex); }
+  .switch input:checked + .slider::before { transform: translateX(16px); background: #020617; }
+  .switch input:focus-visible + .slider { outline: 2px solid var(--accent-hex); outline-offset: 2px; }
+  .opt-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 2px; border-bottom: 1px solid var(--hairline); min-width: 0; }
+  .opt-row:last-child { border-bottom: none; }
+  .opt-row .o-t { font-size: 12px; font-weight: 700; color: #F1F5F9; }
+  .opt-row .o-s { font-size: 10.5px; color: var(--text-muted); margin-top: 2px; }
+  .opt-row > div:first-child { min-width: 0; }
+  .seg { display: inline-flex; padding: 3px; gap: 3px; border-radius: 11px; background: rgba(2, 5, 13, 0.8); border: 1px solid var(--hairline); flex-wrap: wrap; }
+  .seg button { height: 26px; padding: 0 11px; border-radius: 8px; border: none; background: transparent; color: var(--text-secondary); font-size: 11px; font-weight: 800; cursor: pointer; white-space: nowrap; }
+  .seg button:hover { color: #FFF; }
+  .seg button.active { background: rgba(var(--accent-rgb), 0.22); color: #FFF; box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.55); }
+  .seg button .cnt { margin-left: 5px; font-size: 9.5px; opacity: 0.75; }
+
+  /* Chat */
+  .chat-feed { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: rgba(2, 5, 13, 0.72); border: 1px solid var(--hairline); border-radius: var(--radius-md); min-height: 0; }
+  .msg { display: flex; gap: 9px; max-width: 86%; min-width: 0; animation: tabSlideIn 0.2s ease; }
+  .msg .av { width: 28px; height: 28px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 900; }
+  .msg .bub { padding: 9px 12px; border-radius: 14px; font-size: 12.5px; line-height: 1.5; color: #F1F5F9; white-space: pre-wrap; word-break: break-word; min-width: 0; user-select: text; }
+  .msg .meta { font-size: 9.5px; color: var(--text-muted); margin-top: 3px; font-family: 'JetBrains Mono', Consolas, monospace; }
+  .msg.user { align-self: flex-end; flex-direction: row-reverse; }
+  .msg.user .av { background: rgba(168, 85, 247, 0.3); color: #E9D5FF; }
+  .msg.user .bub { background: linear-gradient(135deg, rgba(168, 85, 247, 0.28), rgba(var(--accent-rgb), 0.18)); border: 1px solid rgba(168, 85, 247, 0.4); border-top-right-radius: 4px; }
+  .msg.jarvis .av { background: rgba(var(--accent-rgb), 0.22); color: var(--accent-hex); }
+  .msg.jarvis .bub { background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(var(--accent-rgb), 0.3); border-top-left-radius: 4px; }
+  .msg .speak-btn { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 10px; padding: 0 4px; }
+  .msg .speak-btn:hover { color: var(--accent-hex); }
+  .typing { display: inline-flex; gap: 4px; padding: 4px 2px; }
+  .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-hex); animation: typingDot 1.1s infinite ease-in-out; }
+  .typing i:nth-child(2) { animation-delay: 0.15s; } .typing i:nth-child(3) { animation-delay: 0.3s; }
+  @keyframes typingDot { 0%, 80%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+  .composer { display: flex; gap: 8px; align-items: center; padding: 8px; border-radius: var(--radius-md); background: var(--surface-1); border: 1px solid rgba(var(--accent-rgb), 0.28); }
+  .composer .inp { border: none; background: transparent; box-shadow: none; }
+  .mic-orb { width: 42px; height: 42px; border-radius: 50%; border: 1.5px solid rgba(var(--accent-rgb), 0.6); background: radial-gradient(circle at 35% 30%, rgba(var(--accent-rgb), 0.35), rgba(2,5,13,0.95)); color: #FFF; font-size: 17px; cursor: pointer; flex-shrink: 0; transition: all 0.16s ease; position: relative; }
+  .mic-orb:hover { transform: scale(1.06); }
+  .mic-orb.rec { border-color: #EF4444; background: radial-gradient(circle at 35% 30%, rgba(239,68,68,0.6), rgba(60,8,8,0.95)); animation: recPulse 1.1s ease-in-out infinite; }
+  .level { height: 8px; border-radius: 99px; background: rgba(255,255,255,0.07); overflow: hidden; }
+  .level > i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, #10B981, #FACC15 70%, #EF4444); transition: width 0.08s linear; }
+  .eng { display: flex; align-items: center; gap: 8px; font-size: 11px; padding: 5px 0; color: #CBD5E1; min-width: 0; }
+  .eng .tag { margin-left: auto; font-size: 9.5px; font-weight: 800; font-family: 'JetBrains Mono', Consolas, monospace; padding: 1px 7px; border-radius: 99px; flex-shrink: 0; }
+  .eng .tag.ok { background: rgba(16,185,129,0.18); color: #6EE7B7; }
+  .eng .tag.no { background: rgba(100,116,139,0.18); color: #94A3B8; }
+  .suggest { display: flex; gap: 6px; flex-wrap: wrap; }
+  .suggest button { height: 26px; padding: 0 10px; border-radius: 99px; border: 1px solid var(--hairline); background: var(--surface-1); color: #CBD5E1; font-size: 10.5px; font-weight: 700; cursor: pointer; }
+  .suggest button:hover { border-color: rgba(var(--accent-rgb), 0.6); color: #FFF; }
+
+  /* Mute manager */
+  .mm-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: var(--surface-1); border: 1px solid var(--hairline); min-width: 0; }
+  .mm-row.is-muted { opacity: 0.62; }
+  .mm-row .mm-av { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 900; color: #FFF; flex-shrink: 0; font-size: 12px; }
+  .bell { width: 30px; height: 30px; border-radius: 9px; border: 1px solid var(--hairline); background: rgba(2,5,13,0.6); cursor: pointer; font-size: 14px; flex-shrink: 0; transition: all 0.15s ease; }
+  .bell:hover { border-color: var(--accent-hex); transform: scale(1.06); }
+  .bell.muted { border-color: rgba(239, 68, 68, 0.55); background: rgba(239, 68, 68, 0.12); }
+  .pill { font-size: 9.5px; font-weight: 800; padding: 1px 7px; border-radius: 99px; flex-shrink: 0; font-family: 'JetBrains Mono', Consolas, monospace; }
+  .pill.unread { background: #38BDF8; color: #020617; }
+  .pill.imp { background: rgba(250, 204, 21, 0.2); color: #FDE047; border: 1px solid rgba(250, 204, 21, 0.45); }
+  .pill.mute { background: rgba(239, 68, 68, 0.16); color: #FCA5A5; border: 1px solid rgba(239, 68, 68, 0.4); }
+  .tg-row .bell { width: 26px; height: 26px; font-size: 12px; }
+  .tg-row.is-muted { opacity: 0.6; }
+  .tg-filter { display: flex; gap: 4px; }
+
+  /* Expression studio */
+  .expr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+  .expr-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 8px; border-radius: 15px; background: var(--surface-1); border: 1.5px solid var(--hairline); cursor: pointer; transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1); min-width: 0; color: #E2E8F0; }
+  .expr-card:hover { transform: translateY(-3px); border-color: var(--ec, var(--accent-hex)); box-shadow: 0 10px 22px rgba(0,0,0,0.4), 0 0 16px color-mix(in srgb, var(--ec, #00F0FF) 30%, transparent); }
+  .expr-card.active { border-color: var(--ec, var(--accent-hex)); background: color-mix(in srgb, var(--ec, #00F0FF) 14%, rgba(10,17,34,0.8)); }
+  .expr-card canvas { width: 84px; height: 84px; }
+  .expr-card .e-l { font-size: 11.5px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .expr-card .e-d { font-size: 9.5px; color: var(--text-muted); text-align: center; line-height: 1.35; height: 26px; overflow: hidden; }
+
+  /* Notes & reminders */
+  .note-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; align-content: start; }
+  .note { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 14px; background: var(--surface-1); border: 1px solid var(--hairline); border-top: 3px solid var(--nc, var(--accent-hex)); min-width: 0; animation: tabSlideIn 0.2s ease; }
+  .note .n-t { font-size: 12.5px; font-weight: 800; color: #FFF; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 50px; }
+  .note .n-c { font-size: 11.5px; color: #CBD5E1; line-height: 1.5; white-space: pre-wrap; word-break: break-word; max-height: 120px; overflow: hidden; user-select: text; }
+  .note .n-tags { display: flex; gap: 4px; flex-wrap: wrap; }
+  .note .n-tags span { font-size: 9.5px; padding: 1px 6px; border-radius: 99px; background: rgba(255,255,255,0.06); color: var(--text-secondary); }
+  .note .n-act { position: absolute; top: 8px; right: 8px; display: flex; gap: 3px; }
+  .icon-btn { width: 24px; height: 24px; border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .icon-btn:hover { border-color: var(--hairline); background: rgba(255,255,255,0.06); color: #FFF; }
+  .swatches { display: flex; gap: 6px; }
+  .swatch { width: 20px; height: 20px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
+  .swatch.active { border-color: #FFF; box-shadow: 0 0 0 2px rgba(255,255,255,0.15); }
+  .rem { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 12px; background: var(--surface-1); border: 1px solid var(--hairline); border-left: 3px solid var(--rc, var(--accent-hex)); min-width: 0; }
+  .rem.done { opacity: 0.5; text-decoration: line-through; }
+  .rem.overdue { border-left-color: #EF4444; background: rgba(239, 68, 68, 0.08); }
+  .rem .r-when { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 10px; color: var(--text-secondary); flex-shrink: 0; text-align: right; }
+
+  /* Theme presets */
+  .theme-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .theme-tile { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 12px; border: 1.5px solid var(--hairline); background: var(--surface-1); color: #E2E8F0; cursor: pointer; font-size: 11px; font-weight: 800; min-width: 0; }
+  .theme-tile .tt-sw { width: 22px; height: 22px; border-radius: 7px; flex-shrink: 0; }
+  .theme-tile.active { border-color: var(--accent-hex); box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.25); }
+
+  /* Toasts */
+  .toast-stack { position: fixed; right: 18px; bottom: 18px; z-index: 10050; display: flex; flex-direction: column; gap: 8px; pointer-events: none; max-width: 380px; }
+  .toast { pointer-events: auto; display: flex; align-items: flex-start; gap: 10px; padding: 11px 14px; border-radius: 14px; background: rgba(8, 14, 30, 0.97); border: 1px solid rgba(var(--accent-rgb), 0.45); box-shadow: 0 16px 40px rgba(0,0,0,0.6); color: #F1F5F9; font-size: 12px; line-height: 1.45; animation: toastIn 0.26s cubic-bezier(0.16, 1, 0.3, 1); min-width: 0; }
+  .toast.ok { border-color: rgba(16, 185, 129, 0.6); } .toast.err { border-color: rgba(239, 68, 68, 0.65); } .toast.warn { border-color: rgba(245, 158, 11, 0.6); }
+  .toast .t-ico { font-size: 15px; flex-shrink: 0; }
+  .toast .t-body { flex: 1; min-width: 0; word-break: break-word; }
+  .toast.out { animation: toastOut 0.22s ease forwards; }
+  @keyframes toastIn { from { opacity: 0; transform: translate3d(20px, 6px, 0) scale(0.97); } to { opacity: 1; transform: none; } }
+  @keyframes toastOut { to { opacity: 0; transform: translate3d(20px, 0, 0); } }
+
+  /* Command palette */
+  .palette-backdrop { position: fixed; inset: 0; z-index: 10040; background: rgba(1, 3, 8, 0.6); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; }
+  .palette { width: min(620px, 92vw); border-radius: 18px; background: rgba(8, 14, 30, 0.98); border: 1px solid rgba(var(--accent-rgb), 0.5); box-shadow: 0 30px 80px rgba(0,0,0,0.7), 0 0 40px rgba(var(--accent-rgb), 0.15); overflow: hidden; animation: toastIn 0.2s ease; }
+  .palette input { width: 100%; height: 52px; padding: 0 18px; background: transparent; border: none; border-bottom: 1px solid var(--hairline); color: #FFF; font-size: 15px; outline: none; }
+  .palette .p-list { max-height: 50vh; overflow-y: auto; padding: 6px; }
+  .p-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 11px; cursor: pointer; color: #E2E8F0; font-size: 12.5px; min-width: 0; }
+  .p-item .p-ico { width: 22px; text-align: center; flex-shrink: 0; }
+  .p-item .p-grp { margin-left: auto; font-size: 9.5px; color: var(--text-muted); font-family: 'JetBrains Mono', Consolas, monospace; text-transform: uppercase; letter-spacing: 0.1em; flex-shrink: 0; }
+  .p-item.sel, .p-item:hover { background: rgba(var(--accent-rgb), 0.16); color: #FFF; }
+  .p-foot { display: flex; gap: 14px; padding: 8px 14px; border-top: 1px solid var(--hairline); font-size: 10px; color: var(--text-muted); }
+
+  .empty { padding: 22px 12px; text-align: center; color: var(--text-muted); font-size: 11.5px; line-height: 1.6; }
+  .empty .e-ico { font-size: 26px; display: block; margin-bottom: 6px; opacity: 0.7; }
+  @media (max-width: 1180px) {
+    .qa-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .dash-top, .voice-grid, .notify-grid, .expr-layout, .notes-layout, .opts-grid { grid-template-columns: 1fr !important; }
+  }
 </style>
 </head>
 <body>
@@ -206,7 +425,7 @@
   <div class="titlebar">
     <div style="display:flex;align-items:center;gap:12px;">
       <span style="width:10px;height:10px;border-radius:50%;background:var(--accent-hex);box-shadow:0 0 12px var(--accent-hex);"></span>
-      <span class="mono" style="font-size:13.5px;font-weight:900;letter-spacing:0.18em;color:#FFF;">J.A.R.V.I.S. // STARK OS COMMAND CENTER</span>
+      <span class="mono" style="font-size:13.5px;font-weight:900;letter-spacing:0.18em;color:#FFF;">J.A.R.V.I.S. // MASTER CONTROL CENTER <span style="color:var(--accent-hex);">v19.7</span></span>
       <span id="appAiBadge" class="mono" style="font-size:10px;padding:3px 10px;border-radius:99px;background:rgba(16,185,129,0.18);color:#34D399;border:1px solid rgba(16,185,129,0.45);">FRONTIER CLOUD CASCADE</span>
       <span id="appDoctorBadge" class="mono" title="Boot doctor verdict" style="font-size:10px;padding:3px 10px;border-radius:99px;background:rgba(148,163,184,0.14);color:#CBD5E1;border:1px solid rgba(148,163,184,0.35);">DIAGNOSTICS ...</span>
     </div>
@@ -219,56 +438,422 @@
     </div>
   </div>
 
+
+  <!-- LIVE STATUS BAR (v19.7) -->
+  <div class="statusbar" role="toolbar" aria-label="Jarvis live status">
+    <span class="sb-chip" id="sbCore" title="Core server link"><span class="sb-dot" id="sbCoreDot"></span><span id="sbCoreTxt">CORE …</span></span>
+    <span class="sb-chip" id="sbMode" title="Current Jarvis mode"><span class="sb-dot" id="sbModeDot"></span><span id="sbModeTxt">IDLE</span></span>
+    <button class="sb-chip" id="sbExpr" title="Active expression — click to open Expression Studio" onclick="switchTab('expr')"><span id="sbExprIco">◉</span><span id="sbExprTxt">neutral</span></button>
+    <span class="sb-chip" id="sbVoice" title="Voice engine status"><span>🎙</span><span id="sbVoiceTxt" class="ellipsis" style="max-width:150px;">voice …</span></span>
+    <button class="sb-chip" id="sbPtt" title="Push-to-Talk (F9 while this window is focused)" onclick="ccTogglePtt()"><span>🎤</span><span id="sbPttTxt">Push-to-Talk</span></button>
+    <button class="sb-chip" id="sbHands" title="Hands-Free conversation mode (F8)" onclick="ccToggleHandsFree()"><span>🗣</span><span id="sbHandsTxt">Hands-Free</span></button>
+    <button class="sb-chip" id="sbDnd" title="Do Not Disturb — silences every notification" onclick="ccToggleDnd()"><span id="sbDndIco">🔔</span><span id="sbDndTxt">Alerts on</span></button>
+    <span class="sb-spacer"></span>
+    <span class="sb-chip" title="CPU load">CPU <span class="sb-meter"><i id="sbCpuBar"></i></span><span id="sbCpuTxt">–</span></span>
+    <span class="sb-chip" title="Memory usage">RAM <span class="sb-meter"><i id="sbRamBar"></i></span><span id="sbRamTxt">–</span></span>
+    <span class="sb-chip" title="Disk usage">DISK <span class="sb-meter"><i id="sbDiskBar"></i></span><span id="sbDiskTxt">–</span></span>
+    <button class="sb-chip" title="Command palette" onclick="openPalette()"><span>⌘</span><span>Search</span><kbd>Ctrl K</kbd></button>
+  </div>
+
   <!-- MAIN BODY -->
-  <div style="flex:1;display:grid;grid-template-columns:245px 1fr;overflow:hidden;position:relative;z-index:2;">
+  <div style="flex:1;display:grid;grid-template-columns:250px minmax(0,1fr);overflow:hidden;position:relative;z-index:2;min-height:0;">
 
     <!-- SIDEBAR -->
-    <aside style="background:rgba(2,5,12,0.92);border-right:1px solid rgba(var(--accent-rgb),0.22);padding:14px;display:flex;flex-direction:column;justify-content:space-between;">
-      <div style="display:flex;flex-direction:column;gap:5px;">
-        <button id="nav_bots" class="sidebar-btn active" onclick="switchTab('bots')">
+    <aside style="background:rgba(2,5,12,0.9);border-right:1px solid rgba(var(--accent-rgb),0.2);padding:12px;display:flex;flex-direction:column;gap:10px;min-height:0;" aria-label="Control Center navigation">
+      <div class="mini-reactor" onclick="switchTab('expr')" title="Live Jarvis avatar — click to change expression">
+        <canvas id="miniReactor" width="108" height="108" aria-hidden="true"></canvas>
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:12.5px;font-weight:900;color:#FFF;letter-spacing:0.06em;">J.A.R.V.I.S.</div>
+          <div id="miniReactorExpr" class="mono ellipsis" style="font-size:10px;color:var(--accent-hex);">neutral · idle</div>
+          <div id="miniReactorSkin" class="mono ellipsis" style="font-size:9.5px;color:var(--text-muted);">skin: stark_mk85</div>
+        </div>
+      </div>
+      <nav class="side-scroll" style="flex:1;display:flex;flex-direction:column;gap:3px;">
+        <div class="nav-group">Command</div>
+        <button id="nav_dash" class="sidebar-btn active" onclick="switchTab('dash')">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+          <span>Dashboard &amp; Telemetry</span>
+        </button>
+        <button id="nav_voice" class="sidebar-btn" onclick="switchTab('voice')">
+          <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/></svg>
+          <span>Voice &amp; Live Chat</span>
+        </button>
+        <button id="nav_bots" class="sidebar-btn" onclick="switchTab('bots')">
           <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/></svg>
-          <span>6 Specialist Bots (ATLAS..)</span>
-        </button>
-        <button id="nav_focus" class="sidebar-btn" onclick="switchTab('focus')">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-          <span>Focus Shield &amp; Study Timer</span>
-        </button>
-        <button id="nav_apps" class="sidebar-btn" onclick="switchTab('apps')">
-          <svg viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-          <span>Telegram Split-Pane Chat</span>
+          <span>Specialist Bots</span>
         </button>
         <button id="nav_workflow" class="sidebar-btn" onclick="switchTab('workflow')">
           <svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-          <span>Animated Workflow Schema</span>
+          <span>Workflow Schema</span>
         </button>
-        <button id="nav_ui" class="sidebar-btn" onclick="switchTab('ui')">
-          <svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
-          <span>18 Skins &amp; UI Studio</span>
+
+        <div class="nav-group">Comms</div>
+        <button id="nav_apps" class="sidebar-btn" onclick="switchTab('apps')">
+          <svg viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          <span>Telegram Messenger</span><span id="navTgBadge" class="nav-badge"></span>
         </button>
-        <button id="nav_image" class="sidebar-btn" onclick="switchTab('image')">
-          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-          <span>PRISM 4K Picture Lab</span>
+        <button id="nav_notify" class="sidebar-btn" onclick="switchTab('notify')">
+          <svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span>Notifications &amp; Mute</span><span id="navMuteBadge" class="nav-badge" style="background:#F87171;"></span>
+        </button>
+
+        <div class="nav-group">Personal</div>
+        <button id="nav_notes" class="sidebar-btn" onclick="switchTab('notes')">
+          <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+          <span>Notes &amp; Reminders</span><span id="navRemBadge" class="nav-badge"></span>
+        </button>
+        <button id="nav_focus" class="sidebar-btn" onclick="switchTab('focus')">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span>Focus Studio</span>
         </button>
         <button id="nav_memory" class="sidebar-btn" onclick="switchTab('memory')">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-          <span>3D Iron Man Memory Graph</span>
+          <span>3D Memory Graph</span>
+        </button>
+        <button id="nav_image" class="sidebar-btn" onclick="switchTab('image')">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+          <span>PRISM Picture Lab</span>
+        </button>
+
+        <div class="nav-group">Personalize</div>
+        <button id="nav_expr" class="sidebar-btn" onclick="switchTab('expr')">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+          <span>Expression Studio</span>
+        </button>
+        <button id="nav_ui" class="sidebar-btn" onclick="switchTab('ui')">
+          <svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+          <span>Skins &amp; HUD Studio</span>
+        </button>
+        <button id="nav_options" class="sidebar-btn" onclick="switchTab('options')">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Options &amp; Preferences</span>
         </button>
         <button id="nav_vault" class="sidebar-btn" onclick="switchTab('vault')">
           <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          <span>Hybrid AI Cascade Vault</span>
+          <span>AI Key Vault</span>
         </button>
-      </div>
+      </nav>
       <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px;display:flex;flex-direction:column;gap:6px;">
         <button class="btn w-full" onclick="toggleHudVisibility()">Show / Hide Top HUD</button>
-        <button class="btn btn-primary w-full" onclick="ipcRenderer.invoke('relink-spotify')">Relink Spotify</button>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+          <button class="btn" onclick="toggleDoctorPanel()" title="Diagnostics, logs, audit, backups, daemons">🩺 Ops</button>
+          <button class="btn" onclick="ipcRenderer.invoke('relink-spotify')" title="Relink Spotify">♫ Spotify</button>
+        </div>
       </div>
     </aside>
 
     <!-- MAIN VIEWPORT -->
-    <main style="padding:16px;overflow-y:auto;height:100%;">
+    <main id="ccMain" style="padding:16px;overflow-y:auto;height:100%;min-width:0;">
+
+      <!-- ============ v19.7 DASHBOARD & TELEMETRY ============ -->
+      <div id="view_dash" class="tab-pane" style="display:flex;flex-direction:column;gap:14px;">
+        <div class="ws-grid dash-top" style="grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);">
+          <div class="glass" style="display:flex;gap:18px;align-items:center;min-height:190px;">
+            <canvas id="dashReactor" width="340" height="340" style="width:170px;height:170px;flex-shrink:0;" aria-hidden="true"></canvas>
+            <div class="col grow" style="gap:6px;">
+              <div id="dashGreeting" style="font-size:22px;font-weight:900;color:#FFF;">Good evening, sir.</div>
+              <div id="dashClock" class="mono" style="font-size:12px;color:var(--text-secondary);">--:--</div>
+              <div id="dashLastReply" class="muted-txt" style="font-size:12.5px;line-height:1.5;max-height:58px;overflow:hidden;" aria-live="polite">All systems nominal.</div>
+              <div class="composer" style="margin-top:6px;">
+                <button class="mic-orb" id="dashMicBtn" style="width:34px;height:34px;font-size:14px;" onclick="ccTogglePtt()" aria-label="Push to talk">🎤</button>
+                <input id="dashAskInp" class="inp grow" placeholder="Ask Jarvis anything… (Enter)" aria-label="Ask Jarvis" onkeydown="if(event.key==='Enter'){ccSendChat(this.value);this.value='';}" />
+                <button class="btn btn-primary" onclick="const i=document.getElementById('dashAskInp');ccSendChat(i.value);i.value='';">Send</button>
+              </div>
+            </div>
+          </div>
+          <div class="glass col">
+            <div class="sec-title">Quick Actions <span class="sub">one click, no menus</span></div>
+            <div class="qa-grid">
+              <button class="qa" onclick="ccTogglePtt()"><span class="qa-ico">🎤</span><span class="qa-t">Talk</span><span class="qa-s">Push-to-Talk · F9</span></button>
+              <button class="qa" id="qaHands" onclick="ccToggleHandsFree()"><span class="qa-ico">🗣</span><span class="qa-t">Hands-Free</span><span class="qa-s">Continuous · F8</span></button>
+              <button class="qa" id="qaDnd" onclick="ccToggleDnd()"><span class="qa-ico">🔕</span><span class="qa-t">Do Not Disturb</span><span class="qa-s">Silence alerts</span></button>
+              <button class="qa" onclick="ccStopSpeech()"><span class="qa-ico">⏹</span><span class="qa-t">Stop Speech</span><span class="qa-s">Barge-in · Esc</span></button>
+              <button class="qa" onclick="ccQuickFocus(25)"><span class="qa-ico">⏱</span><span class="qa-t">Focus 25</span><span class="qa-s">Pomodoro shield</span></button>
+              <button class="qa" onclick="switchTab('notes');setTimeout(()=>document.getElementById('remTextInp').focus(),80)"><span class="qa-ico">⏰</span><span class="qa-t">Reminder</span><span class="qa-s">Smart scheduler</span></button>
+              <button class="qa" onclick="toggleDoctorPanel()"><span class="qa-ico">🩺</span><span class="qa-t">Diagnostics</span><span class="qa-s">Doctor &amp; logs</span></button>
+              <button class="qa" onclick="ccPokeExpression('celebrating')"><span class="qa-ico">★</span><span class="qa-t">Celebrate</span><span class="qa-s">Victory face</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="ws-grid" style="grid-template-columns:repeat(6,minmax(0,1fr));">
+          <div class="kpi"><span class="k-lbl">CPU</span><span class="k-val" id="kCpu">–</span><div class="bar"><i id="kCpuBar"></i></div><span class="k-sub" id="kProc">– processes</span></div>
+          <div class="kpi"><span class="k-lbl">Memory</span><span class="k-val" id="kRam">–</span><div class="bar"><i id="kRamBar"></i></div><span class="k-sub" id="kRamSub">– / – GB</span></div>
+          <div class="kpi"><span class="k-lbl">Disk</span><span class="k-val" id="kDisk">–</span><div class="bar"><i id="kDiskBar"></i></div><span class="k-sub" id="kDiskSub">– GB free</span></div>
+          <div class="kpi"><span class="k-lbl">Uptime</span><span class="k-val" id="kUp">–</span><span class="k-sub" id="kPlat">–</span></div>
+          <div class="kpi" style="cursor:pointer;" onclick="switchTab('apps')"><span class="k-lbl">Unread (alerting)</span><span class="k-val" id="kTgUnread">0</span><span class="k-sub" id="kTgMuted">0 in muted chats</span></div>
+          <div class="kpi" style="cursor:pointer;" onclick="switchTab('notify')"><span class="k-lbl">Muted · suppressed</span><span class="k-val" id="kSuppressed">0</span><span class="k-sub">alerts blocked by mute rules</span></div>
+        </div>
+
+        <div class="ws-grid" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);">
+          <div class="glass col" style="min-height:260px;">
+            <div class="row"><div class="sec-title grow">Recent Conversation</div><button class="btn" style="height:26px;" onclick="switchTab('voice')">Open chat →</button></div>
+            <div id="dashChatPreview" class="col" style="gap:6px;overflow:hidden;"></div>
+          </div>
+          <div class="glass col">
+            <div class="row"><div class="sec-title grow">Upcoming Reminders</div><button class="btn" style="height:26px;" onclick="switchTab('notes')">All →</button></div>
+            <div id="dashReminders" class="col" style="gap:6px;"></div>
+          </div>
+          <div class="glass col">
+            <div class="row"><div class="sec-title grow">Pinned Notes</div><button class="btn" style="height:26px;" onclick="switchTab('notes')">All →</button></div>
+            <div id="dashNotes" class="col" style="gap:6px;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ v19.7 VOICE & LIVE CHAT HUB ============ -->
+      <div id="view_voice" class="tab-pane hidden ws-grid voice-grid" style="grid-template-columns:minmax(0,1fr) 360px;height:calc(100vh - 120px);">
+        <div class="glass col" style="min-height:0;">
+          <div class="row">
+            <div class="sec-title grow">Live Conversation <span class="sub" id="voiceSessionLbl">session: main</span></div>
+            <label class="row tiny muted-txt" title="Speak every Jarvis reply aloud"><span class="switch"><input type="checkbox" id="chatSpeakChk" /><span class="slider"></span></span>Speak replies</label>
+            <button class="btn" style="height:28px;" onclick="ccClearChat()">Clear</button>
+          </div>
+          <div id="ccChatFeed" class="chat-feed" aria-live="polite" aria-label="Conversation with Jarvis"></div>
+          <div class="suggest" id="chatSuggest">
+            <button onclick="ccSendChat('What can you do?')">What can you do?</button>
+            <button onclick="ccSendChat('Remind me in 10 minutes to stretch')">Remind me in 10 min…</button>
+            <button onclick="ccSendChat('Take a note: ideas for the weekend')">Take a note…</button>
+            <button onclick="ccSendChat('Look happy')">Look happy</button>
+            <button onclick="ccSendChat('System status')">System status</button>
+            <button onclick="ccSendChat('Mute notifications')">Do not disturb</button>
+          </div>
+          <div class="composer">
+            <button class="mic-orb" id="chatMicBtn" onclick="ccTogglePtt()" aria-label="Push to talk (F9)" title="Push-to-Talk (F9)">🎤</button>
+            <textarea id="ccChatInp" class="inp grow" rows="1" style="resize:none;max-height:120px;" placeholder="Message Jarvis… (Enter to send · Shift+Enter for new line)" aria-label="Message Jarvis"></textarea>
+            <button class="btn btn-primary" style="height:38px;padding:0 18px;" onclick="ccSendFromComposer()">Send</button>
+          </div>
+          <div class="row tiny muted-txt" id="voiceHint" aria-live="polite">Tip: press F9 to talk, F8 for hands-free conversation, Esc to interrupt Jarvis.</div>
+        </div>
+
+        <div class="col" style="gap:12px;overflow-y:auto;min-height:0;">
+          <div class="glass col">
+            <div class="sec-title">Capture</div>
+            <div class="row">
+              <button class="btn btn-primary grow" id="vPttBtn" onclick="ccTogglePtt()">🎤 Push-to-Talk</button>
+              <button class="btn grow" id="vHandsBtn" onclick="ccToggleHandsFree()">🗣 Hands-Free</button>
+            </div>
+            <div class="row tiny muted-txt"><span>Mic level</span><div class="level grow"><i id="vMicLevel"></i></div><span id="vMicDb" class="mono">–</span></div>
+            <div class="row">
+              <button class="btn grow" onclick="ccTestMic()">Test Mic (3s)</button>
+              <button class="btn grow" onclick="ccTestVoice()">Test Voice</button>
+              <button class="btn" onclick="ccHostListen()" title="Record with the PC's default microphone on the server side">Host Mic</button>
+            </div>
+            <div class="row tiny muted-txt">Capture path: <b id="vCapturePath" class="mono" style="color:var(--accent-hex);">auto</b></div>
+          </div>
+
+          <div class="glass col">
+            <div class="sec-title">Voice &amp; Speech</div>
+            <label class="tiny muted-txt" for="optVoice">Jarvis voice</label>
+            <select id="optVoice" class="inp" onchange="ccSaveVoiceOpts()"></select>
+            <div><div class="row tiny muted-txt"><span class="grow">Speaking speed</span><span id="optSpeedLbl" class="mono">+8%</span></div><input id="optSpeed" type="range" min="-25" max="50" value="8" oninput="ccVoiceSliderLabels()" onchange="ccSaveVoiceOpts()" aria-label="Speaking speed" /></div>
+            <div><div class="row tiny muted-txt"><span class="grow">Microphone gain</span><span id="optGainLbl" class="mono">1.25×</span></div><input id="optGain" type="range" min="0.25" max="4" step="0.05" value="1.25" oninput="ccVoiceSliderLabels()" onchange="ccSaveVoiceOpts()" aria-label="Microphone gain" /></div>
+            <div><div class="row tiny muted-txt"><span class="grow">Voice activity threshold</span><span id="optVadLbl" class="mono">0.005</span></div><input id="optVad" type="range" min="0.002" max="0.03" step="0.001" value="0.005" oninput="ccVoiceSliderLabels()" onchange="ccSaveVoiceOpts()" aria-label="Voice activity threshold" /></div>
+            <label class="tiny muted-txt" for="optWhisper">Local Whisper model</label>
+            <select id="optWhisper" class="inp" onchange="ccSaveVoiceOpts()">
+              <option value="tiny">tiny — fastest</option><option value="base">base — balanced</option><option value="small">small — accurate (default)</option><option value="medium">medium — best (GPU)</option>
+            </select>
+            <div class="opt-row"><div><div class="o-t">Wake word</div><div class="o-s">Say the phrase to start talking</div></div><span class="switch"><input type="checkbox" id="optWake" onchange="ccSaveVoiceOpts()" /><span class="slider"></span></span></div>
+            <input id="optWakePhrase" class="inp" placeholder="Wake phrase (jarvis)" onchange="ccSaveVoiceOpts()" aria-label="Wake phrase" />
+            <div class="opt-row"><div><div class="o-t">Barge-in</div><div class="o-s">Talking interrupts Jarvis</div></div><span class="switch"><input type="checkbox" id="optBarge" onchange="ccSaveVoiceOpts()" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Offline voice only</div><div class="o-s">Never use cloud TTS</div></div><span class="switch"><input type="checkbox" id="optOffline" onchange="ccSaveVoiceOpts()" /><span class="slider"></span></span></div>
+          </div>
+
+          <div class="glass col">
+            <div class="row"><div class="sec-title grow">Engines</div><button class="icon-btn" onclick="ccLoadVoiceStatus()" title="Refresh">⟳</button></div>
+            <div class="tiny muted-txt">Speech-to-text (tried in order)</div>
+            <div id="vSttList"></div>
+            <div class="tiny muted-txt" style="margin-top:4px;">Text-to-speech</div>
+            <div id="vTtsList"></div>
+            <div class="tiny muted-txt" style="margin-top:4px;">Host microphones</div>
+            <div id="vMicList" class="tiny mono muted-txt">–</div>
+            <div id="vLastStatus" class="tiny mono muted-txt" style="margin-top:4px;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ v19.7 NOTIFICATIONS & MUTE CENTER ============ -->
+      <div id="view_notify" class="tab-pane hidden ws-grid notify-grid" style="grid-template-columns:380px minmax(0,1fr);height:calc(100vh - 120px);">
+        <div class="col" style="gap:12px;overflow-y:auto;min-height:0;">
+          <div class="glass col">
+            <div class="sec-title">Global Rules</div>
+            <div class="opt-row"><div><div class="o-t">Do Not Disturb</div><div class="o-s">Silence every banner, sound and spoken alert</div></div><span class="switch"><input type="checkbox" id="nsDnd" data-ns="notifications_dnd" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Respect Telegram mutes</div><div class="o-s">Chats muted in Telegram never alert here</div></div><span class="switch"><input type="checkbox" id="nsRespect" data-ns="tg_respect_muted" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Mute all channels</div><div class="o-s">Broadcast channels stay silent</div></div><span class="switch"><input type="checkbox" data-ns="tg_mute_channels" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Mute all groups</div><div class="o-s">Only DMs can alert</div></div><span class="switch"><input type="checkbox" data-ns="tg_mute_groups" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Honour silent messages</div><div class="o-s">Messages sent silently don't alert</div></div><span class="switch"><input type="checkbox" data-ns="tg_mute_silent" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Important people only</div><div class="o-s">Only priority contacts break through</div></div><span class="switch"><input type="checkbox" data-ns="telegram_notify_only_important" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Speak alerts aloud</div><div class="o-s">Jarvis announces unmuted messages</div></div><span class="switch"><input type="checkbox" data-ns="tg_speak_alerts" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Hide muted chats</div><div class="o-s">Remove muted chats from HUD lists</div></div><span class="switch"><input type="checkbox" data-ns="hide_muted_chats" /><span class="slider"></span></span></div>
+          </div>
+          <div class="glass col">
+            <div class="sec-title">Quiet Hours</div>
+            <div class="opt-row"><div><div class="o-t">Enable quiet hours</div><div class="o-s">Automatic nightly Do Not Disturb</div></div><span class="switch"><input type="checkbox" data-ns="quiet_hours_enabled" /><span class="slider"></span></span></div>
+            <div class="row">
+              <label class="tiny muted-txt grow">From <select id="nsQhStart" class="inp" data-ns-num="quiet_hours_start"></select></label>
+              <label class="tiny muted-txt grow">Until <select id="nsQhEnd" class="inp" data-ns-num="quiet_hours_end"></select></label>
+            </div>
+          </div>
+          <div class="glass col">
+            <div class="row"><div class="sec-title grow">Recent Alerts</div><button class="btn" style="height:26px;" onclick="ccClearNotifications()">Clear</button></div>
+            <div class="tiny muted-txt"><b id="nsSuppressed" style="color:#FCA5A5;">0</b> alerts blocked by mute rules this session</div>
+            <div id="nsRecent" class="col" style="gap:6px;"></div>
+          </div>
+        </div>
+
+        <div class="glass col" style="min-height:0;">
+          <div class="row" style="flex-wrap:wrap;">
+            <div class="sec-title grow">Mute Manager <span class="sub">per-chat control · syncs with HUD instantly</span></div>
+            <div class="seg" id="mmFilter" role="tablist" aria-label="Filter chats">
+              <button data-f="all" class="active">All<span class="cnt" id="mmCntAll"></span></button>
+              <button data-f="unread">Unread<span class="cnt" id="mmCntUnread"></span></button>
+              <button data-f="important">Important<span class="cnt" id="mmCntImp"></span></button>
+              <button data-f="muted">Muted<span class="cnt" id="mmCntMuted"></span></button>
+            </div>
+          </div>
+          <div class="row">
+            <input id="mmSearch" class="inp grow" placeholder="Search chats, groups, channels…" aria-label="Search chats" oninput="renderMuteManager()" />
+            <button class="btn" onclick="ccBulkMute(true)" title="Mute every chat in the current filter">🔕 Mute shown</button>
+            <button class="btn" onclick="ccBulkMute(false)" title="Unmute every chat in the current filter">🔔 Unmute shown</button>
+          </div>
+          <div id="mmList" class="col" style="gap:6px;overflow-y:auto;flex:1;min-height:0;"></div>
+          <div class="divider"></div>
+          <div class="sec-title">Muted by name / id <span class="sub">people &amp; chats Jarvis will never announce</span></div>
+          <div id="mmMutedIds" class="row" style="flex-wrap:wrap;gap:6px;"></div>
+        </div>
+      </div>
+
+      <!-- ============ v19.7 EXPRESSION STUDIO ============ -->
+      <div id="view_expr" class="tab-pane hidden ws-grid expr-layout" style="grid-template-columns:minmax(0,1fr) 330px;">
+        <div class="glass col">
+          <div class="row"><div class="sec-title grow">17 Living Expressions <span class="sub">click to show on the HUD</span></div>
+            <label class="tiny muted-txt row">Hold for
+              <select id="exprDuration" class="inp" style="width:110px;height:28px;padding:2px 8px;">
+                <option value="8">8 seconds</option><option value="25" selected>25 seconds</option><option value="120">2 minutes</option><option value="600">10 minutes</option><option value="3600">1 hour</option>
+              </select>
+            </label>
+          </div>
+          <div id="exprGrid" class="expr-grid"></div>
+        </div>
+        <div class="col" style="gap:12px;">
+          <div class="glass col" style="align-items:center;">
+            <canvas id="exprPreview" width="440" height="440" style="width:220px;height:220px;" aria-hidden="true"></canvas>
+            <div id="exprPreviewLbl" style="font-size:15px;font-weight:900;color:#FFF;">Calm Standby</div>
+            <div id="exprPreviewDesc" class="tiny muted-txt" style="text-align:center;line-height:1.5;">Attentive visor with smooth gaze tracking.</div>
+            <div class="row"><button class="btn" onclick="ccPokeExpression('dizzy')">🌀 Poke</button><button class="btn" onclick="ccPokeExpression(CC.options.default_expression||'neutral', 1)">Reset</button></div>
+          </div>
+          <div class="glass col">
+            <div class="sec-title">Behaviour</div>
+            <div class="opt-row"><div><div class="o-t">Auto expressions</div><div class="o-s">Face follows the mood of each reply</div></div><span class="switch"><input type="checkbox" id="exAuto" onchange="ccSaveExprOpts()" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Eye tracking</div><div class="o-s">Visor follows your cursor</div></div><span class="switch"><input type="checkbox" id="exEyes" onchange="ccSaveExprOpts()" /><span class="slider"></span></span></div>
+            <label class="tiny muted-txt" for="exDefault">Resting expression</label>
+            <select id="exDefault" class="inp" onchange="ccSaveExprOpts()"></select>
+            <div class="tiny muted-txt" style="line-height:1.5;">Voice works too: “Jarvis, look happy”, “wink at me”, “put on your sunglasses”.</div>
+            <button class="btn" onclick="switchTab('ui')">🎭 Change avatar skin →</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ v19.7 NOTES & SMART REMINDERS ============ -->
+      <div id="view_notes" class="tab-pane hidden ws-grid notes-layout" style="grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);">
+        <div class="glass col">
+          <div class="row"><div class="sec-title grow">Quick Notes <span class="sub" id="notesCount"></span></div>
+            <input id="noteSearch" class="inp" style="width:220px;height:30px;" placeholder="Search notes or #tag…" aria-label="Search notes" oninput="ccDebouncedNotes()" />
+          </div>
+          <div class="col" style="gap:6px;padding:10px;border-radius:13px;background:var(--surface-1);border:1px solid var(--hairline);">
+            <input id="noteTitleInp" class="inp" placeholder="Title (optional)" aria-label="Note title" />
+            <textarea id="noteBodyInp" class="inp" rows="3" placeholder="Write a note… (Ctrl+Enter to save)" aria-label="Note content" onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)) ccAddNote()"></textarea>
+            <div class="row">
+              <input id="noteTagsInp" class="inp grow" placeholder="tags, comma separated" aria-label="Note tags" />
+              <div class="swatches" id="noteSwatches"></div>
+              <label class="row tiny muted-txt"><span class="switch"><input type="checkbox" id="notePinChk" /><span class="slider"></span></span>Pin</label>
+              <button class="btn btn-primary" onclick="ccAddNote()">Save note</button>
+            </div>
+          </div>
+          <div id="notesGrid" class="note-grid"></div>
+        </div>
+        <div class="glass col">
+          <div class="sec-title">Smart Reminders <span class="sub" id="remCount"></span></div>
+          <div class="col" style="gap:6px;padding:10px;border-radius:13px;background:var(--surface-1);border:1px solid var(--hairline);">
+            <input id="remTextInp" class="inp" placeholder="Remind me to…" aria-label="Reminder text" onkeydown="if(event.key==='Enter') ccAddReminder()" />
+            <div class="row">
+              <div class="seg" id="remWhenSeg">
+                <button data-m="5">5m</button><button data-m="15" class="active">15m</button><button data-m="30">30m</button><button data-m="60">1h</button><button data-m="240">4h</button><button data-m="at">At…</button>
+              </div>
+              <input id="remTimeInp" type="time" class="inp hidden" style="width:110px;height:30px;" aria-label="Reminder time" />
+            </div>
+            <div class="row">
+              <select id="remPriority" class="inp" style="width:130px;height:30px;padding:2px 8px;" aria-label="Priority"><option value="low">Low priority</option><option value="normal" selected>Normal</option><option value="high">High priority</option></select>
+              <span class="grow"></span>
+              <button class="btn btn-primary" onclick="ccAddReminder()">Add reminder</button>
+            </div>
+          </div>
+          <div class="row"><span class="tiny muted-txt grow">Jarvis announces reminders out loud when they're due (silenced by DND).</span>
+            <label class="row tiny muted-txt"><span class="switch"><input type="checkbox" id="remShowDone" onchange="ccLoadReminders()" /><span class="slider"></span></span>Done</label></div>
+          <div id="remList" class="col" style="gap:6px;overflow-y:auto;"></div>
+        </div>
+      </div>
+
+      <!-- ============ v19.7 OPTIONS & PREFERENCES ============ -->
+      <div id="view_options" class="tab-pane hidden ws-grid opts-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;">
+        <div class="glass col">
+          <div class="sec-title">Theme</div>
+          <div id="themeGrid" class="theme-grid"></div>
+          <div class="opt-row"><div><div class="o-t">Custom accent</div><div class="o-s">Overrides the preset colour</div></div><input id="opAccent" type="color" value="#00F0FF" style="width:44px;height:26px;background:transparent;border:none;cursor:pointer;" onchange="ccSetTheme('custom', this.value)" aria-label="Custom accent colour" /></div>
+          <div><div class="row tiny muted-txt"><span class="grow">Interface scale</span><span id="opScaleLbl" class="mono">100%</span></div><input id="opScale" type="range" min="0.85" max="1.25" step="0.05" value="1" oninput="ccApplyScale(this.value)" onchange="ccSaveUi({fontScale:Number(this.value)})" aria-label="Interface scale" /></div>
+          <div class="opt-row"><div><div class="o-t">Reduced motion</div><div class="o-s">Calmer animations everywhere</div></div><span class="switch"><input type="checkbox" id="opMotion" onchange="ccSaveUi({reducedMotion:this.checked})" /><span class="slider"></span></span></div>
+          <div class="opt-row"><div><div class="o-t">High contrast</div><div class="o-s">Stronger borders &amp; text</div></div><span class="switch"><input type="checkbox" id="opContrast" onchange="ccSaveUi({highContrast:this.checked})" /><span class="slider"></span></span></div>
+          <div class="opt-row"><div><div class="o-t">Floating music notes</div><div class="o-s">Particles around the HUD while music plays</div></div><span class="switch"><input type="checkbox" id="opNotes" onchange="ccSaveUi({floatingNotes:this.checked})" /><span class="slider"></span></span></div>
+        </div>
+
+        <div class="glass col">
+          <div class="sec-title">Personality</div>
+          <label class="tiny muted-txt" for="opAddress">How Jarvis addresses you</label>
+          <div class="row"><select id="opAddress" class="inp grow" data-opt="persona_address"><option value="sir">Sir</option><option value="ma'am">Ma'am</option><option value="boss">Boss</option><option value="chief">Chief</option><option value="friend">Friend</option></select></div>
+          <label class="tiny muted-txt">Reply length</label>
+          <div class="seg" id="opVerbosity" data-opt-seg="response_verbosity"><button data-v="brief">Brief</button><button data-v="balanced">Balanced</button><button data-v="detailed">Detailed</button></div>
+          <div class="opt-row"><div><div class="o-t">Speak chat replies</div><div class="o-s">Typed messages get spoken answers</div></div><span class="switch"><input type="checkbox" data-opt="auto_speak_chat" /><span class="slider"></span></span></div>
+          <div class="opt-row"><div><div class="o-t">Auto hand-off to specialist bots</div><div class="o-s">Coding / research tasks go to ATLAS, ORACLE…</div></div><span class="switch"><input type="checkbox" data-opt="auto_handoff_bots" /><span class="slider"></span></span></div>
+          <label class="tiny muted-txt" for="opFocusAuto">Default focus session (minutes)</label>
+          <input id="opFocusAuto" type="number" min="5" max="180" step="5" class="inp" data-opt-num="focus_autostart_minutes" />
+        </div>
+
+        <div class="glass col">
+          <div class="sec-title">AI Brain</div>
+          <label class="tiny muted-txt" for="opProvider">Preferred provider</label>
+          <select id="opProvider" class="inp" data-opt="preferred_provider"><option value="smart">Auto cascade (fastest available)</option><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option><option value="nvidia_nim">NVIDIA NIM</option><option value="ollama">Local Ollama</option></select>
+          <div class="opt-row"><div><div class="o-t">Prefer local model</div><div class="o-s">Use Ollama first for privacy</div></div><span class="switch"><input type="checkbox" data-opt="ai_prefer_local" /><span class="slider"></span></span></div>
+          <label class="tiny muted-txt" for="opOllama">Ollama model</label>
+          <input id="opOllama" class="inp" data-opt="ollama_model" placeholder="qwen2.5:7b" />
+          <label class="tiny muted-txt" for="opOpenrouter">OpenRouter model</label>
+          <input id="opOpenrouter" class="inp" data-opt="openrouter_model" placeholder="deepseek/deepseek-chat" />
+          <button class="btn" onclick="switchTab('vault')">🔐 Manage API keys →</button>
+        </div>
+
+        <div class="glass col">
+          <div class="sec-title">Backup &amp; Shortcuts</div>
+          <div class="row">
+            <button class="btn grow" onclick="ccExportSettings()">⬇ Export settings</button>
+            <label class="btn grow" style="cursor:pointer;">⬆ Import settings<input type="file" accept="application/json" class="hidden" onchange="ccImportSettings(this)" /></label>
+          </div>
+          <button class="btn" onclick="ccResetOptions()">↺ Restore recommended defaults</button>
+          <div class="divider"></div>
+          <div class="col tiny muted-txt" style="gap:5px;">
+            <div class="row"><kbd>Ctrl K</kbd><span>Command palette</span></div>
+            <div class="row"><kbd>F9</kbd><span>Push-to-Talk</span></div>
+            <div class="row"><kbd>F8</kbd><span>Hands-Free conversation</span></div>
+            <div class="row"><kbd>Esc</kbd><span>Stop Jarvis speaking / close dialogs</span></div>
+            <div class="row"><kbd>Alt J</kbd><span>Open this Control Center</span></div>
+            <div class="row"><kbd>Ctrl Alt M</kbd><span>Move HUD to next display</span></div>
+            <div class="row"><kbd>Ctrl 1…9</kbd><span>Jump between workspaces</span></div>
+          </div>
+          <div class="row"><span class="grow"></span><button class="btn btn-primary" onclick="ccSaveOptionsForm()">Save preferences</button></div>
+        </div>
+      </div>
+
 
       <!-- TAB 1: 6 SHORT-NAMED MASTER BOTS & LIVE STREAMING CHAT -->
-      <div id="view_bots" class="tab-pane" style="display:grid;grid-template-columns:335px 1fr;gap:14px;height:calc(100vh - 82px);">
+      <div id="view_bots" class="tab-pane hidden" style="display:grid;grid-template-columns:335px 1fr;gap:14px;height:calc(100vh - 120px);">
         <div class="card" style="display:flex;flex-direction:column;gap:8px;overflow-y:auto;">
           <div class="mono" style="font-size:11px;font-weight:800;color:var(--accent-hex);">6 SPECIALIST BOTS (CLICK TO LINK)</div>
           <div id="botSelectorList" style="display:flex;flex-direction:column;gap:8px;"></div>
@@ -325,7 +910,7 @@
       </div>
 
       <!-- TAB 2: UPGRADED FOCUS SHIELD & POMODORO STUDY STUDIO -->
-      <div id="view_focus" class="tab-pane hidden" style="display:grid;grid-template-columns:430px 1fr;gap:14px;height:calc(100vh - 82px);">
+      <div id="view_focus" class="tab-pane hidden" style="display:grid;grid-template-columns:430px 1fr;gap:14px;height:calc(100vh - 120px);">
         <div class="card" style="display:flex;flex-direction:column;gap:11px;overflow-y:auto;">
           <div class="mono" style="font-size:12px;font-weight:800;color:#10B981;">FOCUS SHIELD // 400ms ALL-WINDOW BLOCKER</div>
           <p style="font-size:11px;color:#94A3B8;line-height:1.45;">
@@ -471,7 +1056,7 @@
       </div>
 
       <!-- TAB 5: TRUE SPLIT-PANE TELEGRAM MESSENGER (ALL CHATS + FULL HISTORY + DIRECT SEND) -->
-      <div id="view_apps" class="tab-pane hidden" style="display:flex;flex-direction:column;gap:12px;height:calc(100vh - 82px);">
+      <div id="view_apps" class="tab-pane hidden" style="display:flex;flex-direction:column;gap:12px;height:calc(100vh - 120px);">
         <div class="card" style="padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
           <div style="display:flex;align-items:center;gap:10px;">
             <span id="tgAuthDot" style="width:10px;height:10px;border-radius:50%;background:#10B981;box-shadow:0 0 10px #10B981;"></span>
@@ -493,6 +1078,12 @@
           <!-- Left: All Personal & Group Chats -->
           <div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px;overflow:hidden;">
             <img id="appTgQrImg" class="hidden" alt="Telegram QR" style="width:150px;height:150px;border-radius:12px;background:#FFF;align-self:center;" />
+            <div class="seg tg-filter" id="tgFilterSeg" role="tablist" aria-label="Filter chats">
+              <button data-f="all" class="active" onclick="ccTgFilter('all')">All<span class="cnt" id="tgCnt_all"></span></button>
+              <button data-f="unread" onclick="ccTgFilter('unread')">Unread<span class="cnt" id="tgCnt_unread"></span></button>
+              <button data-f="important" onclick="ccTgFilter('important')">Important<span class="cnt" id="tgCnt_important"></span></button>
+              <button data-f="muted" onclick="ccTgFilter('muted')">Muted<span class="cnt" id="tgCnt_muted"></span></button>
+            </div>
             <input id="appTgSearch" aria-label="Search all chats" class="inp" placeholder="Search all chats (Enter = search Telegram)..." oninput="renderAppTelegramUI()" onkeydown="if(event.key==='Enter'){event.preventDefault();tgServerSearch();}" />
             <div id="appTgChatList" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:4px;"></div>
             <div id="appTgEmptyState" class="mono" style="font-size:10.5px;color:#64748B;line-height:1.5;">No chats yet. Use QR Login (fastest) or Send Code, then every DM and group appears here.</div>
@@ -505,7 +1096,10 @@
                 <div id="appTgActiveName" style="font-size:15px;font-weight:900;color:#FFF;">Shayan Gaga</div>
                 <div id="appTgActiveType" class="mono" style="font-size:10px;color:#38BDF8;">Personal DM &bull; Two-Way Messaging Active</div>
               </div>
-              <button class="btn btn-primary" onclick="jarvisAutoReplyApp()">Let Jarvis Read &amp; Reply</button>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <button id="tgActiveMuteBtn" class="btn bell" style="width:auto;padding:0 12px;height:34px;font-size:11.5px;" onclick="ccToggleActiveThreadMute()" title="Mute / unmute notifications from this chat">🔔 Alerts on</button>
+                <button class="btn btn-primary" onclick="jarvisAutoReplyApp()">Let Jarvis Read &amp; Reply</button>
+              </div>
             </div>
 
             <div style="display:flex;justify-content:center;padding-top:6px;">
@@ -549,7 +1143,7 @@
       </div>
 
       <!-- TAB 7: 3D IRON MAN MEMORY GRAPH (WITH CRISP HTML LABELS & 3D NODE DRAGGING) -->
-      <div id="view_memory" class="tab-pane hidden" style="display:grid;grid-template-columns:310px 1fr;gap:14px;height:calc(100vh - 82px);">
+      <div id="view_memory" class="tab-pane hidden" style="display:grid;grid-template-columns:310px 1fr;gap:14px;height:calc(100vh - 120px);">
         <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
           <div>
             <div class="mono" style="font-size:12px;font-weight:800;color:var(--accent-hex);">3D HOLOGRAPHIC CORE MEMORY</div>
@@ -633,6 +1227,18 @@
     <span id="opsStatusLbl" class="mono" style="font-size:10px;color:#64748B;"></span>
   </div>
   <div id="doctorPanelBody" class="mono" style="flex:1;overflow-y:auto;padding:14px 16px;font-size:11px;line-height:1.55;color:#CBD5E1;">Running checks...</div>
+</div>
+
+
+<!-- v19.7 overlays: aurora backdrop, toasts, command palette -->
+<div class="aurora" aria-hidden="true"></div>
+<div id="toastStack" class="toast-stack" role="status" aria-live="polite" aria-atomic="false"></div>
+<div id="paletteBackdrop" class="palette-backdrop hidden" role="dialog" aria-modal="true" aria-label="Command palette" onclick="if(event.target===this) closePalette()">
+  <div class="palette">
+    <input id="paletteInp" placeholder="Type a command, a workspace, or ask Jarvis anything…" aria-label="Command search" autocomplete="off" spellcheck="false" />
+    <div id="paletteList" class="p-list" role="listbox" aria-label="Commands"></div>
+    <div class="p-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> navigate</span><span><kbd>Enter</kbd> run</span><span><kbd>Esc</kbd> close</span><span style="margin-left:auto;">No match? Enter sends it to Jarvis.</span></div>
+  </div>
 </div>
 
 <script>
@@ -719,10 +1325,16 @@ let tgPollTimer = null;
 function winAct(a) { ipcRenderer.send('control-window-act', a); }
 
 function switchTab(tab) {
-  ['bots', 'focus', 'workflow', 'ui', 'apps', 'image', 'memory', 'vault'].forEach(t => {
-    document.getElementById('view_' + t).classList.toggle('hidden', t !== tab);
-    document.getElementById('nav_' + t).classList.toggle('active', t === tab);
+  const CC_ALL_TABS = ['dash', 'voice', 'notify', 'expr', 'notes', 'options', 'bots', 'focus', 'workflow', 'ui', 'apps', 'image', 'memory', 'vault'];
+  if (!CC_ALL_TABS.includes(tab)) tab = 'dash';
+  CC_ALL_TABS.forEach(t => {
+    const v = document.getElementById('view_' + t), n = document.getElementById('nav_' + t);
+    if (v) v.classList.toggle('hidden', t !== tab);
+    if (n) { n.classList.toggle('active', t === tab); n.setAttribute('aria-current', t === tab ? 'page' : 'false'); }
   });
+  const mainEl = document.getElementById('ccMain'); if (mainEl) mainEl.scrollTop = 0;
+  try { localStorage.setItem('jarvis-cc-tab', tab); } catch {}
+  if (typeof ccOnTabShown === 'function') ccOnTabShown(tab);
   if (tab === 'memory') initOrRefresh3DMemory();
   if (tab === 'apps') refreshTelegramInbox();
   if (tab === 'ui') buildSkinGallery();
@@ -755,7 +1367,7 @@ function renderBotSelector() {
   });
 }
 
-function selectBot(tid) {
+function selectBot(tid, silent) {
   activeBotId = tid;
   const b = botsSpec[tid]; if (!b) return;
   const skinMap = { coding: 'dj', idea: 'crown', image: 'wizard', finance: 'tophat', research: 'detective', study: 'halo' };
@@ -766,6 +1378,9 @@ function selectBot(tid) {
   document.getElementById('activeBotHeaderSvg').innerHTML = getSentinelSkinSVG(skinMap[tid] || 'stark_mk85', b.color, 50);
   renderBotChatHistory();
   updateBotProgressBar();
+  // Opening the Control Center must NOT silently hijack Jarvis's persona
+  // (that routed normal voice/chat to ATLAS). Only switch on explicit clicks.
+  if (silent) return;
   fetch('http://127.0.0.1:17780/api/switch_persona', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ persona: tid })
@@ -773,7 +1388,7 @@ function selectBot(tid) {
 }
 
 renderBotSelector();
-selectBot('coding');
+selectBot('coding', true);
 
 async function initTeamBots() {
   try {
@@ -1852,6 +2467,10 @@ async function refreshTelegramInbox() {
 }
 
 function renderAppTelegramUI() {
+  try { renderAppTelegramUICore(); } finally { try { ccDecorateTelegramUI(); } catch {} }
+}
+
+function renderAppTelegramUICore() {
   const listEl = document.getElementById('appTgChatList');
   const msgBox = document.getElementById('appTgMessagesBox');
   if (!listEl || !msgBox) return;
@@ -1859,7 +2478,9 @@ function renderAppTelegramUI() {
   if (emptyEl) emptyEl.classList.toggle('hidden', Boolean(appTgThreads.length));
 
   const q = (document.getElementById('appTgSearch')?.value || '').toLowerCase();
+  const tgF = window.__ccTgFilter || 'all';
   const filtered = appTgThreads.filter(t => {
+    if (tgF !== 'all' && !ccThreadMatches(t, tgF)) return false;
     if (!q) return true;
     const msgs = t.messages || [];
     const last = msgs.length ? (msgs[msgs.length - 1].text || '') : (t.lastText || '');
@@ -1871,7 +2492,7 @@ function renderAppTelegramUI() {
     const initials = esc((t.name || 'T').slice(0, 1).toUpperCase());
     const msgs = t.messages || [];
     const preview = t.lastText || (msgs.length ? msgs[msgs.length - 1].text : '');
-    return `<div class="tg-row ${isSel ? 'active' : ''}" onclick="selectAppTgThread('${esc(String(t.id))}')">
+    return `<div class="tg-row ${isSel ? 'active' : ''}${t.muted ? ' is-muted' : ''}" onclick="selectAppTgThread('${esc(String(t.id))}')">
       <div style="width:38px;height:38px;border-radius:50%;background:${esc(t.avatarColor || '#38BDF8')};display:flex;align-items:center;justify-content:center;font-weight:900;color:#FFF;flex-shrink:0;">${initials}</div>
       <div style="flex:1;min-width:0;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
@@ -1880,9 +2501,10 @@ function renderAppTelegramUI() {
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;gap:6px;">
           <span style="font-size:11px;color:#94A3B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" dir="auto">${esc(preview)}</span>
-          ${t.unread ? `<span class="mono" style="font-size:9.5px;background:#38BDF8;color:#020617;font-weight:900;padding:1px 6px;border-radius:99px;flex-shrink:0;">${t.unread}</span>` : ''}
+          ${t.unread ? `<span class="mono" style="font-size:9.5px;background:${t.muted ? '#475569' : '#38BDF8'};color:#020617;font-weight:900;padding:1px 6px;border-radius:99px;flex-shrink:0;">${t.unread}</span>` : ''}
         </div>
       </div>
+      <button class="bell ${t.muted ? 'muted' : ''}" title="${t.muted ? 'Unmute notifications' : 'Mute notifications'}" aria-label="${t.muted ? 'Unmute' : 'Mute'} ${esc(t.name)}" onclick="event.stopPropagation();ccSetMute('${esc(String(t.id))}', ${!t.muted})">${t.muted ? '🔕' : '🔔'}</button>
     </div>`;
   }).join('');
 
@@ -2131,9 +2753,10 @@ function connectControlWebSocket() {
           const curLen = (botHistories[activeBotId] || []).length;
           if (curLen !== lastHistLen) { lastHistLen = curLen; renderBotChatHistory(); }
         }
+        if (typeof ccOnState === 'function') ccOnState(st);
       } catch {}
     };
-    ws.onclose = () => setTimeout(connectControlWebSocket, 1500);
+    ws.onclose = () => { try { CC.wsLive = false; } catch {} setTimeout(connectControlWebSocket, 1500); };
   } catch {}
 }
 connectControlWebSocket();
@@ -2533,6 +3156,1244 @@ async function saveVaultConfig() {
   });
   alert('Saved Hybrid AI Vault!');
 }
+
+// =====================================================================
+// v19.7 MASTER CONTROL CENTER — live status, voice hub, mute manager,
+// expression studio, notes/reminders, options, command palette, toasts.
+// Pure browser code: no Node APIs (no Buffer / require) in the renderer.
+// =====================================================================
+const CC_API = 'http://127.0.0.1:17780';
+const CC = {
+  online: null, wsLive: false, lastWsAt: 0, serverSig: '', mmShown: [],
+  state: {}, telemetry: null, options: {}, voice: null, ui: {},
+  expressions: [], notes: [], reminders: [], notif: null,
+  chat: [], chatSig: '', pending: false,
+  mmFilter: 'all', remWhen: '15', noteColor: '#00F0FF',
+  mic: { stream: null, ctx: null, proc: null, ready: false, rms: 0 },
+  ptt: { rec: false, chunks: [], startedAt: 0, path: 'auto' },
+  test: { active: false, chunks: [] },
+  conversationMode: false, dnd: false
+};
+
+const CC_THEMES = {
+  stark_cyan:     { name: 'Stark Cyan',     accent: '#00F0FF', a2: '#A855F7' },
+  arc_gold:       { name: 'Arc Gold',       accent: '#FACC15', a2: '#F97316' },
+  crimson_mk:     { name: 'Crimson Mk',     accent: '#F43F5E', a2: '#FB923C' },
+  emerald_matrix: { name: 'Emerald Matrix', accent: '#10B981', a2: '#22D3EE' },
+  royal_nebula:   { name: 'Royal Nebula',   accent: '#A855F7', a2: '#EC4899' },
+  minimal_frost:  { name: 'Minimal Frost',  accent: '#E2E8F0', a2: '#94A3B8' },
+  ocean_deep:     { name: 'Ocean Deep',     accent: '#38BDF8', a2: '#6366F1' },
+  sunset_ember:   { name: 'Sunset Ember',   accent: '#FB923C', a2: '#F43F5E' },
+  sakura_neon:    { name: 'Sakura Neon',    accent: '#F472B6', a2: '#A78BFA' }
+};
+
+const CC_EXPRESSIONS_FALLBACK = [
+  { id: 'neutral', label: 'Calm Standby', icon: '◉', color: '#00F0FF', description: 'Attentive visor with smooth gaze tracking.' },
+  { id: 'happy', label: 'Cheerful', icon: '◠', color: '#38BDF8', description: 'Warm curved eyes with an upbeat smile.' },
+  { id: 'excited', label: 'Excited', icon: '✦', color: '#FACC15', description: 'Sparkling star eyes and a big grin.' },
+  { id: 'thinking', label: 'Thinking', icon: '◌', color: '#A855F7', description: 'Glancing up while thought dots orbit.' },
+  { id: 'listening', label: 'Listening', icon: '◎', color: '#10B981', description: 'Wide eyes with pulsing sound rings.' },
+  { id: 'speaking', label: 'Speaking', icon: '≋', color: '#00F0FF', description: 'Animated voice bars as Jarvis talks.' },
+  { id: 'focused', label: 'Focused', icon: '⌖', color: '#10B981', description: 'Narrow determined visor slits.' },
+  { id: 'love', label: 'Love', icon: '♥', color: '#EC4899', description: 'Glowing heart eyes.' },
+  { id: 'wink', label: 'Wink', icon: '😉', color: '#22D3EE', description: 'A playful one-eyed wink.' },
+  { id: 'surprised', label: 'Surprised', icon: '!', color: '#F59E0B', description: 'Big round eyes and an O mouth.' },
+  { id: 'sleepy', label: 'Sleepy', icon: '☾', color: '#818CF8', description: 'Drooping eyes with floating Zs.' },
+  { id: 'angry', label: 'Alert', icon: '⚡', color: '#EF4444', description: 'Sharp slanted eyes — red alert.' },
+  { id: 'sad', label: 'Sorry', icon: '◡', color: '#60A5FA', description: 'Apologetic eyes with a single tear.' },
+  { id: 'cool', label: 'Shades', icon: '🕶', color: '#06B6D4', description: 'Sunglasses on. Deal with it.' },
+  { id: 'confused', label: 'Puzzled', icon: '?', color: '#FBBF24', description: 'Mismatched eyes and a wavy mouth.' },
+  { id: 'celebrating', label: 'Victory', icon: '★', color: '#34D399', description: 'Joyful eyes with confetti.' },
+  { id: 'dizzy', label: 'Dizzy', icon: '🌀', color: '#C084FC', description: 'Spiral eyes after a poke.' }
+];
+
+// ------------------------------------------------------------- helpers
+function ccEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function $id(id) { return document.getElementById(id); }
+async function ccApi(path, body, opts) {
+  const o = opts || {};
+  const init = { method: o.method || (body !== undefined ? 'POST' : 'GET'), headers: {} };
+  if (body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), o.timeout || 20000) : null;
+  if (ctrl) init.signal = ctrl.signal;
+  try {
+    const res = await fetch(CC_API + path, init);
+    let data = null;
+    try { data = await res.json(); } catch { data = null; }
+    if (!res.ok) {
+      const msg = (data && (data.message || data.error)) || ('HTTP ' + res.status);
+      const err = new Error(msg); err.status = res.status; err.data = data; throw err;
+    }
+    ccSetOnline(true);
+    return data || {};
+  } catch (e) {
+    if (e && (e.name === 'AbortError' || e instanceof TypeError)) ccSetOnline(false);
+    throw e;
+  } finally { if (timer) clearTimeout(timer); }
+}
+function hexToRgb(hex) {
+  const c = String(hex || '#00F0FF').replace('#', '');
+  const full = c.length === 3 ? c.split('').map(x => x + x).join('') : c.padEnd(6, '0');
+  return [parseInt(full.slice(0, 2), 16) || 0, parseInt(full.slice(2, 4), 16) || 0, parseInt(full.slice(4, 6), 16) || 0];
+}
+function hexA(hex, a) { const [r, g, b] = hexToRgb(hex); return `rgba(${r},${g},${b},${a})`; }
+function fmtAgo(ms) {
+  if (!ms) return '';
+  const d = Math.round((Date.now() - ms) / 1000);
+  if (d < 45) return 'just now';
+  if (d < 3600) return Math.round(d / 60) + 'm ago';
+  if (d < 86400) return Math.round(d / 3600) + 'h ago';
+  return Math.round(d / 86400) + 'd ago';
+}
+function fmtIn(ms) {
+  const d = Math.round((ms - Date.now()) / 1000);
+  if (d <= 0) return 'due now';
+  if (d < 60) return 'in ' + d + 's';
+  if (d < 3600) return 'in ' + Math.round(d / 60) + 'm';
+  if (d < 86400) return 'in ' + Math.floor(d / 3600) + 'h ' + Math.round((d % 3600) / 60) + 'm';
+  return 'in ' + Math.round(d / 86400) + 'd';
+}
+function fmtUptime(s) {
+  s = Number(s) || 0;
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+}
+function exprMeta(id) {
+  const list = CC.expressions.length ? CC.expressions : CC_EXPRESSIONS_FALLBACK;
+  return list.find(e => e.id === id) || CC_EXPRESSIONS_FALLBACK.find(e => e.id === id) || CC_EXPRESSIONS_FALLBACK[0];
+}
+function reduceMotion() {
+  return document.body.classList.contains('reduce-motion') ||
+    (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+// ------------------------------------------------------------- toasts
+function toast(msg, kind, ms) {
+  const stack = $id('toastStack'); if (!stack) return;
+  const k = kind || 'info';
+  const icons = { info: 'ℹ️', ok: '✅', err: '⚠️', warn: '🔕' };
+  const el = document.createElement('div');
+  el.className = 'toast ' + k;
+  el.innerHTML = `<span class="t-ico">${icons[k] || 'ℹ️'}</span><span class="t-body">${ccEsc(msg)}</span>`;
+  el.onclick = () => dismiss();
+  stack.appendChild(el);
+  while (stack.children.length > 4) stack.removeChild(stack.firstChild);
+  let gone = false;
+  function dismiss() { if (gone) return; gone = true; el.classList.add('out'); setTimeout(() => el.remove(), 230); }
+  setTimeout(dismiss, ms || (k === 'err' ? 5200 : 3200));
+}
+// Replace blocking alert() in legacy panels with a toast.
+window.alert = (m) => toast(String(m || ''), /fail|error|could not/i.test(String(m)) ? 'err' : 'ok');
+
+// ------------------------------------------------------------- theme
+function ccApplyTheme(presetId, customHex) {
+  const preset = CC_THEMES[presetId] || null;
+  const hex = customHex || (preset ? preset.accent : '#00F0FF');
+  const [r, g, b] = hexToRgb(hex);
+  const root = document.documentElement;
+  root.style.setProperty('--accent-hex', hex);
+  root.style.setProperty('--accent', hex);
+  root.style.setProperty('--accent-rgb', `${r}, ${g}, ${b}`);
+  root.style.setProperty('--glass-border', `rgba(${r}, ${g}, ${b}, 0.28)`);
+  if (preset) root.style.setProperty('--accent2', preset.a2);
+  document.querySelectorAll('.theme-tile').forEach(t => t.classList.toggle('active', t.dataset.theme === presetId));
+  const picker = $id('opAccent'); if (picker) picker.value = hex;
+}
+function ccSetTheme(presetId, hex) {
+  const accent = hex || (CC_THEMES[presetId] || CC_THEMES.stark_cyan).accent;
+  ccApplyTheme(presetId, accent);
+  ccSaveUi({ themePreset: presetId, customAccentHex: accent, eyeColor: accent }, true);
+  toast('Theme applied: ' + ((CC_THEMES[presetId] || {}).name || 'Custom ' + accent), 'ok', 1800);
+}
+function buildThemeGrid() {
+  const grid = $id('themeGrid'); if (!grid) return;
+  grid.innerHTML = Object.entries(CC_THEMES).map(([id, t]) =>
+    `<button class="theme-tile" data-theme="${id}" onclick="ccSetTheme('${id}')"><span class="tt-sw" style="background:linear-gradient(135deg,${t.accent},${t.a2});"></span><span class="ellipsis">${ccEsc(t.name)}</span></button>`
+  ).join('');
+}
+function ccApplyScale(v) {
+  const n = Math.max(0.85, Math.min(1.25, Number(v) || 1));
+  document.documentElement.style.setProperty('--font-scale', String(n));
+  document.body.style.zoom = String(n);
+  const lbl = $id('opScaleLbl'); if (lbl) lbl.textContent = Math.round(n * 100) + '%';
+}
+function ccApplyUiSettings(s) {
+  if (!s) return;
+  CC.ui = { ...CC.ui, ...s };
+  ccApplyTheme(CC.ui.themePreset || 'stark_cyan', CC.ui.customAccentHex);
+  ccApplyScale(CC.ui.fontScale || 1);
+  document.body.classList.toggle('reduce-motion', Boolean(CC.ui.reducedMotion));
+  document.body.classList.toggle('high-contrast', Boolean(CC.ui.highContrast));
+  const set = (id, v) => { const el = $id(id); if (el) el.checked = Boolean(v); };
+  set('opMotion', CC.ui.reducedMotion); set('opContrast', CC.ui.highContrast);
+  set('opNotes', CC.ui.floatingNotes !== false); set('exEyes', CC.ui.eyeTracking !== false);
+  const sc = $id('opScale'); if (sc) sc.value = CC.ui.fontScale || 1;
+  const sk = $id('miniReactorSkin'); if (sk) sk.textContent = 'skin: ' + (CC.ui.avatarSkin || 'stark_mk85');
+  if (typeof CC.ui.dndMode === 'boolean' && !CC.state.notificationsDnd) ccRenderDnd(CC.ui.dndMode || CC.dnd);
+}
+async function ccSaveUi(patch, silent) {
+  ccApplyUiSettings(patch);
+  try {
+    const next = await ipcRenderer.invoke('save-ui-settings', patch);
+    if (next && typeof next === 'object') CC.ui = { ...CC.ui, ...next };
+    if (!silent) toast('Saved', 'ok', 1200);
+  } catch { if (!silent) toast('Could not save UI settings', 'err'); }
+}
+
+// ------------------------------------------------------------- online / status
+function ccSetOnline(on) {
+  if (CC.online === on) return;
+  CC.online = on;
+  const dot = $id('sbCoreDot'), txt = $id('sbCoreTxt');
+  if (dot) dot.className = 'sb-dot ' + (on ? 'ok' : 'err');
+  if (txt) txt.textContent = on ? 'CORE ONLINE' : 'CORE OFFLINE';
+  if (!on) toast('Jarvis core is unreachable — retrying automatically.', 'err', 4000);
+}
+function ccOnState(st, fromPoll) {
+  if (!st || typeof st !== 'object') return;
+  if (!fromPoll) { CC.wsLive = true; CC.lastWsAt = Date.now(); }
+  ccSetOnline(true);
+  CC.state = { ...CC.state, ...st };
+  if (typeof st.conversationMode === 'boolean') CC.conversationMode = st.conversationMode;
+  if (typeof st.notificationsDnd === 'boolean') CC.dnd = st.notificationsDnd;
+  ccRenderLive();
+  if (Array.isArray(st.chatHistory)) ccAdoptServerHistory(st.chatHistory);
+  if (st.telegramThreads) ccRenderTgBadges();
+}
+function ccRenderLive() {
+  const st = CC.state;
+  const mode = String(st.mode || 'idle');
+  const modeDot = $id('sbModeDot'), modeTxt = $id('sbModeTxt');
+  if (modeTxt) modeTxt.textContent = mode.toUpperCase();
+  if (modeDot) modeDot.className = 'sb-dot ' + (mode === 'idle' ? 'ok' : 'busy');
+  const ex = exprMeta(st.expression || 'neutral');
+  const ei = $id('sbExprIco'), et = $id('sbExprTxt');
+  if (ei) ei.textContent = ex.icon || '◉';
+  if (et) et.textContent = ex.id;
+  const mr = $id('miniReactorExpr'); if (mr) mr.textContent = `${ex.label} · ${mode}`;
+  ccRenderDnd(Boolean(CC.dnd || (st.focus && st.focus.active && st.focus.blockNotifications)));
+  ccRenderHands();
+  const last = $id('dashLastReply'); if (last && st.reply) last.textContent = st.reply;
+  document.querySelectorAll('.expr-card').forEach(c => c.classList.toggle('active', c.dataset.id === (st.expression || 'neutral')));
+}
+function ccRenderDnd(on) {
+  const b = $id('sbDnd'); if (!b) return;
+  b.classList.toggle('warn', on);
+  $id('sbDndIco').textContent = on ? '🔕' : '🔔';
+  $id('sbDndTxt').textContent = on ? 'Silenced' : 'Alerts on';
+  const qa = $id('qaDnd'); if (qa) qa.classList.toggle('on', on);
+  const ns = $id('nsDnd'); if (ns && document.activeElement !== ns) ns.checked = Boolean(CC.dnd);
+}
+function ccRenderHands() {
+  const on = Boolean(CC.conversationMode);
+  const b = $id('sbHands'); if (b) b.classList.toggle('on', on);
+  const t = $id('sbHandsTxt'); if (t) t.textContent = on ? 'Hands-Free ON' : 'Hands-Free';
+  const qa = $id('qaHands'); if (qa) qa.classList.toggle('on', on);
+  const vb = $id('vHandsBtn'); if (vb) { vb.classList.toggle('active', on); vb.textContent = on ? '🗣 Hands-Free ON' : '🗣 Hands-Free'; }
+}
+function ccRenderTgBadges() {
+  const threads = Array.isArray(appTgThreads) ? appTgThreads : [];
+  const unread = threads.filter(t => !t.muted).reduce((a, t) => a + (Number(t.unread) || 0), 0);
+  const nb = $id('navTgBadge'); if (nb) nb.textContent = unread ? String(Math.min(999, unread)) : '';
+  const mutedCount = threads.filter(t => t.muted).length;
+  const mb = $id('navMuteBadge'); if (mb) mb.textContent = mutedCount ? String(mutedCount) : '';
+  if ($id('view_notify') && !$id('view_notify').classList.contains('hidden')) renderMuteManager();
+}
+
+async function ccPollStatus() {
+  if (CC.wsLive && Date.now() - CC.lastWsAt < 6000) return;
+  CC.wsLive = false;
+  try {
+    const d = await ccApi('/api/status', undefined, { timeout: 5000 });
+    if (d && d.state) ccOnState({ ...d.state, focus: d.focus }, true);
+  } catch {}
+}
+
+async function ccPollTelemetry() {
+  try {
+    const t = await ccApi('/api/system/telemetry', undefined, { timeout: 6000 });
+    CC.telemetry = t;
+    const cpu = Number(t.cpuPct) || 0, ram = Number((t.ram || {}).pct) || 0, disk = Number((t.disk || {}).pct) || 0;
+    const setBar = (id, pct) => { const el = $id(id); if (el) { el.style.width = Math.max(0, Math.min(100, pct)) + '%'; el.parentElement.classList.toggle('hot', pct > 85); } };
+    setBar('sbCpuBar', cpu); setBar('sbRamBar', ram); setBar('sbDiskBar', disk);
+    setBar('kCpuBar', cpu); setBar('kRamBar', ram); setBar('kDiskBar', disk);
+    const txt = (id, v) => { const el = $id(id); if (el) el.textContent = v; };
+    txt('sbCpuTxt', Math.round(cpu) + '%'); txt('sbRamTxt', Math.round(ram) + '%'); txt('sbDiskTxt', Math.round(disk) + '%');
+    txt('kCpu', cpu.toFixed(0) + '%'); txt('kProc', (t.processCount || 0) + ' processes');
+    txt('kRam', ram.toFixed(0) + '%'); txt('kRamSub', `${(t.ram || {}).usedGb || 0} / ${(t.ram || {}).totalGb || 0} GB`);
+    txt('kDisk', disk.toFixed(0) + '%'); txt('kDiskSub', `${(t.disk || {}).freeGb || 0} GB free on ${(t.disk || {}).path || '/'}`);
+    txt('kUp', fmtUptime(t.uptimeSec)); txt('kPlat', `${t.platform || ''} · Py ${t.python || ''}${t.battery ? ' · 🔋' + t.battery.percent + '%' : ''}`);
+    const tg = t.telegram || {};
+    txt('kTgUnread', String(tg.unmutedUnread || 0)); txt('kTgMuted', `${tg.mutedUnread || 0} unread in muted chats (silent)`);
+    txt('kSuppressed', String(tg.mutedSuppressed || 0)); txt('nsSuppressed', String(tg.mutedSuppressed || 0));
+  } catch {}
+}
+
+// ------------------------------------------------------------- face renderer
+function ccRoundRect(ctx, x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y); ctx.arcTo(x + w, y, x + w, y + h, rr); ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr); ctx.arcTo(x, y, x + w, y, rr); ctx.closePath();
+}
+function drawJarvisFace(ctx, S, expr, color, t) {
+  const still = reduceMotion();
+  const tt = still ? 1.3 : t;
+  ctx.clearRect(0, 0, S, S);
+  const cx = S / 2, cy = S / 2, R = S * 0.47;
+  ctx.save();
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  // ambient glow
+  const g = ctx.createRadialGradient(cx, cy, R * 0.25, cx, cy, R);
+  g.addColorStop(0, hexA(color, 0.22)); g.addColorStop(0.7, hexA(color, 0.06)); g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+  // rotating reactor ring
+  ctx.lineWidth = S * 0.02; ctx.strokeStyle = hexA(color, 0.9); ctx.shadowColor = color; ctx.shadowBlur = S * 0.05;
+  const spin = expr === 'thinking' ? 2.2 : expr === 'excited' || expr === 'celebrating' ? 1.6 : 0.5;
+  for (let i = 0; i < 6; i++) {
+    const a0 = tt * spin + i * Math.PI / 3;
+    ctx.beginPath(); ctx.arc(cx, cy, R * 0.9, a0, a0 + Math.PI / 4.4); ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+  // head
+  const bob = expr === 'excited' || expr === 'celebrating' ? Math.sin(tt * 8) * S * 0.012 : Math.sin(tt * 1.6) * S * 0.004;
+  const hy = cy + bob, hr = R * 0.72;
+  const hg = ctx.createRadialGradient(cx - hr * 0.35, hy - hr * 0.4, hr * 0.1, cx, hy, hr);
+  hg.addColorStop(0, '#273449'); hg.addColorStop(1, '#030712');
+  ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(cx, hy, hr, 0, Math.PI * 2); ctx.fill();
+  ctx.lineWidth = S * 0.012; ctx.strokeStyle = hexA(color, 0.65); ctx.stroke();
+  // visor
+  const vw = hr * 1.5, vh = hr * 0.98, vx = cx - vw / 2, vy = hy - vh / 2;
+  ccRoundRect(ctx, vx, vy, vw, vh, vh * 0.44);
+  ctx.fillStyle = '#01030A'; ctx.fill(); ctx.lineWidth = S * 0.008; ctx.strokeStyle = hexA(color, 0.5); ctx.stroke();
+  ctx.save(); ccRoundRect(ctx, vx, vy, vw, vh, vh * 0.44); ctx.clip();
+
+  const lw = Math.max(1.5, S * 0.03);
+  const exOff = vw * 0.22, eyY = hy - vh * 0.08, ew = vw * 0.15, eh = vh * 0.36;
+  const L = { x: cx - exOff, y: eyY }, Rt = { x: cx + exOff, y: eyY };
+  const gaze = expr === 'thinking' ? { x: ew * 0.25, y: -eh * 0.18 } : { x: Math.sin(tt * 0.7) * ew * 0.12, y: 0 };
+  const blinking = !still && ['neutral', 'happy', 'listening', 'speaking', 'focused'].includes(expr) && (tt % 4.4) < 0.13;
+  const mY = hy + vh * 0.27, mW = vw * 0.2;
+  ctx.fillStyle = color; ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.shadowColor = color; ctx.shadowBlur = S * 0.045;
+
+  const pillEye = (p, w, h) => {
+    const hh = blinking ? Math.max(lw * 0.6, h * 0.12) : h;
+    ccRoundRect(ctx, p.x - w / 2 + gaze.x, p.y - hh / 2 + gaze.y, w, hh, w / 2); ctx.fill();
+  };
+  const arcEye = (p, up, w) => { ctx.beginPath(); if (up) ctx.arc(p.x, p.y + w * 0.35, w * 0.55, Math.PI * 1.15, Math.PI * 1.85); else ctx.arc(p.x, p.y - w * 0.35, w * 0.55, Math.PI * 0.15, Math.PI * 0.85); ctx.stroke(); };
+  const smile = (w, d) => { ctx.beginPath(); ctx.moveTo(cx - w, mY); ctx.quadraticCurveTo(cx, mY + d, cx + w, mY); ctx.stroke(); };
+  const heart = (p, s) => {
+    ctx.beginPath(); ctx.moveTo(p.x, p.y + s * 0.55);
+    ctx.bezierCurveTo(p.x - s * 1.1, p.y - s * 0.1, p.x - s * 0.55, p.y - s * 0.95, p.x, p.y - s * 0.35);
+    ctx.bezierCurveTo(p.x + s * 0.55, p.y - s * 0.95, p.x + s * 1.1, p.y - s * 0.1, p.x, p.y + s * 0.55); ctx.fill();
+  };
+  const star = (p, r, rot) => {
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) { const rad = i % 2 ? r * 0.42 : r; const a = rot + i * Math.PI / 5 - Math.PI / 2; ctx.lineTo(p.x + Math.cos(a) * rad, p.y + Math.sin(a) * rad); }
+    ctx.closePath(); ctx.fill();
+  };
+  const spiral = (p, r, ph) => {
+    ctx.beginPath(); ctx.lineWidth = lw * 0.6;
+    for (let a = 0; a < Math.PI * 5; a += 0.2) { const rr = r * a / (Math.PI * 5); ctx.lineTo(p.x + Math.cos(a + ph) * rr, p.y + Math.sin(a + ph) * rr); }
+    ctx.stroke(); ctx.lineWidth = lw;
+  };
+
+  switch (expr) {
+    case 'happy':
+      arcEye(L, true, ew * 1.3); arcEye(Rt, true, ew * 1.3); smile(mW, vh * 0.14); break;
+    case 'excited': {
+      const s = 1 + Math.sin(tt * 9) * 0.12;
+      star(L, ew * 0.8 * s, tt); star(Rt, ew * 0.8 * s, -tt);
+      ctx.beginPath(); ctx.moveTo(cx - mW, mY - vh * 0.03); ctx.quadraticCurveTo(cx, mY + vh * 0.22, cx + mW, mY - vh * 0.03); ctx.closePath(); ctx.fill(); break;
+    }
+    case 'thinking':
+      pillEye(L, ew, eh * 0.9); pillEye(Rt, ew, eh * 0.55);
+      ctx.beginPath(); ctx.moveTo(cx - mW * 0.6, mY + vh * 0.02); ctx.lineTo(cx + mW * 0.5, mY - vh * 0.02); ctx.stroke();
+      for (let i = 0; i < 3; i++) { const a = tt * 3 + i * 2.1; ctx.globalAlpha = 0.5 + 0.5 * Math.sin(a); ctx.beginPath(); ctx.arc(cx + vw * 0.36 + i * S * 0.03, vy + vh * 0.2 - i * S * 0.02, S * 0.012, 0, Math.PI * 2); ctx.fill(); }
+      ctx.globalAlpha = 1; break;
+    case 'listening': {
+      pillEye(L, ew * 1.05, eh * 1.05); pillEye(Rt, ew * 1.05, eh * 1.05);
+      ctx.beginPath(); ctx.arc(cx, mY, mW * 0.28, 0, Math.PI * 2); ctx.stroke();
+      ctx.lineWidth = lw * 0.5;
+      for (let i = 0; i < 2; i++) { const ph = ((tt * 0.9 + i * 0.5) % 1); ctx.globalAlpha = 1 - ph; ctx.beginPath(); ctx.arc(cx, mY, mW * (0.4 + ph * 0.9), 0, Math.PI * 2); ctx.stroke(); }
+      ctx.globalAlpha = 1; ctx.lineWidth = lw; break;
+    }
+    case 'speaking': {
+      pillEye(L, ew, eh); pillEye(Rt, ew, eh);
+      const bars = 7, bw = mW * 2 / (bars * 1.6);
+      for (let i = 0; i < bars; i++) {
+        const h = vh * (0.04 + 0.11 * Math.abs(Math.sin(tt * 11 + i * 1.3)));
+        ccRoundRect(ctx, cx - mW + i * bw * 1.6, mY - h / 2, bw, h, bw / 2); ctx.fill();
+      }
+      break;
+    }
+    case 'focused':
+      pillEye(L, ew * 1.25, eh * 0.32); pillEye(Rt, ew * 1.25, eh * 0.32);
+      ctx.beginPath(); ctx.moveTo(cx - mW * 0.7, mY); ctx.lineTo(cx + mW * 0.7, mY); ctx.stroke(); break;
+    case 'love': {
+      const p = 1 + Math.sin(tt * 6) * 0.1;
+      ctx.fillStyle = '#F472B6'; ctx.shadowColor = '#F472B6';
+      heart(L, ew * 0.75 * p); heart(Rt, ew * 0.75 * p);
+      ctx.fillStyle = color; ctx.shadowColor = color; smile(mW * 0.9, vh * 0.12); break;
+    }
+    case 'wink':
+      pillEye(L, ew, eh); arcEye(Rt, true, ew * 1.3);
+      ctx.beginPath(); ctx.moveTo(cx - mW * 0.8, mY); ctx.quadraticCurveTo(cx + mW * 0.2, mY + vh * 0.1, cx + mW, mY - vh * 0.04); ctx.stroke(); break;
+    case 'surprised':
+      ctx.beginPath(); ctx.arc(L.x, L.y, ew * 0.62, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(Rt.x, Rt.y, ew * 0.62, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(cx, mY + vh * 0.02, mW * 0.3, vh * 0.08, 0, 0, Math.PI * 2); ctx.stroke(); break;
+    case 'sleepy': {
+      ctx.beginPath(); ctx.moveTo(L.x - ew * 0.6, L.y + eh * 0.1); ctx.quadraticCurveTo(L.x, L.y + eh * 0.3, L.x + ew * 0.6, L.y + eh * 0.1); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(Rt.x - ew * 0.6, Rt.y + eh * 0.1); ctx.quadraticCurveTo(Rt.x, Rt.y + eh * 0.3, Rt.x + ew * 0.6, Rt.y + eh * 0.1); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(cx, mY, mW * 0.22, vh * 0.04, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore(); // draw Zs outside visor clip
+      const z = (tt * 0.6) % 1;
+      ctx.save(); ctx.fillStyle = color; ctx.globalAlpha = 1 - z; ctx.font = `900 ${Math.round(S * 0.11)}px Inter, sans-serif`;
+      ctx.fillText('z', cx + vw * 0.42, vy - z * S * 0.12 + S * 0.04); ctx.restore();
+      ctx.save(); ccRoundRect(ctx, vx, vy, vw, vh, vh * 0.44); ctx.clip();
+      break;
+    }
+    case 'angry':
+      ctx.beginPath(); ctx.moveTo(L.x - ew * 0.7, L.y - eh * 0.4); ctx.lineTo(L.x + ew * 0.7, L.y - eh * 0.05); ctx.lineTo(L.x + ew * 0.6, L.y + eh * 0.4); ctx.lineTo(L.x - ew * 0.6, L.y + eh * 0.3); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(Rt.x + ew * 0.7, Rt.y - eh * 0.4); ctx.lineTo(Rt.x - ew * 0.7, Rt.y - eh * 0.05); ctx.lineTo(Rt.x - ew * 0.6, Rt.y + eh * 0.4); ctx.lineTo(Rt.x + ew * 0.6, Rt.y + eh * 0.3); ctx.closePath(); ctx.fill();
+      smile(mW * 0.8, -vh * 0.1); break;
+    case 'sad': {
+      ctx.beginPath(); ctx.moveTo(L.x - ew * 0.6, L.y - eh * 0.05); ctx.lineTo(L.x + ew * 0.6, L.y - eh * 0.4); ctx.lineTo(L.x + ew * 0.55, L.y + eh * 0.35); ctx.lineTo(L.x - ew * 0.55, L.y + eh * 0.35); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(Rt.x + ew * 0.6, Rt.y - eh * 0.05); ctx.lineTo(Rt.x - ew * 0.6, Rt.y - eh * 0.4); ctx.lineTo(Rt.x - ew * 0.55, Rt.y + eh * 0.35); ctx.lineTo(Rt.x + ew * 0.55, Rt.y + eh * 0.35); ctx.closePath(); ctx.fill();
+      smile(mW * 0.7, -vh * 0.09);
+      const ty = (tt * 0.5) % 1;
+      ctx.fillStyle = '#7DD3FC'; ctx.globalAlpha = 1 - ty;
+      ctx.beginPath(); ctx.arc(L.x + ew * 0.3, L.y + eh * 0.5 + ty * vh * 0.3, S * 0.014, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1; ctx.fillStyle = color; break;
+    }
+    case 'cool': {
+      ctx.fillStyle = '#0B1220'; ctx.shadowBlur = 0;
+      ccRoundRect(ctx, vx + vw * 0.08, eyY - eh * 0.45, vw * 0.84, eh * 0.9, eh * 0.3); ctx.fill();
+      ctx.strokeStyle = color; ctx.lineWidth = lw * 0.5; ctx.stroke();
+      const shine = ((tt * 0.4) % 1.6) - 0.3;
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = lw * 0.45;
+      ctx.beginPath(); ctx.moveTo(vx + vw * (0.1 + shine * 0.8), eyY + eh * 0.4); ctx.lineTo(vx + vw * (0.22 + shine * 0.8), eyY - eh * 0.4); ctx.stroke();
+      ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.shadowBlur = S * 0.045; ctx.fillStyle = color;
+      ctx.beginPath(); ctx.moveTo(cx - mW * 0.5, mY + vh * 0.02); ctx.quadraticCurveTo(cx + mW * 0.3, mY + vh * 0.08, cx + mW * 0.8, mY - vh * 0.04); ctx.stroke(); break;
+    }
+    case 'confused':
+      pillEye(L, ew * 0.8, eh * 0.65); pillEye(Rt, ew * 1.1, eh * 1.05);
+      ctx.beginPath(); for (let i = 0; i <= 20; i++) { const x = cx - mW + (i / 20) * mW * 2; ctx.lineTo(x, mY + Math.sin(i / 20 * Math.PI * 3 + tt * 3) * vh * 0.03); } ctx.stroke();
+      ctx.font = `900 ${Math.round(S * 0.1)}px Inter, sans-serif`; ctx.fillText('?', vx + vw * 0.82, vy + vh * 0.3); break;
+    case 'celebrating': {
+      arcEye(L, true, ew * 1.3); arcEye(Rt, true, ew * 1.3);
+      ctx.beginPath(); ctx.moveTo(cx - mW, mY - vh * 0.03); ctx.quadraticCurveTo(cx, mY + vh * 0.24, cx + mW, mY - vh * 0.03); ctx.closePath(); ctx.fill();
+      break;
+    }
+    case 'dizzy':
+      spiral(L, ew * 0.7, tt * 6); spiral(Rt, ew * 0.7, -tt * 6);
+      ctx.beginPath(); for (let i = 0; i <= 20; i++) { const x = cx - mW * 0.8 + (i / 20) * mW * 1.6; ctx.lineTo(x, mY + Math.sin(i / 20 * Math.PI * 4 + tt * 8) * vh * 0.035); } ctx.stroke(); break;
+    default:
+      pillEye(L, ew, eh); pillEye(Rt, ew, eh); smile(mW * 0.6, vh * 0.05);
+  }
+  ctx.restore(); // visor clip
+  if (expr === 'celebrating' && !still) {
+    const cols = ['#FACC15', '#F472B6', '#34D399', '#38BDF8', '#A78BFA'];
+    for (let i = 0; i < 14; i++) {
+      const ph = (tt * 0.35 + i / 14) % 1;
+      const x = cx + Math.sin(i * 7.3) * R * 0.95, y = cy - R + ph * R * 2;
+      ctx.fillStyle = cols[i % cols.length]; ctx.globalAlpha = 1 - ph;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(tt * 4 + i); ctx.fillRect(-S * 0.012, -S * 0.006, S * 0.024, S * 0.012); ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+}
+
+const CC_FACES = [];
+function ccRegisterFace(canvas, getExpr, getColor) { if (canvas) CC_FACES.push({ canvas, ctx: canvas.getContext('2d'), getExpr, getColor }); }
+let ccFaceLast = 0;
+function ccFaceLoop(ts) {
+  const interval = reduceMotion() ? 1000 : 33;
+  if (ts - ccFaceLast >= interval) {
+    ccFaceLast = ts;
+    const t = ts / 1000;
+    for (const f of CC_FACES) {
+      if (!f.canvas.isConnected || f.canvas.offsetParent === null) continue; // hidden tab → skip
+      const ex = f.getExpr();
+      drawJarvisFace(f.ctx, f.canvas.width, ex, f.getColor(ex), t);
+    }
+  }
+  requestAnimationFrame(ccFaceLoop);
+}
+function ccLiveExpr() {
+  const mode = CC.state.mode;
+  if (CC.ptt.rec || CC.test.active) return 'listening';
+  if (mode === 'speaking') return 'speaking';
+  return CC.state.expression || 'neutral';
+}
+function ccFaceColor(ex) {
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent-hex').trim() || '#00F0FF';
+  return ex === 'neutral' ? accent : (exprMeta(ex).color || accent);
+}
+
+// ------------------------------------------------------------- expression studio
+let ccExprPreview = 'neutral';
+function buildExpressionGrid() {
+  const grid = $id('exprGrid'); if (!grid) return;
+  const list = CC.expressions.length ? CC.expressions : CC_EXPRESSIONS_FALLBACK;
+  grid.innerHTML = list.map(e => `<button class="expr-card" data-id="${ccEsc(e.id)}" style="--ec:${ccEsc(e.color || '#00F0FF')};" onmouseenter="ccPreviewExpr('${ccEsc(e.id)}')" onfocus="ccPreviewExpr('${ccEsc(e.id)}')" onclick="ccPokeExpression('${ccEsc(e.id)}')" title="${ccEsc(e.description || '')}">
+      <canvas width="168" height="168" data-expr="${ccEsc(e.id)}" aria-hidden="true"></canvas>
+      <span class="e-l">${ccEsc(e.icon || '')} ${ccEsc(e.label || e.id)}</span>
+      <span class="e-d">${ccEsc(e.description || '')}</span></button>`).join('');
+  grid.querySelectorAll('canvas[data-expr]').forEach(cv => {
+    const id = cv.dataset.expr;
+    ccRegisterFace(cv, () => id, () => exprMeta(id).color || '#00F0FF');
+  });
+  const sel = $id('exDefault');
+  if (sel) {
+    sel.innerHTML = list.filter(e => e.id !== 'dizzy').map(e => `<option value="${ccEsc(e.id)}">${ccEsc(e.label || e.id)}</option>`).join('');
+    sel.value = CC.options.default_expression || 'neutral';
+  }
+  ccRenderLive();
+}
+function ccPreviewExpr(id) {
+  ccExprPreview = id;
+  const m = exprMeta(id);
+  $id('exprPreviewLbl').textContent = `${m.icon || ''} ${m.label || id}`;
+  $id('exprPreviewDesc').textContent = m.description || '';
+}
+async function ccLoadExpressions() {
+  try {
+    const d = await ccApi('/api/expressions');
+    if (Array.isArray(d.expressions) && d.expressions.length) CC.expressions = d.expressions;
+    if (d.current) CC.state.expression = d.current;
+  } catch {}
+  buildExpressionGrid();
+}
+async function ccPokeExpression(id, durationSec) {
+  const dur = durationSec !== undefined ? durationSec : Number(($id('exprDuration') || {}).value || 25);
+  CC.state.expression = id; ccRenderLive(); ccPreviewExpr(id);
+  try {
+    const d = await ccApi('/api/expression', { expression: id, durationSec: dur });
+    CC.state.expression = d.expression || id; ccRenderLive();
+    toast(`Expression: ${exprMeta(CC.state.expression).label}`, 'ok', 1500);
+  } catch (e) { toast('Expression change failed: ' + e.message, 'err'); }
+}
+async function ccSaveExprOpts() {
+  const auto = $id('exAuto').checked, def = $id('exDefault').value, eyes = $id('exEyes').checked;
+  ccSaveUi({ autoExpressions: auto, defaultExpression: def, eyeTracking: eyes }, true);
+  try {
+    const d = await ccApi('/api/options', { auto_expressions: auto, default_expression: def });
+    CC.options = d.options || CC.options; toast('Expression behaviour saved', 'ok', 1400);
+  } catch (e) { toast('Could not save: ' + e.message, 'err'); }
+}
+
+// ------------------------------------------------------------- chat
+function ccHistorySig(h) { const l = h[h.length - 1] || {}; return h.length + '|' + (l.role || '') + '|' + String(l.text || '').slice(0, 60); }
+function ccAdoptServerHistory(hist) {
+  if (CC.pending || !Array.isArray(hist)) return;
+  const sig = ccHistorySig(hist);
+  if (sig === CC.serverSig) return;
+  CC.serverSig = sig;
+  if (!hist.length && CC.chat.length) return;
+  CC.chat = hist.map(m => ({ role: m.role === 'user' ? 'user' : 'jarvis', text: String(m.text || ''), ts: m.ts || 0 }));
+  ccRenderChat();
+}
+function ccRenderChat(typing) {
+  const feed = $id('ccChatFeed');
+  const items = CC.chat.slice(-60);
+  if (feed) {
+    if (!items.length && !typing) {
+      feed.innerHTML = `<div class="empty"><span class="e-ico">💬</span>Say hello — type below, press <kbd>F9</kbd> to talk, or <kbd>F8</kbd> for a hands-free conversation.</div>`;
+    } else {
+      feed.innerHTML = items.map((m, i) => {
+        const isUser = m.role === 'user';
+        return `<div class="msg ${isUser ? 'user' : 'jarvis'}"><div class="av">${isUser ? 'YOU' : 'J'}</div><div style="min-width:0;">
+          <div class="bub" dir="auto">${ccEsc(m.text)}</div>
+          <div class="meta">${m.ts ? new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}${m.via ? ' · ' + ccEsc(m.via) : ''}${!isUser ? ` <button class="speak-btn" onclick="ccSpeakIdx(${CC.chat.length - items.length + i})" title="Speak this reply">🔊 replay</button>` : ''}</div>
+        </div></div>`;
+      }).join('') + (typing ? `<div class="msg jarvis"><div class="av">J</div><div class="bub"><span class="typing"><i></i><i></i><i></i></span></div></div>` : '');
+    }
+    feed.scrollTop = feed.scrollHeight;
+  }
+  const prev = $id('dashChatPreview');
+  if (prev) {
+    const last = CC.chat.slice(-5);
+    prev.innerHTML = last.length ? last.map(m => `<div class="row" style="align-items:flex-start;"><span class="pill ${m.role === 'user' ? 'imp' : 'unread'}" style="margin-top:2px;">${m.role === 'user' ? 'YOU' : 'J'}</span><span class="tiny ellipsis grow" style="font-size:11.5px;color:#CBD5E1;" dir="auto">${ccEsc(m.text)}</span></div>`).join('')
+      : `<div class="empty"><span class="e-ico">💬</span>No conversation yet.</div>`;
+  }
+}
+function ccSpeakIdx(i) { const m = CC.chat[i]; if (m) ccApi('/api/voice/speak', { text: m.text }).catch(e => toast('Speak failed: ' + e.message, 'err')); }
+async function ccSendChat(text) {
+  const cmd = String(text || '').trim();
+  if (!cmd) return;
+  if (CC.pending) { toast('Jarvis is still answering…', 'info', 1400); return; }
+  CC.pending = true;
+  CC.chat.push({ role: 'user', text: cmd, ts: Date.now() });
+  ccRenderChat(true);
+  const speak = Boolean(($id('chatSpeakChk') || {}).checked);
+  try {
+    const d = await ccApi('/api/chat_sync', { command: cmd, sessionId: 'main', speak }, { timeout: 90000 });
+    const reply = d.reply || '(no reply)';
+    CC.chat.push({ role: 'jarvis', text: reply, ts: Date.now(), via: d.agent ? 'agent' : '' });
+    if (d.expression) CC.state.expression = d.expression;
+    if (Array.isArray(d.needsConfirmation) && d.needsConfirmation.length) toast('Some agent steps need your confirmation in Ops → Agent.', 'warn', 5000);
+    const last = $id('dashLastReply'); if (last) last.textContent = reply;
+  } catch (e) {
+    CC.chat.push({ role: 'jarvis', text: e.status === 429 ? 'Slow down a moment, sir — rate limit reached.' : 'I could not reach the core (' + e.message + '). Is jarvis-core running?', ts: Date.now(), via: 'error' });
+  } finally {
+    CC.pending = false;
+    CC.serverSig = '';
+    ccRenderChat(); ccRenderLive();
+  }
+}
+function ccSendFromComposer() { const i = $id('ccChatInp'); const v = i.value; i.value = ''; i.style.height = ''; ccSendChat(v); }
+async function ccClearChat() {
+  try { await ccApi('/api/sessions/clear', { sessionId: 'main' }); } catch {}
+  CC.chat = []; CC.serverSig = ''; ccRenderChat(); toast('Conversation cleared', 'ok', 1200);
+}
+
+// ------------------------------------------------------------- voice capture (pure browser)
+function ccFloat32ToBase64(arr) {
+  const bytes = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + 0x8000, bytes.length)));
+  return window.btoa(bin);
+}
+function ccMerge(chunks) {
+  let n = 0; for (const c of chunks) n += c.length;
+  const out = new Float32Array(n); let o = 0;
+  for (const c of chunks) { out.set(c, o); o += c.length; }
+  return out;
+}
+function ccDownsample(buf, rate) {
+  if (rate === 16000) return new Float32Array(buf);
+  const ratio = rate / 16000, len = Math.floor(buf.length / ratio), out = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    const s = Math.floor(i * ratio), e = Math.min(buf.length, Math.floor((i + 1) * ratio));
+    let sum = 0; for (let j = s; j < e; j++) sum += buf[j];
+    out[i] = sum / Math.max(1, e - s);
+  }
+  return out;
+}
+async function ccEnsureMic() {
+  const m = CC.mic;
+  if (m.ready && m.ctx) { if (m.ctx.state === 'suspended') { try { await m.ctx.resume(); } catch {} } return true; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
+  try {
+    m.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    m.ctx = new Ctx();
+    if (m.ctx.state === 'suspended') { try { await m.ctx.resume(); } catch {} }
+    const src = m.ctx.createMediaStreamSource(m.stream);
+    m.proc = m.ctx.createScriptProcessor(4096, 1, 1);
+    const sink = m.ctx.createGain(); sink.gain.value = 0;
+    src.connect(m.proc); m.proc.connect(sink); sink.connect(m.ctx.destination);
+    m.proc.onaudioprocess = (ev) => {
+      const raw = ev.inputBuffer.getChannelData(0);
+      const gain = Number(CC.options.mic_gain || CC.ui.micGain || 1.25);
+      const scaled = new Float32Array(raw.length);
+      let sum = 0;
+      for (let i = 0; i < raw.length; i++) { const v = Math.max(-1, Math.min(1, raw[i] * gain)); scaled[i] = v; sum += v * v; }
+      m.rms = Math.sqrt(sum / raw.length);
+      ccUpdateLevel(m.rms);
+      if (CC.ptt.rec || CC.test.active) {
+        const pcm = ccDownsample(scaled, m.ctx.sampleRate);
+        if (CC.ptt.rec) { CC.ptt.chunks.push(pcm); if (CC.ptt.chunks.length > 120) ccFinishPtt(); }
+        if (CC.test.active) CC.test.chunks.push(pcm);
+      }
+    };
+    m.ready = true;
+    return true;
+  } catch (e) {
+    toast('Microphone blocked (' + (e.name || e.message) + ') — falling back to browser / host speech engines.', 'warn', 5000);
+    return false;
+  }
+}
+function ccUpdateLevel(rms) {
+  const pct = Math.min(100, rms * 900);
+  const lv = $id('vMicLevel'); if (lv) lv.style.width = pct + '%';
+  const db = $id('vMicDb'); if (db) db.textContent = rms > 0 ? (20 * Math.log10(rms)).toFixed(0) + ' dB' : '–';
+}
+function ccSetPttUi(on) {
+  const sb = $id('sbPtt'); if (sb) sb.classList.toggle('rec', on);
+  const t = $id('sbPttTxt'); if (t) t.textContent = on ? 'Recording… click to send' : 'Push-to-Talk';
+  ['chatMicBtn', 'dashMicBtn'].forEach(id => { const b = $id(id); if (b) b.classList.toggle('rec', on); });
+  const v = $id('vPttBtn'); if (v) v.textContent = on ? '⏺ Recording — click to send' : '🎤 Push-to-Talk';
+  const hint = $id('voiceHint'); if (hint) hint.textContent = on ? 'Listening… speak now, then press F9 / click again to send.' : 'Tip: press F9 to talk, F8 for hands-free conversation, Esc to interrupt Jarvis.';
+}
+async function ccTogglePtt() {
+  if (CC.ptt.rec) { await ccFinishPtt(); return; }
+  ccApi('/api/stop_speaking', {}).catch(() => {});
+  if (await ccEnsureMic()) {
+    CC.ptt.chunks = []; CC.ptt.rec = true; CC.ptt.startedAt = Date.now(); CC.ptt.path = 'webaudio';
+    $id('vCapturePath') && ($id('vCapturePath').textContent = 'WebAudio → core STT');
+    ccSetPttUi(true);
+    return;
+  }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SR) { ccWebSpeech(SR); return; }
+  ccHostListen();
+}
+async function ccFinishPtt() {
+  if (!CC.ptt.rec) return;
+  CC.ptt.rec = false; ccSetPttUi(false);
+  const pcm = ccMerge(CC.ptt.chunks); CC.ptt.chunks = [];
+  if (pcm.length < 16000 * 0.35) { toast('That was too short — hold the mic a little longer.', 'info'); return; }
+  await ccShipPcm(pcm);
+}
+async function ccShipPcm(pcm) {
+  CC.pending = true;
+  CC.chat.push({ role: 'user', text: '🎙 …transcribing', ts: Date.now(), via: 'voice' });
+  ccRenderChat(true);
+  try {
+    const d = await ccApi('/api/audio_phrase', { pcm_b64: ccFloat32ToBase64(pcm), force_execute: true, wait: true }, { timeout: 90000 });
+    CC.chat.pop();
+    if (d && d.heard && d.text) {
+      CC.chat.push({ role: 'user', text: d.text, ts: Date.now(), via: 'voice · ' + (d.engine || 'stt') });
+      if (d.reply) CC.chat.push({ role: 'jarvis', text: d.reply, ts: Date.now() });
+      if (d.expression) CC.state.expression = d.expression;
+    } else {
+      toast(d && d.engine === 'none' ? 'No speech-to-text engine is available — add a Groq/OpenAI key or install faster-whisper.' : 'I didn\'t catch that — try speaking closer to the mic.', 'warn', 5000);
+    }
+  } catch (e) {
+    CC.chat.pop();
+    toast('Voice upload failed: ' + e.message, 'err');
+  } finally { CC.pending = false; CC.serverSig = ''; ccRenderChat(); }
+}
+function ccWebSpeech(SR) {
+  try {
+    const rec = new SR();
+    rec.lang = navigator.language || 'en-US'; rec.interimResults = false; rec.maxAlternatives = 1;
+    CC.ptt.rec = false; ccSetPttUi(true);
+    $id('vCapturePath') && ($id('vCapturePath').textContent = 'Browser Web Speech');
+    rec.onresult = async (e) => {
+      ccSetPttUi(false);
+      const text = (e.results[0] && e.results[0][0] && e.results[0][0].transcript) || '';
+      if (!text) return;
+      CC.pending = true; CC.chat.push({ role: 'user', text, ts: Date.now(), via: 'web speech' }); ccRenderChat(true);
+      try {
+        const d = await ccApi('/api/voice/transcribe_text', { text, sessionId: 'main', speak: true }, { timeout: 60000 });
+        if (d.reply) CC.chat.push({ role: 'jarvis', text: d.reply, ts: Date.now() });
+      } catch (err) { toast('Jarvis could not answer: ' + err.message, 'err'); }
+      finally { CC.pending = false; CC.serverSig = ''; ccRenderChat(); }
+    };
+    rec.onerror = () => { ccSetPttUi(false); ccHostListen(); };
+    rec.onend = () => ccSetPttUi(false);
+    rec.start();
+  } catch { ccSetPttUi(false); ccHostListen(); }
+}
+async function ccHostListen() {
+  $id('vCapturePath') && ($id('vCapturePath').textContent = 'Host microphone (server)');
+  toast('Listening on the PC microphone for ~5 seconds…', 'info', 4500);
+  CC.test.active = true; ccSetPttUi(true);
+  try {
+    const d = await ccApi('/api/voice/listen_once', { duration: 5 }, { timeout: 60000 });
+    if (d && d.heard && d.text) {
+      CC.chat.push({ role: 'user', text: d.text, ts: Date.now(), via: 'host mic · ' + (d.engine || '') });
+      if (d.reply) CC.chat.push({ role: 'jarvis', text: d.reply, ts: Date.now() });
+      CC.serverSig = ''; ccRenderChat();
+    } else toast('Nothing recognised from the host microphone.', 'warn');
+  } catch (e) { toast('Host microphone unavailable: ' + e.message, 'err', 5000); }
+  finally { CC.test.active = false; ccSetPttUi(false); }
+}
+async function ccToggleHandsFree() {
+  try {
+    const d = await ccApi('/api/conversation_mode', { enable: !CC.conversationMode });
+    CC.conversationMode = Boolean(d.conversationMode);
+    ccRenderHands();
+    toast(CC.conversationMode ? 'Hands-Free ON — just talk, no wake word needed.' : 'Hands-Free OFF — say "Jarvis" to wake.', 'ok');
+  } catch (e) { toast('Could not toggle Hands-Free: ' + e.message, 'err'); }
+}
+async function ccTestMic() {
+  if (!(await ccEnsureMic())) { toast('No browser microphone — try "Host Mic".', 'warn'); return; }
+  CC.test.chunks = []; CC.test.active = true;
+  toast('Testing microphone — say something for 3 seconds…', 'info', 3000);
+  setTimeout(() => {
+    CC.test.active = false;
+    const pcm = ccMerge(CC.test.chunks); CC.test.chunks = [];
+    let peak = 0, sum = 0;
+    for (let i = 0; i < pcm.length; i++) { const a = Math.abs(pcm[i]); if (a > peak) peak = a; sum += a * a; }
+    const rms = Math.sqrt(sum / Math.max(1, pcm.length));
+    const vad = Number(CC.options.vad_threshold || 0.005);
+    if (peak < 0.01) toast('Mic test: silence detected. Check the input device or raise mic gain.', 'err', 5500);
+    else if (rms < vad) toast(`Mic test: quiet (rms ${rms.toFixed(4)} < threshold ${vad}). Raise gain or lower the VAD threshold.`, 'warn', 6000);
+    else toast(`Mic test passed — level rms ${rms.toFixed(4)}, peak ${peak.toFixed(2)}.`, 'ok', 4000);
+  }, 3000);
+}
+async function ccTestVoice() {
+  const addr = CC.options.persona_address || 'sir';
+  try { await ccApi('/api/voice/speak', { text: `Voice systems online. This is how I sound at the current speed, ${addr}.`, voice: ($id('optVoice') || {}).value || undefined }); toast('Playing voice sample…', 'ok', 1600); }
+  catch (e) { toast('Voice test failed: ' + e.message, 'err'); }
+}
+async function ccStopSpeech() { try { await ccApi('/api/stop_speaking', {}); toast('Speech stopped', 'ok', 1000); } catch {} }
+
+async function ccLoadVoiceStatus() {
+  try {
+    const v = await ccApi('/api/voice/status');
+    CC.voice = v;
+    const sel = $id('optVoice');
+    if (sel && Array.isArray(v.voices)) {
+      sel.innerHTML = v.voices.map(x => `<option value="${ccEsc(x.id)}">${ccEsc(x.label || x.id)}</option>`).join('');
+      sel.value = v.ttsVoice || sel.value;
+    }
+    const eng = (list) => (list || []).map(e => `<div class="eng"><span class="sb-dot ${e.available ? 'ok' : ''}"></span><span class="ellipsis">${ccEsc(e.label)}</span><span class="tag ${e.available ? 'ok' : 'no'}">${e.available ? 'READY' : 'N/A'}</span></div>`).join('');
+    $id('vSttList').innerHTML = eng(v.sttEngines); $id('vTtsList').innerHTML = eng(v.ttsEngines);
+    $id('vMicList').textContent = (v.micDevices || []).map(d => d.name).join(' · ') || 'none detected by the core (browser mic may still work)';
+    const ls = v.lastStatus || {};
+    $id('vLastStatus').textContent = ls.lastEngine ? `last: ${ls.lastEngine} — “${(ls.lastHeard || '').slice(0, 60)}”${ls.lastError ? ' · error: ' + ls.lastError : ''}` : '';
+    const readySTT = (v.sttEngines || []).find(e => e.available);
+    $id('sbVoiceTxt').textContent = readySTT ? readySTT.label.replace(/^(Local|Cloud|Offline)\s+/, '') : 'no STT engine';
+    $id('sbVoice').classList.toggle('warn', !readySTT);
+    CC.conversationMode = Boolean(v.conversationMode); ccRenderHands();
+    const set = (id, val) => { const el = $id(id); if (el && document.activeElement !== el) { if (el.type === 'checkbox') el.checked = Boolean(val); else el.value = val; } };
+    set('optSpeed', Number(v.voiceSpeedPct) || 0); set('optGain', v.micGain); set('optVad', v.vadThreshold);
+    set('optWake', v.wakeEnabled); set('optWakePhrase', v.wakePhrase); set('optBarge', v.bargeInEnabled);
+    set('chatSpeakChk', v.autoSpeakChat);
+    ccVoiceSliderLabels();
+  } catch {}
+}
+function ccVoiceSliderLabels() {
+  const s = Number(($id('optSpeed') || {}).value || 0);
+  $id('optSpeedLbl').textContent = (s >= 0 ? '+' : '') + s + '%';
+  $id('optGainLbl').textContent = Number(($id('optGain') || {}).value || 1).toFixed(2) + '×';
+  $id('optVadLbl').textContent = Number(($id('optVad') || {}).value || 0.005).toFixed(3);
+}
+async function ccSaveVoiceOpts() {
+  const patch = {
+    tts_voice: $id('optVoice').value,
+    voice_speed_pct: String(Number($id('optSpeed').value)),
+    mic_gain: Number($id('optGain').value),
+    vad_threshold: Number($id('optVad').value),
+    whisper_model_size: $id('optWhisper').value,
+    wake_enabled: $id('optWake').checked,
+    wake_phrase: ($id('optWakePhrase').value || 'jarvis').trim(),
+    barge_in_enabled: $id('optBarge').checked,
+    voice_offline: $id('optOffline').checked
+  };
+  ccSaveUi({ voiceSpeedPct: Number(patch.voice_speed_pct), micGain: patch.mic_gain }, true);
+  try { const d = await ccApi('/api/options', patch); CC.options = d.options || CC.options; toast('Voice settings saved', 'ok', 1300); }
+  catch (e) { toast('Could not save voice settings: ' + e.message, 'err'); }
+}
+
+// ------------------------------------------------------------- DND / focus quick actions
+async function ccToggleDnd() {
+  const next = !CC.dnd;
+  CC.dnd = next; ccRenderDnd(next);
+  try {
+    await ccApi('/api/notifications/settings', { notifications_dnd: next });
+    ccSaveUi({ dndMode: next }, true);
+    toast(next ? 'Do Not Disturb ON — all notifications silenced.' : 'Notifications resumed (muted chats stay silent).', next ? 'warn' : 'ok');
+    ccLoadNotifSettings();
+  } catch (e) { CC.dnd = !next; ccRenderDnd(!next); toast('Could not change DND: ' + e.message, 'err'); }
+}
+async function ccQuickFocus(min) {
+  try {
+    await ccApi('/api/focus', { action: 'start', minutes: min, mode: 'pomodoro', label: 'Deep Work', goal: 'Deep Work', blockNotifications: true, blockDistractions: true });
+    toast(`Focus session started — ${min} minutes. Notifications silenced.`, 'ok');
+  } catch (e) { toast('Focus failed: ' + e.message, 'err'); }
+}
+
+// ------------------------------------------------------------- notifications & mute manager
+async function ccLoadNotifSettings() {
+  try {
+    const d = await ccApi('/api/notifications/settings');
+    CC.notif = d;
+    const s = d.settings || {};
+    document.querySelectorAll('[data-ns]').forEach(el => { if (document.activeElement !== el) el.checked = Boolean(s[el.dataset.ns]); });
+    const hrs = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${String(h).padStart(2, '0')}:00</option>`).join('');
+    ['nsQhStart', 'nsQhEnd'].forEach(id => { const el = $id(id); if (el && !el.options.length) el.innerHTML = hrs; });
+    $id('nsQhStart').value = String(s.quiet_hours_start ?? 23); $id('nsQhEnd').value = String(s.quiet_hours_end ?? 7);
+    CC.dnd = Boolean(s.notifications_dnd); ccRenderDnd(CC.dnd);
+    $id('nsSuppressed').textContent = String(d.mutedSuppressedCount || 0);
+    const rec = $id('nsRecent');
+    const items = (d.notifications || []).slice().reverse();
+    rec.innerHTML = items.length ? items.slice(0, 12).map(n => `<div class="mm-row" style="padding:7px 9px;"><span>${n.kind === 'reminder' ? '⏰' : n.kind === 'telegram' ? '✈️' : '🔔'}</span><div class="grow"><div class="ellipsis" style="font-size:11.5px;font-weight:700;">${ccEsc(n.title || n.from || 'Notification')}</div><div class="ellipsis tiny muted-txt">${ccEsc(n.text || n.body || '')}</div></div><span class="tiny mono muted-txt">${ccEsc(n.ts ? fmtAgo(n.ts) : (n.time || ''))}</span></div>`).join('')
+      : `<div class="empty"><span class="e-ico">🔔</span>No recent alerts.</div>`;
+    ccRenderMutedIds(d.mutedIds || []);
+  } catch {}
+}
+function ccRenderMutedIds(ids) {
+  const box = $id('mmMutedIds'); if (!box) return;
+  box.innerHTML = ids.length ? ids.map(id => `<span class="pill mute" style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;">${ccEsc(id)}<button class="icon-btn" style="width:16px;height:16px;font-size:10px;" title="Unmute" onclick="ccSetMute('${ccEsc(String(id))}', false)">✕</button></span>`).join('')
+    : '<span class="tiny muted-txt">Nobody is muted by name yet.</span>';
+}
+async function ccSaveNotifSetting(key, value) {
+  try {
+    await ccApi('/api/notifications/settings', { [key]: value });
+    if (key === 'notifications_dnd') { CC.dnd = Boolean(value); ccRenderDnd(CC.dnd); ccSaveUi({ dndMode: CC.dnd }, true); }
+    if (key === 'hide_muted_chats') ccSaveUi({ hideMutedChats: Boolean(value) }, true);
+    toast('Notification rule saved', 'ok', 1200);
+    refreshTelegramInbox();
+    ccLoadNotifSettings();
+  } catch (e) { toast('Could not save rule: ' + e.message, 'err'); }
+}
+function ccThreadMatches(t, f) {
+  if (f === 'unread') return Number(t.unread) > 0;
+  if (f === 'muted') return Boolean(t.muted);
+  if (f === 'important') return Boolean(t.important || t.isImportant || t.priority === 'high' || t.pinned);
+  return true;
+}
+function renderMuteManager() {
+  const list = $id('mmList'); if (!list) return;
+  const threads = Array.isArray(appTgThreads) ? appTgThreads : [];
+  const q = (($id('mmSearch') || {}).value || '').toLowerCase();
+  const counts = { all: threads.length, unread: 0, important: 0, muted: 0 };
+  threads.forEach(t => { if (ccThreadMatches(t, 'unread')) counts.unread++; if (ccThreadMatches(t, 'important')) counts.important++; if (t.muted) counts.muted++; });
+  $id('mmCntAll').textContent = counts.all; $id('mmCntUnread').textContent = counts.unread; $id('mmCntImp').textContent = counts.important; $id('mmCntMuted').textContent = counts.muted;
+  const shown = threads.filter(t => ccThreadMatches(t, CC.mmFilter) && (!q || String(t.name || '').toLowerCase().includes(q)));
+  CC.mmShown = shown;
+  list.innerHTML = shown.length ? shown.map(t => {
+    const id = ccEsc(String(t.id));
+    return `<div class="mm-row ${t.muted ? 'is-muted' : ''}">
+      <div class="mm-av" style="background:${ccEsc(t.avatarColor || '#38BDF8')};">${ccEsc(String(t.name || '?').slice(0, 1).toUpperCase())}</div>
+      <div class="grow"><div class="row"><span class="ellipsis" style="font-size:12px;font-weight:800;">${ccEsc(t.name || t.id)}</span>${t.unread ? `<span class="pill unread">${t.unread}</span>` : ''}${ccThreadMatches(t, 'important') ? '<span class="pill imp">★</span>' : ''}${t.muted ? '<span class="pill mute">MUTED</span>' : ''}</div>
+      <div class="tiny muted-txt ellipsis">${ccEsc(t.type || 'Chat')} · ${ccEsc(t.lastText || '')}</div></div>
+      <button class="bell ${t.muted ? 'muted' : ''}" title="${t.muted ? 'Unmute notifications' : 'Mute notifications'}" aria-label="${t.muted ? 'Unmute' : 'Mute'} ${ccEsc(t.name || '')}" onclick="ccSetMute('${id}', ${!t.muted})">${t.muted ? '🔕' : '🔔'}</button>
+    </div>`;
+  }).join('') : `<div class="empty"><span class="e-ico">📭</span>${threads.length ? 'No chats match this filter.' : 'No Telegram chats synced yet — link your account in the Telegram workspace.'}</div>`;
+}
+async function ccSetMute(threadId, muted) {
+  const th = (appTgThreads || []).find(t => String(t.id) === String(threadId));
+  try {
+    const d = await ccApi('/api/telegram/mute', { threadId, muted, name: th ? th.name : '' });
+    if (Array.isArray(d.threads) && d.threads.length) appTgThreads = d.threads;
+    else if (th) th.muted = Boolean(d.muted);
+    renderAppTelegramUI(); renderMuteManager(); ccRenderTgBadges(); ccLoadNotifSettings();
+    toast(d.muted ? `🔕 ${th ? th.name : threadId} muted — no more alerts.` : `🔔 ${th ? th.name : threadId} unmuted.`, d.muted ? 'warn' : 'ok', 2200);
+  } catch (e) { toast('Mute failed: ' + e.message, 'err'); }
+}
+async function ccBulkMute(muted) {
+  const shown = (CC.mmShown || []).filter(t => Boolean(t.muted) !== muted);
+  if (!shown.length) { toast('Nothing to change in this filter.', 'info', 1500); return; }
+  if (shown.length > 8 && !confirm(`${muted ? 'Mute' : 'Unmute'} ${shown.length} chats?`)) return;
+  let ok = 0;
+  for (const t of shown) { try { await ccApi('/api/telegram/mute', { threadId: String(t.id), muted, name: t.name }); t.muted = muted; ok++; } catch {} }
+  renderAppTelegramUI(); renderMuteManager(); ccRenderTgBadges(); ccLoadNotifSettings();
+  toast(`${muted ? 'Muted' : 'Unmuted'} ${ok} chat${ok === 1 ? '' : 's'}.`, 'ok');
+}
+async function ccClearNotifications() { try { await ccApi('/api/notifications/clear', {}); toast('Alerts cleared', 'ok', 1200); ccLoadNotifSettings(); } catch {} }
+
+// Telegram workspace: All | Unread | Important | Muted filter + per-chat mute
+CC.tgFilter = 'all';
+function ccTgFilter(f) {
+  CC.tgFilter = f; window.__ccTgFilter = f;
+  document.querySelectorAll('#tgFilterSeg button').forEach(b => b.classList.toggle('active', b.dataset.f === f));
+  renderAppTelegramUI();
+}
+function ccToggleActiveThreadMute() {
+  const th = (appTgThreads || []).find(t => String(t.id) === String(appSelectedThreadId));
+  if (th) ccSetMute(String(th.id), !th.muted);
+}
+function ccDecorateTelegramUI() {
+  const listEl = $id('appTgChatList'); if (!listEl) return;
+  const threads = appTgThreads || [];
+  const counts = { all: threads.length, unread: 0, important: 0, muted: 0 };
+  threads.forEach(t => { if (ccThreadMatches(t, 'unread')) counts.unread++; if (ccThreadMatches(t, 'important')) counts.important++; if (t.muted) counts.muted++; });
+  Object.entries(counts).forEach(([k, v]) => { const el = $id('tgCnt_' + k); if (el) el.textContent = v ? String(v) : ''; });
+  const th = threads.find(t => String(t.id) === String(appSelectedThreadId));
+  const btn = $id('tgActiveMuteBtn');
+  if (btn) { btn.textContent = th && th.muted ? '🔕 Muted' : '🔔 Alerts on'; btn.classList.toggle('muted', Boolean(th && th.muted)); btn.disabled = !th; }
+  ccRenderTgBadges();
+}
+
+// ------------------------------------------------------------- notes & reminders
+const CC_NOTE_COLORS = ['#00F0FF', '#A855F7', '#FACC15', '#10B981', '#F43F5E', '#38BDF8'];
+function buildNoteSwatches() {
+  const box = $id('noteSwatches'); if (!box) return;
+  box.innerHTML = CC_NOTE_COLORS.map(c => `<button class="swatch ${c === CC.noteColor ? 'active' : ''}" style="background:${c};" title="${c}" aria-label="Colour ${c}" onclick="CC.noteColor='${c}';buildNoteSwatches();"></button>`).join('');
+}
+let ccNotesTimer = null;
+function ccDebouncedNotes() { clearTimeout(ccNotesTimer); ccNotesTimer = setTimeout(ccLoadNotes, 220); }
+async function ccLoadNotes() {
+  const raw = (($id('noteSearch') || {}).value || '').trim();
+  const tag = raw.startsWith('#') ? raw.slice(1) : '';
+  const q = tag ? '' : raw;
+  try {
+    const d = await ccApi('/api/notes?q=' + encodeURIComponent(q) + '&tag=' + encodeURIComponent(tag));
+    CC.notes = d.notes || [];
+  } catch {}
+  ccRenderNotes();
+}
+function ccRenderNotes() {
+  const grid = $id('notesGrid');
+  const notes = CC.notes.slice().sort((a, b) => (b.pinned - a.pinned) || (b.updatedAt - a.updatedAt));
+  if ($id('notesCount')) $id('notesCount').textContent = notes.length ? notes.length + ' notes' : '';
+  if (grid) grid.innerHTML = notes.length ? notes.map(n => `<div class="note" style="--nc:${ccEsc(n.color || '#00F0FF')};">
+      <div class="n-act"><button class="icon-btn" title="${n.pinned ? 'Unpin' : 'Pin'}" onclick="ccPinNote('${ccEsc(n.id)}', ${!n.pinned})">${n.pinned ? '📌' : '📍'}</button><button class="icon-btn" title="Read aloud" onclick="ccApi('/api/voice/speak',{text:${ccEsc(JSON.stringify((n.title || '') + '. ' + (n.content || '')))}}).catch(()=>{})">🔊</button><button class="icon-btn" title="Delete" onclick="ccDeleteNote('${ccEsc(n.id)}')">🗑</button></div>
+      <div class="n-t">${ccEsc(n.title || 'Untitled')}</div>
+      ${n.content && n.content !== n.title ? `<div class="n-c" dir="auto">${ccEsc(n.content)}</div>` : ''}
+      <div class="row"><div class="n-tags grow">${(n.tags || []).map(t => `<span>#${ccEsc(t)}</span>`).join('')}</div><span class="tiny mono muted-txt">${fmtAgo(n.updatedAt || n.createdAt)}</span></div>
+    </div>`).join('') : `<div class="empty" style="grid-column:1/-1;"><span class="e-ico">🗒</span>No notes yet. Write one above, or say “Jarvis, take a note…”.</div>`;
+  const dn = $id('dashNotes');
+  if (dn) {
+    const top = notes.filter(n => n.pinned).concat(notes.filter(n => !n.pinned)).slice(0, 4);
+    dn.innerHTML = top.length ? top.map(n => `<div class="rem" style="--rc:${ccEsc(n.color || '#00F0FF')};"><span>${n.pinned ? '📌' : '🗒'}</span><span class="ellipsis grow" style="font-size:11.5px;">${ccEsc(n.title || n.content)}</span></div>`).join('') : `<div class="empty"><span class="e-ico">🗒</span>No notes yet.</div>`;
+  }
+}
+async function ccAddNote() {
+  const title = $id('noteTitleInp').value.trim(), content = $id('noteBodyInp').value.trim();
+  if (!title && !content) { toast('Write something first.', 'info', 1400); return; }
+  try {
+    await ccApi('/api/notes', { action: 'add', title, content, tags: $id('noteTagsInp').value, pinned: $id('notePinChk').checked, color: CC.noteColor });
+    $id('noteTitleInp').value = ''; $id('noteBodyInp').value = ''; $id('noteTagsInp').value = ''; $id('notePinChk').checked = false;
+    toast('Note saved', 'ok', 1200); ccLoadNotes();
+  } catch (e) { toast('Could not save note: ' + e.message, 'err'); }
+}
+async function ccPinNote(id, pinned) { try { await ccApi('/api/notes', { action: 'pin', id, pinned }); ccLoadNotes(); } catch (e) { toast(e.message, 'err'); } }
+async function ccDeleteNote(id) {
+  const n = CC.notes.find(x => x.id === id);
+  try { await ccApi('/api/notes', { action: 'delete', id }); ccLoadNotes(); toast('Note deleted', 'ok', 1200); }
+  catch (e) { toast(e.message, 'err'); }
+  return n;
+}
+async function ccLoadReminders() {
+  try { const d = await ccApi('/api/reminders?includeDone=' + (($id('remShowDone') || {}).checked ? 'true' : 'false')); CC.reminders = d.reminders || []; } catch {}
+  ccRenderReminders();
+}
+function ccRenderReminders() {
+  const now = Date.now();
+  const items = CC.reminders.slice().sort((a, b) => (a.done - b.done) || (a.dueAt - b.dueAt));
+  const prioCol = { high: '#F43F5E', normal: 'var(--accent-hex)', low: '#64748B' };
+  const row = (r, compact) => `<div class="rem ${r.done ? 'done' : ''} ${!r.done && r.dueAt <= now ? 'overdue' : ''}" style="--rc:${prioCol[r.priority] || prioCol.normal};">
+      ${compact ? '<span>⏰</span>' : `<button class="icon-btn" title="Mark done" onclick="ccRemAction('complete','${ccEsc(r.id)}')">${r.done ? '☑' : '☐'}</button>`}
+      <span class="grow ellipsis" style="font-size:12px;" dir="auto">${ccEsc(r.text)}</span>
+      <span class="r-when">${ccEsc(r.dueLabel || '')}<br>${r.done ? 'done' : fmtIn(r.dueAt)}</span>
+      ${compact ? '' : `<button class="icon-btn" title="Delete" onclick="ccRemAction('delete','${ccEsc(r.id)}')">🗑</button>`}
+    </div>`;
+  const list = $id('remList');
+  if (list) list.innerHTML = items.length ? items.map(r => row(r, false)).join('') : `<div class="empty"><span class="e-ico">⏰</span>No reminders. Try “Jarvis, remind me at 18:30 to call mom”.</div>`;
+  const pending = items.filter(r => !r.done);
+  if ($id('remCount')) $id('remCount').textContent = pending.length ? pending.length + ' upcoming' : '';
+  const badge = $id('navRemBadge'); if (badge) badge.textContent = pending.filter(r => r.dueAt - now < 3600000).length || '';
+  const dash = $id('dashReminders');
+  if (dash) dash.innerHTML = pending.length ? pending.slice(0, 4).map(r => row(r, true)).join('') : `<div class="empty"><span class="e-ico">⏰</span>Nothing scheduled.</div>`;
+}
+async function ccAddReminder() {
+  const text = $id('remTextInp').value.trim();
+  if (!text) { toast('What should I remind you about?', 'info', 1500); $id('remTextInp').focus(); return; }
+  const body = { action: 'add', text, priority: $id('remPriority').value };
+  if (CC.remWhen === 'at') {
+    const tv = $id('remTimeInp').value;
+    if (!tv) { toast('Pick a time first.', 'info', 1500); return; }
+    body.time = tv;
+  } else body.inMinutes = Number(CC.remWhen);
+  try {
+    const d = await ccApi('/api/reminders', body);
+    $id('remTextInp').value = '';
+    toast(`Reminder set for ${(d.reminder || {}).dueLabel || 'later'}`, 'ok');
+    ccLoadReminders();
+  } catch (e) { toast('Could not add reminder: ' + e.message, 'err'); }
+}
+async function ccRemAction(action, id) { try { await ccApi('/api/reminders', { action, id }); ccLoadReminders(); } catch (e) { toast(e.message, 'err'); } }
+
+// ------------------------------------------------------------- options
+async function ccLoadOptions() {
+  try {
+    const d = await ccApi('/api/options');
+    CC.options = d.options || {};
+    const o = CC.options;
+    document.querySelectorAll('[data-opt]').forEach(el => {
+      if (document.activeElement === el) return;
+      const v = o[el.dataset.opt];
+      if (el.type === 'checkbox') el.checked = Boolean(v); else if (v !== undefined && v !== null) el.value = v;
+    });
+    document.querySelectorAll('[data-opt-num]').forEach(el => { const v = o[el.dataset.optNum]; if (v !== undefined && v !== null) el.value = v; });
+    document.querySelectorAll('[data-opt-seg]').forEach(seg => seg.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.v === String(o[seg.dataset.optSeg] || 'balanced'))));
+    const setv = (id, v) => { const el = $id(id); if (el && v !== undefined && v !== null && document.activeElement !== el) { if (el.type === 'checkbox') el.checked = Boolean(v); else el.value = v; } };
+    setv('optWhisper', o.whisper_model_size || 'small'); setv('optOffline', o.voice_offline);
+    setv('exAuto', o.auto_expressions !== false); setv('exDefault', o.default_expression || 'neutral');
+  } catch {}
+}
+function ccCollectOptionsForm() {
+  const patch = {};
+  document.querySelectorAll('#view_options [data-opt]').forEach(el => { patch[el.dataset.opt] = el.type === 'checkbox' ? el.checked : el.value; });
+  document.querySelectorAll('#view_options [data-opt-num]').forEach(el => { patch[el.dataset.optNum] = Number(el.value) || 0; });
+  document.querySelectorAll('#view_options [data-opt-seg]').forEach(seg => { const a = seg.querySelector('button.active'); if (a) patch[seg.dataset.optSeg] = a.dataset.v; });
+  return patch;
+}
+async function ccSaveOptionsForm() {
+  const patch = ccCollectOptionsForm();
+  ccSaveUi({ autoSpeakChat: Boolean(patch.auto_speak_chat) }, true);
+  try { const d = await ccApi('/api/options', patch); CC.options = d.options || CC.options; toast('Preferences saved', 'ok'); }
+  catch (e) { toast('Could not save preferences: ' + e.message, 'err'); }
+}
+async function ccExportSettings() {
+  try {
+    const ui = await ipcRenderer.invoke('get-ui-settings');
+    const blob = new Blob([JSON.stringify({ app: 'jarvis', version: '19.7', exportedAt: new Date().toISOString(), options: CC.options, ui: ui || CC.ui }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'jarvis-settings-' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    toast('Settings exported (API keys are never included).', 'ok');
+  } catch (e) { toast('Export failed: ' + e.message, 'err'); }
+}
+async function ccImportSettings(input) {
+  const f = input.files && input.files[0]; if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    if (data.options && typeof data.options === 'object') { const d = await ccApi('/api/options', data.options); CC.options = d.options || CC.options; }
+    if (data.ui && typeof data.ui === 'object') { const ui = { ...data.ui }; delete ui.hudVisible; await ccSaveUi(ui, true); }
+    ccLoadOptions(); ccLoadVoiceStatus(); toast('Settings imported', 'ok');
+  } catch (e) { toast('Import failed: ' + e.message, 'err'); }
+  input.value = '';
+}
+async function ccResetOptions() {
+  if (!confirm('Restore recommended voice, notification and personality defaults?')) return;
+  const defaults = {
+    voice_speed_pct: '8', mic_gain: 1.25, vad_threshold: 0.005, whisper_model_size: 'small', barge_in_enabled: true,
+    auto_speak_chat: false, persona_address: 'sir', response_verbosity: 'balanced', auto_expressions: true, default_expression: 'neutral',
+    tg_respect_muted: true, tg_mute_channels: true, tg_mute_silent: true, preferred_provider: 'smart'
+  };
+  try { const d = await ccApi('/api/options', defaults); CC.options = d.options || CC.options; ccLoadOptions(); ccLoadVoiceStatus(); ccLoadNotifSettings(); toast('Defaults restored', 'ok'); }
+  catch (e) { toast('Reset failed: ' + e.message, 'err'); }
+}
+
+// ------------------------------------------------------------- command palette
+const CC_TABS = [
+  ['dash', 'Dashboard & Telemetry', '▦'], ['voice', 'Voice & Live Chat', '🎙'], ['bots', 'Specialist Bots', '🤖'], ['workflow', 'Workflow Schema', '⛓'],
+  ['apps', 'Telegram Messenger', '✈️'], ['notify', 'Notifications & Mute', '🔕'], ['notes', 'Notes & Reminders', '🗒'], ['focus', 'Focus Studio', '⏱'],
+  ['memory', '3D Memory Graph', '🧠'], ['image', 'PRISM Picture Lab', '🖼'], ['expr', 'Expression Studio', '😀'], ['ui', 'Skins & HUD Studio', '🎭'],
+  ['options', 'Options & Preferences', '⚙️'], ['vault', 'AI Key Vault', '🔐']
+];
+function ccPaletteCommands() {
+  const cmds = CC_TABS.map(([id, label, ico]) => ({ label: 'Go to ' + label, ico, grp: 'navigate', run: () => switchTab(id) }));
+  cmds.push(
+    { label: 'Push-to-Talk', ico: '🎤', grp: 'voice', run: ccTogglePtt },
+    { label: CC.conversationMode ? 'Turn Hands-Free off' : 'Turn Hands-Free on', ico: '🗣', grp: 'voice', run: ccToggleHandsFree },
+    { label: 'Stop Jarvis speaking', ico: '⏹', grp: 'voice', run: ccStopSpeech },
+    { label: 'Test microphone', ico: '🎚', grp: 'voice', run: () => { switchTab('voice'); ccTestMic(); } },
+    { label: 'Test voice', ico: '🔊', grp: 'voice', run: ccTestVoice },
+    { label: CC.dnd ? 'Turn Do Not Disturb off' : 'Turn Do Not Disturb on', ico: '🔕', grp: 'alerts', run: ccToggleDnd },
+    { label: 'Clear notifications', ico: '🧹', grp: 'alerts', run: ccClearNotifications },
+    { label: 'Show muted chats', ico: '🔕', grp: 'alerts', run: () => { switchTab('notify'); ccSetMmFilter('muted'); } },
+    { label: 'Start 25-minute focus', ico: '⏱', grp: 'focus', run: () => ccQuickFocus(25) },
+    { label: 'Start 50-minute focus', ico: '⏱', grp: 'focus', run: () => ccQuickFocus(50) },
+    { label: 'New note', ico: '🗒', grp: 'notes', run: () => { switchTab('notes'); setTimeout(() => $id('noteBodyInp').focus(), 60); } },
+    { label: 'New reminder', ico: '⏰', grp: 'notes', run: () => { switchTab('notes'); setTimeout(() => $id('remTextInp').focus(), 60); } },
+    { label: 'Open diagnostics (Dr. Jarvis)', ico: '🩺', grp: 'system', run: toggleDoctorPanel },
+    { label: 'Show / hide HUD', ico: '🪟', grp: 'system', run: toggleHudVisibility },
+    { label: 'Export settings', ico: '⬇', grp: 'system', run: ccExportSettings },
+    { label: 'Clear conversation', ico: '🧽', grp: 'voice', run: ccClearChat }
+  );
+  (CC.expressions.length ? CC.expressions : CC_EXPRESSIONS_FALLBACK).forEach(e => cmds.push({ label: 'Expression: ' + (e.label || e.id), ico: e.icon || '◉', grp: 'face', run: () => ccPokeExpression(e.id) }));
+  Object.entries(CC_THEMES).forEach(([id, t]) => cmds.push({ label: 'Theme: ' + t.name, ico: '🎨', grp: 'theme', run: () => ccSetTheme(id) }));
+  return cmds;
+}
+let ccPal = { items: [], sel: 0 };
+function ccFuzzy(label, q) {
+  const l = label.toLowerCase(); if (!q) return 1;
+  if (l.includes(q)) return 100 - l.indexOf(q);
+  let i = 0; for (const ch of q) { i = l.indexOf(ch, i); if (i < 0) return 0; i++; }
+  return 10;
+}
+function renderPalette() {
+  const q = $id('paletteInp').value.trim().toLowerCase();
+  const scored = ccPaletteCommands().map(c => ({ c, s: ccFuzzy(c.label, q) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 40).map(x => x.c);
+  if (q) scored.push({ label: `Ask Jarvis: “${$id('paletteInp').value.trim()}”`, ico: '💬', grp: 'chat', run: () => { switchTab('voice'); ccSendChat($id('paletteInp').value.trim()); } });
+  ccPal.items = scored; ccPal.sel = Math.min(ccPal.sel, Math.max(0, scored.length - 1));
+  $id('paletteList').innerHTML = scored.map((c, i) => `<div class="p-item ${i === ccPal.sel ? 'sel' : ''}" role="option" aria-selected="${i === ccPal.sel}" data-i="${i}"><span class="p-ico">${ccEsc(c.ico)}</span><span class="ellipsis">${ccEsc(c.label)}</span><span class="p-grp">${ccEsc(c.grp)}</span></div>`).join('');
+  $id('paletteList').querySelectorAll('.p-item').forEach(el => { el.onclick = () => runPalette(Number(el.dataset.i)); el.onmousemove = () => { if (ccPal.sel !== Number(el.dataset.i)) { ccPal.sel = Number(el.dataset.i); renderPalette(); } }; });
+  const selEl = $id('paletteList').querySelector('.p-item.sel'); if (selEl) selEl.scrollIntoView({ block: 'nearest' });
+}
+function openPalette() {
+  $id('paletteBackdrop').classList.remove('hidden');
+  const inp = $id('paletteInp'); inp.value = ''; ccPal.sel = 0; renderPalette();
+  setTimeout(() => inp.focus(), 10);
+}
+function closePalette() { $id('paletteBackdrop').classList.add('hidden'); }
+function runPalette(i) { const c = ccPal.items[i]; closePalette(); if (c) { try { c.run(); } catch (e) { toast(e.message, 'err'); } } }
+
+// ------------------------------------------------------------- wiring
+function ccSetMmFilter(f) {
+  CC.mmFilter = f;
+  document.querySelectorAll('#mmFilter button').forEach(b => b.classList.toggle('active', b.dataset.f === f));
+  renderMuteManager();
+}
+function ccOnTabShown(tab) {
+  if (tab === 'voice') { ccLoadVoiceStatus(); ccRenderChat(); setTimeout(() => $id('ccChatInp') && $id('ccChatInp').focus(), 40); }
+  if (tab === 'notify') { ccLoadNotifSettings(); renderMuteManager(); if (!(appTgThreads || []).length) refreshTelegramInbox(); }
+  if (tab === 'expr') ccLoadExpressions();
+  if (tab === 'notes') { ccLoadNotes(); ccLoadReminders(); }
+  if (tab === 'options') { ccLoadOptions(); buildThemeGrid(); ccApplyTheme(CC.ui.themePreset || 'stark_cyan', CC.ui.customAccentHex); }
+  if (tab === 'dash') { ccPollTelemetry(); ccLoadReminders(); ccLoadNotes(); }
+}
+function ccUpdateClock() {
+  const now = new Date(), h = now.getHours();
+  const addr = CC.options.persona_address || 'sir';
+  const greet = h < 5 ? 'Working late' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  const g = $id('dashGreeting'); if (g) g.textContent = `${greet}, ${addr}.`;
+  const c = $id('dashClock'); if (c) c.textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }) + ' · ' + now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+(function initControlCenterV197() {
+  ccRegisterFace($id('miniReactor'), ccLiveExpr, ccFaceColor);
+  ccRegisterFace($id('dashReactor'), ccLiveExpr, ccFaceColor);
+  ccRegisterFace($id('exprPreview'), () => ccExprPreview, (ex) => exprMeta(ex).color || '#00F0FF');
+  requestAnimationFrame(ccFaceLoop);
+  buildThemeGrid(); buildNoteSwatches(); buildExpressionGrid(); ccRenderChat();
+
+  document.querySelectorAll('[data-ns]').forEach(el => el.addEventListener('change', () => ccSaveNotifSetting(el.dataset.ns, el.checked)));
+  document.querySelectorAll('[data-ns-num]').forEach(el => el.addEventListener('change', () => ccSaveNotifSetting(el.dataset.nsNum, Number(el.value))));
+  document.querySelectorAll('#mmFilter button').forEach(b => b.addEventListener('click', () => ccSetMmFilter(b.dataset.f)));
+  document.querySelectorAll('#remWhenSeg button').forEach(b => b.addEventListener('click', () => {
+    CC.remWhen = b.dataset.m;
+    document.querySelectorAll('#remWhenSeg button').forEach(x => x.classList.toggle('active', x === b));
+    $id('remTimeInp').classList.toggle('hidden', CC.remWhen !== 'at');
+  }));
+  document.querySelectorAll('[data-opt-seg]').forEach(seg => seg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    seg.querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
+  })));
+  const ci = $id('ccChatInp');
+  if (ci) {
+    ci.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ccSendFromComposer(); } });
+    ci.addEventListener('input', () => { ci.style.height = 'auto'; ci.style.height = Math.min(120, ci.scrollHeight) + 'px'; });
+  }
+  const pi = $id('paletteInp');
+  pi.addEventListener('input', () => { ccPal.sel = 0; renderPalette(); });
+  pi.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); ccPal.sel = Math.min(ccPal.items.length - 1, ccPal.sel + 1); renderPalette(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); ccPal.sel = Math.max(0, ccPal.sel - 1); renderPalette(); }
+    else if (e.key === 'Enter') { e.preventDefault(); runPalette(ccPal.sel); }
+    else if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
+  });
+
+  document.addEventListener('keydown', (ev) => {
+    const tag = (document.activeElement || {}).tagName || '';
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(tag);
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); if ($id('paletteBackdrop').classList.contains('hidden')) openPalette(); else closePalette(); return; }
+    if ((ev.ctrlKey || ev.metaKey) && /^[1-9]$/.test(ev.key)) { const t = CC_TABS[Number(ev.key) - 1]; if (t) { ev.preventDefault(); switchTab(t[0]); } return; }
+    if (ev.key === 'Escape') {
+      if (!$id('paletteBackdrop').classList.contains('hidden')) { closePalette(); return; }
+      const panel = $id('doctorPanel');
+      if (panel && !panel.classList.contains('hidden')) return; // legacy handler closes it
+      if (CC.ptt.rec) { CC.ptt.rec = false; CC.ptt.chunks = []; ccSetPttUi(false); toast('Recording cancelled', 'info', 1200); return; }
+      if (!typing) ccStopSpeech();
+    }
+  });
+
+  ipcRenderer.on('ptt-pressed', () => ccTogglePtt());
+  ipcRenderer.on('f8-pressed', () => ccToggleHandsFree());
+  ipcRenderer.on('switch-control-tab', (_e, tab) => { if (tab) switchTab(String(tab)); });
+  ipcRenderer.on('ui-settings-update', (_e, s) => ccApplyUiSettings(s));
+  ipcRenderer.invoke('get-ui-settings').then(s => ccApplyUiSettings(s || {})).catch(() => {});
+
+  let ccStartTab = 'dash';
+  try { ccStartTab = localStorage.getItem('jarvis-cc-tab') || 'dash'; } catch {}
+  switchTab(ccStartTab);
+  ccUpdateClock(); setInterval(ccUpdateClock, 30000);
+  ccLoadOptions().then(() => { ccUpdateClock(); });
+  ccLoadVoiceStatus(); ccLoadExpressions(); ccLoadNotifSettings(); ccLoadNotes(); ccLoadReminders();
+  ccPollTelemetry(); ccPollStatus();
+  setInterval(ccPollTelemetry, 4000);
+  setInterval(ccPollStatus, 3000);
+  setInterval(ccRenderReminders, 30000);
+  setInterval(ccLoadReminders, 60000);
+  setInterval(() => { if (!$id('view_notify').classList.contains('hidden')) ccLoadNotifSettings(); }, 10000);
+})();
+
 </script>
 </body>
 </html>

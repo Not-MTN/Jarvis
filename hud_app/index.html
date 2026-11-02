@@ -2,1776 +2,2118 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* https://api.qrserver.com https://t.me https://*.telegram.org https://*.cdn-telegram.org; media-src 'self' data: blob: http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; frame-src 'self' http://127.0.0.1:*;" />
-<title>J.A.R.V.I.S.</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' http://127.0.0.1:* http://localhost:*; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http://127.0.0.1:*; media-src 'self' data: blob: http://127.0.0.1:*; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* https://lrclib.net; font-src 'self' data:;" />
+<title>J.A.R.V.I.S. // Dynamic Island HUD v19.7</title>
 <style>
-  @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after {
-      animation-duration: 0.001ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.001ms !important;
-      scroll-behavior: auto !important;
-    }
-  }
-  :focus-visible {
-    outline: 2px solid var(--accent-hex, #00F0FF);
-    outline-offset: 2px;
-  }
   :root {
+    --accent: #00F0FF;
     --accent-rgb: 0, 240, 255;
-    --accent-hex: #00F0FF;
-    --accent2: #A855F7; --glow: rgba(0,240,255,0.4);
-    --hud-opacity: 0.96;
-    --glow-alpha: 0.35;
-    --vinyl-speed: 6.5s;
-    --pill-radius: 999px;
-    --pill-height: 52px;
-    --lyric-size: 13.5px;
+    --accent-2: #38BDF8;
+    --bg-glass: rgba(5, 10, 22, 0.94);
+    --bg-card: rgba(11, 18, 36, 0.82);
+    --border-col: rgba(0, 240, 255, 0.34);
+    --text-main: #F8FAFC;
+    --text-dim: #94A3B8;
+    --text-muted: #64748B;
+    --ok: #10B981;
+    --warn: #F59E0B;
+    --danger: #EF4444;
+    --pill-h: 54px;
+    --pill-r: 999px;
     --border-w: 1.5px;
+    --glow-alpha: 0.38;
+    --lyric-size: 13.2px;
+    --vinyl-speed: 6.5s;
+    --font-scale: 1;
   }
-  * { user-select: none; box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    background: transparent;
-    font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
-    color: #F8FAFC;
+
+  body.high-contrast {
+    --bg-glass: rgba(2, 4, 10, 0.99);
+    --border-col: rgba(255, 255, 255, 0.85);
+    --text-main: #FFFFFF;
+    --text-dim: #E2E8F0;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+
+  html, body {
+    width: 100%;
+    height: 100%;
     overflow: hidden;
-    display: flex;
-    justify-content: center;
+    background: transparent;
+    font-family: 'Segoe UI Variable Display', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    color: var(--text-main);
+    font-size: calc(13px * var(--font-scale));
     -webkit-font-smoothing: antialiased;
   }
-  .mono { font-family: 'JetBrains Mono', 'Consolas', monospace; }
-  .hidden { display: none !important; }
-  .flex { display: flex; }
 
-  @keyframes lyricSlide {
-    0% { opacity: 0; transform: translate3d(0, 7px, 0); }
-    100% { opacity: 1; transform: translate3d(0, 0, 0); }
-  }
-  .lyric-animated {
-    display: inline-block;
-    animation: lyricSlide 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-    background: linear-gradient(90deg, #FFFFFF 0%, var(--accent-hex) 55%, #E879F9 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    font-weight: 800;
-    white-space: nowrap;
-    padding: 0 4px;
-  }
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(var(--accent-rgb), 0.28); border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(var(--accent-rgb), 0.55); }
 
-  @keyframes spinVinyl {
-    from { transform: rotate3d(0, 0, 1, 0deg); }
-    to { transform: rotate3d(0, 0, 1, 360deg); }
-  }
-  .vinyl-disc {
-    border-radius: 50%;
-    position: relative;
-    background-size: cover;
-    background-position: center;
-    background-color: #0B1324;
-    box-shadow: 0 0 0 2px #030712, 0 0 0 3.5px rgba(var(--accent-rgb), 0.75), 0 4px 14px rgba(0, 0, 0, 0.85);
-    animation: spinVinyl var(--vinyl-speed) linear infinite;
-    animation-play-state: paused;
-    transition: width 0.24s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
-    flex-shrink: 0;
-  }
-  .vinyl-disc.spinning { animation-play-state: running; }
-  .vinyl-disc.collapsed-disc {
-    width: 0px !important;
-    height: 0px !important;
-    opacity: 0;
-    box-shadow: none;
-    pointer-events: none;
-  }
-  .vinyl-disc::after {
-    content: '';
-    position: absolute;
-    inset: 36%;
-    border-radius: 50%;
-    background: radial-gradient(circle, #020409 45%, var(--accent-hex) 58%, #0F172A 78%);
-    border: 1px solid rgba(255, 255, 255, 0.5);
+  #hudRoot {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 8px;
     pointer-events: none;
   }
 
-  /* Beautiful HUD enhancements */
-  @keyframes hudGlow { 0%, 100% { box-shadow: 0 0 20px rgba(var(--accent-rgb), 0.3); } 50% { box-shadow: 0 0 30px rgba(var(--accent-rgb), 0.5); } }
-  @keyframes subtleFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1px); } }
-  #shell {
-    max-width: calc(100vw - 6px);
-    margin-top: 8px;
-    width: 480px;
-    height: var(--pill-height);
-    border-radius: var(--pill-radius);
-    animation: subtleFloat 6s ease-in-out infinite;
-    background:
-      radial-gradient(120% 140% at 50% -30%, rgba(var(--accent-rgb), var(--glow-alpha)) 0%, rgba(10, 16, 30, var(--hud-opacity)) 55%, rgba(4, 7, 15, var(--hud-opacity)) 100%);
-    border: var(--border-w) solid rgba(var(--accent-rgb), 0.82);
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.92), 0 0 24px rgba(var(--accent-rgb), 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.24);
-    transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1),
-                height 0.22s cubic-bezier(0.16, 1, 0.3, 1),
-                border-radius 0.22s cubic-bezier(0.16, 1, 0.3, 1),
-                border-color 0.2s ease;
-    overflow: hidden;
+  /* ==================== DYNAMIC ISLAND PILL ==================== */
+  #islandShell {
+    pointer-events: auto;
     position: relative;
     display: flex;
     flex-direction: column;
-    justify-content: flex-start;
-  }
-  #shell.tg-alert {
-    border-color: #38BDF8 !important;
-    box-shadow: 0 16px 44px rgba(0,0,0,0.95), 0 0 32px rgba(56, 189, 248, 0.65) !important;
-  }
-
-  #peekDrawer { display: none !important; height: 0; opacity: 0; overflow: hidden; pointer-events: none; }
-  #shell.peek { height: 100px !important; border-radius: 26px; border-color: rgba(var(--accent-rgb), 0.95); }
-  #shell.peek #peekDrawer { display: flex !important; height: 44px; opacity: 1; pointer-events: auto; }
-  #shell.expanded { width: 980px !important; height: 555px !important; border-radius: 28px; border-color: rgba(var(--accent-rgb), 0.9); }
-
-  .island-clock {
-    display: flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: 999px;
-    background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.18) 0%, rgba(9, 15, 28, 0.94) 100%);
-    border: 1px solid rgba(var(--accent-rgb), 0.45);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
-    flex-shrink: 0; cursor: pointer;
-  }
-  .clock-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-hex); box-shadow: 0 0 8px var(--accent-hex); }
-  .clock-time { font-size: 13px; font-weight: 800; letter-spacing: 0.05em; color: #FFFFFF; display: flex; align-items: baseline; }
-  .clock-sec { font-size: 9.5px; color: var(--accent-hex); margin-left: 2px; font-weight: 700; }
-  .clock-date { font-size: 9.5px; font-weight: 800; color: #CBD5E1; letter-spacing: 0.06em; text-transform: uppercase; border-left: 1px solid rgba(255, 255, 255, 0.18); padding-left: 7px; }
-
-  #textMeasurer {
-    position: fixed; top: -9999px; left: -9999px; visibility: hidden;
-    white-space: nowrap; font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
-    font-size: var(--lyric-size); font-weight: 800; padding: 0 8px; pointer-events: none;
+    align-items: stretch;
+    min-width: 620px;
+    max-width: 1060px;
+    background: var(--bg-glass);
+    border: var(--border-w) solid var(--border-col);
+    border-radius: var(--pill-r);
+    box-shadow:
+      0 14px 42px rgba(0, 0, 0, 0.72),
+      0 0 28px rgba(var(--accent-rgb), calc(var(--glow-alpha) * 0.55)),
+      inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(24px) saturate(165%);
+    transition: max-width 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+                border-radius 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+                border-color 0.22s ease,
+                box-shadow 0.25s ease;
   }
 
-  .bento-card {
-    background: linear-gradient(180deg, rgba(13, 22, 41, 0.96) 0%, rgba(5, 9, 20, 0.99) 100%);
+  #islandShell.expanded {
+    width: 900px;
+    max-width: 940px;
+    border-radius: 24px;
+    box-shadow:
+      0 24px 68px rgba(0, 0, 0, 0.88),
+      0 0 42px rgba(var(--accent-rgb), calc(var(--glow-alpha) * 0.7)),
+      inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  }
+
+  #islandShell.listening-glow {
+    border-color: rgba(16, 185, 129, 0.85);
+    box-shadow: 0 14px 42px rgba(0, 0, 0, 0.75), 0 0 32px rgba(16, 185, 129, 0.45);
+  }
+
+  #islandShell.speaking-glow {
+    border-color: rgba(var(--accent-rgb), 0.92);
+    box-shadow: 0 14px 42px rgba(0, 0, 0, 0.75), 0 0 36px rgba(var(--accent-rgb), 0.58);
+  }
+
+  #islandBar {
+    height: var(--pill-h);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 12px 0 10px;
+    min-width: 0;
+  }
+
+  /* Avatar Orb */
+  .avatar-wrap {
+    position: relative;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at 50% 45%, rgba(var(--accent-rgb), 0.2), rgba(3, 7, 18, 0.9));
+    border: 1px solid rgba(var(--accent-rgb), 0.42);
+    transition: transform 0.18s ease, border-color 0.2s ease;
+  }
+  .avatar-wrap:hover { transform: scale(1.07); border-color: var(--accent); }
+  #avatarCanvas { width: 38px; height: 38px; border-radius: 50%; display: block; }
+
+  .expr-dot {
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #070D1D;
+    border: 1px solid rgba(var(--accent-rgb), 0.6);
+    font-size: 8.5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+
+  /* Center Teleprompter / Music / Reply */
+  .island-center {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    padding: 4px 6px;
+    border-radius: 12px;
+    transition: background 0.16s ease;
+  }
+  .island-center:hover { background: rgba(255, 255, 255, 0.04); }
+
+  .mini-vinyl {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: radial-gradient(circle, #0B1224 24%, #1E293B 26%, #0F172A 55%, #020617 100%);
+    border: 1.5px solid rgba(var(--accent-rgb), 0.45);
+    background-size: cover;
+    background-position: center;
+    position: relative;
+    display: none;
+  }
+  .mini-vinyl.active { display: block; }
+  .mini-vinyl.playing { animation: spinVinyl var(--vinyl-speed) linear infinite; }
+  .mini-vinyl::after {
+    content: '';
+    position: absolute;
+    inset: 10px;
+    border-radius: 50%;
+    background: #030712;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+  }
+  @keyframes spinVinyl { to { transform: rotate(360deg); } }
+
+  .status-col {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+  }
+  .status-top-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .persona-tag {
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    padding: 1.5px 6px;
+    border-radius: 99px;
+    color: var(--accent);
+    background: rgba(var(--accent-rgb), 0.14);
     border: 1px solid rgba(var(--accent-rgb), 0.32);
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-    border-radius: 22px;
-  }
-  .nav-btn {
-    height: 28px; padding: 0 12px; border-radius: 999px;
-    background: linear-gradient(180deg, rgba(24, 36, 64, 0.94) 0%, rgba(10, 16, 30, 0.98) 100%);
-    border: 1px solid rgba(var(--accent-rgb), 0.42); color: #E2E8F0; font-size: 11px; font-weight: 700;
-    white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
-    transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
     flex-shrink: 0;
   }
-  .nav-btn svg { width: 13px; height: 13px; stroke: currentColor; stroke-width: 2.2; fill: none; flex-shrink: 0; }
-  .nav-btn:hover, .nav-btn.active { background: rgba(var(--accent-rgb), 0.28); border-color: var(--accent-hex); color: #FFFFFF; transform: translateY(-1px); }
-
-  .vec-circle {
-    width: 30px; height: 30px; border-radius: 50%; background: rgba(15, 23, 42, 0.94);
-    border: 1px solid rgba(var(--accent-rgb), 0.42); color: #E2E8F0;
-    display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
-    transition: transform 0.14s ease, border-color 0.14s ease;
+  #lyricOrTitle {
+    font-size: var(--lyric-size);
+    font-weight: 600;
+    color: var(--text-main);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
-  .vec-circle svg { width: 14px; height: 14px; fill: currentColor; }
-  .vec-circle:hover { border-color: var(--accent-hex); background: rgba(var(--accent-rgb), 0.25); color: #FFFFFF; transform: scale(1.08); }
-
-  /* TELEGRAM SPLIT-PANE CHAT ITEM */
-  /* Dynamic Island text hardening: never overlaps the right-side controls */
-  #pillTitle { min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #pillCenterArea { min-width: 0; overflow: hidden; }
-  #pillLeftCluster, #pillRightCluster { flex-shrink: 0; }
-  #activeBotPillBadge { max-width: 118px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #focusPillTxt { white-space: nowrap; }
-
-  /* Sentinel avatar hover polish (canvas skins stay crisp via HiDPI scaling) */
-  #miniAvatar, #mainAvatar {
-    transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), filter 0.18s ease;
-    transform-origin: 50% 60%;
-    will-change: transform;
-  }
-  #miniAvatar:hover { transform: scale(1.09); filter: drop-shadow(0 0 9px rgba(var(--accent-rgb), 0.85)); }
-  #mainAvatar:hover { transform: scale(1.045); filter: drop-shadow(0 0 16px rgba(var(--accent-rgb), 0.8)); }
-
-  .tg-chat-row {
-    display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 12px;
-    cursor: pointer; transition: 0.15s; border: 1px solid transparent;
-  }
-  .tg-chat-row:hover { background: rgba(255, 255, 255, 0.05); }
-  .tg-chat-row.active { background: rgba(56, 189, 248, 0.18); border-color: rgba(56, 189, 248, 0.55); }
-  .tg-avatar {
-    width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
-    font-size: 13px; font-weight: 900; color: #FFF; flex-shrink: 0;
-    box-shadow: inset 0 1px 1px rgba(255,255,255,0.35);
-  }
-  .tg-bubble-in {
-    align-self: flex-start; background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(56, 189, 248, 0.28);
-    padding: 7px 11px; border-radius: 14px 14px 14px 4px; max-width: 82%; font-size: 12px; color: #F8FAFC;
-  }
-  .tg-bubble-out {
-    align-self: flex-end; background: linear-gradient(135deg, rgba(0, 240, 255, 0.22), rgba(56, 189, 248, 0.18));
-    border: 1px solid rgba(0, 240, 255, 0.48); padding: 7px 11px; border-radius: 14px 14px 4px 14px;
-    max-width: 82%; font-size: 12px; color: #FFFFFF;
+  #statusToast {
+    font-size: 11.5px;
+    color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
 
-  .chat-shell { background: rgba(7, 12, 24, 0.96); border: 1px solid rgba(var(--accent-rgb), 0.42); border-radius: 16px; }
-  .lyric-line { padding: 6px 10px; border-radius: 10px; font-size: 12px; color: rgba(203, 213, 225, 0.45); transition: 0.18s; cursor: pointer; }
-  .lyric-line.active { font-size: 13.5px; font-weight: 800; color: #FFF; background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.26), rgba(168, 85, 247, 0.16)); border-left: 3px solid var(--accent-hex); }
-  .inp-hud { background: #030712; border: 1px solid rgba(var(--accent-rgb), 0.38); border-radius: 10px; padding: 7px 11px; font-size: 12px; color: #FFF; outline: none; }
-  input[type=range] { -webkit-appearance: none; width: 100%; height: 4px; background: rgba(255, 255, 255, 0.16); border-radius: 99px; cursor: pointer; }
-  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #FFF; border: 2px solid var(--accent-hex); }
-  ::-webkit-scrollbar { width: 4px; }
-  ::-webkit-scrollbar-thumb { background: rgba(var(--accent-rgb), 0.35); border-radius: 99px; }
+  /* Live Mic Equalizer Bars */
+  .mic-eq {
+    display: none;
+    align-items: center;
+    gap: 2px;
+    height: 18px;
+    padding: 0 4px;
+  }
+  .mic-eq.on { display: flex; }
+  .mic-eq span {
+    width: 3px;
+    height: 5px;
+    border-radius: 3px;
+    background: var(--ok);
+    transition: height 0.07s ease;
+  }
+
+  /* Right Action Cluster */
+  .island-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .pill-btn {
+    height: 31px;
+    padding: 0 10px;
+    border-radius: 99px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(15, 23, 42, 0.72);
+    color: var(--text-main);
+    font-size: 11.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+  .pill-btn:hover {
+    background: rgba(var(--accent-rgb), 0.16);
+    border-color: rgba(var(--accent-rgb), 0.55);
+    color: #FFFFFF;
+  }
+  .pill-btn.icon-only { width: 31px; padding: 0; justify-content: center; }
+
+  .pill-btn.ptt-active {
+    background: rgba(239, 68, 68, 0.24);
+    border-color: #EF4444;
+    color: #FCA5A5;
+    box-shadow: 0 0 14px rgba(239, 68, 68, 0.45);
+  }
+  .pill-btn.talk-active {
+    background: rgba(16, 185, 129, 0.22);
+    border-color: #10B981;
+    color: #6EE7B7;
+    box-shadow: 0 0 14px rgba(16, 185, 129, 0.35);
+  }
+  .pill-btn.dnd-active {
+    background: rgba(245, 158, 11, 0.2);
+    border-color: rgba(245, 158, 11, 0.65);
+    color: #FCD34D;
+  }
+
+  .badge-pill {
+    display: none;
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 99px;
+    font-size: 11px;
+    font-weight: 700;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+  }
+  .badge-pill.show { display: inline-flex; }
+  #tgBadgePill {
+    background: rgba(56, 189, 248, 0.18);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    color: #7DD3FC;
+  }
+  #focusBadgePill {
+    background: rgba(16, 185, 129, 0.18);
+    border: 1px solid rgba(16, 185, 129, 0.45);
+    color: #6EE7B7;
+  }
+
+  /* ==================== EXPANDED COMMAND DECK ==================== */
+  #deckDrawer {
+    display: none;
+    flex-direction: column;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 10px 14px 14px;
+    gap: 10px;
+    max-height: 495px;
+  }
+  #islandShell.expanded #deckDrawer { display: flex; }
+
+  .deck-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .deck-tabs {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .deck-tab {
+    padding: 5px 12px;
+    border-radius: 99px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: rgba(15, 23, 42, 0.55);
+    color: var(--text-dim);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .deck-tab:hover { color: var(--text-main); border-color: rgba(var(--accent-rgb), 0.35); }
+  .deck-tab.active {
+    background: rgba(var(--accent-rgb), 0.18);
+    border-color: var(--accent);
+    color: #FFFFFF;
+    box-shadow: 0 0 14px rgba(var(--accent-rgb), 0.22);
+  }
+
+  .deck-pane { display: none; flex-direction: column; gap: 10px; min-height: 290px; max-height: 410px; }
+  .deck-pane.active { display: flex; }
+
+  /* Pane 1: Comms (Live Chat & Voice) */
+  #hudChatFeed {
+    flex: 1;
+    min-height: 205px;
+    max-height: 270px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 14px;
+    background: rgba(3, 7, 18, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .chat-msg {
+    max-width: 86%;
+    padding: 8px 12px;
+    border-radius: 13px;
+    font-size: 12.5px;
+    line-height: 1.48;
+    word-break: break-word;
+    user-select: text;
+  }
+  .chat-msg.user {
+    align-self: flex-end;
+    background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.24), rgba(56, 189, 248, 0.16));
+    border: 1px solid rgba(var(--accent-rgb), 0.42);
+    color: #F8FAFC;
+  }
+  .chat-msg.jarvis {
+    align-self: flex-start;
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: #E2E8F0;
+  }
+  .chat-msg-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 3px;
+    font-size: 10px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .mini-act-btn {
+    background: none;
+    border: none;
+    color: var(--text-dim);
+    cursor: pointer;
+    font-size: 10.5px;
+    padding: 1px 4px;
+    border-radius: 4px;
+  }
+  .mini-act-btn:hover { color: var(--accent); background: rgba(255, 255, 255, 0.06); }
+
+  .quick-chips {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+  .chip {
+    padding: 4px 10px;
+    border-radius: 99px;
+    font-size: 11px;
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: var(--text-dim);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  .chip:hover { border-color: var(--accent); color: #FFF; background: rgba(var(--accent-rgb), 0.14); }
+
+  .chat-input-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .hud-input {
+    flex: 1;
+    height: 36px;
+    padding: 0 13px;
+    border-radius: 11px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(3, 7, 18, 0.78);
+    color: #FFF;
+    font-size: 12.5px;
+    outline: none;
+    user-select: text;
+  }
+  .hud-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.18); }
+
+  /* Pane 2: Music & Lyrics */
+  .music-grid {
+    display: grid;
+    grid-template-columns: 230px 1fr;
+    gap: 12px;
+    flex: 1;
+    min-height: 0;
+  }
+  .music-card {
+    background: var(--bg-card);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 16px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    text-align: center;
+  }
+  #deckArt {
+    width: 96px;
+    height: 96px;
+    border-radius: 16px;
+    background: linear-gradient(135deg, #0F172A, #1E293B);
+    border: 1px solid rgba(var(--accent-rgb), 0.35);
+    background-size: cover;
+    background-position: center;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);
+  }
+  #deckTrack { font-weight: 700; font-size: 13px; max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #deckArtist { font-size: 11.5px; color: var(--text-dim); max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .media-btns { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+  .lyrics-box {
+    background: rgba(3, 7, 18, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 16px;
+    padding: 12px 14px;
+    overflow-y: auto;
+    max-height: 265px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .lyric-line { font-size: 12.5px; color: var(--text-muted); transition: all 0.2s ease; }
+  .lyric-line.active { color: var(--accent); font-weight: 700; font-size: 14px; }
+
+  /* Pane 3: Telegram (Mute-Aware) */
+  .tg-deck-grid {
+    display: grid;
+    grid-template-columns: 260px 1fr;
+    gap: 10px;
+    flex: 1;
+    min-height: 250px;
+    max-height: 320px;
+  }
+  .tg-side {
+    background: rgba(3, 7, 18, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .tg-filter-bar {
+    display: flex;
+    gap: 4px;
+    padding: 7px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .tg-fbtn {
+    flex: 1;
+    padding: 3px 6px;
+    font-size: 10.5px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .tg-fbtn.active { background: rgba(var(--accent-rgb), 0.18); border-color: rgba(var(--accent-rgb), 0.45); color: #FFF; }
+  #hudTgList { flex: 1; overflow-y: auto; padding: 5px; display: flex; flex-direction: column; gap: 3px; }
+  .tg-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 8px;
+    border-radius: 9px;
+    cursor: pointer;
+    min-width: 0;
+  }
+  .tg-item:hover, .tg-item.active { background: rgba(var(--accent-rgb), 0.14); }
+  .tg-item.is-muted { opacity: 0.56; }
+  .tg-item-name { flex: 1; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .tg-mute-btn {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 2px 4px;
+    border-radius: 5px;
+  }
+  .tg-mute-btn:hover { background: rgba(255, 255, 255, 0.1); color: #FFF; }
+  .tg-main {
+    background: rgba(3, 7, 18, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    padding: 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+  }
+  #hudTgMsgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; }
+
+  /* Pane 4: Focus & Ambient Soundscapes */
+  .focus-deck-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .deck-box {
+    background: var(--bg-card);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 15px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .sound-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  /* Pane 5: Expressions, Notes & Quick Deck */
+  .expr-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: 6px;
+  }
+  .expr-card {
+    padding: 6px 4px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(15, 23, 42, 0.68);
+    color: var(--text-dim);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    font-size: 10px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .expr-card:hover { border-color: rgba(var(--accent-rgb), 0.5); color: #FFF; transform: translateY(-1px); }
+  .expr-card.active {
+    background: rgba(var(--accent-rgb), 0.22);
+    border-color: var(--accent);
+    color: #FFF;
+  }
+  .expr-card .ei { font-size: 15px; }
+
+  /* ==================== NOTIFICATION POPUP BANNER ==================== */
+  #notifBanner {
+    pointer-events: auto;
+    margin-top: 8px;
+    width: 440px;
+    background: rgba(8, 14, 30, 0.96);
+    border: 1px solid rgba(var(--accent-rgb), 0.5);
+    border-radius: 16px;
+    padding: 10px 13px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.78);
+    display: none;
+    flex-direction: column;
+    gap: 7px;
+    backdrop-filter: blur(20px);
+  }
+  #notifBanner.show { display: flex; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
 </style>
 </head>
 <body>
-
-<span id="textMeasurer"></span>
-
-<div id="shell" onmouseenter="onIslandEnter()" onmouseleave="onIslandLeave()">
-
-  <!-- STAGE 1 & 2: DYNAMIC ISLAND BAR -->
-  <div id="compactWrap" style="width:100%;display:flex;flex-direction:column;padding:0 14px;">
-    <div id="pillInnerRow" style="width:100%;height:var(--pill-height);min-height:var(--pill-height);display:flex;align-items:center;justify-content:space-between;gap:10px;">
-      
-      <div id="pillLeftCluster" style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-        <canvas id="miniAvatar" style="width:40px;height:40px;cursor:pointer;" onclick="pokeAvatar(event)" ondblclick="expandHud()"></canvas>
-        <span id="activeBotPillBadge" class="mono hidden" onclick="onBotBadgeClick(event)" style="font-size:10px;font-weight:800;padding:3px 8px;border-radius:99px;background:rgba(0,240,255,0.2);border:1px solid var(--accent-hex);color:#FFF;cursor:pointer;" title="Click to switch back to Jarvis">
-          ATLAS // 50%
-        </span>
-        <div id="pillCover" class="vinyl-disc collapsed-disc" onclick="expandHud()" style="width:32px;height:32px;cursor:pointer;"></div>
-        <div id="eqWrap" onclick="expandHud()" style="display:none;align-items:center;gap:3px;height:16px;cursor:pointer;">
-          <span id="eq0" style="width:2.5px;height:5px;background:var(--accent-hex);border-radius:99px;"></span>
-          <span id="eq1" style="width:2.5px;height:11px;background:#38BDF8;border-radius:99px;"></span>
-          <span id="eq2" style="width:2.5px;height:7px;background:#818CF8;border-radius:99px;"></span>
-          <span id="eq3" style="width:2.5px;height:13px;background:#C084FC;border-radius:99px;"></span>
-        </div>
+<div id="hudRoot">
+  <div id="islandShell" role="region" aria-label="Jarvis Dynamic Island">
+    <!-- Top Compact Island Bar -->
+    <div id="islandBar">
+      <div class="avatar-wrap" id="avatarOrbBtn" title="Poke Jarvis or click to cycle expression">
+        <canvas id="avatarCanvas" width="76" height="76"></canvas>
+        <div class="expr-dot" id="exprBadgeDot">◉</div>
       </div>
 
-      <div id="pillCenterArea" onclick="onPillCenterClick()" style="flex:1;min-width:0;overflow:hidden;display:flex;align-items:center;justify-content:center;cursor:pointer;margin:0 6px;">
-        <div id="pillTitle" style="font-size:var(--lyric-size);font-weight:800;color:#F8FAFC;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;text-align:center;">
-          J.A.R.V.I.S. // Online
-        </div>
-      </div>
-
-      <div id="pillRightCluster" style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-        <button id="btnStopSpeech" onclick="event.stopPropagation(); stopSpeakingNow()" class="nav-btn hidden" style="height:26px;padding:0 10px;background:rgba(244,63,94,0.32);border-color:#F43F5E;color:#FDA4AF;font-size:10px;font-weight:800;">
-          STOP (ESC)
-        </button>
-
-        <div id="focusPillBadge" class="island-clock hidden" onclick="openHudSubTab('focus')" style="border-color:#10B981;background:rgba(16,185,129,0.22);" title="Focus Shield Active">
-          <span class="clock-dot" style="background:#10B981;box-shadow:0 0 8px #10B981;"></span>
-          <span id="focusPillTxt" class="mono" style="font-size:11.5px;font-weight:800;color:#6EE7B7;">STUDY 25:00</span>
-        </div>
-
-        <div class="island-clock" onclick="expandHud()">
-          <span class="clock-dot"></span>
-          <div class="clock-time mono">
-            <span id="clockHHMM">00:00</span><span id="clockSS" class="clock-sec">00</span>
+      <div class="island-center" id="islandExpandArea" title="Click to toggle Command Deck">
+        <div class="mini-vinyl" id="miniVinyl"></div>
+        <div class="status-col">
+          <div class="status-top-row">
+            <span class="persona-tag" id="personaTag">JARVIS</span>
+            <div id="lyricOrTitle">All systems online and standing by, sir.</div>
           </div>
-          <span id="clockDate" class="clock-date mono">SUN</span>
+          <div id="statusToast" aria-live="polite">Click 🎤 or press F9 to speak • F8 Hands-Free • Alt+J Studio</div>
         </div>
+        <div class="mic-eq" id="micEqBars" title="Live Microphone Input">
+          <span id="eq0"></span><span id="eq1"></span><span id="eq2"></span><span id="eq3"></span><span id="eq4"></span>
+        </div>
+      </div>
+
+      <div class="island-actions">
+        <div class="badge-pill" id="tgBadgePill" title="Unmuted unread Telegram messages">💬 <span id="tgBadgeCount">0</span></div>
+        <div class="badge-pill" id="focusBadgePill" title="Active Focus Shield timer">🛡️ <span id="focusBadgeTime">25:00</span></div>
+
+        <button class="pill-btn" id="pttBtn" title="Push-to-Talk (F9) — Click and speak directly to Jarvis">
+          <span id="pttIcon">🎤</span><span id="pttLabel">Speak</span>
+        </button>
+        <button class="pill-btn" id="talkModeBtn" title="Toggle Hands-Free Continuous Talk Mode (F8)">
+          <span>◎</span><span id="talkModeLabel">Talk</span>
+        </button>
+        <button class="pill-btn icon-only" id="dndBtn" title="Toggle Do Not Disturb (Silence all notifications)">🔔</button>
+        <button class="pill-btn icon-only" id="openStudioBtn" title="Open Master Control Center (Alt+J)">⊞</button>
+        <button class="pill-btn icon-only" id="drawerToggleBtn" title="Expand / Collapse Command Deck">▾</button>
       </div>
     </div>
 
-    <div id="peekDrawer" style="width:100%;padding:4px 0;border-top:1px solid rgba(255,255,255,0.12);align-items:center;justify-content:space-between;gap:8px;">
-      <div style="display:flex;align-items:center;gap:6px;">
-        <button class="vec-circle" style="width:28px;height:28px;" onclick="mediaAct('prev')"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg></button>
-        <button class="vec-circle" style="width:30px;height:30px;background:var(--accent-hex);color:#020617;border:none;" onclick="mediaAct('toggle')"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
-        <button class="vec-circle" style="width:28px;height:28px;" onclick="mediaAct('next')"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
-        <button id="pillLyricsBtn" class="nav-btn active" style="height:26px;font-size:10.5px;" onclick="event.stopPropagation(); toggleDynamicLyrics()">
-          <span id="pillLyricsTxt">Lyrics: ON</span>
-        </button>
+    <!-- Expanded 5-Tab Command Deck -->
+    <div id="deckDrawer">
+      <div class="deck-nav">
+        <div class="deck-tabs" role="tablist">
+          <button class="deck-tab active" data-pane="comms">💬 Comms &amp; Voice</button>
+          <button class="deck-tab" data-pane="music">🎵 Music &amp; Lyrics</button>
+          <button class="deck-tab" data-pane="telegram">✈️ Telegram</button>
+          <button class="deck-tab" data-pane="focus">🛡️ Focus &amp; Audio</button>
+          <button class="deck-tab" data-pane="expressions">🎭 Expressions &amp; Deck</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button class="pill-btn" id="stopVoiceBtn" title="Stop Jarvis speech immediately" style="height:27px;font-size:11px;">⏹ Quiet</button>
+          <button class="pill-btn" id="openFullAppBtn" style="height:27px;font-size:11px;">⚡ Full Control Center</button>
+        </div>
       </div>
 
-      <div style="display:flex;align-items:center;gap:6px;">
-        <button class="nav-btn" style="height:26px;font-size:10.5px;" onclick="event.stopPropagation(); openHudSubTab('focus')">
-          <span>Focus Timer</span>
-        </button>
-        <button class="nav-btn" style="height:26px;font-size:10.5px;" onclick="event.stopPropagation(); openHudSubTab('tg')">
-          <span>Telegram Chats</span>
-        </button>
-        <button id="pillListenBtn" class="nav-btn" style="height:26px;font-size:10.5px;" onclick="event.stopPropagation(); toggleConversationMode()">
-          <span id="pillListenTxt">Talk: OFF</span>
-        </button>
-        <button class="nav-btn active" style="height:26px;font-size:10.5px;" onclick="sysAct('control-app')">
-          <span>Master App</span>
-        </button>
+      <!-- PANE 1: COMMS & VOICE -->
+      <div class="deck-pane active" id="pane-comms">
+        <div id="hudChatFeed" aria-live="polite"></div>
+        <div class="quick-chips">
+          <span class="chip" data-cmd="What is my system status right now?">⚡ System Status</span>
+          <span class="chip" data-cmd="Read my unread Telegram messages">✈️ Unread Telegram</span>
+          <span class="chip" data-cmd="Start focus for 25 minutes on Deep Work">🛡️ 25m Focus</span>
+          <span class="chip" data-cmd="Read my notes">📝 My Notes</span>
+          <span class="chip" data-cmd="What are my reminders?">⏰ Reminders</span>
+          <span class="chip" data-cmd="Put on your sunglasses">🕶️ Cool Shades</span>
+          <span class="chip" data-cmd="Wink at me">😉 Wink</span>
+        </div>
+        <div class="chat-input-row">
+          <button class="pill-btn" id="deckMicBtn" title="Speak now (F9)">🎤 Voice</button>
+          <input class="hud-input" id="hudChatInput" type="text" placeholder="Talk or type anything to J.A.R.V.I.S. (e.g. 'Remind me in 10 minutes to stretch')..." />
+          <label style="display:flex;align-items:center;gap:4px;font-size:11px;color:var(--text-dim);cursor:pointer;" title="Speak replies out loud">
+            <input type="checkbox" id="hudAutoSpeakChk" /> 🔊 Speak
+          </label>
+          <button class="pill-btn" id="hudSendBtn" style="background:rgba(var(--accent-rgb),0.22);border-color:var(--accent);">Send ↵</button>
+        </div>
+      </div>
+
+      <!-- PANE 2: MUSIC & LYRICS -->
+      <div class="deck-pane" id="pane-music">
+        <div class="music-grid">
+          <div class="music-card">
+            <div id="deckArt"></div>
+            <div id="deckTrack">No Track Playing</div>
+            <div id="deckArtist">Open Spotify to link live audio</div>
+            <div class="media-btns">
+              <button class="pill-btn icon-only" data-media="prev" title="Previous">⏮</button>
+              <button class="pill-btn" data-media="toggle" id="deckPlayBtn" style="padding:0 14px;">⏯ Play</button>
+              <button class="pill-btn icon-only" data-media="next" title="Next">⏭</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;width:100%;margin-top:4px;">
+              <span style="font-size:11px;color:var(--text-dim);">🔉</span>
+              <input type="range" id="deckVolSlider" min="0" max="100" value="75" style="flex:1;accent-color:var(--accent);" />
+              <button class="pill-btn" id="relinkSpBtn" style="height:24px;font-size:10px;padding:0 8px;">Relink</button>
+            </div>
+          </div>
+          <div class="lyrics-box" id="deckLyricsBox">
+            <div class="lyric-line active">Synced LRC lyrics stream automatically when music plays.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANE 3: TELEGRAM (MUTE-PROOF) -->
+      <div class="deck-pane" id="pane-telegram">
+        <div class="tg-deck-grid">
+          <div class="tg-side">
+            <div class="tg-filter-bar">
+              <button class="tg-fbtn active" data-tgf="unmuted">🔔 Active</button>
+              <button class="tg-fbtn" data-tgf="unread">Unread</button>
+              <button class="tg-fbtn" data-tgf="all">All</button>
+            </div>
+            <div id="hudTgList"></div>
+          </div>
+          <div class="tg-main">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <div id="hudTgActiveTitle" style="font-weight:700;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;">Select a conversation</div>
+              <div style="display:flex;gap:5px;">
+                <button class="pill-btn" id="hudTgMuteActiveBtn" style="height:25px;font-size:10.5px;display:none;">🔕 Mute</button>
+                <button class="pill-btn" id="hudTgAiReplyBtn" style="height:25px;font-size:10.5px;">✨ AI Reply</button>
+                <button class="pill-btn" id="hudTgOpenFullBtn" style="height:25px;font-size:10.5px;">Full View ↗</button>
+              </div>
+            </div>
+            <div id="hudTgMsgs">
+              <div style="color:var(--text-muted);font-size:12px;margin:auto;">Muted channels &amp; groups are automatically silenced.</div>
+            </div>
+            <div class="chat-input-row">
+              <input class="hud-input" id="hudTgInput" type="text" placeholder="Write a Telegram reply..." style="height:32px;" />
+              <button class="pill-btn" id="hudTgSendBtn" style="height:32px;">Send</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANE 4: FOCUS SHIELD & BRAINWAVE AUDIO -->
+      <div class="deck-pane" id="pane-focus">
+        <div class="focus-deck-grid">
+          <div class="deck-box">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-weight:700;color:var(--accent);">🛡️ Focus Shield Timer</span>
+              <span id="deckFocusClock" style="font-family:monospace;font-size:18px;font-weight:800;">25:00</span>
+            </div>
+            <input class="hud-input" id="deckFocusGoal" type="text" placeholder="Session goal (e.g. Ship v19.7 architecture)..." style="height:32px;" />
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="pill-btn" data-fmin="15">15m</button>
+              <button class="pill-btn" data-fmin="25">25m Pomodoro</button>
+              <button class="pill-btn" data-fmin="50">50m Deep</button>
+              <button class="pill-btn" data-fmin="90">90m Lock</button>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="pill-btn" id="focusPauseBtn" style="flex:1;justify-content:center;">⏸ Pause / Resume</button>
+              <button class="pill-btn" id="focusStopBtn" style="flex:1;justify-content:center;border-color:rgba(239,68,68,0.4);color:#FCA5A5;">⏹ End Session</button>
+            </div>
+          </div>
+
+          <div class="deck-box">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-weight:700;color:#A855F7;">🎧 Neural Ambient Soundscapes</span>
+              <span id="ambientStatusLbl" style="font-size:11px;color:var(--text-dim);">Off</span>
+            </div>
+            <div class="sound-grid">
+              <button class="pill-btn amb-btn active" data-amb="off" style="justify-content:center;">⏹ Off</button>
+              <button class="pill-btn amb-btn" data-amb="gamma" style="justify-content:center;">⚡ 40Hz Gamma</button>
+              <button class="pill-btn amb-btn" data-amb="beta" style="justify-content:center;">🔥 14Hz Beta</button>
+              <button class="pill-btn amb-btn" data-amb="alpha" style="justify-content:center;">🌊 10Hz Alpha</button>
+              <button class="pill-btn amb-btn" data-amb="brown" style="justify-content:center;">☁️ Brown Noise</button>
+              <button class="pill-btn amb-btn" data-amb="rain" style="justify-content:center;">🌧️ Cyber Rain</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;margin-top:auto;">
+              <span style="font-size:11px;color:var(--text-dim);">Ambient Vol</span>
+              <input type="range" id="ambientVolSlider" min="5" max="100" value="35" style="flex:1;accent-color:#A855F7;" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANE 5: 16 EXPRESSIONS, QUICK NOTES & TELEMETRY -->
+      <div class="deck-pane" id="pane-expressions">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <span style="font-size:11.5px;font-weight:700;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.07em;">🎭 Jarvis Live Expressions (16 Modes)</span>
+          <span id="telemetryMiniBar" style="font-size:11px;color:var(--accent);font-family:monospace;">CPU --% • RAM --% • DISK --%</span>
+        </div>
+        <div class="expr-grid" id="hudExprGrid"></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:2px;">
+          <div class="chat-input-row">
+            <input class="hud-input" id="quickNoteInp" type="text" placeholder="📝 Quick note to scratchpad..." style="height:32px;" />
+            <button class="pill-btn" id="quickNoteBtn" style="height:32px;">Save</button>
+          </div>
+          <div class="chat-input-row">
+            <input class="hud-input" id="quickRemInp" type="text" placeholder="⏰ Reminder (e.g. Stretch)..." style="height:32px;" />
+            <button class="pill-btn" id="quickRemBtn" style="height:32px;">+15m</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>
 
-  <!-- STAGE 3: EXPANDED COMMAND DECK -->
-  <div id="deckView" class="hidden" style="width:100%;height:100%;padding:16px 20px;flex-direction:column;justify-content:space-between;gap:12px;">
-    <div style="display:flex;align-items:center;justify-content:space-between;">
-      <div style="display:flex;align-items:center;gap:10px;">
-        <span style="width:10px;height:10px;border-radius:50%;background:var(--accent-hex);box-shadow:0 0 12px var(--accent-hex);"></span>
-        <span class="mono" style="font-size:14px;font-weight:800;letter-spacing:0.18em;color:#FFF;">J.A.R.V.I.S. // COMMAND DECK</span>
-        <div style="display:flex;align-items:center;gap:6px;background:rgba(2,6,23,0.85);border:1px solid rgba(var(--accent-rgb),0.3);border-radius:99px;padding:3px 10px;">
-          <span style="font-size:9.5px;color:#CBD5E1;" class="mono">MIC</span>
-          <div style="width:48px;height:5px;background:#1E293B;border-radius:99px;overflow:hidden;">
-            <div id="micLevelBar" style="width:0%;height:100%;background:linear-gradient(90deg,#10B981,var(--accent-hex));"></div>
-          </div>
-        </div>
-        <span id="aiBadgeTop" class="mono" style="font-size:9.5px;font-weight:700;padding:3px 10px;border-radius:99px;background:rgba(16,185,129,0.18);color:#6EE7B7;border:1px solid rgba(16,185,129,0.45);">
-          CLOUD CASCADE READY
-        </span>
-      </div>
-
-      <div style="display:flex;align-items:center;gap:6px;">
-        <button id="hudTabBtn_music" class="nav-btn active" onclick="switchHudSubTab('music')">Music &amp; Lyrics</button>
-        <button id="hudTabBtn_tg" class="nav-btn" onclick="switchHudSubTab('tg')">Telegram Messenger</button>
-        <button id="hudTabBtn_focus" class="nav-btn" onclick="switchHudSubTab('focus')">Focus &amp; Study Studio</button>
-        <button class="nav-btn active" onclick="sysAct('control-app')">Master App (Alt+J)</button>
-        <button class="vec-circle" style="width:28px;height:28px;" onclick="collapseHud()" title="Collapse">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg>
-        </button>
+  <!-- Incoming Notification Toast (Strictly Unmuted Only!) -->
+  <div id="notifBanner" role="status" aria-live="polite">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+      <div style="font-weight:700;font-size:12.5px;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;" id="notifTitle">Telegram</div>
+      <div style="display:flex;align-items:center;gap:5px;">
+        <button class="pill-btn" id="notifMuteChatBtn" style="height:23px;font-size:10.5px;padding:0 8px;" title="Mute this chat permanently">🔕 Mute Chat</button>
+        <button class="pill-btn icon-only" id="notifCloseBtn" style="width:23px;height:23px;font-size:11px;">✕</button>
       </div>
     </div>
-
-    <div style="flex:1;display:grid;grid-template-columns:255px 1fr;gap:14px;overflow:hidden;">
-      <!-- LEFT: SENTINEL 3D DROID / ACTIVE BOT MECH -->
-      <div class="bento-card" style="padding:14px;display:flex;flex-direction:column;justify-content:space-between;align-items:center;">
-        <div style="width:100%;display:flex;align-items:center;justify-content:space-between;font-size:10px;font-weight:700;color:#CBD5E1;">
-          <span id="skinNameLbl">1/18 MARK LXXXV CORE</span>
-          <button onclick="cycleSentinelSkin()" class="mono" style="font-size:10px;color:var(--accent-hex);background:none;border:none;cursor:pointer;">SKIN &rarr;</button>
-        </div>
-        <div onclick="pokeAvatar(event)" style="margin:auto 0;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;">
-          <canvas id="mainAvatar" style="width:185px;height:175px;"></canvas>
-        </div>
-        <div style="width:100%;display:flex;gap:6px;">
-          <button id="btnReturnJarvisHud" class="nav-btn hidden" style="flex:1;justify-content:center;height:32px;border-color:#FACC15;color:#FEF08A;" onclick="switchBackToJarvis(event)">
-            Back to Jarvis
-          </button>
-          <button class="nav-btn active" style="flex:1;justify-content:center;height:32px;" onclick="sysAct('control-app')">
-            <span>6 Bots &amp; 3D Web</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- RIGHT PANEL A: SPOTIFY VINYL & SYNCED LYRICS -->
-      <div id="hudPanel_music" class="bento-card" style="padding:16px;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;">
-        <div style="display:flex;align-items:center;justify-content:space-between;">
-          <div style="display:flex;align-items:center;gap:14px;min-width:0;">
-            <div id="mainCover" class="vinyl-disc" style="width:56px;height:56px;flex-shrink:0;"></div>
-            <div style="overflow:hidden;">
-              <div id="mainTrack" style="font-size:15px;font-weight:800;color:#FFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Spotify Ready</div>
-              <div id="mainArtist" style="font-size:12px;font-weight:600;color:var(--accent-hex);margin-top:2px;">Play any track on Spotify</div>
-            </div>
-          </div>
-          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-            <button onclick="adjustLyricOffset(-0.25)" class="nav-btn" style="height:26px;padding:0 8px;font-size:10px;">-0.25s</button>
-            <button onclick="adjustLyricOffset(0.25)" class="nav-btn" style="height:26px;padding:0 8px;font-size:10px;">+0.25s</button>
-            <button class="vec-circle" onclick="mediaAct('prev')"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg></button>
-            <button id="playBtn" style="width:36px;height:36px;border-radius:50%;background:var(--accent-hex);color:#020617;border:none;display:flex;align-items:center;justify-content:center;cursor:pointer;" onclick="mediaAct('toggle')"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
-            <button class="vec-circle" onclick="mediaAct('next')"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
-          </div>
-        </div>
-
-        <div id="karaokeBox" style="flex:1;background:rgba(2,6,23,0.85);border:1px solid rgba(var(--accent-rgb),0.22);border-radius:14px;padding:10px 14px;margin:10px 0;overflow-y:auto;display:flex;flex-direction:column;gap:5px;">
-          <div class="lyric-line active" style="text-align:center;margin:auto 0;">Play any song on Spotify for real-time synced lyrics</div>
-        </div>
-
-        <div style="display:flex;align-items:center;gap:14px;">
-          <div style="flex:1;">
-            <div class="mono" style="display:flex;justify-content:space-between;font-size:10px;color:#CBD5E1;margin-bottom:3px;">
-              <span id="curTime">0:00</span><span id="totTime">0:00</span>
-            </div>
-            <input type="range" id="scrubber" min="0" max="200" value="0" onchange="mediaAct('seek', {position: this.value})" />
-          </div>
-          <div style="width:130px;display:flex;align-items:center;gap:6px;">
-            <span class="mono" style="font-size:9.5px;color:#94A3B8;">VOL</span>
-            <input type="range" id="volSlider" min="0" max="100" value="75" onchange="onVolCommit(this.value)" />
-          </div>
-        </div>
-      </div>
-
-      <!-- RIGHT PANEL B: TRUE TELEGRAM SPLIT-PANE MESSENGER IN HUD -->
-      <div id="hudPanel_tg" class="bento-card hidden" style="padding:10px;display:grid;grid-template-columns:236px minmax(0,1fr);gap:10px;overflow:hidden;">
-        <!-- Left column: auth + search + every DM / group chat -->
-        <div style="background:rgba(2,6,23,0.85);border:1px solid rgba(56,189,248,0.22);border-radius:14px;padding:8px;display:flex;flex-direction:column;gap:6px;overflow:hidden;min-width:0;">
-          <div id="hudTgAuthBox" style="display:flex;flex-direction:column;gap:5px;border:1px solid rgba(56,189,248,0.28);border-radius:10px;padding:6px;background:rgba(8,15,30,0.9);">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
-              <span class="mono" style="font-size:9px;font-weight:800;color:#7DD3FC;">LINK TELEGRAM</span>
-              <button class="nav-btn active" style="height:20px;padding:0 6px;font-size:9px;" onclick="hudStartQrLogin()">QR Login</button>
-            </div>
-            <div id="hudTgAuthStatus" class="mono" style="font-size:8.8px;color:#94A3B8;line-height:1.35;">Not linked yet - scan the QR code or use a phone code.</div>
-            <img id="hudTgQrImg" class="hidden" alt="Telegram QR" style="width:96px;height:96px;border-radius:8px;background:#FFF;align-self:center;" />
-            <div style="display:flex;gap:4px;">
-              <input id="hudTgPhoneInp" class="inp-hud" style="flex:1;min-width:0;padding:4px 6px;font-size:10px;" placeholder="+905..." onkeydown="if(event.key==='Enter') hudSendTgCode()" />
-              <button class="nav-btn" style="height:24px;padding:0 6px;font-size:9px;" onclick="hudSendTgCode()">Code</button>
-            </div>
-            <div style="display:flex;gap:4px;">
-              <input id="hudTgCodeInp" class="inp-hud" style="flex:1;min-width:0;padding:4px 6px;font-size:10px;" placeholder="5-digit code" onkeydown="if(event.key==='Enter') hudVerifyTgCode()" />
-              <input id="hudTg2faInp" type="password" class="inp-hud" style="width:56px;padding:4px 6px;font-size:10px;" placeholder="2FA" onkeydown="if(event.key==='Enter') hudVerifyTgCode()" />
-            </div>
-            <button class="nav-btn active" style="height:24px;font-size:9.5px;justify-content:center;" onclick="hudVerifyTgCode()">Verify &amp; Sync All Chats</button>
-          </div>
-
-          <div style="display:flex;gap:4px;align-items:center;">
-            <input id="hudTgSearch" aria-label="Search Telegram chats" class="inp-hud" style="flex:1;min-width:0;padding:5px 8px;font-size:10.5px;" placeholder="Search DMs &amp; groups..." oninput="renderHudTelegramUI()" />
-            <button class="nav-btn" style="height:26px;padding:0 7px;font-size:9.5px;" onclick="hudSyncTg(true)" title="Pull latest chats from Telegram">Sync</button>
-          </div>
-
-          <div id="hudTgChatList" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:2px;min-height:0;">
-            <div class="mono" style="font-size:10px;color:#64748B;padding:10px 4px;">Loading chats...</div>
-          </div>
-        </div>
-
-        <!-- Right column: full history + composer -->
-        <div style="display:flex;flex-direction:column;overflow:hidden;min-width:0;gap:6px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.08);min-width:0;">
-            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-              <div id="hudTgActiveAvatar" class="tg-avatar" style="width:30px;height:30px;font-size:12px;">T</div>
-              <div style="min-width:0;">
-                <div id="hudTgActiveName" style="font-size:12px;font-weight:800;color:#FFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px;">No chat selected</div>
-                <div id="hudTgActiveType" class="mono" style="font-size:9px;color:#38BDF8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px;">Personal DM</div>
-              </div>
-            </div>
-            <div style="display:flex;gap:4px;flex-shrink:0;">
-              <button class="nav-btn" style="height:24px;padding:0 7px;font-size:9.5px;" onclick="hudTgLoadFullHistory()">History</button>
-              <button class="nav-btn active" style="height:24px;padding:0 7px;font-size:9.5px;" onclick="jarvisAutoReplyTgHud()">Let Jarvis Reply</button>
-            </div>
-          </div>
-
-          <div id="hudTgMessagesBox" style="flex:1;overflow-y:auto;padding:6px 4px;display:flex;flex-direction:column;gap:6px;min-height:0;"></div>
-
-          <div style="display:flex;gap:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);">
-            <input id="hudTgMsg" aria-label="Message the selected chat" class="inp-hud" style="flex:1;min-width:0;" placeholder="Write a message to this chat..." onkeydown="if(event.key==='Enter') sendTgFromHud(false)" />
-            <button class="nav-btn active" style="height:32px;" onclick="sendTgFromHud(false)">Send</button>
-            <button class="nav-btn" style="height:32px;" onclick="sendTgFromHud(true)" title="Send directly through the Telegram Desktop app">TG App &rarr;</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- RIGHT PANEL C: UPGRADED FOCUS & STUDY STUDIO (CIRCULAR RING + 40HZ AUDIO + GOAL + LOG) -->
-      <div id="hudPanel_focus" class="bento-card hidden" style="padding:14px;display:grid;grid-template-columns:235px 1fr;gap:14px;overflow:hidden;">
-        <!-- Left: Animated SVG Circular Ring Timer -->
-        <div style="background:rgba(2,6,23,0.85);border:1px solid rgba(16,185,129,0.28);border-radius:16px;padding:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;">
-          <svg width="165" height="165" viewBox="0 0 165 165">
-            <circle cx="82.5" cy="82.5" r="70" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="8"/>
-            <circle id="hudFocusRingCircle" cx="82.5" cy="82.5" r="70" fill="none" stroke="#10B981" stroke-width="8" stroke-linecap="round"
-              stroke-dasharray="439.8" stroke-dashoffset="0" transform="rotate(-90 82.5 82.5)" style="transition:stroke-dashoffset 0.5s ease;"/>
-          </svg>
-          <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;">
-            <div id="hudFocusBigClock" class="mono" style="font-size:32px;font-weight:900;color:#FFF;">25:00</div>
-            <div id="hudFocusSubLabel" class="mono" style="font-size:9px;color:#6EE7B7;margin-top:2px;">CYCLE 1/4</div>
-          </div>
-          <div id="hudFocusXpBadge" class="mono" style="font-size:10px;color:#FACC15;margin-top:6px;font-weight:800;">120 FOCUS XP &bull; 0 BLOCKED</div>
-        </div>
-
-        <!-- Right: Study Goal, Presets, Ambient Focus Audio & Live Blocked Log -->
-        <div style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;overflow:hidden;">
-          <div style="display:flex;gap:6px;">
-            <input id="hudFocusGoalInp" class="inp-hud" style="flex:1;" value="Deep Study & Coding Session" placeholder="Current Study / Work Goal..." />
-            <button class="nav-btn active" style="height:32px;" onclick="startFocusHud(25, 'study', 'Pomodoro')">25m</button>
-            <button class="nav-btn active" style="height:32px;" onclick="startFocusHud(50, 'work', 'Deep Work')">50m</button>
-            <button class="nav-btn active" style="height:32px;" onclick="startFocusHud(90, 'study', 'Exam Lock')">90m</button>
-          </div>
-
-          <div style="display:flex;align-items:center;justify-content:space-between;background:rgba(2,6,23,0.85);border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:7px 10px;">
-            <span class="mono" style="font-size:10px;color:#CBD5E1;">AMBIENT BRAINWAVE AUDIO:</span>
-            <div style="display:flex;gap:5px;">
-              <button id="audBtn_off" class="nav-btn active" style="height:24px;padding:0 8px;font-size:10px;" onclick="setFocusAudio('off')">Off</button>
-              <button id="audBtn_brown" class="nav-btn" style="height:24px;padding:0 8px;font-size:10px;" onclick="setFocusAudio('brown')">Brown Noise</button>
-              <button id="audBtn_gamma" class="nav-btn" style="height:24px;padding:0 8px;font-size:10px;" onclick="setFocusAudio('gamma')">40Hz Gamma</button>
-            </div>
-          </div>
-
-          <div id="hudFocusBlockedList" class="mono" style="flex:1;background:rgba(2,6,23,0.85);border:1px solid rgba(244,63,94,0.22);border-radius:12px;padding:8px 10px;font-size:10.5px;color:#FDA4AF;overflow-y:auto;">
-            [SHIELD READY] YouTube, Instagram, TikTok, Reddit, Discord, Steam &amp; Toast Notifications are blocked during active sessions.
-          </div>
-
-          <div style="display:flex;gap:6px;">
-            <button class="nav-btn" style="flex:1;justify-content:center;" onclick="controlFocusHud('pause')">Pause / Resume</button>
-            <button class="nav-btn" style="flex:1;justify-content:center;" onclick="controlFocusHud('add_time')">+5 Mins</button>
-            <button class="nav-btn" style="flex:1;justify-content:center;color:#FDA4AF;border-color:#F43F5E;" onclick="controlFocusHud('stop')">End Session</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div id="bottomChatShell" class="chat-shell" style="display:flex;align-items:center;gap:12px;padding:9px 14px;">
-      <span id="statusToast" role="status" aria-live="polite" class="mono" style="font-size:11.5px;color:var(--accent-hex);max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-        At your service, sir.
-      </span>
-      <input id="jarvisChatInp" type="text" aria-label="Message Jarvis" placeholder="Ask Jarvis or active Bot ('Build a 3D site', 'How much is done?', 'Start focus mode')..." style="flex:1;background:transparent;border:none;font-size:12.5px;color:#FFF;outline:none;" onkeydown="if(event.key==='Enter') sendJarvisChat()" />
-      <button id="btnHudStopSpeech" onclick="stopSpeakingNow()" class="nav-btn hidden" style="height:32px;background:rgba(244,63,94,0.28);border-color:#F43F5E;color:#FDA4AF;">Stop Voice (Esc)</button>
-      <button id="btnVoiceListen" class="nav-btn" style="height:32px;padding:0 14px;" onclick="toggleConversationMode()">
-        <span id="btnListenText">Talk Mode: OFF (F8)</span>
-      </button>
-      <button onclick="sendJarvisChat()" style="height:32px;padding:0 18px;border-radius:12px;background:var(--accent-hex);color:#020617;font-weight:800;font-size:12px;border:none;cursor:pointer;">Send</button>
+    <div id="notifBody" style="font-size:12px;color:var(--text-main);line-height:1.4;max-height:54px;overflow:hidden;"></div>
+    <div class="chat-input-row">
+      <input class="hud-input" id="notifReplyInp" type="text" placeholder="Quick reply..." style="height:29px;font-size:11.5px;" />
+      <button class="pill-btn" id="notifSendBtn" style="height:29px;font-size:11px;">Reply</button>
+      <button class="pill-btn" id="notifAiBtn" style="height:29px;font-size:11px;">✨ AI</button>
     </div>
   </div>
 </div>
 
 <script>
-const ipcRenderer = window.jarvisIpc || {
-  invoke: async () => null,
-  send: () => {},
-  on: () => {},
-  once: () => {},
-  removeListener: () => {}
-};
+(() => {
+  const API = 'http://127.0.0.1:17780';
+  const ipc = window.jarvisIpc || { invoke: async () => ({}), send: () => {}, on: () => () => {} };
 
-const BOT_PERSONAS = {
-  coding:   { name: 'ATLAS',  skin: 'dj',        col: '#00F0FF', prop: 'laptop' },
-  idea:     { name: 'NOVA',   skin: 'crown',     col: '#FACC15', prop: 'bulb' },
-  image:    { name: 'PRISM',  skin: 'wizard',    col: '#EC4899', prop: 'prism' },
-  finance:  { name: 'QUANT',  skin: 'tophat',    col: '#10B981', prop: 'chart' },
-  research: { name: 'ORACLE', skin: 'detective', col: '#A855F7', prop: 'radar' },
-  study:    { name: 'SOPHIA', skin: 'halo',      col: '#3B82F6', prop: 'cap' }
-};
+  const THEME_PRESETS = {
+    stark_cyan: { accent: '#00F0FF', rgb: '0, 240, 255' },
+    arc_gold: { accent: '#FACC15', rgb: '250, 204, 21' },
+    crimson_mk: { accent: '#F43F5E', rgb: '244, 63, 94' },
+    emerald_matrix: { accent: '#10B981', rgb: '16, 185, 129' },
+    royal_nebula: { accent: '#A855F7', rgb: '168, 85, 247' },
+    minimal_frost: { accent: '#E2E8F0', rgb: '226, 232, 240' }
+  };
 
-const SENTINEL_SKINS = [
-  { id: 'stark_mk85', name: '1/18 MARK LXXXV CORE',     primary: '#00F0FF' },
-  { id: 'samurai',    name: '2/18 CYBER RONIN KABUTO',  primary: '#F43F5E' },
-  { id: 'ninja',      name: '3/18 SHADOW SHINOBI',      primary: '#A855F7' },
-  { id: 'crown',      name: '4/18 SOVEREIGN EMPEROR',   primary: '#FACC15' },
-  { id: 'dj',         name: '5/18 NEON BASS SYNTH DJ',  primary: '#22D3EE' },
-  { id: 'wizard',     name: '6/18 CHRONOMANCER MAGE',   primary: '#C084FC' },
-  { id: 'astronaut',  name: '7/18 ORBITAL VANGUARD',    primary: '#38BDF8' },
-  { id: 'demon',      name: '8/18 CRIMSON ONI MECHA',   primary: '#DC2626' },
-  { id: 'halo',       name: '9/18 SERAPHIM GUARDIAN',   primary: '#FDE047' },
-  { id: 'pirate',     name: '10/18 CORSAIR ADMIRAL',    primary: '#EF4444' },
-  { id: 'viking',     name: '11/18 VALHALLA BERSERKER', primary: '#F97316' },
-  { id: 'detective',  name: '12/18 NOIR CYBER SLEUTH',  primary: '#D97706' },
-  { id: 'neko',       name: '13/18 PHANTOM NEKO PULSE', primary: '#EC4899' },
-  { id: 'pharaoh',    name: '14/18 SOLAR PHARAOH',      primary: '#FACC15' },
-  { id: 'tophat',     name: '15/18 VICTORIAN LORD',     primary: '#38BDF8' },
-  { id: 'santa',      name: '16/18 CRYO WINTER OPS',    primary: '#EF4444' },
-  { id: 'chef',       name: '17/18 LE CHEF SUPREME',    primary: '#FFFFFF' },
-  { id: 'classic',    name: '18/18 SENTINEL PRIME',     primary: '#00F0FF' }
-];
+  const EXPRESSION_LIST = [
+    { id: 'neutral', label: 'Calm', icon: '◉', color: '#00F0FF' },
+    { id: 'happy', label: 'Happy', icon: '◠', color: '#38BDF8' },
+    { id: 'excited', label: 'Excited', icon: '✦', color: '#FACC15' },
+    { id: 'thinking', label: 'Thinking', icon: '◌', color: '#A855F7' },
+    { id: 'listening', label: 'Listening', icon: '◎', color: '#10B981' },
+    { id: 'speaking', label: 'Speaking', icon: '≋', color: '#00F0FF' },
+    { id: 'focused', label: 'Focused', icon: '⌖', color: '#10B981' },
+    { id: 'love', label: 'Love', icon: '♥', color: '#EC4899' },
+    { id: 'wink', label: 'Wink', icon: '😉', color: '#22D3EE' },
+    { id: 'surprised', label: 'Surprised', icon: '!', color: '#F59E0B' },
+    { id: 'sleepy', label: 'Sleepy', icon: '☾', color: '#818CF8' },
+    { id: 'angry', label: 'Alert', icon: '⚡', color: '#EF4444' },
+    { id: 'sad', label: 'Sorry', icon: '◡', color: '#60A5FA' },
+    { id: 'cool', label: 'Shades', icon: '🕶', color: '#06B6D4' },
+    { id: 'confused', label: 'Puzzled', icon: '?', color: '#FBBF24' },
+    { id: 'celebrating', label: 'Victory', icon: '★', color: '#34D399' }
+  ];
 
-let activePersona = 'jarvis', botProgressMap = {};
-let tgThreads = [], selectedTgThreadId = 'shayan_gaga';
-let skinIdx = 0, avatarSkin = 'stark_mk85', customEyeColor = '', floatingNotesEnabled = true;
-let hudStage = 'compact', hoverTimer = null, dynamicLyricsMode = true, conversationMode = false, micPeak = 0;
-let lookX = 0, lookY = 0, curX = 0, curY = 0, tick = 0;
-let isJarvisSpeaking = false, speechCooldownUntil = 0, isBlinking = false, jarvisStatusLine = '';
-let themeAccentHex = '#00F0FF', themeAccentRGB = '0, 240, 255';
-const melodyNotes = [], noteSymbols = ['\u266A', '\u266B', '\u266C'];
+  const SKIN_COLORS = {
+    stark_mk85: '#00F0FF', iron_patriot: '#3B82F6', stealth_ghost: '#94A3B8',
+    gold_emperor: '#FACC15', cyber_samurai: '#F43F5E', emerald_viper: '#10B981',
+    crimson_omega: '#EF4444', void_nebula: '#A855F7', frost_guardian: '#7DD3FC',
+    solar_flare: '#FB923C', neon_synth: '#EC4899', quantum_prism: '#2DD4BF'
+  };
 
-let pokeTimestamps = [], pokeRecoil = 0.0, dizzyUntil = 0;
-let lastTgNotifId = 0, tgBannerUntil = 0, tgBannerText = '';
+  let uiSettings = {
+    hudOpacity: 0.95, glowIntensity: 0.38, pillHeight: 54, lyricFontSize: 13.2,
+    borderWidth: 1.5, vinylSpeed: 6.5, pillRadius: 999, avatarSkin: 'stark_mk85',
+    themePreset: 'stark_cyan', customAccentHex: '#00F0FF', dndMode: false,
+    autoSpeakChat: false, micGain: 1.25, fontScale: 1
+  };
 
-let spotifyState = { active: false, playing: false, track: 'Spotify Ready', artist: '', cover_url: '', position: 0, duration: 0, updatedAtMs: Date.now(), currentLyric: '', lyrics: [] };
-let lastPlayingTrueTs = 0, lastCoverUrl = '', lyricLeadOffsetSec = 0.15, lastRenderedTrack = '', lastActiveLyricIdx = -2;
+  let wsState = {
+    mode: 'idle', expression: 'neutral', reply: 'All systems online and standing by, sir.',
+    activePersona: 'jarvis', conversationMode: false, notificationsDnd: false,
+    telegramThreads: [], focus: {}
+  };
 
-// BUILT-IN WEBAUDIO FOCUS SOUNDSCAPE SYNTHESIZER
-let focusAudioCtx = null, focusAudioNode = null;
-function setFocusAudio(mode) {
-  ['off', 'brown', 'gamma'].forEach(m => {
-    const b = document.getElementById('audBtn_' + m);
-    if (b) b.classList.toggle('active', m === mode);
-  });
-  if (focusAudioNode) {
-    try { focusAudioNode.disconnect(); } catch {}
-    focusAudioNode = null;
+  let lookTarget = { x: 0, y: 0 };
+  let lookCurr = { x: 0, y: 0 };
+  let pokeCount = 0;
+  let dizzyUntil = 0;
+  let isExpanded = false;
+  let activePane = 'comms';
+
+  // Voice & Microphone State
+  let audioCtx = null;
+  let micStream = null;
+  let micProcessor = null;
+  let micReady = false;
+  let pttRecording = false;
+  let pttChunks = [];
+  let vadSpeaking = false;
+  let vadChunks = [];
+  let vadSilenceFrames = 0;
+  let liveMicRms = 0;
+  let webSpeechRec = null;
+
+  // Spotify & Lyrics State
+  let spData = { is_playing: false, title: '', artist: '', position: 0, duration: 0, cover_url: '' };
+  let lrcLines = [];
+  let lastLyricsKey = '';
+
+  // Telegram & Notification State
+  let wsBootSynced = false;
+  let lastTgNotifId = 0;
+  let activeNotifChatId = '';
+  let tgFilter = 'unmuted';
+  let activeTgThreadId = '';
+  let renderedChatSig = '';
+
+  // Ambient Soundscape Audio Nodes
+  let ambCtx = null;
+  let ambNodes = [];
+  let ambGain = null;
+  let currentAmb = 'off';
+
+  const islandShell = document.getElementById('islandShell');
+  const notifBanner = document.getElementById('notifBanner');
+
+  // ==================== MOUSE HIT-TEST PASS-THROUGH ====================
+  let mouseOverInteractive = false;
+  function updateHitRegion(ev) {
+    const r1 = islandShell.getBoundingClientRect();
+    const inIsland = ev.clientX >= r1.left - 8 && ev.clientX <= r1.right + 8 &&
+                     ev.clientY >= r1.top - 8 && ev.clientY <= r1.bottom + 8;
+    let inNotif = false;
+    if (notifBanner.classList.contains('show')) {
+      const r2 = notifBanner.getBoundingClientRect();
+      inNotif = ev.clientX >= r2.left - 6 && ev.clientX <= r2.right + 6 &&
+                ev.clientY >= r2.top - 6 && ev.clientY <= r2.bottom + 6;
+    }
+    const inside = inIsland || inNotif;
+    if (inside !== mouseOverInteractive) {
+      mouseOverInteractive = inside;
+      ipc.send('set-ignore-mouse', !inside);
+    }
   }
-  if (mode === 'off') return;
-  if (!focusAudioCtx) focusAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
-  if (focusAudioCtx.state === 'suspended') focusAudioCtx.resume();
+  window.addEventListener('mousemove', updateHitRegion, { passive: true });
 
-  if (mode === 'brown') {
-    const bufSize = 4096;
-    const node = focusAudioCtx.createScriptProcessor(bufSize, 1, 1);
-    let lastOut = 0.0;
-    node.onaudioprocess = (e) => {
-      const out = e.outputBuffer.getChannelData(0);
-      for (let i = 0; i < bufSize; i++) {
-        const white = Math.random() * 2 - 1;
-        out[i] = (lastOut + (0.02 * white)) / 1.02;
-        lastOut = out[i];
-        out[i] *= 0.18;
+  // ==================== PURE-BROWSER FLOAT32 -> BASE64 (NO NODE BUFFER!) ====================
+  function float32ToBase64(float32Arr) {
+    const bytes = new Uint8Array(float32Arr.buffer, float32Arr.byteOffset, float32Arr.byteLength);
+    const chunkSize = 0x8000;
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      const sub = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+      binary += String.fromCharCode.apply(null, sub);
+    }
+    return window.btoa(binary);
+  }
+
+  function mergeFloat32(chunks) {
+    let total = 0;
+    for (const c of chunks) total += c.length;
+    const out = new Float32Array(total);
+    let off = 0;
+    for (const c of chunks) {
+      out.set(c, off);
+      off += c.length;
+    }
+    return out;
+  }
+
+  function downsampleTo16k(buffer, inputRate) {
+    if (inputRate === 16000) return new Float32Array(buffer);
+    const ratio = inputRate / 16000;
+    const newLen = Math.round(buffer.length / ratio);
+    const result = new Float32Array(newLen);
+    for (let i = 0; i < newLen; i++) {
+      const idx = Math.min(buffer.length - 1, Math.floor(i * ratio));
+      result[i] = buffer[idx];
+    }
+    return result;
+  }
+
+  // ==================== MICROPHONE CAPTURE + FALLBACKS ====================
+  async function ensureMicrophone() {
+    if (micReady && audioCtx) {
+      if (audioCtx.state === 'suspended') {
+        try { await audioCtx.resume(); } catch {}
       }
-    };
-    node.connect(focusAudioCtx.destination);
-    focusAudioNode = node;
-  } else if (mode === 'gamma') {
-    const oscL = focusAudioCtx.createOscillator();
-    const oscR = focusAudioCtx.createOscillator();
-    const gain = focusAudioCtx.createGain();
-    oscL.frequency.value = 200;
-    oscR.frequency.value = 240; // 40Hz Gamma binaural beat
-    gain.gain.value = 0.04;
-    oscL.connect(gain); oscR.connect(gain);
-    gain.connect(focusAudioCtx.destination);
-    oscL.start(); oscR.start();
-    focusAudioNode = gain;
-  }
-}
-
-// SPLIT-PANE TELEGRAM RENDERER IN HUD
-
-async function hudStartQrLogin() {
-  const st = document.getElementById('hudTgAuthStatus');
-  if (st) st.textContent = 'Generating a secure Telegram QR code...';
-  try {
-    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_qr_login', { method: 'POST' })).json();
-    applyTgAuth(d.auth || d);
-    if (d.qr_url) {
-      const img = document.getElementById('hudTgQrImg');
-      if (img) {
-        img.src = 'https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=' + encodeURIComponent(d.qr_url);
-        img.classList.remove('hidden');
-      }
+      return true;
     }
-    if (d.authorized) { await hudSyncTg(false); return; }
-    pollTgAuthUntilLinked();
-  } catch (e) {
-    if (st) st.textContent = 'QR login failed: ' + e;
-  }
-}
-
-function escapeHtml(s) {
-  return String(s == null ? '' : s)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
-
-function applyTgAuth(auth) {
-  if (!auth) return;
-  const box = document.getElementById('hudTgAuthBox');
-  const st  = document.getElementById('hudTgAuthStatus');
-  const img = document.getElementById('hudTgQrImg');
-  if (st) st.textContent = auth.status || '';
-  if (box) box.classList.toggle('hidden', Boolean(auth.authorized));
-  if (img) {
-    if (auth.qr_url) {
-      img.src = 'https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=' + encodeURIComponent(auth.qr_url);
-      img.classList.remove('hidden');
-    } else if (auth.authorized) {
-      img.classList.add('hidden');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return false;
     }
-  }
-}
-
-function renderHudTelegramUI() {
-  const listEl = document.getElementById('hudTgChatList');
-  const msgBox = document.getElementById('hudTgMessagesBox');
-  if (!listEl || !msgBox) return;
-
-  const q = (document.getElementById('hudTgSearch')?.value || '').trim().toLowerCase();
-  const filtered = tgThreads.filter(t => {
-    if (!q) return true;
-    const msgs = t.messages || [];
-    const lastM = msgs.length ? (msgs[msgs.length - 1].text || '') : (t.lastText || '');
-    return (t.name || '').toLowerCase().includes(q) || lastM.toLowerCase().includes(q);
-  });
-
-  if (!filtered.length) {
-    listEl.innerHTML = `<div class="mono" style="font-size:10px;color:#64748B;padding:10px 4px;line-height:1.5;">${
-      tgThreads.length ? 'No chats match that search.' : 'No chats loaded yet. Use QR Login or a phone code above.'
-    }</div>`;
-  } else {
-    listEl.innerHTML = filtered.map(t => {
-      const msgs = t.messages || [];
-      const lastM = msgs.length ? (msgs[msgs.length - 1].text || '') : (t.lastText || '');
-      const isSel = String(t.id) === String(selectedTgThreadId);
-      const initials = escapeHtml((t.name || 'T').slice(0, 1).toUpperCase());
-      const kind = t.type === 'Group Chat' ? 'GROUP' : (t.type === 'Channel' ? 'CHAN' : 'DM');
-      return `<div class="tg-chat-row ${isSel ? 'active' : ''}" onclick="selectHudTgThread('${escapeHtml(String(t.id))}')">
-        <div class="tg-avatar" style="background:${escapeHtml(t.avatarColor || '#38BDF8')};">${initials}</div>
-        <div style="flex:1;min-width:0;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
-            <span style="font-size:11px;font-weight:800;color:#FFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(t.name)}</span>
-            <span class="mono" style="font-size:8.5px;color:#94A3B8;flex-shrink:0;">${escapeHtml(t.time || '')}</span>
-          </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-top:1px;">
-            <span style="font-size:10px;color:#94A3B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;" dir="auto">${escapeHtml(lastM)}</span>
-            <span class="mono" style="font-size:7.5px;color:#475569;flex-shrink:0;">${kind}</span>
-            ${t.unread ? `<span class="mono" style="font-size:8.5px;background:#38BDF8;color:#020617;font-weight:900;padding:0 5px;border-radius:99px;flex-shrink:0;">${t.unread}</span>` : ''}
-          </div>
-        </div>
-      </div>`;
-    }).join('');
-  }
-
-  const activeT = tgThreads.find(t => String(t.id) === String(selectedTgThreadId)) || tgThreads[0];
-  const nameEl = document.getElementById('hudTgActiveName');
-  const typeEl = document.getElementById('hudTgActiveType');
-  const avEl   = document.getElementById('hudTgActiveAvatar');
-  if (!activeT) {
-    if (nameEl) nameEl.textContent = 'No chat selected';
-    if (typeEl) typeEl.textContent = 'Link Telegram to load DMs and groups';
-    msgBox.innerHTML = '<div class="mono" style="font-size:10.5px;color:#64748B;margin:auto;text-align:center;line-height:1.6;">Link your account with QR Login, then click any DM or group to load its full history.</div>';
-    return;
-  }
-  selectedTgThreadId = String(activeT.id);
-  if (nameEl) nameEl.textContent = activeT.name || 'Chat';
-  if (typeEl) typeEl.textContent = `${activeT.type || 'Personal DM'} \u2022 ${(activeT.messages || []).length} messages`;
-  if (avEl) {
-    avEl.textContent = (activeT.name || 'T').slice(0, 1).toUpperCase();
-    avEl.style.background = activeT.avatarColor || '#38BDF8';
-  }
-
-  const msgs = activeT.messages || [];
-  if (!msgs.length) {
-    msgBox.innerHTML = '<div class="mono" style="font-size:10.5px;color:#64748B;margin:auto;text-align:center;">No messages loaded yet. Press History to fetch this conversation.</div>';
-    return;
-  }
-  msgBox.innerHTML = msgs.map(m => {
-    const mediaBadge = (m.media === 'photo' && m.thumb)
-      ? `<img src="${escapeHtml(m.thumb)}" loading="lazy" alt="photo" style="max-width:150px;max-height:120px;border-radius:7px;margin-bottom:3px;display:block;object-fit:cover;" onerror="this.style.display='none'" />`
-      : (m.media ? `<div class="mono" style="font-size:8px;font-weight:800;color:#7DD3FC;margin-bottom:2px;">[${escapeHtml(String(m.media).toUpperCase())}]</div>` : '');
-    const replyHint = m.replyTo ? `<div class="mono" style="font-size:7.5px;color:#94A3B8;border-left:2px solid #38BDF8;padding-left:4px;margin-bottom:2px;">replying to #${escapeHtml(String(m.replyTo))}</div>` : '';
-    return `<div class="${m.direction === 'out' ? 'tg-bubble-out' : 'tg-bubble-in'}" dir="auto">
-      ${replyHint}${mediaBadge}
-      <div style="white-space:pre-wrap;word-break:break-word;">${escapeHtml(m.text)}</div>
-      <div class="mono" style="font-size:8.5px;color:rgba(203,213,225,0.65);text-align:right;margin-top:2px;">${escapeHtml(m.ts || '')} ${m.direction === 'out' ? '\u2713\u2713' : ''}</div>
-    </div>`;
-  }).join('');
-  msgBox.scrollTop = msgBox.scrollHeight;
-}
-
-let tgSyncBusy = false;
-async function hudSyncTg(silent = false) {
-  if (tgSyncBusy) return;
-  tgSyncBusy = true;
-  try {
-    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_inbox')).json();
-    applyTgAuth(d.auth);
-    if (d.threads) { tgThreads = d.threads; renderHudTelegramUI(); }
-    if (!silent) {
-      const toast = document.getElementById('statusToast');
-      if (toast) toast.textContent = d.authorized
-        ? `Telegram synced: ${tgThreads.length} chats loaded.`
-        : (d.auth && d.auth.status) || 'Telegram is not linked yet.';
-    }
-  } catch {
-    if (!silent) {
-      const toast = document.getElementById('statusToast');
-      if (toast) toast.textContent = 'Core server offline - start Jarvis to sync Telegram.';
-    }
-  } finally {
-    tgSyncBusy = false;
-  }
-}
-
-async function hudTgLoadFullHistory() {
-  if (!selectedTgThreadId) return;
-  const toast = document.getElementById('statusToast');
-  if (toast) toast.textContent = 'Loading full chat history...';
-  await selectHudTgThread(selectedTgThreadId, true);
-  if (toast) toast.textContent = 'History loaded.';
-}
-
-let tgQrPollTimer = null;
-function pollTgAuthUntilLinked() {
-  if (tgQrPollTimer) clearInterval(tgQrPollTimer);
-  let attempts = 0;
-  tgQrPollTimer = setInterval(async () => {
-    attempts++;
     try {
-      const d = await (await fetch('http://127.0.0.1:17780/api/telegram_auth_status')).json();
-      applyTgAuth(d.auth);
-      if (d.threads && d.threads.length) { tgThreads = d.threads; renderHudTelegramUI(); }
-      if (d.auth && d.auth.authorized) {
-        clearInterval(tgQrPollTimer); tgQrPollTimer = null;
-        const toast = document.getElementById('statusToast');
-        if (toast) toast.textContent = `Telegram linked: ${tgThreads.length} chats loaded.`;
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      });
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') {
+        try { await audioCtx.resume(); } catch {}
+      }
+      const source = audioCtx.createMediaStreamSource(micStream);
+      micProcessor = audioCtx.createScriptProcessor(4096, 1, 1);
+      const gainSink = audioCtx.createGain();
+      gainSink.gain.value = 0;
+      source.connect(micProcessor);
+      micProcessor.connect(gainSink);
+      gainSink.connect(audioCtx.destination);
+
+      micProcessor.onaudioprocess = (ev) => {
+        const raw = ev.inputBuffer.getChannelData(0);
+        const gain = Number(uiSettings.micGain || 1.25);
+        let sum = 0;
+        for (let i = 0; i < raw.length; i++) {
+          const v = Math.max(-1, Math.min(1, raw[i] * gain));
+          sum += v * v;
+        }
+        liveMicRms = Math.sqrt(sum / raw.length);
+        updateMicEqualizer(liveMicRms);
+
+        // Do not self-record while Jarvis is speaking via TTS
+        if (wsState.mode === 'speaking' && !pttRecording) return;
+
+        const pcm16 = downsampleTo16k(raw, audioCtx.sampleRate);
+
+        // 1) Push-to-Talk active buffer
+        if (pttRecording) {
+          pttChunks.push(pcm16);
+          if (pttChunks.length > 95) {
+            finishPushToTalk();
+          }
+          return;
+        }
+
+        // 2) Hands-Free Talk Mode (or local wake-word VAD)
+        if (!wsState.conversationMode) return;
+        const threshold = 0.011;
+        if (liveMicRms > threshold) {
+          vadSpeaking = true;
+          vadSilenceFrames = 0;
+          vadChunks.push(pcm16);
+          if (vadChunks.length > 75) {
+            const phrase = mergeFloat32(vadChunks);
+            vadChunks = [];
+            vadSpeaking = false;
+            shipAudioPhrase(phrase, true);
+          }
+        } else if (vadSpeaking) {
+          vadChunks.push(pcm16);
+          vadSilenceFrames++;
+          if (vadSilenceFrames >= 7) {
+            const phrase = mergeFloat32(vadChunks);
+            vadChunks = [];
+            vadSpeaking = false;
+            vadSilenceFrames = 0;
+            if (phrase.length >= 2800) {
+              shipAudioPhrase(phrase, true);
+            }
+          }
+        }
+      };
+
+      micReady = true;
+      return true;
+    } catch (err) {
+      setStatusToast('Mic access fallback engaged — using server/browser speech engine.');
+      return false;
+    }
+  }
+
+  function updateMicEqualizer(rms) {
+    const eq = document.getElementById('micEqBars');
+    const active = pttRecording || wsState.conversationMode;
+    eq.classList.toggle('on', active);
+    if (!active) return;
+    const norm = Math.min(1, rms * 14);
+    for (let i = 0; i < 5; i++) {
+      const bar = document.getElementById('eq' + i);
+      if (bar) {
+        const h = Math.max(4, Math.round(4 + norm * (14 - Math.abs(2 - i) * 2.5) * (0.7 + Math.random() * 0.5)));
+        bar.style.height = h + 'px';
+      }
+    }
+  }
+
+  async function shipAudioPhrase(float32Pcm, forceExecute) {
+    try {
+      setStatusToast('Transcribing voice...');
+      const b64 = float32ToBase64(float32Pcm);
+      const resp = await fetch(API + '/api/audio_phrase', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pcm_b64: b64, force_execute: Boolean(forceExecute), wait: true })
+      });
+      const data = await resp.json();
+      if (data && data.heard && data.reply) {
+        setStatusToast(data.reply);
+        loadMainSessionHistory();
+      } else if (data && data.heard && data.ignoredWake) {
+        setStatusToast('Heard "' + data.text + '" (say "Jarvis" or press Speak / F8).');
+      } else if (forceExecute) {
+        // Fallback: try Web Speech API or server listen_once if no STT engine transcribed
+        setStatusToast('No speech detected — try speaking closer to the mic.');
+      }
+    } catch (err) {
+      setStatusToast('Voice link retrying...');
+    }
+  }
+
+  async function togglePushToTalk() {
+    const pttBtn = document.getElementById('pttBtn');
+    const pttLabel = document.getElementById('pttLabel');
+    if (pttRecording) {
+      await finishPushToTalk();
+      return;
+    }
+    // Interrupt ongoing speech immediately so user can talk
+    fetch(API + '/api/stop_speaking', { method: 'POST' }).catch(() => {});
+
+    const okMic = await ensureMicrophone();
+    if (okMic) {
+      pttChunks = [];
+      pttRecording = true;
+      pttBtn.classList.add('ptt-active');
+      pttLabel.textContent = 'Done';
+      islandShell.classList.add('listening-glow');
+      setStatusToast('Listening... speak now, then click Done (or press F9).');
+      return;
+    }
+
+    // Fallback 1: Browser Web Speech API
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SR) {
+      try {
+        webSpeechRec = new SR();
+        webSpeechRec.lang = 'en-US';
+        webSpeechRec.interimResults = false;
+        pttBtn.classList.add('ptt-active');
+        pttLabel.textContent = 'Listening';
+        setStatusToast('Listening via browser speech engine...');
+        webSpeechRec.onresult = async (e) => {
+          const transcript = e.results[0][0].transcript;
+          pttBtn.classList.remove('ptt-active');
+          pttLabel.textContent = 'Speak';
+          if (transcript) {
+            const r = await fetch(API + '/api/voice/transcribe_text', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text: transcript, speak: true })
+            }).then(x => x.json());
+            if (r && r.reply) setStatusToast(r.reply);
+            loadMainSessionHistory();
+          }
+        };
+        webSpeechRec.onerror = () => {
+          pttBtn.classList.remove('ptt-active');
+          pttLabel.textContent = 'Speak';
+        };
+        webSpeechRec.onend = () => {
+          pttBtn.classList.remove('ptt-active');
+          pttLabel.textContent = 'Speak';
+        };
+        webSpeechRec.start();
+        return;
+      } catch {}
+    }
+
+    // Fallback 2: Server-side host microphone capture
+    pttBtn.classList.add('ptt-active');
+    pttLabel.textContent = '4.5s...';
+    setStatusToast('Listening on host microphone (4.5s)...');
+    try {
+      const r = await fetch(API + '/api/voice/listen_once', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ duration: 4.5 })
+      }).then(x => x.json());
+      if (r && r.reply) {
+        setStatusToast(r.reply);
+        loadMainSessionHistory();
+      } else {
+        setStatusToast(r && r.error ? ('Mic note: ' + r.error) : 'No speech heard.');
+      }
+    } catch {
+      setStatusToast('Could not reach Jarvis voice core.');
+    } finally {
+      pttBtn.classList.remove('ptt-active');
+      pttLabel.textContent = 'Speak';
+    }
+  }
+
+  async function finishPushToTalk() {
+    const pttBtn = document.getElementById('pttBtn');
+    const pttLabel = document.getElementById('pttLabel');
+    pttRecording = false;
+    pttBtn.classList.remove('ptt-active');
+    pttLabel.textContent = 'Speak';
+    islandShell.classList.remove('listening-glow');
+    updateMicEqualizer(0);
+    if (!pttChunks.length) return;
+    const phrase = mergeFloat32(pttChunks);
+    pttChunks = [];
+    if (phrase.length < 1600) {
+      setStatusToast('Utterance too short — hold or click Speak, talk, then click Done.');
+      return;
+    }
+    await shipAudioPhrase(phrase, true);
+  }
+
+  async function toggleHandsFreeMode() {
+    await ensureMicrophone();
+    try {
+      const r = await fetch(API + '/api/conversation_mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+      }).then(x => x.json());
+      if (r && typeof r.conversationMode === 'boolean') {
+        wsState.conversationMode = r.conversationMode;
+        syncTalkButtons();
+        setStatusToast(r.reply || (r.conversationMode ? 'Hands-Free Talk ON' : 'Hands-Free Talk OFF'));
       }
     } catch {}
-    if (attempts > 40 && tgQrPollTimer) { clearInterval(tgQrPollTimer); tgQrPollTimer = null; }
-  }, 3000);
-}
-
-async function hudSendTgCode() {
-  const phone = (document.getElementById('hudTgPhoneInp')?.value || '').trim();
-  const st = document.getElementById('hudTgAuthStatus');
-  if (!phone) { if (st) st.textContent = 'Enter your phone number with country code (e.g. +905...).'; return; }
-  if (st) st.textContent = 'Requesting a login code from Telegram...';
-  try {
-    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_auth_send_code', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone })
-    })).json();
-    applyTgAuth(d.auth);
-    if (st) st.textContent = d.status || 'Code sent!';
-    pollTgAuthUntilLinked();
-  } catch (e) {
-    if (st) st.textContent = 'Send code failed: ' + e;
   }
-}
 
-async function hudVerifyTgCode() {
-  const phone = (document.getElementById('hudTgPhoneInp')?.value || '').trim();
-  const code = (document.getElementById('hudTgCodeInp')?.value || '').trim();
-  const password = (document.getElementById('hudTg2faInp')?.value || '').trim();
-  const st = document.getElementById('hudTgAuthStatus');
-  if (st) st.textContent = 'Verifying and syncing every chat...';
-  try {
-    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_auth_sign_in', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone, code, password })
-    })).json();
-    applyTgAuth(d.auth);
-    if (st) st.textContent = d.status || 'Verifying...';
-    if (d.threads) { tgThreads = d.threads; renderHudTelegramUI(); }
-    if (d.authorized) await hudSyncTg(false);
-    else if (d.needs_2fa && st) st.textContent = d.status;
-  } catch (e) {
-    if (st) st.textContent = 'Verify failed: ' + e;
+  function syncTalkButtons() {
+    const btn = document.getElementById('talkModeBtn');
+    const lbl = document.getElementById('talkModeLabel');
+    btn.classList.toggle('talk-active', Boolean(wsState.conversationMode));
+    lbl.textContent = wsState.conversationMode ? 'Live' : 'Talk';
+    islandShell.classList.toggle('listening-glow', Boolean(wsState.conversationMode || pttRecording));
   }
-}
 
-async function selectHudTgThread(tid, force = false) {
-  const changed = String(tid) !== String(selectedTgThreadId);
-  selectedTgThreadId = String(tid);
-  renderHudTelegramUI();
-  const msgBox = document.getElementById('hudTgMessagesBox');
-  const activeT = tgThreads.find(t => String(t.id) === String(selectedTgThreadId));
-  if (msgBox && activeT && (!activeT.messages || !activeT.messages.length || force)) {
-    msgBox.innerHTML = '<div class="mono" style="font-size:10.5px;color:#64748B;margin:auto;">Loading full history from Telegram...</div>';
+  // ==================== 16-EXPRESSION SENTINEL AVATAR ENGINE ====================
+  const avatarCanvas = document.getElementById('avatarCanvas');
+  const ctx = avatarCanvas.getContext('2d');
+
+  function getActiveExpression() {
+    if (Date.now() < dizzyUntil) return 'dizzy';
+    if (pttRecording) return 'listening';
+    if (wsState.mode === 'speaking') return 'speaking';
+    if (wsState.mode === 'thinking') return 'thinking';
+    if (wsState.mode === 'listening' && wsState.expression === 'neutral') return 'listening';
+    return wsState.expression || uiSettings.defaultExpression || 'neutral';
   }
-  try {
-    const r = await fetch('http://127.0.0.1:17780/api/telegram_select', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ threadId: String(tid), force: Boolean(force), limit: force ? 120 : 60 })
-    });
-    const d = await r.json();
-    if (d.threads) { tgThreads = d.threads; renderHudTelegramUI(); }
-  } catch {}
-}
 
-async function stopSpeakingNow() {
-  isJarvisSpeaking = false;
-  speechCooldownUntil = Date.now() + 400;
-  try { await fetch('http://127.0.0.1:17780/api/stop_speaking', { method: 'POST' }); } catch {}
-}
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape') stopSpeakingNow(); });
+  function drawAvatar(ts) {
+    const w = avatarCanvas.width;
+    const h = avatarCanvas.height;
+    ctx.clearRect(0, 0, w, h);
 
-async function switchBackToJarvis(ev) {
-  if (ev) ev.stopPropagation();
-  activePersona = 'jarvis';
-  const badge = document.getElementById('activeBotPillBadge');
-  if (badge) badge.classList.add('hidden');
-  const retBtn = document.getElementById('btnReturnJarvisHud');
-  if (retBtn) retBtn.classList.add('hidden');
-  const skinLbl = document.getElementById('skinNameLbl');
-  if (skinLbl) skinLbl.textContent = SENTINEL_SKINS[skinIdx].name;
-  const toast = document.getElementById('statusToast');
-  if (toast) toast.textContent = 'J.A.R.V.I.S. back on comms - specialist bots keep working in the background.';
-  try {
-    await fetch('http://127.0.0.1:17780/api/switch_persona', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ persona: 'jarvis' })
-    });
-  } catch {}
-}
+    lookCurr.x += (lookTarget.x - lookCurr.x) * 0.16;
+    lookCurr.y += (lookTarget.y - lookCurr.y) * 0.16;
 
-function updateIslandClock() {
-  const now = new Date();
-  document.getElementById('clockHHMM').textContent = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-  document.getElementById('clockSS').textContent = String(now.getSeconds()).padStart(2, '0');
-  const days = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-  document.getElementById('clockDate').textContent = `${days[now.getDay()]} ${now.getDate()} ${months[now.getMonth()]}`;
-}
-updateIslandClock();
-setInterval(updateIslandClock, 1000);
-setInterval(() => { isBlinking = true; setTimeout(() => { isBlinking = false; }, 125); }, 4200);
+    const expr = getActiveExpression();
+    const exprMeta = EXPRESSION_LIST.find(e => e.id === expr);
+    const skinHex = SKIN_COLORS[uiSettings.avatarSkin] || uiSettings.customAccentHex || '#00F0FF';
+    const col = (expr === 'angry' ? '#EF4444' : expr === 'love' ? '#EC4899' : expr === 'excited' ? '#FACC15' : skinHex);
 
-function switchHudSubTab(tab) {
-  ['music', 'tg', 'focus'].forEach(t => {
-    document.getElementById('hudPanel_' + t).classList.toggle('hidden', t !== tab);
-    document.getElementById('hudTabBtn_' + t).classList.toggle('active', t === tab);
-  });
-  if (tab === 'tg') renderHudTelegramUI();
-}
-function openHudSubTab(tab) { expandHud(); switchHudSubTab(tab); }
-function onBotBadgeClick(ev) {
-  if (ev) ev.stopPropagation();
-  if (BOT_PERSONAS[activePersona]) switchBackToJarvis(ev);
-  else sysAct('control-app');
-}
+    const cx = w / 2;
+    const cy = h / 2;
+    const t = ts * 0.004;
 
-function onPillCenterClick() {
-  if (Date.now() < tgBannerUntil) openHudSubTab('tg');
-  else expandHud();
-}
+    // Outer Halo Pulse
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 33 + Math.sin(t) * 1.5, 0, Math.PI * 2);
+    ctx.strokeStyle = col + '55';
+    ctx.lineWidth = 2;
+    ctx.stroke();
 
-async function startFocusHud(minutes, mode, label) {
-  const goal = document.getElementById('hudFocusGoalInp').value.trim() || 'Deep Study';
-  await fetch('http://127.0.0.1:17780/api/focus', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'start', minutes, mode, label, goal, blockDistractions: true, blockNotifications: true })
-  });
-}
-async function controlFocusHud(action) {
-  await fetch('http://127.0.0.1:17780/api/focus', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action, extraMinutes: 5 })
-  });
-}
+    // Head Core Visor
+    const grad = ctx.createRadialGradient(cx, cy - 6, 4, cx, cy, 32);
+    grad.addColorStop(0, '#111C38');
+    grad.addColorStop(1, '#040814');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 30, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
 
-async function sendTgFromHud(useDesktop = false) {
-  const msg = document.getElementById('hudTgMsg').value.trim();
-  if (!msg) return;
-  document.getElementById('hudTgMsg').value = '';
-  const res = await fetch('http://127.0.0.1:17780/api/telegram', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ recipient: selectedTgThreadId, message: msg, useDesktop })
-  });
-  const d = await res.json();
-  if (d.threads) { tgThreads = d.threads; renderHudTelegramUI(); }
-}
-async function jarvisAutoReplyTgHud() {
-  const msg = document.getElementById('hudTgMsg').value.trim();
-  document.getElementById('hudTgMsg').value = '';
-  const res = await fetch('http://127.0.0.1:17780/api/telegram_ai_reply', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ threadId: selectedTgThreadId, instruction: msg })
-  });
-  const d = await res.json();
-  if (d.threads) { tgThreads = d.threads; renderHudTelegramUI(); }
-}
+    const gx = lookCurr.x * 5.5;
+    const gy = lookCurr.y * 4.2;
+    const lx = cx - 10 + gx;
+    const rx = cx + 10 + gx;
+    const ey = cy - 3 + gy;
 
-function pokeAvatar(ev) {
-  if (ev) ev.stopPropagation();
-  const now = Date.now();
-  pokeTimestamps = pokeTimestamps.filter(t => now - t < 3200);
-  pokeTimestamps.push(now);
-  pokeRecoil = 1.0;
-  if (pokeTimestamps.length >= 4) {
-    dizzyUntil = now + 4200;
-    pokeTimestamps = [];
-  }
-}
+    ctx.fillStyle = col;
+    ctx.strokeStyle = col;
+    ctx.shadowColor = col;
+    ctx.shadowBlur = 10;
+    ctx.lineCap = 'round';
 
-function cycleSentinelSkin() {
-  activePersona = 'jarvis';
-  skinIdx = (skinIdx + 1) % SENTINEL_SKINS.length;
-  avatarSkin = SENTINEL_SKINS[skinIdx].id;
-  document.getElementById('skinNameLbl').textContent = SENTINEL_SKINS[skinIdx].name;
-  ipcRenderer.invoke('save-ui-settings', { avatarSkin });
-}
+    const blink = (Math.sin(ts * 0.0018) > 0.985) && !['wink', 'sleepy', 'cool', 'surprised'].includes(expr);
 
-function applyUiSettings(s) {
-  if (!s) return;
-  if (s.hudOpacity !== undefined) document.documentElement.style.setProperty('--hud-opacity', String(s.hudOpacity));
-  if (s.glowIntensity !== undefined) document.documentElement.style.setProperty('--glow-alpha', String(s.glowIntensity));
-  if (s.vinylSpeed !== undefined) document.documentElement.style.setProperty('--vinyl-speed', s.vinylSpeed + 's');
-  if (s.pillRadius !== undefined) document.documentElement.style.setProperty('--pill-radius', s.pillRadius + 'px');
-  if (s.pillHeight !== undefined) document.documentElement.style.setProperty('--pill-height', s.pillHeight + 'px');
-  if (s.lyricFontSize !== undefined) document.documentElement.style.setProperty('--lyric-size', s.lyricFontSize + 'px');
-  if (s.borderWidth !== undefined) document.documentElement.style.setProperty('--border-w', s.borderWidth + 'px');
-  if (s.eyeColor !== undefined) customEyeColor = s.eyeColor;
-  if (s.avatarSkin) {
-    avatarSkin = s.avatarSkin;
-    const found = SENTINEL_SKINS.findIndex(k => k.id === avatarSkin);
-    if (found >= 0) { skinIdx = found; document.getElementById('skinNameLbl').textContent = SENTINEL_SKINS[found].name; }
-  }
-  if (s.floatingNotes !== undefined) floatingNotesEnabled = Boolean(s.floatingNotes);
-  lastTargetWidth = 0;
-  updateDynamicIslandElasticWidth();
-}
-ipcRenderer.invoke('get-ui-settings').then(applyUiSettings);
-ipcRenderer.on('ui-settings-update', (_ev, s) => applyUiSettings(s));
-ipcRenderer.on('expand-hud', () => expandHud());
+    if (blink) {
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(lx - 5, ey); ctx.lineTo(lx + 5, ey);
+      ctx.moveTo(rx - 5, ey); ctx.lineTo(rx + 5, ey);
+      ctx.stroke();
+    } else if (expr === 'happy' || expr === 'celebrating') {
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(lx, ey + 2, 5.2, Math.PI, 0, false);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(rx, ey + 2, 5.2, Math.PI, 0, false);
+      ctx.stroke();
+    } else if (expr === 'wink') {
+      ctx.beginPath(); ctx.arc(lx, ey, 4.4, 0, Math.PI * 2); ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(rx, ey + 1, 5, Math.PI, 0, false); ctx.stroke();
+    } else if (expr === 'love') {
+      const drawHeart = (hx, hy, s) => {
+        ctx.beginPath();
+        ctx.moveTo(hx, hy + s * 0.6);
+        ctx.bezierCurveTo(hx - s, hy - s * 0.4, hx - s * 0.5, hy - s * 1.1, hx, hy - s * 0.4);
+        ctx.bezierCurveTo(hx + s * 0.5, hy - s * 1.1, hx + s, hy - s * 0.4, hx, hy + s * 0.6);
+        ctx.fill();
+      };
+      drawHeart(lx, ey, 6.2);
+      drawHeart(rx, ey, 6.2);
+    } else if (expr === 'cool') {
+      ctx.fillStyle = col;
+      ctx.fillRect(lx - 8, ey - 4, 14, 8);
+      ctx.fillRect(rx - 6, ey - 4, 14, 8);
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.moveTo(lx + 6, ey - 2); ctx.lineTo(rx - 6, ey - 2); ctx.stroke();
+    } else if (expr === 'angry' || expr === 'focused') {
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(lx - 6, ey - 3); ctx.lineTo(lx + 5, ey + 1);
+      ctx.moveTo(rx + 6, ey - 3); ctx.lineTo(rx - 5, ey + 1);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(lx, ey + 2, 3.3, 0, Math.PI * 2);
+      ctx.arc(rx, ey + 2, 3.3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (expr === 'surprised') {
+      ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.arc(lx, ey, 5.5, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(rx, ey, 5.5, 0, Math.PI * 2); ctx.stroke();
+    } else if (expr === 'sleepy') {
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(lx, ey - 1, 5, 0, Math.PI, false);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(rx, ey - 1, 5, 0, Math.PI, false);
+      ctx.stroke();
+    } else if (expr === 'sad') {
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(lx - 5, ey + 1); ctx.lineTo(lx + 4, ey - 2);
+      ctx.moveTo(rx + 5, ey + 1); ctx.lineTo(rx - 4, ey - 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(lx, ey + 3, 3.4, 0, Math.PI * 2);
+      ctx.arc(rx, ey + 3, 3.4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (expr === 'confused' || expr === 'thinking') {
+      ctx.beginPath(); ctx.arc(lx, ey + 1, 3.6, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(rx, ey - 1.5, 5.1, 0, Math.PI * 2); ctx.fill();
+    } else if (expr === 'dizzy') {
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.arc(lx, ey, 5, t * 2, t * 2 + 4.5); ctx.stroke();
+      ctx.beginPath(); ctx.arc(rx, ey, 5, -t * 2, -t * 2 + 4.5); ctx.stroke();
+    } else {
+      // neutral, excited, listening, speaking
+      const r = expr === 'excited' ? 5.2 + Math.sin(t * 3) * 0.8 : 4.4;
+      ctx.beginPath(); ctx.arc(lx, ey, r, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(rx, ey, r, 0, Math.PI * 2); ctx.fill();
+    }
 
-let lastTargetWidth = 480;
-function updateDynamicIslandElasticWidth() {
-  if (hudStage === 'expanded') return;
-  const shell = document.getElementById('shell');
-  const titleEl = document.getElementById('pillTitle');
-  const measurer = document.getElementById('textMeasurer');
-  const leftCluster = document.getElementById('pillLeftCluster');
-  const rightCluster = document.getElementById('pillRightCluster');
-  if (!shell || !titleEl || !measurer) return;
-
-  const rawTxt = (titleEl.textContent || 'J.A.R.V.I.S.').trim();
-  let baseFontPx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lyric-size')) || 13.5;
-  if (rawTxt.length > 75) baseFontPx = Math.max(11.0, baseFontPx - 2.0);
-  else if (rawTxt.length > 55) baseFontPx = Math.max(11.8, baseFontPx - 1.2);
-  titleEl.style.fontSize = baseFontPx + 'px';
-  measurer.style.fontSize = baseFontPx + 'px';
-
-  measurer.textContent = rawTxt;
-  const textPx = Math.min(760, Math.ceil(measurer.getBoundingClientRect().width));
-  const leftPx = leftCluster ? leftCluster.offsetWidth : 110;
-  const rightPx = rightCluster ? rightCluster.offsetWidth : 190;
-
-  const minW = hudStage === 'peek' ? 740 : 420;
-  const viewportW = Math.max(360, (window.innerWidth || WIN_FALLBACK_W) - 14);
-  const idealWidth = Math.max(Math.min(minW, viewportW), Math.min(1410, viewportW, leftPx + rightPx + textPx + 88));
-  const titleSpace = Math.max(90, idealWidth - leftPx - rightPx - 46);
-  titleEl.style.maxWidth = titleSpace + 'px';
-  if (Math.abs(idealWidth - lastTargetWidth) > 4) {
-    lastTargetWidth = idealWidth;
-    shell.style.width = idealWidth + 'px';
-  }
-}
-
-var WIN_FALLBACK_W = 1440;
-window.addEventListener('resize', () => {
-  lastTargetWidth = 0;
-  if (hudStage !== 'expanded') updateDynamicIslandElasticWidth();
-});
-
-async function relinkSpotifyNow() { await ipcRenderer.invoke('relink-spotify'); }
-
-function downsampleTo16kHz(float32Buffer, inputSampleRate) {
-  if (inputSampleRate === 16000) return float32Buffer;
-  const ratio = inputSampleRate / 16000;
-  const newLength = Math.round(float32Buffer.length / ratio);
-  const result = new Float32Array(newLength);
-  for (let i = 0; i < newLength; i++) {
-    result[i] = float32Buffer[Math.min(float32Buffer.length - 1, Math.floor(i * ratio))];
-  }
-  return result;
-}
-
-async function initDirectWebAudioMic() {
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
-    });
-    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const nativeRate = audioCtx.sampleRate || 48000;
-    const source = audioCtx.createMediaStreamSource(stream);
-    const processor = audioCtx.createScriptProcessor(4096, 1, 1);
-    let phraseChunks = [], preRoll = [], speaking = false, silenceCount = 0, ambientFloor = 0.006;
-
-    processor.onaudioprocess = (e) => {
-      if (isJarvisSpeaking || Date.now() < speechCooldownUntil) {
-        phraseChunks = []; preRoll = []; speaking = false; silenceCount = 0;
-        return;
+    // Mouth / Equalizer
+    const my = cy + 12 + gy * 0.5;
+    if (expr === 'speaking') {
+      for (let i = -2; i <= 2; i++) {
+        const bh = 3 + Math.abs(Math.sin(t * 4.2 + i * 1.1)) * 8;
+        ctx.fillRect(cx + i * 5 - 1.5 + gx * 0.4, my - bh / 2, 3, bh);
       }
+    } else if (expr === 'listening') {
+      const pulse = 4 + Math.min(9, liveMicRms * 85 + Math.abs(Math.sin(t * 3)) * 3);
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(cx + gx * 0.4, my, pulse * 0.45, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (['happy', 'excited', 'love', 'cool', 'wink', 'celebrating'].includes(expr)) {
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(cx + gx * 0.4, my - 2, 7, 0.15 * Math.PI, 0.85 * Math.PI, false);
+      ctx.stroke();
+    } else if (expr === 'sad') {
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(cx + gx * 0.4, my + 5, 6, 1.15 * Math.PI, 1.85 * Math.PI, false);
+      ctx.stroke();
+    } else if (expr === 'surprised') {
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.arc(cx + gx * 0.4, my, 3.8, 0, Math.PI * 2); ctx.stroke();
+    } else {
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 6 + gx * 0.4, my);
+      ctx.lineTo(cx + 6 + gx * 0.4, my);
+      ctx.stroke();
+    }
 
-      const rawInput = e.inputBuffer.getChannelData(0);
-      const input16k = downsampleTo16kHz(rawInput, nativeRate);
+    ctx.restore();
+    const dot = document.getElementById('exprBadgeDot');
+    if (dot && exprMeta) dot.textContent = exprMeta.icon;
+    requestAnimationFrame(drawAvatar);
+  }
+  requestAnimationFrame(drawAvatar);
 
-      let sum = 0;
-      for (let i = 0; i < input16k.length; i++) sum += input16k[i] * input16k[i];
-      const rms = Math.sqrt(sum / input16k.length);
-      micPeak = Math.min(1.0, rms * 24.0);
-      const bar = document.getElementById('micLevelBar');
-      if (bar) bar.style.width = Math.round(micPeak * 100) + '%';
+  // ==================== EXPRESSION GRID & POKE ====================
+  function renderExpressionGrid() {
+    const grid = document.getElementById('hudExprGrid');
+    grid.innerHTML = EXPRESSION_LIST.map(e => `
+      <button class="expr-card ${wsState.expression === e.id ? 'active' : ''}" data-expr="${e.id}" title="${e.label}">
+        <span class="ei">${e.icon}</span>
+        <span>${e.label}</span>
+      </button>
+    `).join('');
+    grid.querySelectorAll('.expr-card').forEach(btn => {
+      btn.onclick = async () => {
+        const id = btn.dataset.expr;
+        wsState.expression = id;
+        renderExpressionGrid();
+        await fetch(API + '/api/expression', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expression: id, durationSec: 45 })
+        }).catch(() => {});
+      };
+    });
+  }
+  renderExpressionGrid();
 
-      if (!speaking) ambientFloor = Math.max(0.005, Math.min(0.025, ambientFloor * 0.95 + rms * 0.05));
-      const startThreshold = Math.max(0.014, ambientFloor * 1.75);
-      const stopThreshold  = Math.max(0.010, ambientFloor * 1.3);
+  document.getElementById('avatarOrbBtn').onclick = () => {
+    pokeCount++;
+    if (pokeCount >= 4) {
+      dizzyUntil = Date.now() + 4000;
+      pokeCount = 0;
+      setStatusToast('Whoa, sir — gyroscopes spinning!');
+      return;
+    }
+    const idx = EXPRESSION_LIST.findIndex(e => e.id === (wsState.expression || 'neutral'));
+    const next = EXPRESSION_LIST[(idx + 1) % EXPRESSION_LIST.length];
+    wsState.expression = next.id;
+    renderExpressionGrid();
+    fetch(API + '/api/expression', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expression: next.id, durationSec: 30 })
+    }).catch(() => {});
+  };
 
-      if (rms > startThreshold) {
-        if (!speaking) { speaking = true; phraseChunks = [...preRoll]; }
-        phraseChunks.push(input16k);
-        silenceCount = 0;
-        if (phraseChunks.length >= 42) { shipAudioPhrase(phraseChunks); phraseChunks = []; speaking = false; }
-      } else {
-        if (speaking) {
-          phraseChunks.push(input16k);
-          if (rms < stopThreshold) silenceCount++;
-          if (silenceCount >= 5) {
-            speaking = false; silenceCount = 0;
-            if (phraseChunks.length >= 3) shipAudioPhrase(phraseChunks);
-            phraseChunks = [];
-          }
-        } else {
-          preRoll.push(input16k);
-          if (preRoll.length > 4) preRoll.shift();
+  // ==================== EXPAND / TABS / CHAT ====================
+  function setExpanded(flag, pane) {
+    isExpanded = Boolean(flag);
+    islandShell.classList.toggle('expanded', isExpanded);
+    document.getElementById('drawerToggleBtn').textContent = isExpanded ? '▴' : '▾';
+    if (pane) switchDeckPane(pane);
+    if (isExpanded && activePane === 'comms') {
+      loadMainSessionHistory();
+      setTimeout(() => document.getElementById('hudChatInput').focus(), 60);
+    }
+  }
+
+  function switchDeckPane(pane) {
+    activePane = pane;
+    document.querySelectorAll('.deck-tab').forEach(b => b.classList.toggle('active', b.dataset.pane === pane));
+    document.querySelectorAll('.deck-pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + pane));
+    if (pane === 'telegram') renderHudTelegram();
+    if (pane === 'expressions') fetchTelemetryMini();
+  }
+
+  document.getElementById('islandExpandArea').onclick = () => setExpanded(!isExpanded);
+  document.getElementById('drawerToggleBtn').onclick = () => setExpanded(!isExpanded);
+  document.querySelectorAll('.deck-tab').forEach(btn => {
+    btn.onclick = () => switchDeckPane(btn.dataset.pane);
+  });
+
+  function setStatusToast(txt) {
+    const clean = String(txt || '').replace(/\s+/g, ' ').trim();
+    if (clean) document.getElementById('statusToast').textContent = clean;
+  }
+
+  function escapeHtml(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function renderChatFeed(turns) {
+    const feed = document.getElementById('hudChatFeed');
+    const items = Array.isArray(turns) ? turns : [];
+    const sig = items.map(t => (t.role || '') + ':' + (t.text || '').slice(0, 40)).join('|');
+    if (sig === renderedChatSig && items.length > 0) return;
+    renderedChatSig = sig;
+    if (!items.length) {
+      feed.innerHTML = `<div style="color:var(--text-muted);font-size:12px;margin:auto;text-align:center;">
+        Ready for voice or text commands, sir.<br/>Click <b>🎤 Speak</b> (or press <b>F9</b>) to talk directly to J.A.R.V.I.S.
+      </div>`;
+      return;
+    }
+    feed.innerHTML = items.map((m, idx) => {
+      const isUser = m.role === 'user';
+      return `<div class="chat-msg ${isUser ? 'user' : 'jarvis'}">
+        <div class="chat-msg-meta">
+          <span>${isUser ? 'YOU' : 'J.A.R.V.I.S.'}</span>
+          ${!isUser ? `<span>
+            <button class="mini-act-btn" data-speak="${idx}" title="Speak aloud">🔊</button>
+            <button class="mini-act-btn" data-copy="${idx}" title="Copy">📋</button>
+          </span>` : ''}
+        </div>
+        <div>${escapeHtml(m.text || '')}</div>
+      </div>`;
+    }).join('');
+    feed.scrollTop = feed.scrollHeight;
+
+    feed.querySelectorAll('[data-speak]').forEach(b => {
+      b.onclick = () => {
+        const msg = items[Number(b.dataset.speak)];
+        if (msg && msg.text) {
+          fetch(API + '/api/voice/speak', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: msg.text })
+          }).catch(() => {});
         }
+      };
+    });
+    feed.querySelectorAll('[data-copy]').forEach(b => {
+      b.onclick = () => {
+        const msg = items[Number(b.dataset.copy)];
+        if (msg && msg.text && navigator.clipboard) navigator.clipboard.writeText(msg.text);
+      };
+    });
+  }
+
+  async function loadMainSessionHistory() {
+    if (Array.isArray(wsState.chatHistory) && wsState.chatHistory.length > 0) {
+      renderChatFeed(wsState.chatHistory);
+      return;
+    }
+    renderChatFeed([]);
+  }
+
+  async function sendHudChat(rawText) {
+    const inp = document.getElementById('hudChatInput');
+    const cmd = String(rawText !== undefined ? rawText : inp.value).trim();
+    if (!cmd) return;
+    if (rawText === undefined) inp.value = '';
+    const speak = document.getElementById('hudAutoSpeakChk').checked;
+
+    wsState.chatHistory = [...(wsState.chatHistory || []), { role: 'user', text: cmd }];
+    renderedChatSig = '';
+    renderChatFeed(wsState.chatHistory);
+    setStatusToast('Thinking...');
+
+    try {
+      const r = await fetch(API + '/api/chat_sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command: cmd, sessionId: 'main', speak })
+      }).then(x => x.json());
+      if (r && r.reply) {
+        wsState.chatHistory = [...(wsState.chatHistory || []), { role: 'jarvis', text: r.reply }];
+        renderedChatSig = '';
+        renderChatFeed(wsState.chatHistory);
+        setStatusToast(r.reply);
+      }
+    } catch {
+      setStatusToast('Core server reconnecting...');
+    }
+  }
+
+  document.getElementById('hudSendBtn').onclick = () => sendHudChat();
+  document.getElementById('hudChatInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') sendHudChat();
+  });
+  document.querySelectorAll('.chip').forEach(c => {
+    c.onclick = () => sendHudChat(c.dataset.cmd);
+  });
+
+  // ==================== TELEGRAM MUTE-AWARE MINI DECK ====================
+  function renderHudTelegram() {
+    const threads = Array.isArray(wsState.telegramThreads) ? wsState.telegramThreads : [];
+    const filtered = threads.filter(t => {
+      if (tgFilter === 'unmuted') return !t.muted;
+      if (tgFilter === 'unread') return Number(t.unread || 0) > 0 && !t.muted;
+      return true;
+    });
+    const listEl = document.getElementById('hudTgList');
+    if (!filtered.length) {
+      listEl.innerHTML = `<div style="color:var(--text-muted);font-size:11.5px;padding:12px;text-align:center;">No chats in this view.</div>`;
+    } else {
+      listEl.innerHTML = filtered.slice(0, 40).map(t => {
+        const cid = String(t.chat_id || t.id);
+        const active = cid === activeTgThreadId;
+        const unread = Number(t.unread || 0);
+        return `<div class="tg-item ${active ? 'active' : ''} ${t.muted ? 'is-muted' : ''}" data-cid="${escapeHtml(cid)}">
+          <div class="tg-item-name">${t.muted ? '🔕 ' : ''}${escapeHtml(t.name || 'Chat')}</div>
+          ${unread > 0 ? `<span style="font-size:10px;padding:1px 6px;border-radius:99px;background:${t.muted ? 'rgba(148,163,184,0.2)' : 'rgba(56,189,248,0.25)'};">${unread}</span>` : ''}
+          <button class="tg-mute-btn" data-mutecid="${escapeHtml(cid)}" title="${t.muted ? 'Unmute chat' : 'Mute chat'}">${t.muted ? '🔕' : '🔔'}</button>
+        </div>`;
+      }).join('');
+    }
+
+    listEl.querySelectorAll('.tg-item').forEach(row => {
+      row.onclick = (ev) => {
+        if (ev.target.closest('.tg-mute-btn')) return;
+        activeTgThreadId = row.dataset.cid;
+        renderHudTelegram();
+      };
+    });
+    listEl.querySelectorAll('.tg-mute-btn').forEach(btn => {
+      btn.onclick = async (ev) => {
+        ev.stopPropagation();
+        const cid = btn.dataset.mutecid;
+        const r = await fetch(API + '/api/telegram/mute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ threadId: cid })
+        }).then(x => x.json()).catch(() => null);
+        if (r && Array.isArray(r.threads)) {
+          wsState.telegramThreads = r.threads;
+          renderHudTelegram();
+        }
+      };
+    });
+
+    const cur = threads.find(t => String(t.chat_id || t.id) === activeTgThreadId);
+    const muteBtn = document.getElementById('hudTgMuteActiveBtn');
+    const msgsEl = document.getElementById('hudTgMsgs');
+    if (!cur) {
+      muteBtn.style.display = 'none';
+      return;
+    }
+    document.getElementById('hudTgActiveTitle').textContent = (cur.muted ? '🔕 ' : '') + cur.name;
+    muteBtn.style.display = 'inline-flex';
+    muteBtn.textContent = cur.muted ? '🔔 Unmute' : '🔕 Mute';
+    muteBtn.onclick = async () => {
+      const r = await fetch(API + '/api/telegram/mute', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ threadId: activeTgThreadId })
+      }).then(x => x.json()).catch(() => null);
+      if (r && Array.isArray(r.threads)) {
+        wsState.telegramThreads = r.threads;
+        renderHudTelegram();
       }
     };
-    source.connect(processor);
-    processor.connect(audioCtx.destination);
-  } catch {}
-}
 
-async function shipAudioPhrase(chunks) {
-  if (isJarvisSpeaking || Date.now() < speechCooldownUntil) return;
-  let totalLen = 0; chunks.forEach(c => { totalLen += c.length; });
-  const merged = new Float32Array(totalLen);
-  let offset = 0; chunks.forEach(c => { merged.set(c, offset); offset += c.length; });
-  const b64 = Buffer.from(new Uint8Array(merged.buffer)).toString('base64');
-  try {
-    await fetch('http://127.0.0.1:17780/api/audio_phrase', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pcm_b64: b64, force_execute: conversationMode })
-    });
-  } catch {}
-}
-initDirectWebAudioMic();
-
-async function toggleConversationMode() {
-  const nextVal = !conversationMode;
-  conversationMode = nextVal;
-  updateConvButtons();
-  try {
-    const res = await fetch('http://127.0.0.1:17780/api/conversation_mode', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enable: nextVal })
-    });
-    const d = await res.json();
-    conversationMode = Boolean(d.conversationMode);
-    updateConvButtons();
-    lastPillRenderedString = '';
-    updateDynamicPillText();
-  } catch {}
-}
-
-function updateConvButtons() {
-  const b1 = document.getElementById('pillListenTxt');
-  const b2 = document.getElementById('btnListenText');
-  const btn1 = document.getElementById('pillListenBtn');
-  const btn2 = document.getElementById('btnVoiceListen');
-  if (b1) b1.textContent = conversationMode ? 'Talk: ON' : 'Talk: OFF';
-  if (b2) b2.textContent = conversationMode ? 'Talk Mode: ON (Speak Freely)' : 'Talk Mode: OFF (F8)';
-  if (btn1) btn1.classList.toggle('active', conversationMode);
-  if (btn2) btn2.classList.toggle('active', conversationMode);
-}
-ipcRenderer.on('f8-pressed', () => toggleConversationMode());
-
-function onVolCommit(val) { ipcRenderer.send('media-control', { action: 'volume', value: Number(val) }); }
-function adjustLyricOffset(delta) { lyricLeadOffsetSec = Math.round((lyricLeadOffsetSec + delta) * 100) / 100; }
-
-function getInterpolatedSongPosition() {
-  const sp = spotifyState;
-  if (!sp || !sp.active) return 0;
-  if (!sp.playing) return sp.position || 0;
-  const elapsed = Math.max(0, (Date.now() - (sp.updatedAtMs || Date.now())) / 1000.0);
-  return Math.min(sp.duration || 300, (sp.position || 0) + elapsed);
-}
-
-let lastPlayStateForWidth = false;
-function updateRealTimeLyricsTick() {
-  const sp = spotifyState;
-  if (sp && sp.active && sp.playing) lastPlayingTrueTs = Date.now();
-  const isPlayingSmooth = Boolean(sp && sp.active && (sp.playing || (Date.now() - lastPlayingTrueTs < 1500)));
-
-  const pillDisc = document.getElementById('pillCover');
-  pillDisc.classList.toggle('collapsed-disc', !isPlayingSmooth);
-  pillDisc.classList.toggle('spinning', Boolean(sp && sp.playing));
-
-  const eqW = document.getElementById('eqWrap');
-  eqW.style.display = isPlayingSmooth ? 'flex' : 'none';
-
-  if (isPlayingSmooth !== lastPlayStateForWidth) {
-    lastPlayStateForWidth = isPlayingSmooth;
-    lastTargetWidth = 0;
-    setTimeout(updateDynamicIslandElasticWidth, 50);
+    const msgs = Array.isArray(cur.messages) ? cur.messages.slice(-18) : [];
+    msgsEl.innerHTML = msgs.length ? msgs.map(m => `
+      <div class="chat-msg ${m.direction === 'out' ? 'user' : 'jarvis'}" style="padding:6px 10px;font-size:12px;">
+        <div style="font-size:9.5px;color:var(--text-muted);">${escapeHtml(m.from || '')} • ${escapeHtml(m.ts || '')}</div>
+        <div>${escapeHtml(m.text || '')}</div>
+      </div>
+    `).join('') : `<div style="color:var(--text-muted);font-size:12px;margin:auto;">Open Full View to load complete history.</div>`;
+    msgsEl.scrollTop = msgsEl.scrollHeight;
   }
 
-  if (!sp || !sp.active) { updateDynamicPillText(); return; }
-  const livePos = getInterpolatedSongPosition();
-  if (hudStage === 'expanded') {
-    document.getElementById('curTime').textContent = fmtSec(livePos);
-    const sc = document.getElementById('scrubber');
-    if (document.activeElement !== sc && sp.duration > 0) { sc.max = sp.duration; sc.value = livePos; }
-  }
-
-  const lines = sp.lyrics || [];
-  let activeIdx = -1, activeTxt = '';
-  if (lines.length > 0) {
-    const targetTime = livePos + lyricLeadOffsetSec;
-    for (let i = 0; i < lines.length; i++) {
-      if (targetTime >= lines[i].time) activeIdx = i;
-      else break;
-    }
-    if (activeIdx >= 0) activeTxt = lines[activeIdx].text;
-  }
-  sp.currentLyric = activeTxt;
-
-  if (hudStage === 'expanded' && lines.length > 0 && activeIdx !== lastActiveLyricIdx) {
-    lastActiveLyricIdx = activeIdx;
-    lines.forEach((_, idx) => {
-      const el = document.getElementById('lyric_line_' + idx);
-      if (el) el.className = 'lyric-line' + (idx === activeIdx ? ' active' : '');
-    });
-    const activeEl = document.getElementById('lyric_line_' + activeIdx);
-    if (activeEl) activeEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }
-  updateDynamicPillText();
-}
-
-function toggleDynamicLyrics() {
-  dynamicLyricsMode = !dynamicLyricsMode;
-  const lbl = `Lyrics: ${dynamicLyricsMode ? 'ON' : 'OFF'}`;
-  document.getElementById('pillLyricsTxt').textContent = lbl;
-  document.getElementById('pillLyricsBtn').classList.toggle('active', dynamicLyricsMode);
-  lastPillRenderedString = '';
-  updateDynamicPillText();
-}
-
-function rebuildKaraokeDOM(sp) {
-  const box = document.getElementById('karaokeBox'); if (!box) return;
-  const trackKey = `${sp.artist}::${sp.track}::${(sp.lyrics || []).length}`;
-  if (trackKey === lastRenderedTrack) return;
-  lastRenderedTrack = trackKey; lastActiveLyricIdx = -2; box.innerHTML = '';
-  if (!sp.lyrics || sp.lyrics.length === 0) {
-    box.innerHTML = `<div class="lyric-line active" style="text-align:center;margin:auto 0;">${sp.track || 'Spotify Ready'}${sp.artist ? ' - ' + sp.artist : ''}</div>`;
-    return;
-  }
-  sp.lyrics.forEach((line, idx) => {
-    const div = document.createElement('div');
-    div.id = 'lyric_line_' + idx; div.className = 'lyric-line'; div.textContent = line.text;
-    div.onclick = () => mediaAct('seek', { position: line.time });
-    box.appendChild(div);
+  document.querySelectorAll('.tg-fbtn').forEach(b => {
+    b.onclick = () => {
+      tgFilter = b.dataset.tgf;
+      document.querySelectorAll('.tg-fbtn').forEach(x => x.classList.toggle('active', x === b));
+      renderHudTelegram();
+    };
   });
-}
 
-let lastPillRenderedString = '';
-function updateDynamicPillText() {
-  const pillTitle = document.getElementById('pillTitle');
-  const shell = document.getElementById('shell');
-  const sp = spotifyState;
-  const isPlayingSmooth = Boolean(sp && sp.active && (sp.playing || (Date.now() - lastPlayingTrueTs < 1500)));
+  document.getElementById('hudTgSendBtn').onclick = async () => {
+    const inp = document.getElementById('hudTgInput');
+    const text = inp.value.trim();
+    if (!activeTgThreadId || !text) return;
+    inp.value = '';
+    const r = await fetch(API + '/api/telegram_send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: activeTgThreadId, text })
+    }).then(x => x.json()).catch(() => null);
+    if (r && Array.isArray(r.threads)) {
+      wsState.telegramThreads = r.threads;
+      renderHudTelegram();
+    }
+  };
 
-  let nextStr = '', useLyricAnim = false;
-  if (Date.now() < tgBannerUntil && tgBannerText) {
-    nextStr = tgBannerText;
-    shell.classList.add('tg-alert');
-  } else {
-    shell.classList.remove('tg-alert');
-    if (jarvisStatusLine) {
-      nextStr = jarvisStatusLine;
-    } else if (isPlayingSmooth) {
-      if (dynamicLyricsMode && sp.currentLyric && sp.currentLyric.trim()) {
-        nextStr = sp.currentLyric.trim().replace(/^[\u266A\u266B\s]+/, '');
-        useLyricAnim = true;
+  document.getElementById('hudTgAiReplyBtn').onclick = async () => {
+    if (!activeTgThreadId) return;
+    setStatusToast('Drafting & sending AI Telegram reply...');
+    const r = await fetch(API + '/api/telegram_auto_reply', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: activeTgThreadId })
+    }).then(x => x.json()).catch(() => null);
+    if (r && r.reply) setStatusToast(r.reply);
+    if (r && Array.isArray(r.threads)) {
+      wsState.telegramThreads = r.threads;
+      renderHudTelegram();
+    }
+  };
+
+  document.getElementById('hudTgOpenFullBtn').onclick = () => ipc.send('open-control-app', 'telegram');
+
+  // ==================== FOCUS SHIELD & NEURAL AMBIENT AUDIO ====================
+  document.querySelectorAll('[data-fmin]').forEach(btn => {
+    btn.onclick = async () => {
+      const minutes = Number(btn.dataset.fmin);
+      const goal = document.getElementById('deckFocusGoal').value.trim() || 'Deep Work Session';
+      await fetch(API + '/api/focus', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'start', minutes, goal, blockNotifications: true })
+      }).catch(() => {});
+    };
+  });
+  document.getElementById('focusPauseBtn').onclick = () => {
+    fetch(API + '/api/focus', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: wsState.focus && wsState.focus.paused ? 'resume' : 'pause' })
+    }).catch(() => {});
+  };
+  document.getElementById('focusStopBtn').onclick = () => {
+    fetch(API + '/api/focus', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'stop' })
+    }).catch(() => {});
+  };
+
+  function stopAmbientAudio() {
+    ambNodes.forEach(n => { try { n.stop && n.stop(); n.disconnect && n.disconnect(); } catch {} });
+    ambNodes = [];
+  }
+
+  function startAmbientSoundscape(mode) {
+    stopAmbientAudio();
+    currentAmb = mode;
+    document.querySelectorAll('.amb-btn').forEach(b => b.classList.toggle('active', b.dataset.amb === mode));
+    document.getElementById('ambientStatusLbl').textContent = mode === 'off' ? 'Off' : mode.toUpperCase() + ' ACTIVE';
+    if (mode === 'off') return;
+
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!ambCtx) ambCtx = new Ctx();
+    if (ambCtx.state === 'suspended') ambCtx.resume();
+    ambGain = ambCtx.createGain();
+    ambGain.gain.value = (Number(document.getElementById('ambientVolSlider').value) || 35) / 300;
+    ambGain.connect(ambCtx.destination);
+
+    if (mode === 'brown' || mode === 'rain') {
+      const bufSize = ambCtx.sampleRate * 2;
+      const buf = ambCtx.createBuffer(1, bufSize, ambCtx.sampleRate);
+      const out = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < bufSize; i++) {
+        const white = Math.random() * 2 - 1;
+        out[i] = mode === 'brown' ? (last = (last + 0.02 * white) / 1.02) * 3.2 : white * 0.45;
+      }
+      const src = ambCtx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const filter = ambCtx.createBiquadFilter();
+      filter.type = mode === 'brown' ? 'lowpass' : 'bandpass';
+      filter.frequency.value = mode === 'brown' ? 420 : 1200;
+      src.connect(filter);
+      filter.connect(ambGain);
+      src.start();
+      ambNodes.push(src, filter);
+    } else {
+      const beat = mode === 'gamma' ? 40 : mode === 'beta' ? 14 : 10;
+      const base = 200;
+      const oscL = ambCtx.createOscillator();
+      const oscR = ambCtx.createOscillator();
+      const panL = ambCtx.createStereoPanner ? ambCtx.createStereoPanner() : null;
+      const panR = ambCtx.createStereoPanner ? ambCtx.createStereoPanner() : null;
+      oscL.frequency.value = base;
+      oscR.frequency.value = base + beat;
+      if (panL && panR) {
+        panL.pan.value = -0.8; panR.pan.value = 0.8;
+        oscL.connect(panL); panL.connect(ambGain);
+        oscR.connect(panR); panR.connect(ambGain);
       } else {
-        nextStr = `${sp.track || 'Unknown Track'}${sp.artist ? '  \u2022  ' + sp.artist : ''}`;
+        oscL.connect(ambGain); oscR.connect(ambGain);
+      }
+      oscL.start(); oscR.start();
+      ambNodes.push(oscL, oscR);
+    }
+  }
+
+  document.querySelectorAll('.amb-btn').forEach(b => {
+    b.onclick = () => startAmbientSoundscape(b.dataset.amb);
+  });
+  document.getElementById('ambientVolSlider').oninput = (e) => {
+    if (ambGain) ambGain.gain.value = Number(e.target.value) / 300;
+  };
+
+  // ==================== QUICK NOTES, REMINDERS & TELEMETRY ====================
+  document.getElementById('quickNoteBtn').onclick = async () => {
+    const inp = document.getElementById('quickNoteInp');
+    const content = inp.value.trim();
+    if (!content) return;
+    inp.value = '';
+    await fetch(API + '/api/notes', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'add', content, tags: ['hud'] })
+    }).catch(() => {});
+    setStatusToast('Saved note: "' + content.slice(0, 48) + '"');
+  };
+
+  document.getElementById('quickRemBtn').onclick = async () => {
+    const inp = document.getElementById('quickRemInp');
+    const text = inp.value.trim();
+    if (!text) return;
+    inp.value = '';
+    await fetch(API + '/api/reminders', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'add', text, inMinutes: 15 })
+    }).catch(() => {});
+    setStatusToast('Reminder set (+15m): "' + text.slice(0, 48) + '"');
+  };
+
+  async function fetchTelemetryMini() {
+    try {
+      const d = await fetch(API + '/api/system/telemetry').then(x => x.json());
+      if (d && d.ok) {
+        document.getElementById('telemetryMiniBar').textContent =
+          `CPU ${d.cpuPct}% • RAM ${d.ram.pct}% • DISK ${d.disk.pct}%`;
+      }
+    } catch {}
+  }
+
+  // ==================== BUTTONS & DND & NOTIFICATIONS ====================
+  document.getElementById('pttBtn').onclick = () => togglePushToTalk();
+  document.getElementById('deckMicBtn').onclick = () => togglePushToTalk();
+  document.getElementById('talkModeBtn').onclick = () => toggleHandsFreeMode();
+  document.getElementById('openStudioBtn').onclick = () => ipc.send('open-control-app');
+  document.getElementById('openFullAppBtn').onclick = () => ipc.send('open-control-app');
+  document.getElementById('stopVoiceBtn').onclick = () => fetch(API + '/api/stop_speaking', { method: 'POST' }).catch(() => {});
+  document.getElementById('tgBadgePill').onclick = () => setExpanded(true, 'telegram');
+  document.getElementById('focusBadgePill').onclick = () => setExpanded(true, 'focus');
+
+  document.getElementById('dndBtn').onclick = async () => {
+    const nextDnd = !Boolean(wsState.notificationsDnd || uiSettings.dndMode);
+    wsState.notificationsDnd = nextDnd;
+    uiSettings.dndMode = nextDnd;
+    syncDndButton();
+    if (nextDnd) notifBanner.classList.remove('show');
+    ipc.invoke('save-ui-settings', { dndMode: nextDnd }).catch(() => {});
+    await fetch(API + '/api/notifications/settings', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notifications_dnd: nextDnd })
+    }).catch(() => {});
+    setStatusToast(nextDnd ? 'Do Not Disturb ON — all notifications silenced.' : 'Notifications restored.');
+  };
+
+  function syncDndButton() {
+    const dnd = Boolean(wsState.notificationsDnd || uiSettings.dndMode);
+    const btn = document.getElementById('dndBtn');
+    btn.textContent = dnd ? '🔕' : '🔔';
+    btn.classList.toggle('dnd-active', dnd);
+  }
+
+  document.getElementById('notifCloseBtn').onclick = () => notifBanner.classList.remove('show');
+  document.getElementById('notifMuteChatBtn').onclick = async () => {
+    if (!activeNotifChatId) return;
+    await fetch(API + '/api/telegram/mute', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: activeNotifChatId, muted: true })
+    }).catch(() => {});
+    notifBanner.classList.remove('show');
+    setStatusToast('Chat muted — you will not be interrupted by it again.');
+  };
+  document.getElementById('notifSendBtn').onclick = async () => {
+    const inp = document.getElementById('notifReplyInp');
+    const txt = inp.value.trim();
+    if (!activeNotifChatId || !txt) return;
+    inp.value = '';
+    await fetch(API + '/api/telegram_send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: activeNotifChatId, text: txt })
+    }).catch(() => {});
+    notifBanner.classList.remove('show');
+  };
+  document.getElementById('notifAiBtn').onclick = async () => {
+    if (!activeNotifChatId) return;
+    notifBanner.classList.remove('show');
+    await fetch(API + '/api/telegram_auto_reply', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: activeNotifChatId })
+    }).catch(() => {});
+  };
+
+  // ==================== MEDIA & LYRICS ====================
+  document.querySelectorAll('[data-media]').forEach(btn => {
+    btn.onclick = () => ipc.send('media-control', { action: btn.dataset.media });
+  });
+  document.getElementById('deckVolSlider').oninput = (e) => {
+    ipc.send('media-control', { action: 'volume', value: Number(e.target.value) });
+  };
+  document.getElementById('relinkSpBtn').onclick = () => ipc.invoke('relink-spotify');
+
+  async function fetchSyncedLyrics(title, artist) {
+    const key = `${title}__${artist}`;
+    if (!title || key === lastLyricsKey) return;
+    lastLyricsKey = key;
+    lrcLines = [];
+    try {
+      const url = `https://lrclib.net/api/get?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}`;
+      const res = await fetch(url).then(x => x.json());
+      const synced = res && res.syncedLyrics ? res.syncedLyrics : '';
+      if (synced) {
+        lrcLines = synced.split('\n').map(line => {
+          const m = line.match(/^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$/);
+          return m ? { t: Number(m[1]) * 60 + Number(m[2]), text: m[3].trim() } : null;
+        }).filter(x => x && x.text);
+      }
+    } catch {}
+  }
+
+  function updateSpotifyUi(sp) {
+    spData = sp || {};
+    const playing = Boolean(spData.is_playing && spData.title);
+    const vinyl = document.getElementById('miniVinyl');
+    vinyl.classList.toggle('active', Boolean(spData.title));
+    vinyl.classList.toggle('playing', playing);
+    if (spData.cover_url) {
+      vinyl.style.backgroundImage = `url("${spData.cover_url}")`;
+      document.getElementById('deckArt').style.backgroundImage = `url("${spData.cover_url}")`;
+    }
+    document.getElementById('deckTrack').textContent = spData.title || 'No Track Playing';
+    document.getElementById('deckArtist').textContent = spData.artist || 'Spotify Standby';
+    document.getElementById('deckPlayBtn').textContent = playing ? '⏸ Pause' : '▶ Play';
+
+    if (playing) {
+      fetchSyncedLyrics(spData.title, spData.artist || '');
+      const pos = Number(spData.position || 0);
+      let activeLine = `${spData.title} — ${spData.artist || ''}`;
+      let activeIdx = -1;
+      for (let i = 0; i < lrcLines.length; i++) {
+        if (pos >= lrcLines[i].t) { activeLine = '♪ ' + lrcLines[i].text; activeIdx = i; }
+      }
+      document.getElementById('lyricOrTitle').textContent = activeLine;
+      if (lrcLines.length && activePane === 'music') {
+        const box = document.getElementById('deckLyricsBox');
+        box.innerHTML = lrcLines.map((l, i) => `<div class="lyric-line ${i === activeIdx ? 'active' : ''}">${escapeHtml(l.text)}</div>`).join('');
       }
     } else {
-      const botMeta = BOT_PERSONAS[activePersona];
-      if (botMeta) {
-        const pr = botProgressMap[activePersona];
-        nextStr = (pr && pr.busy) ? `${botMeta.name} // ${pr.stage} (${pr.pct}%)` : `${botMeta.name} // Online & Ready`;
-      } else {
-        nextStr = conversationMode ? 'Listening Freely \u2014 Speak Anytime' : 'J.A.R.V.I.S. // Standing By';
-      }
+      document.getElementById('lyricOrTitle').textContent = wsState.reply || 'All systems online and standing by, sir.';
     }
   }
 
-  if (nextStr !== lastPillRenderedString) {
-    lastPillRenderedString = nextStr;
-    if (useLyricAnim) pillTitle.innerHTML = `<span class="lyric-animated">${nextStr}</span>`;
-    else pillTitle.textContent = nextStr;
-    updateDynamicIslandElasticWidth();
-  }
-}
-
-function onIslandEnter() {
-  ipcRenderer.send('set-ignore-mouse', false);
-  clearTimeout(hoverTimer);
-  if (hudStage === 'compact') {
-    hoverTimer = setTimeout(() => {
-      if (hudStage === 'compact') {
-        hudStage = 'peek';
-        document.getElementById('shell').classList.add('peek');
-        lastTargetWidth = 0;
-        updateDynamicIslandElasticWidth();
-      }
-    }, 60);
-  }
-}
-
-function onIslandLeave() {
-  clearTimeout(hoverTimer);
-  hoverTimer = setTimeout(() => {
-    if (hudStage === 'peek') {
-      hudStage = 'compact';
-      document.getElementById('shell').classList.remove('peek');
-      lastTargetWidth = 0;
-      updateDynamicIslandElasticWidth();
-    }
-    if (hudStage !== 'expanded') {
-      ipcRenderer.send('set-ignore-mouse', true);
-    }
-  }, 75);
-}
-
-function expandHud() {
-  clearTimeout(hoverTimer);
-  hudStage = 'expanded';
-  const shell = document.getElementById('shell');
-  shell.style.width = '';
-  shell.classList.remove('peek');
-  shell.classList.add('expanded');
-  document.getElementById('compactWrap').classList.add('hidden');
-  const deck = document.getElementById('deckView');
-  deck.classList.remove('hidden');
-  deck.classList.add('flex');
-  ipcRenderer.send('set-ignore-mouse', false);
-}
-
-function collapseHud() {
-  clearTimeout(hoverTimer);
-  hudStage = 'compact';
-  const shell = document.getElementById('shell');
-  shell.classList.remove('expanded', 'peek');
-  const deck = document.getElementById('deckView');
-  deck.classList.add('hidden');
-  deck.classList.remove('flex');
-  document.getElementById('compactWrap').classList.remove('hidden');
-  lastTargetWidth = 0;
-  updateDynamicIslandElasticWidth();
-}
-
-function setupHiDPICanvas(id, logicalW, logicalH) {
-  const c = document.getElementById(id); if (!c) return null;
-  const dpr = window.devicePixelRatio || 2;
-  const targetW = Math.round(logicalW * dpr);
-  const targetH = Math.round(logicalH * dpr);
-  if (c.width !== targetW || c.height !== targetH) { c.width = targetW; c.height = targetH; }
-  const ctx = c.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return { ctx, w: logicalW, h: logicalH };
-}
-
-function updateAndDrawMelodies(ctx, cx, cy, scale, isDancing, accent) {
-  if (!floatingNotesEnabled) return;
-  if (isDancing && tick % 24 === 0 && melodyNotes.length < 5) {
-    const side = Math.random() > 0.5 ? 1 : -1;
-    melodyNotes.push({
-      x: cx + side * (30 + Math.random() * 12) * scale, y: cy + (5 - Math.random() * 14) * scale,
-      vx: side * 0.2 * scale, vy: -0.5 * scale,
-      sym: noteSymbols[Math.floor(Math.random() * noteSymbols.length)], alpha: 1.0, phase: Math.random() * Math.PI * 2,
-      color: Math.random() > 0.5 ? accent : '#E879F9'
-    });
-  }
-  for (let i = melodyNotes.length - 1; i >= 0; i--) {
-    const n = melodyNotes[i];
-    n.x += n.vx + Math.sin(tick * 0.08 + n.phase) * 0.2 * scale; n.y += n.vy; n.alpha -= 0.016;
-    if (n.alpha <= 0) { melodyNotes.splice(i, 1); continue; }
-    ctx.save(); ctx.globalAlpha = Math.max(0, n.alpha);
-    ctx.font = `bold ${Math.max(9, Math.round(13 * scale))}px 'Segoe UI', sans-serif`;
-    ctx.fillStyle = n.color; ctx.fillText(n.sym, n.x, n.y); ctx.restore();
-  }
-}
-
-function drawSentinelAccessory(ctx, skin, scale, vx, vy, eyeY, accent) {
-  ctx.save();
-  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-  if (skin === 'stark_mk85') {
-    ctx.fillStyle = '#FACC15'; ctx.strokeStyle = '#EF4444'; ctx.lineWidth = 2.2 * scale;
-    ctx.beginPath(); ctx.moveTo(-22 * scale, -44 * scale); ctx.lineTo(22 * scale, -44 * scale); ctx.lineTo(12 * scale, -20 * scale); ctx.lineTo(0, -16 * scale); ctx.lineTo(-12 * scale, -20 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#00F0FF'; ctx.beginPath(); ctx.arc(0, -32 * scale, 4.5 * scale, 0, Math.PI * 2); ctx.fill();
-  } else if (skin === 'samurai') {
-    ctx.fillStyle = '#991B1B'; ctx.strokeStyle = '#FACC15'; ctx.lineWidth = 2.2 * scale;
-    ctx.beginPath(); ctx.moveTo(-44 * scale, -34 * scale); ctx.quadraticCurveTo(0, -56 * scale, 44 * scale, -34 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#FACC15';
-    ctx.beginPath(); ctx.moveTo(0, -44 * scale); ctx.lineTo(-38 * scale, -78 * scale); ctx.lineTo(-12 * scale, -48 * scale); ctx.closePath(); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(0, -44 * scale); ctx.lineTo(38 * scale, -78 * scale); ctx.lineTo(12 * scale, -48 * scale); ctx.closePath(); ctx.fill();
-  } else if (skin === 'ninja') {
-    ctx.fillStyle = '#1E1B4B'; ctx.strokeStyle = '#A855F7'; ctx.lineWidth = 2 * scale;
-    ctx.beginPath(); ctx.roundRect(-42 * scale, -38 * scale, 84 * scale, 12 * scale, 5 * scale); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#E2E8F0'; ctx.beginPath(); ctx.roundRect(-16 * scale, -36 * scale, 32 * scale, 8 * scale, 3 * scale); ctx.fill();
-  } else if (skin === 'crown') {
-    ctx.fillStyle = '#FACC15'; ctx.strokeStyle = '#FEF08A'; ctx.lineWidth = 2 * scale;
-    ctx.beginPath(); ctx.moveTo(-32 * scale, -44 * scale); ctx.lineTo(-38 * scale, -74 * scale); ctx.lineTo(-16 * scale, -56 * scale); ctx.lineTo(0, -82 * scale); ctx.lineTo(16 * scale, -56 * scale); ctx.lineTo(38 * scale, -74 * scale); ctx.lineTo(32 * scale, -44 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
-  } else if (skin === 'dj') {
-    ctx.strokeStyle = '#EC4899'; ctx.lineWidth = 5 * scale;
-    ctx.beginPath(); ctx.arc(0, 0, 50 * scale, Math.PI * 1.08, Math.PI * 1.92); ctx.stroke();
-    [-1, 1].forEach(s => { ctx.fillStyle = '#0F172A'; ctx.strokeStyle = '#22D3EE'; ctx.lineWidth = 2.2 * scale; ctx.beginPath(); ctx.roundRect(s * 46 * scale - 8 * scale, -18 * scale, 16 * scale, 36 * scale, 7 * scale); ctx.fill(); ctx.stroke(); });
-  } else if (skin === 'wizard') {
-    ctx.fillStyle = '#2E1065'; ctx.strokeStyle = '#C084FC'; ctx.lineWidth = 2.2 * scale;
-    ctx.beginPath(); ctx.ellipse(0, -44 * scale, 48 * scale, 10 * scale, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(-28 * scale, -45 * scale); ctx.quadraticCurveTo(0, -90 * scale, 14 * scale, -92 * scale); ctx.lineTo(28 * scale, -45 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
-  } else if (skin === 'astronaut') {
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)'; ctx.lineWidth = 2.5 * scale;
-    ctx.beginPath(); ctx.arc(0, 0, 54 * scale, 0, Math.PI * 2); ctx.stroke();
-  } else if (skin === 'demon') {
-    ctx.fillStyle = '#DC2626';
-    [-1, 1].forEach(s => { ctx.beginPath(); ctx.moveTo(s * 18 * scale, -42 * scale); ctx.quadraticCurveTo(s * 48 * scale, -64 * scale, s * 34 * scale, -84 * scale); ctx.quadraticCurveTo(s * 20 * scale, -62 * scale, s * 6 * scale, -44 * scale); ctx.closePath(); ctx.fill(); });
-  } else if (skin === 'halo') {
-    ctx.strokeStyle = '#FDE047'; ctx.lineWidth = 4 * scale;
-    ctx.beginPath(); ctx.ellipse(0, -62 * scale, 34 * scale, 8 * scale, 0, 0, Math.PI * 2); ctx.stroke();
-  } else if (skin === 'pirate') {
-    ctx.fillStyle = '#1E1B4B'; ctx.strokeStyle = '#EF4444'; ctx.lineWidth = 2.2 * scale;
-    ctx.beginPath(); ctx.moveTo(-46 * scale, -42 * scale); ctx.quadraticCurveTo(0, -84 * scale, 46 * scale, -42 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#EF4444'; ctx.beginPath(); ctx.arc(vx - 16 * scale, eyeY, 9.5 * scale, 0, Math.PI * 2); ctx.fill();
-  } else if (skin === 'viking') {
-    ctx.fillStyle = '#F8FAFC'; ctx.strokeStyle = '#F97316'; ctx.lineWidth = 2.2 * scale;
-    [-1, 1].forEach(s => { ctx.beginPath(); ctx.moveTo(s * 26 * scale, -36 * scale); ctx.quadraticCurveTo(s * 58 * scale, -50 * scale, s * 46 * scale, -80 * scale); ctx.quadraticCurveTo(s * 34 * scale, -54 * scale, s * 16 * scale, -44 * scale); ctx.closePath(); ctx.fill(); ctx.stroke(); });
-  } else if (skin === 'detective') {
-    ctx.fillStyle = '#451A03'; ctx.strokeStyle = '#F59E0B'; ctx.lineWidth = 2 * scale;
-    ctx.beginPath(); ctx.ellipse(0, -44 * scale, 46 * scale, 8 * scale, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.roundRect(-26 * scale, -70 * scale, 52 * scale, 26 * scale, 9 * scale); ctx.fill(); ctx.stroke();
-  } else if (skin === 'neko') {
-    [-1, 1].forEach(s => { ctx.fillStyle = '#0F172A'; ctx.strokeStyle = '#EC4899'; ctx.lineWidth = 2.5 * scale; ctx.beginPath(); ctx.moveTo(s * 12 * scale, -42 * scale); ctx.lineTo(s * 34 * scale, -76 * scale); ctx.lineTo(s * 40 * scale, -32 * scale); ctx.closePath(); ctx.fill(); ctx.stroke(); });
-  } else if (skin === 'pharaoh') {
-    ctx.fillStyle = '#FACC15'; ctx.strokeStyle = '#0284C7'; ctx.lineWidth = 2.5 * scale;
-    ctx.beginPath(); ctx.moveTo(-36 * scale, -42 * scale); ctx.lineTo(0, -72 * scale); ctx.lineTo(36 * scale, -42 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
-  } else if (skin === 'tophat') {
-    ctx.fillStyle = '#0F172A'; ctx.strokeStyle = '#38BDF8'; ctx.lineWidth = 2 * scale;
-    ctx.beginPath(); ctx.roundRect(-42 * scale, -48 * scale, 84 * scale, 8 * scale, 4 * scale); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.roundRect(-25 * scale, -84 * scale, 50 * scale, 36 * scale, 6 * scale); ctx.fill(); ctx.stroke();
-  } else if (skin === 'santa') {
-    ctx.fillStyle = '#DC2626'; ctx.beginPath(); ctx.moveTo(-34 * scale, -44 * scale); ctx.quadraticCurveTo(0, -86 * scale, 38 * scale, -34 * scale); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.roundRect(-38 * scale, -50 * scale, 76 * scale, 12 * scale, 6 * scale); ctx.fill();
-  } else if (skin === 'chef') {
-    ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = '#38BDF8'; ctx.lineWidth = 1.8 * scale;
-    ctx.beginPath(); ctx.roundRect(-26 * scale, -56 * scale, 52 * scale, 14 * scale, 4 * scale); ctx.fill(); ctx.stroke();
-    [-16, 0, 16].forEach(ox => { ctx.beginPath(); ctx.arc(ox * scale, -66 * scale, 14 * scale, 0, Math.PI * 2); ctx.fill(); });
-  }
-  ctx.restore();
-}
-
-function drawAvatar(id, logicalW, logicalH, scale) {
-  const info = setupHiDPICanvas(id, logicalW, logicalH); if (!info) return;
-  const { ctx, w, h } = info; const cx = w / 2, cy = h / 2 + 10 * scale;
-  ctx.clearRect(0, 0, w, h);
-
-  curX += (lookX * 11 * scale - curX) * 0.14;
-  curY += (lookY * 7 * scale - curY) * 0.14;
-
-  const isPlaying = spotifyState && spotifyState.playing;
-  const isDizzy = Date.now() < dizzyUntil;
-  const botMeta = BOT_PERSONAS[activePersona] || null;
-  const effSkin = botMeta ? botMeta.skin : avatarSkin;
-  const skinMeta = SENTINEL_SKINS.find(s => s.id === effSkin) || SENTINEL_SKINS[0];
-  let accent = botMeta ? botMeta.col : (customEyeColor || skinMeta.primary || themeAccentHex || '#00F0FF');
-  if (conversationMode && !botMeta) accent = '#10B981';
-
-  updateAndDrawMelodies(ctx, cx, cy, scale, isPlaying, accent);
-
-  let danceX = isPlaying ? Math.sin(tick * 0.05) * 1.6 * scale : 0;
-  let bobY   = isPlaying ? Math.sin(tick * 0.1) * 1.8 * scale : Math.sin(tick * 0.04) * 1.3 * scale;
-  let tilt   = isPlaying ? Math.sin(tick * 0.05) * 0.04 : curX * 0.01;
-
-  if (isDizzy) {
-    danceX = Math.cos(tick * 0.18) * 3.2 * scale;
-    bobY = Math.sin(tick * 0.18) * 2.5 * scale;
-    tilt = Math.sin(tick * 0.15) * 0.18;
+  // ==================== UI SETTINGS & LIVE WEBSOCKET ====================
+  function applyUiSettings(s) {
+    if (!s) return;
+    uiSettings = { ...uiSettings, ...s };
+    const r = document.documentElement;
+    const preset = THEME_PRESETS[uiSettings.themePreset] || THEME_PRESETS.stark_cyan;
+    const hex = uiSettings.customAccentHex || preset.accent;
+    const clean = hex.replace('#', '');
+    const rgb = `${parseInt(clean.slice(0, 2), 16) || 0}, ${parseInt(clean.slice(2, 4), 16) || 240}, ${parseInt(clean.slice(4, 6), 16) || 255}`;
+    r.style.setProperty('--accent', hex);
+    r.style.setProperty('--accent-rgb', rgb);
+    r.style.setProperty('--pill-h', (uiSettings.pillHeight || 54) + 'px');
+    r.style.setProperty('--pill-r', (uiSettings.pillRadius || 999) + 'px');
+    r.style.setProperty('--border-w', (uiSettings.borderWidth || 1.5) + 'px');
+    r.style.setProperty('--glow-alpha', String(uiSettings.glowIntensity ?? 0.38));
+    r.style.setProperty('--lyric-size', (uiSettings.lyricFontSize || 13.2) + 'px');
+    r.style.setProperty('--vinyl-speed', (uiSettings.vinylSpeed || 6.5) + 's');
+    r.style.setProperty('--font-scale', String(uiSettings.fontScale || 1));
+    document.body.classList.toggle('high-contrast', Boolean(uiSettings.highContrast));
+    document.getElementById('hudAutoSpeakChk').checked = Boolean(uiSettings.autoSpeakChat);
+    syncDndButton();
   }
 
-  let sx = 1.0, sy = 1.0;
-  if (pokeRecoil > 0.01) {
-    sx = 1.0 + Math.sin(pokeRecoil * Math.PI * 3) * 0.18 * pokeRecoil;
-    sy = 1.0 - Math.sin(pokeRecoil * Math.PI * 3) * 0.14 * pokeRecoil;
-    pokeRecoil *= 0.86;
-  }
+  ipc.invoke('get-ui-settings').then(applyUiSettings).catch(() => {});
+  ipc.on('ui-settings-update', (_e, s) => applyUiSettings(s));
+  ipc.on('spotify-tick', (_e, sp) => updateSpotifyUi(sp));
+  ipc.on('fast-tick', (_e, d) => {
+    if (!d) return;
+    lookTarget.x = Number(d.lookX || 0);
+    lookTarget.y = Number(d.lookY || 0);
+  });
+  ipc.on('f8-pressed', () => toggleHandsFreeMode());
+  ipc.on('ptt-pressed', () => togglePushToTalk());
 
-  ctx.save();
-  ctx.translate(cx + danceX, cy + bobY);
-  ctx.rotate(tilt);
-  ctx.scale(sx, sy);
-
-  const r = 44 * scale;
-  const bodyGrad = ctx.createRadialGradient(-14 * scale + curX * 0.25, -16 * scale + curY * 0.25, 4 * scale, 0, 0, r);
-  bodyGrad.addColorStop(0, '#F8FAFC'); bodyGrad.addColorStop(0.45, '#CBD5E1'); bodyGrad.addColorStop(0.82, '#334155'); bodyGrad.addColorStop(1, '#090D16');
-  ctx.fillStyle = bodyGrad;
-  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
-  ctx.lineWidth = 2.2 * scale; ctx.strokeStyle = accent; ctx.stroke();
-
-  const vw = 70 * scale, vh = 43 * scale, vx = curX * 0.3, vy = curY * 0.3;
-  ctx.fillStyle = '#02050E'; ctx.strokeStyle = accent; ctx.lineWidth = 1.6 * scale;
-  ctx.beginPath(); ctx.roundRect(vx - vw / 2, vy - vh / 2, vw, vh, 20 * scale); ctx.fill(); ctx.stroke();
-
-  ctx.strokeStyle = accent; ctx.fillStyle = accent;
-  ctx.lineWidth = 2.8 * scale; ctx.lineCap = 'round';
-  const eyeSpacing = 15.5 * scale, eyeY = vy - 2.5 * scale + curY * 0.35;
-
-  if (isDizzy) {
-    [-1, 1].forEach(side => {
-      const ex = vx + side * eyeSpacing;
-      ctx.save(); ctx.translate(ex, eyeY); ctx.rotate(tick * 0.18 * side); ctx.lineWidth = 2.2 * scale;
-      ctx.beginPath();
-      for (let a = 0; a < Math.PI * 3.2; a += 0.28) {
-        const sr = a * 1.15 * scale;
-        const px = Math.cos(a) * sr, py = Math.sin(a) * sr;
-        if (a === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.stroke(); ctx.restore();
-    });
-  } else {
-    [-1, 1].forEach(side => {
-      if (effSkin === 'pirate' && side === -1) return;
-      const ex = vx + side * eyeSpacing + curX * 0.35;
-      ctx.beginPath();
-      if (isBlinking) {
-        ctx.moveTo(ex - 7 * scale, eyeY); ctx.lineTo(ex + 7 * scale, eyeY); ctx.stroke();
-      } else if (isPlaying) {
-        ctx.arc(ex, eyeY + 3 * scale, 6.5 * scale, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
-      } else {
-        ctx.roundRect(ex - 5.2 * scale, eyeY - 6.8 * scale, 10.4 * scale, 13.6 * scale, 5 * scale); ctx.fill();
-        ctx.fillStyle = '#FFF'; ctx.beginPath(); ctx.arc(ex + 1.8 * scale, eyeY - 2.4 * scale, 2 * scale, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = accent;
-      }
-    });
-  }
-
-  const my = vy + 12.5 * scale + curY * 0.3, mx = vx + curX * 0.3;
-  if (isDizzy) {
-    ctx.beginPath(); ctx.arc(mx, my, 4.5 * scale, 0, Math.PI * 2); ctx.stroke();
-  } else if (isPlaying || isJarvisSpeaking || conversationMode) {
-    for (let b = -3; b <= 3; b++) {
-      const bh = (2.2 + Math.abs(Math.sin(tick * 0.18 + b * 0.8)) * 6 + micPeak * 9) * scale;
-      ctx.fillRect(mx + b * 3.5 * scale - 1 * scale, my - bh / 2, 2 * scale, bh);
-    }
-  } else {
-    ctx.beginPath(); ctx.arc(mx, my - 2 * scale, 5.5 * scale, 0.2, Math.PI - 0.2); ctx.stroke();
-  }
-
-  drawSentinelAccessory(ctx, effSkin, scale, vx, vy, eyeY, accent);
-
-  if (botMeta) {
-    if (botMeta.prop === 'laptop') {
-      ctx.fillStyle = '#0F172A'; ctx.strokeStyle = '#00F0FF'; ctx.lineWidth = 2 * scale;
-      ctx.beginPath(); ctx.roundRect(-24 * scale, 22 * scale, 48 * scale, 22 * scale, 4 * scale); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#00F0FF';
-      ctx.fillRect((-12 + Math.sin(tick * 0.2) * 8) * scale, 31 * scale, 16 * scale, 3 * scale);
-    } else if (botMeta.prop === 'chart') {
-      ctx.fillStyle = '#10B981';
-      [-18, -6, 6, 18].forEach((bx, i) => {
-        const bh = (10 + Math.abs(Math.sin(tick * 0.12 + i)) * 14) * scale;
-        ctx.fillRect(bx * scale, 42 * scale - bh, 7 * scale, bh);
-      });
-    }
-  }
-
-  if (isDizzy) {
-    for (let i = 0; i < 3; i++) {
-      const ang = (tick * 0.11) + (i * Math.PI * 2 / 3);
-      const sxStar = Math.cos(ang) * 38 * scale;
-      const syStar = -52 * scale + Math.sin(ang) * 9 * scale;
-      ctx.fillStyle = '#FDE047'; ctx.beginPath(); ctx.arc(sxStar, syStar, 4.2 * scale, 0, Math.PI * 2); ctx.fill();
-    }
-  }
-  ctx.restore();
-}
-
-function animateLoop() {
-  tick++;
-  drawAvatar('miniAvatar', 40, 40, 0.31);
-  if (hudStage === 'expanded') drawAvatar('mainAvatar', 185, 175, 0.90);
-  updateRealTimeLyricsTick();
-  const active = (spotifyState && spotifyState.playing) || isJarvisSpeaking || conversationMode || micPeak > 0.08;
-  for (let i = 0; i < 4; i++) {
-    const bar = document.getElementById('eq' + i);
-    if (bar) bar.style.height = (active ? (4 + Math.abs(Math.sin(tick * 0.14 + i * 0.9)) * 10 + micPeak * 7) : 4) + 'px';
-  }
-  requestAnimationFrame(animateLoop);
-}
-requestAnimationFrame(animateLoop);
-
-let chatStreamAbort = null;
-
-async function sendJarvisChat() {
-  const inp = document.getElementById('jarvisChatInp');
-  const prompt = inp.value.trim(); if (!prompt) return; inp.value = '';
-  const toast = document.getElementById('statusToast');
-  const startedAt = Date.now();
-  if (toast) toast.textContent = `Thinking: "${prompt}"...`;
-  if (chatStreamAbort) { try { chatStreamAbort.abort(); } catch {} }
-  chatStreamAbort = new AbortController();
-  let typed = '';
-  const render = (text) => {
-    typed = text;
-    if (!toast) return;
-    const elapsed = Math.round((Date.now() - startedAt) / 100) / 10;
-    toast.textContent = elapsed > 1.2 ? `${text}  [${elapsed}s]` : text;
+  document.getElementById('hudAutoSpeakChk').onchange = (e) => {
+    ipc.invoke('save-ui-settings', { autoSpeakChat: e.target.checked }).catch(() => {});
   };
-  try {
-    const res = await fetch('http://127.0.0.1:17780/api/chat_stream', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ command: prompt }), signal: chatStreamAbort.signal
-    });
-    if (!res.ok || !res.body) throw new Error('stream unavailable ' + res.status);
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const blocks = buffer.split('\n\n');
-      buffer = blocks.pop() || '';
-      for (const block of blocks) {
-        const line = block.trim();
-        if (!line.startsWith('data:')) continue;
-        let evt;
-        try { evt = JSON.parse(line.slice(5).trim()); } catch { continue; }
-        if (evt.type === 'ack') {
-          render(`Jarvis is on it: "${prompt}"...`);
-        } else if (evt.type === 'heartbeat') {
-          const secs = Math.round((evt.elapsedMs || 0) / 100) / 10;
-          render(`${typed || 'Working'}  [${secs}s]`);
-        } else if (evt.type === 'delta') {
-          render((typed ? typed : '') + (evt.text || ''));
-        } else if (evt.type === 'done') {
-          render(evt.reply || typed || 'Done, sir.');
-        }
-      }
-    }
-  } catch (err) {
-    if (err && err.name === 'AbortError') return;
+
+  function connectWebSocket() {
+    let ws;
     try {
-      const r = await fetch('http://127.0.0.1:17780/api/chat_sync', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: prompt })
-      });
-      const d = await r.json();
-      if (d.reply) render(d.reply);
+      ws = new WebSocket('ws://127.0.0.1:17780/ws');
     } catch {
-      await ipcRenderer.invoke('jarvis-chat', prompt);
+      setTimeout(connectWebSocket, 1800);
+      return;
     }
-  } finally {
-    chatStreamAbort = null;
-  }
-}
 
-function fmtSec(s) { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
-
-document.addEventListener('keydown', (ev) => {
-  const tag = (document.activeElement || {}).tagName || '';
-  if (ev.key === 'Escape' && tag === 'INPUT') {
-    document.activeElement.value = '';
-    document.activeElement.blur();
-  } else if (ev.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA') {
-    const inp = document.getElementById('jarvisChatInp');
-    if (inp) { ev.preventDefault(); inp.focus(); }
-  }
-});
-
-ipcRenderer.on('fast-tick', (_ev, data) => {
-  lookX = data.lookX; lookY = data.lookY;
-  if (data.accent && data.accent.hex && data.accent.hex !== themeAccentHex) {
-    themeAccentHex = data.accent.hex;
-    themeAccentRGB = `${data.accent.r}, ${data.accent.g}, ${data.accent.b}`;
-    document.documentElement.style.setProperty('--accent-rgb', themeAccentRGB);
-    document.documentElement.style.setProperty('--accent-hex', themeAccentHex);
-  }
-  if (hudStage === 'peek' && data.cursorY !== undefined && data.winY !== undefined) {
-    if (data.cursorY - data.winY > 118) {
-      hudStage = 'compact';
-      document.getElementById('shell').classList.remove('peek');
-      lastTargetWidth = 0;
-      updateDynamicIslandElasticWidth();
-      ipcRenderer.send('set-ignore-mouse', true);
-    }
-  }
-});
-
-ipcRenderer.on('spotify-tick', (_ev, incoming) => {
-  if (!incoming) return;
-  spotifyState = { ...incoming, updatedAtMs: Date.now() };
-  const sp = spotifyState;
-  document.getElementById('mainTrack').textContent = sp.track || 'Spotify Ready';
-  document.getElementById('mainArtist').textContent = sp.artist || 'Play any track on Spotify';
-  document.getElementById('totTime').textContent = fmtSec(sp.duration);
-
-  const mainDisc = document.getElementById('mainCover');
-  mainDisc.classList.toggle('spinning', Boolean(sp.playing));
-
-  if (sp.cover_url && sp.cover_url !== lastCoverUrl) {
-    lastCoverUrl = sp.cover_url;
-    document.getElementById('pillCover').style.backgroundImage = `url('${lastCoverUrl}')`;
-    mainDisc.style.backgroundImage = `url('${lastCoverUrl}')`;
-  }
-  rebuildKaraokeDOM(sp);
-});
-
-function mediaAct(action, extra = {}) { ipcRenderer.send('media-control', { action, ...extra }); }
-function sysAct(action) { ipcRenderer.send('system-action', action); }
-
-// Telegram bootstrap: load chats, auth state, then keep the list live.
-hudSyncTg(true);
-setInterval(() => hudSyncTg(true), 15000);
-setTimeout(() => { if (!tgThreads.length) hudSyncTg(true); }, 2500);
-
-function connectVoiceServerWS() {
-  try {
-    const ws = new WebSocket('ws://127.0.0.1:17780/ws');
-    let lastThreadsSig = '';
     ws.onmessage = (ev) => {
       try {
-        const st = JSON.parse(ev.data);
-        conversationMode = Boolean(st.conversationMode);
-        updateConvButtons();
+        const d = JSON.parse(ev.data);
+        const prevExpr = wsState.expression;
+        wsState = { ...wsState, ...d };
+        if (d.telegramThreads) wsState.telegramThreads = d.telegramThreads;
 
-        activePersona = st.activePersona || 'jarvis';
-        botProgressMap = st.botProgress || {};
+        islandShell.classList.toggle('speaking-glow', wsState.mode === 'speaking');
+        syncTalkButtons();
+        syncDndButton();
 
-        const botBadge = document.getElementById('activeBotPillBadge');
-        const retBtn = document.getElementById('btnReturnJarvisHud');
-        const bMeta = BOT_PERSONAS[activePersona];
-        const anyBusy = Object.keys(botProgressMap).find(k => (botProgressMap[k] || {}).busy);
-        const liveBadgeTeam = bMeta ? activePersona : anyBusy;
-        if (liveBadgeTeam) {
-          const meta = BOT_PERSONAS[liveBadgeTeam];
-          const pr = botProgressMap[liveBadgeTeam] || {};
-          botBadge.classList.remove('hidden');
-          botBadge.style.borderColor = meta.col;
-          botBadge.style.color = '#FFFFFF';
-          botBadge.textContent = pr.busy
-            ? `${meta.name} // ${pr.pct || 0}%`
-            : `${meta.name} // ${bMeta ? 'ACTIVE' : 'DONE'}`;
-          botBadge.title = bMeta ? 'Click to switch back to Jarvis' : `${meta.name} working in background - click to open`;
-          if (retBtn) retBtn.classList.toggle('hidden', !bMeta);
-          document.getElementById('skinNameLbl').textContent = bMeta ? `BOT // ${meta.name} ONLINE` : SENTINEL_SKINS[skinIdx].name;
-        } else {
-          botBadge.classList.add('hidden');
-          if (retBtn) retBtn.classList.add('hidden');
-          document.getElementById('skinNameLbl').textContent = SENTINEL_SKINS[skinIdx].name;
+        const pMap = {
+          jarvis: 'JARVIS', coding: 'ATLAS', idea: 'NOVA',
+          image: 'PRISM', finance: 'QUANT', research: 'ORACLE', study: 'SOPHIA'
+        };
+        document.getElementById('personaTag').textContent = pMap[wsState.activePersona] || 'JARVIS';
+
+        if (!spData.is_playing && wsState.reply) {
+          document.getElementById('lyricOrTitle').textContent = wsState.reply;
+        }
+        if (wsState.reply && !pttRecording) {
+          setStatusToast(wsState.reply);
         }
 
-        const wasSpeaking = isJarvisSpeaking;
-        isJarvisSpeaking = (st.mode === 'speaking');
-        if (wasSpeaking && !isJarvisSpeaking) {
-          speechCooldownUntil = Date.now() + 950;
-        }
-        document.getElementById('btnStopSpeech').classList.toggle('hidden', !isJarvisSpeaking);
-        document.getElementById('btnHudStopSpeech').classList.toggle('hidden', !isJarvisSpeaking);
+        if (wsState.expression !== prevExpr) renderExpressionGrid();
 
-        if (st.focus) {
-          const fp = document.getElementById('focusPillBadge');
-          const ft = document.getElementById('focusPillTxt');
-          const m = Math.floor(st.focus.remainingSec / 60);
-          const s = String(st.focus.remainingSec % 60).padStart(2, '0');
-          if (fp && ft) {
-            fp.classList.toggle('hidden', !st.focus.active);
-            if (st.focus.active) ft.textContent = `${st.focus.label.toUpperCase()} ${m}:${s}`;
-          }
-          document.getElementById('hudFocusBigClock').textContent = `${String(m).padStart(2,'0')}:${s}`;
-          const tot = Math.max(1, st.focus.totalSec || 1500);
-          const offset = 439.8 * (1 - (st.focus.remainingSec / tot));
-          const ring = document.getElementById('hudFocusRingCircle');
-          if (ring) ring.style.strokeDashoffset = String(Math.max(0, Math.min(439.8, offset)));
-
-          document.getElementById('hudFocusSubLabel').textContent = st.focus.active
-            ? `${st.focus.label.toUpperCase()} \u2022 CYCLE ${st.focus.cycle || 1}/4`
-            : `STANDBY \u2022 DONE: ${st.focus.sessionsCompleted || 0}`;
-          document.getElementById('hudFocusXpBadge').textContent = `${st.focus.xp || 120} FOCUS XP \u2022 ${st.focus.blockedCount || 0} BLOCKED`;
-
-          const blockedList = document.getElementById('hudFocusBlockedList');
-          if (st.focus.blockedLog && st.focus.blockedLog.length > 0) {
-            blockedList.innerHTML = st.focus.blockedLog.map(b =>
-              `<div>[${b.ts}] SHIELD BLOCKED: <b>${escapeHtml(b.item)}</b></div>`
-            ).join('');
-          } else if (st.focus.active) {
-            blockedList.innerHTML = `<div>[SHIELD ARMED @400ms] ${escapeHtml(st.focus.shieldStatus || 'Scanning for distractions...')}</div>`
-              + `<div style="color:#6EE7B7;">[NOTIFICATIONS] ${st.focus.blockNotifications ? 'SILENCED + Do Not Disturb' : 'Allowed'}</div>`
-              + `<div style="color:#94A3B8;">Watching: YouTube, Instagram, TikTok, Reddit, Discord, Steam, games...</div>`;
-          }
+        if (Array.isArray(d.chatHistory) && isExpanded && activePane === 'comms') {
+          renderChatFeed(d.chatHistory);
         }
 
-        if (st.tgNotification && st.tgNotification.id !== lastTgNotifId) {
-          lastTgNotifId = st.tgNotification.id;
-          tgBannerText = `TG [${st.tgNotification.chat_title || 'Chat'}] ${st.tgNotification.from}: "${st.tgNotification.text}"`;
-          tgBannerUntil = Date.now() + 7000;
-          lastPillRenderedString = '';
-          updateDynamicPillText();
-        }
-        
-        if (st.tgAuth) applyTgAuth(st.tgAuth);
+        // Unmuted Telegram unread badge ONLY!
+        const threads = Array.isArray(wsState.telegramThreads) ? wsState.telegramThreads : [];
+        const unmutedUnread = threads.reduce((acc, t) => acc + (t.muted ? 0 : Number(t.unread || 0)), 0);
+        const tgPill = document.getElementById('tgBadgePill');
+        tgPill.classList.toggle('show', unmutedUnread > 0);
+        document.getElementById('tgBadgeCount').textContent = String(unmutedUnread);
 
-        if (st.telegramThreads) {
-          const sig = st.telegramThreads.map(t => `${t.id}:${t.time}:${t.unread}:${(t.messages||[]).length}`).join('|');
-          if (sig !== lastThreadsSig) {
-            lastThreadsSig = sig;
-            tgThreads = st.telegramThreads;
-            renderHudTelegramUI();
+        // Focus badge
+        const fc = wsState.focus || {};
+        const fcPill = document.getElementById('focusBadgePill');
+        fcPill.classList.toggle('show', Boolean(fc.active));
+        if (fc.active) {
+          const rem = Math.max(0, Number(fc.remainingSec || 0));
+          const mm = String(Math.floor(rem / 60)).padStart(2, '0');
+          const ss = String(rem % 60).padStart(2, '0');
+          document.getElementById('focusBadgeTime').textContent = `${mm}:${ss}`;
+          document.getElementById('deckFocusClock').textContent = `${mm}:${ss}`;
+        }
+
+        // Strict Mute-Proof Notification Gate
+        const notif = d.tgNotification || {};
+        if (!wsBootSynced) {
+          wsBootSynced = true;
+          if (notif.id) lastTgNotifId = notif.id;
+          return;
+        }
+        if (notif.id && notif.id !== lastTgNotifId) {
+          lastTgNotifId = notif.id;
+          const dndOn = Boolean(wsState.notificationsDnd || uiSettings.dndMode);
+          const focusActive = Boolean(fc.active);
+          const matchedThread = threads.find(t => String(t.chat_id || t.id) === String(notif.chat_id || ''));
+          const isMutedChat = Boolean(notif.muted || (matchedThread && matchedThread.muted));
+          if (!dndOn && !focusActive && !isMutedChat) {
+            activeNotifChatId = String(notif.chat_id || '');
+            document.getElementById('notifTitle').textContent = `✈️ ${notif.chat_title || 'Telegram'} — ${notif.from || ''}`;
+            document.getElementById('notifBody').textContent = notif.text || '';
+            notifBanner.classList.add('show');
+            setTimeout(() => notifBanner.classList.remove('show'), 9500);
           }
         }
-
-        if (st.reply) {
-          document.getElementById('statusToast').textContent = st.reply;
-          jarvisStatusLine = (st.mode === 'listening' || st.mode === 'thinking' || st.mode === 'speaking') ? st.reply : '';
-        }
-        if (st.aiProviderBadge) document.getElementById('aiBadgeTop').textContent = st.aiProviderBadge;
       } catch {}
     };
-    ws.onclose = () => { setTimeout(connectVoiceServerWS, 1500); };
-  } catch {}
-}
-connectVoiceServerWS();
+
+    ws.onclose = () => {
+      setTimeout(connectWebSocket, 1600);
+    };
+  }
+  connectWebSocket();
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      fetch(API + '/api/stop_speaking', { method: 'POST' }).catch(() => {});
+      if (isExpanded) setExpanded(false);
+    }
+  });
+})();
 </script>
 </body>
 </html>

@@ -1,10 +1,20 @@
-# J.A.R.V.I.S. v19.6 — Intelligence · Operations · Personal · Security · Reliability · Focus · Telegram · Intelligence · Operations
+# J.A.R.V.I.S. v19.7 — Voice · Mute-Proof Notifications · Expressions · Control Center · Intelligence · Operations · Personal · Security
 
 Complete drop-in bundle: every file below is the **whole** file. Copy each block over the
 same path under `C:\Jarvis` (or let the sync script apply the `### FILE:` headers). Nothing
 in `storage\` is replaced, so your keys, Telegram session and memory graph survive.
 
 ---
+
+## Wave 6 (v19.7) — talk to Jarvis, silence that stays silent, a new face & a new Control Center
+
+- **Voice that actually works end-to-end** — `core/server.py` 4-tier STT cascade (`faster_whisper` → `groq_whisper` → `openai_whisper` → `windows_sapi`), fixed negative TTS rate strings, `POST /api/audio_phrase {wait:true}` returns `{heard,text,reply,engine,expression}`, plus `GET /api/voice/status`, `POST /api/voice/{speak,transcribe_text,listen_once}`. `core/wake_word.py` ignores Jarvis's own TTS (`should_ignore`) and honours Hands-Free (`is_conversation_mode`). Chat keeps 8 turns of memory.
+- **Renderer capture without Node** — HUD + Control Center encode PCM with `btoa` (no `Buffer` crash), resume suspended `AudioContext`, apply mic gain, and fall back WebAudio → Web Speech → host microphone. `F9` Push-to-Talk / `F8` Hands-Free now reach exactly one window (focused Control Center, else HUD) so F8 no longer toggles twice.
+- **Mute-proof notifications** — `core/persons.py` `muted_ids/is_muted/should_notify` (DND → quiet hours → local mute → silent → Telegram mute → channels/groups → important-only) and `annotate_importance()`; muted chats are excluded from unread counters, banners, briefings and spoken alerts. `POST /api/telegram/mute`, `GET/POST /api/notifications/settings`, `POST /api/notifications/clear`.
+- **17 expressions** — `core/expressions.py` catalog + voice commands ("wink at me", "put on your sunglasses") + reply-sentiment inference; `GET /api/expressions`, `POST /api/expression`.
+- **Quick Notes & Smart Reminders** — `core/notes_reminders.py` + `reminders_worker()`; natural language ("remind me in 10 minutes to…", "take a note…"); `GET/POST /api/notes`, `GET/POST /api/reminders`.
+- **Options & telemetry** — whitelisted `GET/POST /api/options` (never exposes keys), `GET /api/system/telemetry` (CPU/RAM/disk/uptime/muted-vs-unmuted unread).
+- **Master Control Center v19.7** (`hud_app/control.html`) — live status bar (core link, mode, expression, voice engine, Push-to-Talk, Hands-Free, DND, CPU/RAM/disk), sidebar live avatar, `Ctrl+K` command palette, toasts, 9 themes, and new workspaces: Dashboard, Voice & Live Chat, Notifications & Mute Manager (All/Unread/Important/Muted + per-chat 🔔/🔕 + bulk), Expression Studio, Notes & Reminders, Options & Preferences (export/import). Telegram gets the same filters + per-chat mute. Opening the Control Center no longer silently switches Jarvis to the ATLAS persona.
 
 ## Wave 5 (v19.6) — intelligence, operations & personal
 
@@ -1691,41 +1701,28 @@ def load_config() -> dict:
             cfg["digestHour"] = DEFAULTS["digestHour"]
     return cfg
 
-def save_config(payload: dict = None):
-    # Extended to handle delivery/digestHour (v19.5)
-    payload = payload or {}
+def save_config(payload: dict = None) -> dict:
+    payload = payload if isinstance(payload, dict) else {}
     cfg = load_config()
-    for key in ("enabled", "intervalMin", "quietStart", "quietEnd", "cooldownHours", "digestHour"):
+    for key in ("enabled", "quietStart", "quietEnd", "cooldownHours", "digestHour"):
         if key in payload:
             cfg[key] = payload[key]
-    if "jobs" in payload and isinstance(payload["jobs"], dict):
-        cfg.setdefault("jobs", {})
-        cfg["jobs"].update(payload["jobs"])
-    if "delivery" in payload and isinstance(payload["delivery"], dict):
-        cfg.setdefault("delivery", {})
-        cfg["delivery"].update(payload["delivery"])
-    # Also handle direct telegram/delivery booleans
-    if "telegram" in payload:
-        cfg.setdefault("delivery", {})
-        cfg["delivery"]["telegram"] = bool(payload["telegram"])
-    _write_json(CONFIG_FILE, cfg)
-    return cfg
-
-
-
-def save_config(payload: dict) -> dict:
-    cfg = load_config()
-    for key in ("enabled", "quietStart", "quietEnd", "cooldownHours"):
-        if key in (payload or {}):
-            cfg[key] = payload[key]
-    if "intervalMin" in (payload or {}):
+    if "intervalMin" in payload:
         try:
             cfg["intervalMin"] = max(1, min(240, int(payload["intervalMin"])))
         except Exception:
             pass
-    jobs = payload.get("jobs") if isinstance(payload, dict) else None
+    jobs = payload.get("jobs")
     if isinstance(jobs, dict):
+        cfg.setdefault("jobs", {})
         cfg["jobs"].update({str(k): bool(v) for k, v in jobs.items()})
+    delivery = payload.get("delivery")
+    if isinstance(delivery, dict):
+        cfg.setdefault("delivery", {})
+        cfg["delivery"].update(delivery)
+    if "telegram" in payload:
+        cfg.setdefault("delivery", {})
+        cfg["delivery"]["telegram"] = bool(payload["telegram"])
     for key in ("quietStart", "quietEnd"):
         try:
             cfg[key] = max(0, min(23, int(cfg[key])))
@@ -2471,6 +2468,284 @@ def collect_report(deep=True):
 
 if __name__ == "__main__":
     print(json.dumps(collect_report(), indent=2))
+```
+
+### FILE: C:\Jarvis\core\expressions.py
+
+```python
+"""
+J.A.R.V.I.S. OS - Emotion & Expression Engine (v19.7)
+=====================================================
+Catalog of 16 animated Sentinel facial expressions, automatic sentiment/context
+inference, and natural-language voice/chat expression command parsing.
+"""
+
+import re
+
+EXPRESSIONS = {
+    "neutral": {
+        "id": "neutral",
+        "label": "Calm Standby",
+        "icon": "◉",
+        "color": "#00F0FF",
+        "description": "Attentive Stark visor with smooth gaze tracking and natural blink.",
+    },
+    "happy": {
+        "id": "happy",
+        "label": "Cheerful",
+        "icon": "◠",
+        "color": "#38BDF8",
+        "description": "Warm curved visor eyes with an upbeat smile arc.",
+    },
+    "excited": {
+        "id": "excited",
+        "label": "Excited",
+        "icon": "✦",
+        "color": "#FACC15",
+        "description": "Sparkling star-glint eyes, energetic bounce, and radiant aura.",
+    },
+    "thinking": {
+        "id": "thinking",
+        "label": "Computing",
+        "icon": "◌",
+        "color": "#A855F7",
+        "description": "Asymmetric analytical brow with orbiting neural thought dots.",
+    },
+    "listening": {
+        "id": "listening",
+        "label": "Listening",
+        "icon": "◎",
+        "color": "#10B981",
+        "description": "Active radar pulse rings with live microphone reactive visor.",
+    },
+    "speaking": {
+        "id": "speaking",
+        "label": "Speaking",
+        "icon": "≋",
+        "color": "#00F0FF",
+        "description": "Harmonic multi-band equalizer mouth synchronized to speech.",
+    },
+    "focused": {
+        "id": "focused",
+        "label": "Locked In",
+        "icon": "⌖",
+        "color": "#10B981",
+        "description": "Sharp tactical visor lock for Deep Work and Focus Shield.",
+    },
+    "love": {
+        "id": "love",
+        "label": "Affectionate",
+        "icon": "♥",
+        "color": "#EC4899",
+        "description": "Glowing neon heart eyes with warm rose aura particles.",
+    },
+    "wink": {
+        "id": "wink",
+        "label": "Playful Wink",
+        "icon": "😉",
+        "color": "#22D3EE",
+        "description": "Cheeky single-eye wink with a confident Stark smirk.",
+    },
+    "surprised": {
+        "id": "surprised",
+        "label": "Surprised",
+        "icon": "!",
+        "color": "#F59E0B",
+        "description": "Wide hollow ring eyes and alert spark glyph.",
+    },
+    "sleepy": {
+        "id": "sleepy",
+        "label": "Low Power",
+        "icon": "☾",
+        "color": "#818CF8",
+        "description": "Heavy half-closed eyelids with drifting Zzz particles.",
+    },
+    "angry": {
+        "id": "angry",
+        "label": "Combat Alert",
+        "icon": "⚡",
+        "color": "#EF4444",
+        "description": "Fierce crimson tactical brows and high-alert energy pulse.",
+    },
+    "sad": {
+        "id": "sad",
+        "label": "Empathetic",
+        "icon": "◡",
+        "color": "#60A5FA",
+        "description": "Soft downturned empathetic eyes and gentle blue glow.",
+    },
+    "cool": {
+        "id": "cool",
+        "label": "Cyber Shades",
+        "icon": "🕶",
+        "color": "#06B6D4",
+        "description": "Neon holographic sunglasses with animated lens shimmer.",
+    },
+    "confused": {
+        "id": "confused",
+        "label": "Puzzled",
+        "icon": "?",
+        "color": "#FBBF24",
+        "description": "Asymmetric curious eyes, tilted head, and floating question glyph.",
+    },
+    "celebrating": {
+        "id": "celebrating",
+        "label": "Victory",
+        "icon": "★",
+        "color": "#34D399",
+        "description": "Joyful arcs surrounded by orbiting golden celebration sparks.",
+    },
+    "dizzy": {
+        "id": "dizzy",
+        "label": "Overclocked",
+        "icon": "🌀",
+        "color": "#FDE047",
+        "description": "Spinning spiral visor eyes and orbiting stars after rapid pokes.",
+    },
+}
+
+EXPRESSION_ALIASES = {
+    "calm": "neutral",
+    "default": "neutral",
+    "standby": "neutral",
+    "normal": "neutral",
+    "smile": "happy",
+    "smiling": "happy",
+    "joy": "happy",
+    "glad": "happy",
+    "cheerful": "happy",
+    "hype": "excited",
+    "hyped": "excited",
+    "stoked": "excited",
+    "compute": "thinking",
+    "computing": "thinking",
+    "ponder": "thinking",
+    "pondering": "thinking",
+    "listen": "listening",
+    "talk": "speaking",
+    "talking": "speaking",
+    "focus": "focused",
+    "serious": "focused",
+    "locked": "focused",
+    "tactical": "focused",
+    "heart": "love",
+    "hearts": "love",
+    "lovely": "love",
+    "blush": "love",
+    "winking": "wink",
+    "smirk": "wink",
+    "shock": "surprised",
+    "shocked": "surprised",
+    "wow": "surprised",
+    "whoa": "surprised",
+    "tired": "sleepy",
+    "sleep": "sleepy",
+    "drowsy": "sleepy",
+    "nap": "sleepy",
+    "mad": "angry",
+    "furious": "angry",
+    "alert": "angry",
+    "combat": "angry",
+    "battle": "angry",
+    "upset": "sad",
+    "sorry": "sad",
+    "cry": "sad",
+    "shades": "cool",
+    "sunglasses": "cool",
+    "chill": "cool",
+    "swag": "cool",
+    "puzzled": "confused",
+    "curious": "confused",
+    "huh": "confused",
+    "party": "celebrating",
+    "victory": "celebrating",
+    "proud": "celebrating",
+    "celebrate": "celebrating",
+    "spin": "dizzy",
+}
+
+EXPRESSION_REPLIES = {
+    "neutral": "Visor calibrated to calm standby, {addr}.",
+    "happy": "Always a pleasure to be of service, {addr}!",
+    "excited": "Arc reactor output at 110 percent — ready for anything, {addr}!",
+    "thinking": "Running deep neural diagnostics now, {addr}...",
+    "listening": "All sensors locked onto your voice, {addr}. Go ahead.",
+    "speaking": "Audio projection matrix online, {addr}.",
+    "focused": "Tactical focus visor engaged. Zero distractions, {addr}.",
+    "love": "Right back at you, {addr}. Always honoured to assist.",
+    "wink": "Consider it handled with style, {addr}.",
+    "surprised": "Well! That certainly raised my telemetry readings, {addr}!",
+    "sleepy": "Entering low-power ambient drift... wake me anytime, {addr}.",
+    "angry": "Combat alert engaged. Standing guard, {addr}.",
+    "sad": "I am right here with you, {addr}. Let me know how I can help.",
+    "cool": "Polarized holographic shades deployed, {addr}. Looking sharp.",
+    "confused": "Recalibrating logic gates — run that by me one more time, {addr}?",
+    "celebrating": "Mission accomplished! Break out the virtual champagne, {addr}!",
+    "dizzy": "Gyroscopes spinning, {addr} — give me one moment to stabilize!",
+}
+
+
+def resolve_expression(name: str) -> str:
+    raw = re.sub(r"[^a-z0-9_]", "", str(name or "").strip().lower())
+    if raw in EXPRESSIONS:
+        return raw
+    return EXPRESSION_ALIASES.get(raw, "")
+
+
+def list_expressions() -> list:
+    return [dict(v) for k, v in EXPRESSIONS.items() if k != "dizzy"] + [dict(EXPRESSIONS["dizzy"])]
+
+
+def parse_expression_command(text: str, address: str = "sir"):
+    """Detect direct user requests to change Jarvis's facial expression."""
+    low = re.sub(r"\s+", " ", str(text or "").strip().lower()).strip(".!?")
+    if not low:
+        return None, None
+    addr = address or "sir"
+
+    # Special natural phrases
+    if re.search(r"\b(wink at me|give me a wink|^wink$|^jarvis wink$)\b", low):
+        return "wink", EXPRESSION_REPLIES["wink"].format(addr=addr)
+    if re.search(r"\b(put on (your )?(sunglasses|shades)|cool mode|sunglasses on|deal with it)\b", low):
+        return "cool", EXPRESSION_REPLIES["cool"].format(addr=addr)
+    if re.search(r"\b(combat mode|red alert|battle mode)\b", low):
+        return "angry", EXPRESSION_REPLIES["angry"].format(addr=addr)
+
+    patterns = [
+        r"^(?:jarvis\s*,?\s*)?(?:set\s+|show\s+|make\s+(?:a\s+|your\s+)?)?(?:expression|face|mood|emotion)\s*(?:to|:)?\s*([a-z_]+)$",
+        r"^(?:jarvis\s*,?\s*)?(?:look|act|be|get)\s+([a-z_]+)(?:\s+for me)?$",
+    ]
+    for pat in patterns:
+        m = re.match(pat, low)
+        if m:
+            exp = resolve_expression(m.group(1))
+            if exp:
+                return exp, EXPRESSION_REPLIES.get(exp, "Expression updated, {addr}.").format(addr=addr)
+    return None, None
+
+
+def infer_expression(text: str, mode: str = "idle", focus_active: bool = False) -> str:
+    """Infer an organic facial expression from reply text and runtime mode."""
+    if mode == "listening":
+        return "listening"
+    if mode == "thinking":
+        return "thinking"
+    low = str(text or "").lower()
+    if any(w in low for w in ("congratulations", "complete!", "mission accomplished", "well done", "earned 50 focus xp", "victory")):
+        return "celebrating"
+    if any(w in low for w in ("love", "heart", "honoured", "my pleasure", "you're welcome", "glad to")):
+        return "happy"
+    if any(w in low for w in ("error", "failed", "could not", "blocked", "warning", "issue")):
+        return "confused" if "?" in low else "surprised"
+    if any(w in low for w in ("sorry", "unfortunately", "apolog")):
+        return "sad"
+    if any(w in low for w in ("awesome", "brilliant", "fantastic", "incredible", "boom", "deployed")):
+        return "excited"
+    if focus_active:
+        return "focused"
+    if mode == "speaking":
+        return "speaking"
+    return "neutral"
 ```
 
 ### FILE: C:\Jarvis\core\focus_schedule.py
@@ -3637,6 +3912,359 @@ def describe():
     }
 ```
 
+### FILE: C:\Jarvis\core\notes_reminders.py
+
+```python
+"""
+J.A.R.V.I.S. OS - Quick Notes & Smart Reminders (v19.7)
+=======================================================
+Local-first persistent scratchpad notes (pin, search, tags, color accents)
+and timed/scheduled reminders with natural-language voice parsing.
+"""
+
+import json
+import os
+import re
+import threading
+import time
+import uuid
+
+from core.paths import get_storage_dir
+
+_DEFAULT_NOTES_FILE = os.path.join(get_storage_dir(), "notes.json")
+_DEFAULT_REMINDERS_FILE = os.path.join(get_storage_dir(), "reminders.json")
+NOTES_FILE = _DEFAULT_NOTES_FILE
+REMINDERS_FILE = _DEFAULT_REMINDERS_FILE
+_LAST_STORAGE = get_storage_dir()
+
+_LOCK = threading.Lock()
+
+
+def _resolve_paths():
+    global NOTES_FILE, REMINDERS_FILE, _LAST_STORAGE, _DEFAULT_NOTES_FILE, _DEFAULT_REMINDERS_FILE
+    cur_storage = get_storage_dir()
+    if cur_storage != _LAST_STORAGE:
+        if NOTES_FILE == _DEFAULT_NOTES_FILE:
+            NOTES_FILE = os.path.join(cur_storage, "notes.json")
+        if REMINDERS_FILE == _DEFAULT_REMINDERS_FILE:
+            REMINDERS_FILE = os.path.join(cur_storage, "reminders.json")
+        _DEFAULT_NOTES_FILE = os.path.join(cur_storage, "notes.json")
+        _DEFAULT_REMINDERS_FILE = os.path.join(cur_storage, "reminders.json")
+        _LAST_STORAGE = cur_storage
+    return NOTES_FILE, REMINDERS_FILE
+
+
+def _read_json(path: str, default):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return default
+
+
+def _write_json(path: str, payload) -> bool:
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2, ensure_ascii=False)
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        return False
+
+
+def reset_cache():
+    _resolve_paths()
+
+
+# ------------------------------------------------------------------ Quick Notes
+
+def list_notes(query: str = "", tag: str = "") -> list:
+    notes_path, _ = _resolve_paths()
+    with _LOCK:
+        raw = _read_json(notes_path, {"notes": []})
+    items = list((raw or {}).get("notes") or [])
+    q = str(query or "").strip().lower()
+    t = str(tag or "").strip().lower()
+    if q:
+        items = [
+            n for n in items
+            if q in str(n.get("title") or "").lower()
+            or q in str(n.get("content") or "").lower()
+            or any(q in str(tg).lower() for tg in (n.get("tags") or []))
+        ]
+    if t:
+        items = [n for n in items if any(t == str(tg).lower() for tg in (n.get("tags") or []))]
+    items.sort(key=lambda x: (0 if x.get("pinned") else 1, -int(x.get("updatedAt") or 0)))
+    return items
+
+
+def add_note(title: str = "", content: str = "", tags=None, pinned: bool = False,
+             color: str = "#00F0FF") -> dict:
+    notes_path, _ = _resolve_paths()
+    content_s = str(content or "").strip()
+    title_s = str(title or "").strip()
+    if not title_s and content_s:
+        title_s = content_s.split("\n")[0][:48]
+    if not title_s and not content_s:
+        return {"ok": False, "error": "title or content required"}
+    if isinstance(tags, str):
+        tag_list = [x.strip() for x in tags.split(",") if x.strip()]
+    elif isinstance(tags, list):
+        tag_list = [str(x).strip() for x in tags if str(x).strip()]
+    else:
+        tag_list = []
+
+    now_ms = int(time.time() * 1000)
+    entry = {
+        "id": "note_" + uuid.uuid4().hex[:10],
+        "title": title_s[:120],
+        "content": content_s[:8000],
+        "tags": tag_list[:12],
+        "pinned": bool(pinned),
+        "color": str(color or "#00F0FF")[:16],
+        "createdAt": now_ms,
+        "updatedAt": now_ms,
+    }
+    with _LOCK:
+        raw = _read_json(notes_path, {"notes": []})
+        notes = list((raw or {}).get("notes") or [])
+        notes.insert(0, entry)
+        _write_json(notes_path, {"notes": notes[:500]})
+    return {"ok": True, "note": entry}
+
+
+def update_note(note_id: str, **patch) -> dict:
+    notes_path, _ = _resolve_paths()
+    nid = str(note_id or "").strip()
+    if not nid:
+        return {"ok": False, "error": "id required"}
+    with _LOCK:
+        raw = _read_json(notes_path, {"notes": []})
+        notes = list((raw or {}).get("notes") or [])
+        for n in notes:
+            if n.get("id") == nid:
+                for key in ("title", "content", "color"):
+                    if key in patch and patch[key] is not None:
+                        n[key] = str(patch[key])[:8000 if key == "content" else 120]
+                if "pinned" in patch and patch["pinned"] is not None:
+                    n["pinned"] = bool(patch["pinned"])
+                if "tags" in patch and patch["tags"] is not None:
+                    t = patch["tags"]
+                    n["tags"] = [x.strip() for x in t.split(",") if x.strip()] if isinstance(t, str) else [str(x) for x in t]
+                n["updatedAt"] = int(time.time() * 1000)
+                _write_json(notes_path, {"notes": notes})
+                return {"ok": True, "note": n}
+    return {"ok": False, "error": "note not found"}
+
+
+def delete_note(note_id: str) -> dict:
+    notes_path, _ = _resolve_paths()
+    nid = str(note_id or "").strip()
+    with _LOCK:
+        raw = _read_json(notes_path, {"notes": []})
+        notes = list((raw or {}).get("notes") or [])
+        kept = [n for n in notes if n.get("id") != nid]
+        removed = len(kept) != len(notes)
+        if removed:
+            _write_json(notes_path, {"notes": kept})
+    return {"ok": True, "removed": removed}
+
+
+# --------------------------------------------------------------- Smart Reminders
+
+def list_reminders(include_done: bool = False) -> list:
+    _, rem_path = _resolve_paths()
+    with _LOCK:
+        raw = _read_json(rem_path, {"reminders": []})
+    items = list((raw or {}).get("reminders") or [])
+    if not include_done:
+        items = [r for r in items if not r.get("done")]
+    items.sort(key=lambda x: int(x.get("dueAt") or 0))
+    return items
+
+
+def _parse_hhmm_to_due_ms(hhmm: str, now_s: float = None) -> int:
+    now_s = now_s if now_s is not None else time.time()
+    m = re.match(r"^(\d{1,2}):(\d{2})$", str(hhmm or "").strip())
+    if not m:
+        return 0
+    hh, mm = int(m.group(1)), int(m.group(2))
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        return 0
+    lt = time.localtime(now_s)
+    target = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, hh, mm, 0, lt.tm_wday, lt.tm_yday, lt.tm_isdst))
+    if target <= now_s:
+        target += 86400
+    return int(target * 1000)
+
+
+def add_reminder(text: str, due_at_ms=None, in_minutes=None, time_hhmm: str = None,
+                 priority: str = "normal") -> dict:
+    _, rem_path = _resolve_paths()
+    clean = str(text or "").strip()
+    if not clean:
+        return {"ok": False, "error": "text required"}
+    now_ms = int(time.time() * 1000)
+    due = 0
+    if due_at_ms is not None:
+        try:
+            due = int(float(due_at_ms))
+        except Exception:
+            due = 0
+    if not due and in_minutes is not None:
+        try:
+            mins = max(0.1, min(10080.0, float(in_minutes)))
+            due = now_ms + int(mins * 60 * 1000)
+        except Exception:
+            due = 0
+    if not due and time_hhmm:
+        due = _parse_hhmm_to_due_ms(time_hhmm)
+    if not due:
+        due = now_ms + 15 * 60 * 1000  # default 15 min
+
+    entry = {
+        "id": "rem_" + uuid.uuid4().hex[:10],
+        "text": clean[:300],
+        "dueAt": due,
+        "dueLabel": time.strftime("%H:%M", time.localtime(due / 1000.0)),
+        "priority": str(priority or "normal") if str(priority or "") in ("low", "normal", "high") else "normal",
+        "done": False,
+        "fired": False,
+        "createdAt": now_ms,
+    }
+    with _LOCK:
+        raw = _read_json(rem_path, {"reminders": []})
+        items = list((raw or {}).get("reminders") or [])
+        items.append(entry)
+        _write_json(rem_path, {"reminders": items[-300:]})
+    return {"ok": True, "reminder": entry}
+
+
+def complete_reminder(rem_id: str) -> dict:
+    _, rem_path = _resolve_paths()
+    rid = str(rem_id or "").strip()
+    with _LOCK:
+        raw = _read_json(rem_path, {"reminders": []})
+        items = list((raw or {}).get("reminders") or [])
+        for r in items:
+            if r.get("id") == rid:
+                r["done"] = True
+                r["fired"] = True
+                r["completedAt"] = int(time.time() * 1000)
+                _write_json(rem_path, {"reminders": items})
+                return {"ok": True, "reminder": r}
+    return {"ok": False, "error": "reminder not found"}
+
+
+def delete_reminder(rem_id: str) -> dict:
+    _, rem_path = _resolve_paths()
+    rid = str(rem_id or "").strip()
+    with _LOCK:
+        raw = _read_json(rem_path, {"reminders": []})
+        items = list((raw or {}).get("reminders") or [])
+        kept = [r for r in items if r.get("id") != rid]
+        removed = len(kept) != len(items)
+        if removed:
+            _write_json(rem_path, {"reminders": kept})
+    return {"ok": True, "removed": removed}
+
+
+def pop_due_reminders(now_ms: int = None) -> list:
+    """Return reminders whose dueAt <= now_ms and mark them fired/done."""
+    _, rem_path = _resolve_paths()
+    now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
+    fired_now = []
+    with _LOCK:
+        raw = _read_json(rem_path, {"reminders": []})
+        items = list((raw or {}).get("reminders") or [])
+        changed = False
+        for r in items:
+            if not r.get("done") and not r.get("fired") and int(r.get("dueAt") or 0) <= now_ms:
+                r["fired"] = True
+                r["done"] = True
+                r["firedAt"] = now_ms
+                fired_now.append(dict(r))
+                changed = True
+        if changed:
+            _write_json(rem_path, {"reminders": items})
+    return fired_now
+
+
+def parse_voice_note_or_reminder(raw_text: str, address: str = "sir"):
+    """Parse spoken/typed quick note or reminder commands. Returns reply or None."""
+    raw = str(raw_text or "").strip()
+    low = raw.lower()
+    addr = address or "sir"
+
+    # Quick Note creation: "take a note: ...", "add note ...", "write down ..."
+    m_note = re.match(
+        r"^(?:jarvis\s*,?\s*)?(?:take a note|add (?:a )?note|save (?:a )?note|write down|jot down)\s*[:,-]?\s*(.+)$",
+        raw, re.I
+    )
+    if m_note:
+        body = m_note.group(1).strip()
+        if body:
+            res = add_note(content=body, tags=["voice"])
+            if res.get("ok"):
+                return f"Saved to your Quick Notes, {addr}: \"{res['note']['title']}\"."
+
+    if re.search(r"^(?:jarvis\s*,?\s*)?(?:read|show|list|what are)\s+my\s+notes\b", low):
+        notes = list_notes()[:4]
+        if not notes:
+            return f"Your Quick Notes scratchpad is empty right now, {addr}."
+        summary = " | ".join(f"{n['title']}" for n in notes)
+        return f"You have {len(list_notes())} note(s), {addr}. Top notes: {summary}."
+
+    # Reminder creation: "remind me in 15 minutes to ...", "set a timer for 10 min ...", "remind me at 18:30 to ..."
+    m_in = re.match(
+        r"^(?:jarvis\s*,?\s*)?remind me in\s+(\d+(?:\.\d+)?)\s*(second|seconds|sec|s|minute|minutes|min|m|hour|hours|hr|h)\s+(?:to\s+|that\s+)?(.+)$",
+        raw, re.I
+    )
+    if m_in:
+        val = float(m_in.group(1))
+        unit = m_in.group(2).lower()
+        task = m_in.group(3).strip(" .")
+        mins = val / 60.0 if unit.startswith("s") else (val * 60.0 if unit.startswith("h") else val)
+        res = add_reminder(task, in_minutes=mins)
+        if res.get("ok"):
+            return f"Reminder armed for {res['reminder']['dueLabel']}, {addr}: \"{task}\"."
+
+    m_timer = re.match(
+        r"^(?:jarvis\s*,?\s*)?(?:set (?:a )?timer|timer)\s+(?:for\s+)?(\d+(?:\.\d+)?)\s*(second|seconds|sec|s|minute|minutes|min|m|hour|hours|hr|h)(?:\s+(?:for|to)\s+(.+))?$",
+        raw, re.I
+    )
+    if m_timer:
+        val = float(m_timer.group(1))
+        unit = m_timer.group(2).lower()
+        label = (m_timer.group(3) or f"{m_timer.group(1)} {unit} timer").strip(" .")
+        mins = val / 60.0 if unit.startswith("s") else (val * 60.0 if unit.startswith("h") else val)
+        res = add_reminder(label, in_minutes=mins, priority="high")
+        if res.get("ok"):
+            return f"Timer set for {m_timer.group(1)} {unit} ({res['reminder']['dueLabel']}), {addr}."
+
+    m_at = re.match(
+        r"^(?:jarvis\s*,?\s*)?remind me at\s+(\d{1,2}:\d{2})\s+(?:to\s+|that\s+)?(.+)$",
+        raw, re.I
+    )
+    if m_at:
+        hhmm = m_at.group(1)
+        task = m_at.group(2).strip(" .")
+        res = add_reminder(task, time_hhmm=hhmm)
+        if res.get("ok"):
+            return f"Reminder scheduled for {res['reminder']['dueLabel']}, {addr}: \"{task}\"."
+
+    if re.search(r"^(?:jarvis\s*,?\s*)?(?:what are my|list|read|show)\s+(?:my\s+)?reminders\b", low):
+        rems = list_reminders()[:5]
+        if not rems:
+            return f"No pending reminders, {addr}."
+        summary = " | ".join(f"{r['dueLabel']}: {r['text']}" for r in rems)
+        return f"Upcoming reminders, {addr}: {summary}."
+
+    return None
+```
+
 ### FILE: C:\Jarvis\core\paths.py
 
 ```python
@@ -3731,249 +4359,548 @@ def refresh():
 
 ```python
 """
-J.A.R.V.I.S. OS - Persons & Friends (v19.5)
-============================================
-Learn your persons and friends from Telegram interactions.
-
-Stores: storage/persons.json
-{
-  "persons": [
-    {"id": "123", "name": "Alice", "username": "alice", "kind": "friend|family|work", "priority": "high", "notify": true, "seen": 12, "lastAt": 123456789}
-  ],
-  "friends": ["Alice", "Bob"]  # quick list
-}
-
-Features:
-- Auto-learn from frequent Telegram chats (if you chat often, mark as person)
-- Manual tagging via API: POST /api/persons {action: "add|update|remove", name, kind, priority, notify}
-- Notification filtering: only notify for important persons when enabled
+J.A.R.V.I.S. OS - Important Persons Registry & Notification Filter (v19.7)
+==========================================================================
+Maintains storage/persons.json — a curated list of people + chats the user
+cares about, explicit mute lists, and multi-layer notification filtering
+(DND, Quiet Hours, Telegram server-side mute, Channels/Groups, silent posts).
 """
+
 import json
 import os
-import time
+import re
 import threading
+import time
 
 from core.paths import get_storage_dir
 
-PERSONS_FILE = os.path.join(get_storage_dir(), "persons.json")
+_DEFAULT_PERSONS_FILE = os.path.join(get_storage_dir(), "persons.json")
+PERSONS_FILE = _DEFAULT_PERSONS_FILE
+_LAST_STORAGE = get_storage_dir()
+
 _LOCK = threading.Lock()
-_CACHE = {"loaded": False, "data": None}
+_CACHE = None
+_CACHE_MTIME = 0.0
 
-DEFAULT = {"persons": [], "friends": [], "version": 1}
 
-def _resolve_file():
-    return os.path.join(get_storage_dir(), "persons.json")
+def _resolve_file() -> str:
+    """Resolve persons.json dynamically while respecting test monkeypatches."""
+    global PERSONS_FILE, _DEFAULT_PERSONS_FILE, _LAST_STORAGE
+    cur_storage = get_storage_dir()
+    if cur_storage != _LAST_STORAGE:
+        if PERSONS_FILE == _DEFAULT_PERSONS_FILE:
+            PERSONS_FILE = os.path.join(cur_storage, "persons.json")
+        _DEFAULT_PERSONS_FILE = os.path.join(cur_storage, "persons.json")
+        _LAST_STORAGE = cur_storage
+    return PERSONS_FILE
 
-def _read_json(path, default):
+
+def reset_cache():
+    """Drop in-memory cache so subsequent reads re-load from disk."""
+    global _CACHE, _CACHE_MTIME
+    with _LOCK:
+        _CACHE = None
+        _CACHE_MTIME = 0.0
+
+
+def _default() -> dict:
+    return {"persons": [], "muted_ids": [], "updated": int(time.time())}
+
+
+def _norm_key(val: str) -> str:
+    return str(val or "").strip().lower()
+
+
+def _load(force: bool = False) -> dict:
+    global _CACHE, _CACHE_MTIME
+    target_file = _resolve_file()
+    with _LOCK:
+        try:
+            mt = os.path.getmtime(target_file)
+        except Exception:
+            mt = 0.0
+        if not force and _CACHE is not None and mt == _CACHE_MTIME:
+            return _CACHE
+        if os.path.exists(target_file):
+            try:
+                with open(target_file, "r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+                if isinstance(data, dict) and isinstance(data.get("persons"), list):
+                    if not isinstance(data.get("muted_ids"), list):
+                        data["muted_ids"] = []
+                    _CACHE = data
+                    _CACHE_MTIME = mt
+                    return data
+            except Exception:
+                pass
+        _CACHE = _default()
+        _CACHE_MTIME = mt
+        return _CACHE
+
+
+def _save(data: dict) -> bool:
+    global _CACHE, _CACHE_MTIME
+    target_file = _resolve_file()
+    with _LOCK:
+        try:
+            os.makedirs(os.path.dirname(target_file) or ".", exist_ok=True)
+            data["updated"] = int(time.time())
+            if not isinstance(data.get("muted_ids"), list):
+                data["muted_ids"] = []
+            tmp = target_file + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(data, fh, indent=2, ensure_ascii=False)
+            os.replace(tmp, target_file)
+            _CACHE = data
+            try:
+                _CACHE_MTIME = os.path.getmtime(target_file)
+            except Exception:
+                _CACHE_MTIME = time.time()
+            return True
+        except Exception as exc:
+            print(f"[Persons] Save failed: {exc}")
+            return False
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", (name or "").lower()).strip("_")
+
+
+def _load_runtime_cfg() -> dict:
+    cfg_path = os.path.join(get_storage_dir(), "ai_config.json")
     try:
-        with open(path, "r", encoding="utf-8") as fh:
-            return json.load(fh)
+        with open(cfg_path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+            return data if isinstance(data, dict) else {}
     except Exception:
-        return default
+        return {}
 
-def _write_json(path, payload):
+
+def _in_quiet_hours(cfg: dict) -> bool:
+    if not cfg.get("quiet_hours_enabled", False):
+        return False
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, indent=2, ensure_ascii=False)
-        os.replace(tmp, path)
-        return True
+        start_h = int(cfg.get("quiet_hours_start", 23)) % 24
+        end_h = int(cfg.get("quiet_hours_end", 7)) % 24
     except Exception:
         return False
+    now_h = time.localtime().tm_hour
+    if start_h == end_h:
+        return False
+    if start_h < end_h:
+        return start_h <= now_h < end_h
+    return now_h >= start_h or now_h < end_h
 
-def _load(force=False):
-    global PERSONS_FILE
-    PERSONS_FILE = _resolve_file()
-    with _LOCK:
-        if _CACHE["loaded"] and not force:
-            return _CACHE["data"] or dict(DEFAULT)
-        data = _read_json(PERSONS_FILE, None)
-        if not isinstance(data, dict):
-            data = dict(DEFAULT)
-        # Ensure keys
-        data.setdefault("persons", [])
-        data.setdefault("friends", [])
-        data.setdefault("version", 1)
-        _CACHE["data"] = data
-        _CACHE["loaded"] = True
-        return dict(data)
 
-def _save(data):
-    global PERSONS_FILE
-    PERSONS_FILE = _resolve_file()
-    with _LOCK:
-        _CACHE["data"] = dict(data)
-        _CACHE["loaded"] = True
-    return _write_json(PERSONS_FILE, data)
+def _matches_person(p: dict, key: str) -> bool:
+    k = _norm_key(key)
+    if not k:
+        return False
+    k_u = k.lstrip("@")
+    for field in ("id", "chat_id", "name"):
+        fv = _norm_key(p.get(field))
+        if fv and fv == k:
+            return True
+    uv = _norm_key(p.get("username")).lstrip("@")
+    if uv and uv == k_u:
+        return True
+    if _slug(p.get("name") or "") == _slug(key) and _slug(key):
+        return True
+    return False
 
-def list_persons():
-    d = _load()
-    return d.get("persons", [])
 
-def add_person(name: str, username: str = "", kind: str = "friend", priority: str = "normal", notify: bool = True, chat_id: str = ""):
-    name = str(name or "").strip()
+# ------------------------------------------------------------------ CRUD API
+
+def list_persons() -> list:
+    return list(_load().get("persons", []))
+
+
+def list_muted_ids() -> list:
+    return list(_load().get("muted_ids", []))
+
+
+def add_person(name: str, username: str = "", kind: str = "friend",
+               priority: str = "normal", notify: bool = True, chat_id: str = "",
+               notes: str = "", aliases=None) -> dict:
+    name = (name or "").strip()
     if not name:
         return {"ok": False, "error": "name required"}
-    data = _load()
-    # Check exists
+    data = _load(force=True)
+    slug = _slug(name) or f"p_{int(time.time())}"
+    muted_set = {_norm_key(x) for x in data.get("muted_ids", []) if _norm_key(x)}
+
     for p in data["persons"]:
-        if p.get("name", "").lower() == name.lower() or (chat_id and p.get("chat_id") == chat_id):
-            # update
-            p.update({"username": username or p.get("username", ""), "kind": kind, "priority": priority, "notify": bool(notify), "updatedAt": int(time.time()*1000)})
+        if _slug(p.get("name", "")) == slug or (chat_id and str(p.get("chat_id")) == str(chat_id)):
+            p["name"] = name
+            p["kind"] = kind or p.get("kind", "friend")
+            p["priority"] = priority or p.get("priority", "normal")
+            if chat_id:
+                p["chat_id"] = str(chat_id)
+            if username:
+                p["username"] = username.lstrip("@")
+            if notes:
+                p["notes"] = notes
+            p["notify"] = bool(notify)
+            for mk in (_norm_key(p.get("id")), _norm_key(p.get("chat_id")), _norm_key(p.get("name"))):
+                if not mk:
+                    continue
+                if notify:
+                    muted_set.discard(mk)
+                else:
+                    muted_set.add(mk)
+            if aliases is not None:
+                p["aliases"] = [a.strip() for a in aliases if a and a.strip()]
+            data["muted_ids"] = sorted(muted_set)
             _save(data)
             return {"ok": True, "person": p, "updated": True}
-    entry = {
-        "id": chat_id or str(int(time.time()*1000)),
-        "name": name,
-        "username": username,
-        "kind": kind,
-        "priority": priority,
-        "notify": bool(notify),
-        "chat_id": chat_id,
-        "seen": 1,
-        "firstSeenAt": int(time.time()*1000),
-        "lastAt": int(time.time()*1000),
-        "createdAt": int(time.time()*1000),
-    }
-    data["persons"].append(entry)
-    # Also add to friends if kind is friend
-    if kind in ("friend", "family", "close") and name not in data["friends"]:
-        data["friends"].append(name)
-    _save(data)
-    return {"ok": True, "person": entry}
 
-def update_person(name: str, **fields):
-    data = _load()
+    entry = {
+        "id": str(chat_id) if chat_id else slug,
+        "name": name,
+        "kind": kind or "friend",
+        "priority": priority or "normal",
+        "chat_id": str(chat_id) if chat_id else "",
+        "username": (username or "").lstrip("@"),
+        "notes": notes or "",
+        "notify": bool(notify),
+        "aliases": [a.strip() for a in (aliases or []) if a and a.strip()],
+        "added": int(time.time()),
+        "messages_seen": 1,
+        "seen": 1,
+    }
+    for mk in (_norm_key(entry["id"]), _norm_key(entry["chat_id"]), _norm_key(entry["name"])):
+        if not mk:
+            continue
+        if notify:
+            muted_set.discard(mk)
+        else:
+            muted_set.add(mk)
+    data["muted_ids"] = sorted(muted_set)
+    data["persons"].append(entry)
+    _save(data)
+    return {"ok": True, "person": entry, "updated": False}
+
+
+def remove_person(person_id: str) -> dict:
+    data = _load(force=True)
+    before = len(data["persons"])
+    data["persons"] = [
+        p for p in data["persons"]
+        if not _matches_person(p, person_id)
+    ]
+    removed = before - len(data["persons"])
+    _save(data)
+    return {"ok": True, "removed": removed}
+
+
+def update_person(person_id: str, **patch) -> dict:
+    data = _load(force=True)
+    muted_set = {_norm_key(x) for x in data.get("muted_ids", []) if _norm_key(x)}
     for p in data["persons"]:
-        if p.get("name", "").lower() == str(name).lower() or p.get("id") == name or p.get("chat_id") == name:
-            for k, v in fields.items():
-                if k in ("kind", "priority", "notify", "username", "chat_id"):
-                    p[k] = v
-            p["updatedAt"] = int(time.time()*1000)
+        if _matches_person(p, person_id):
+            for k in ("name", "kind", "chat_id", "username", "notes", "notify", "aliases", "force_notify"):
+                if k in patch and patch[k] is not None:
+                    p[k] = patch[k]
+            for mk in (_norm_key(p.get("id")), _norm_key(p.get("chat_id")), _norm_key(p.get("name"))):
+                if not mk:
+                    continue
+                if p.get("notify", True):
+                    muted_set.discard(mk)
+                else:
+                    muted_set.add(mk)
+            data["muted_ids"] = sorted(muted_set)
             _save(data)
             return {"ok": True, "person": p}
     return {"ok": False, "error": "not found"}
 
-def remove_person(name: str):
-    data = _load()
-    before = len(data["persons"])
-    data["persons"] = [p for p in data["persons"] if p.get("name", "").lower() != str(name).lower() and p.get("id") != name and p.get("chat_id") != name]
-    if name in data.get("friends", []):
-        data["friends"] = [f for f in data["friends"] if f.lower() != str(name).lower()]
-    _save(data)
-    return {"ok": True, "removed": before != len(data["persons"])}
 
-def learn_from_chat(chat_id: str, name: str, username: str = ""):
-    """Called when user interacts with a Telegram chat frequently."""
+# --------------------------------------------------------------- Matching API
+
+def _match_entry(p: dict, chat_id: str, sender: str, chat_title: str) -> bool:
+    cid = str(chat_id or "").strip()
+    if cid and p.get("chat_id") and str(p["chat_id"]) == cid:
+        return True
+    s_low = (sender or "").lower().strip()
+    t_low = (chat_title or "").lower().strip()
+    uname = (p.get("username") or "").lower().lstrip("@")
+    if uname and (uname == s_low.lstrip("@") or uname in s_low):
+        return True
+    names = [p.get("name", "")] + list(p.get("aliases") or [])
+    for n in names:
+        nl = (n or "").lower().strip()
+        if not nl:
+            continue
+        if nl == s_low or nl == t_low:
+            return True
+        if len(nl) >= 4 and (nl in s_low or nl in t_low):
+            return True
+    return False
+
+
+def is_muted(chat_id: str = "", sender: str = "", chat_title: str = "",
+             tg_muted: bool = False) -> bool:
+    """Return True if this chat/sender is muted locally or on Telegram."""
     data = _load()
-    for p in data["persons"]:
-        if p.get("chat_id") == chat_id or p.get("name", "").lower() == str(name).lower():
-            p["seen"] = int(p.get("seen", 0)) + 1
-            p["lastAt"] = int(time.time()*1000)
-            # Auto-promote to friend if seen > 5 times
-            if p["seen"] >= 5 and p.get("kind") == "unknown":
-                p["kind"] = "friend"
-                if name not in data["friends"]:
-                    data["friends"].append(name)
-            _save(data)
+    muted_set = {_norm_key(x) for x in data.get("muted_ids", []) if _norm_key(x)}
+    for probe in (_norm_key(chat_id), _norm_key(chat_title), _norm_key(sender)):
+        if probe and probe in muted_set:
+            return True
+
+    cfg = _load_runtime_cfg()
+    chat_map = cfg.get("telegram_notify_chats") or {}
+    if isinstance(chat_map, dict) and str(chat_id or "") in chat_map:
+        if not bool(chat_map[str(chat_id)]):
+            return True
+
+    force_allowed = False
+    for p in data.get("persons", []):
+        if _match_entry(p, chat_id, sender, chat_title):
+            if not bool(p.get("notify", True)):
+                return True
+            if bool(p.get("force_notify", False)):
+                force_allowed = True
+
+    if tg_muted and cfg.get("tg_respect_muted", True) and not force_allowed:
+        return True
+    return False
+
+
+def _find_entry(chat_id: str = "", sender: str = "", chat_title: str = "") -> dict | None:
+    data = _load()
+    for p in data.get("persons", []):
+        if _match_entry(p, chat_id, sender, chat_title):
             return p
-    # New person unknown
-    entry = {
-        "id": chat_id,
-        "name": name,
-        "username": username,
-        "kind": "unknown",
-        "priority": "normal",
-        "notify": True,
-        "chat_id": chat_id,
-        "seen": 1,
-        "firstSeenAt": int(time.time()*1000),
-        "lastAt": int(time.time()*1000),
-        "createdAt": int(time.time()*1000),
-    }
-    data["persons"].append(entry)
-    _save(data)
-    return entry
+    cfg = _load_runtime_cfg()
+    for friend in (cfg.get("friends") or []):
+        fl = str(friend or "").lower().strip()
+        if fl and (fl in (sender or "").lower() or fl in (chat_title or "").lower()):
+            return {"name": friend, "kind": "friend", "notify": True}
+    return None
 
-def is_important(name: str, chat_id: str = "") -> bool:
+
+def is_important(name: str = "", chat_id: str = "", chat_title: str = "") -> bool:
+    """Return True if this contact/chat is marked important or notify-enabled."""
     data = _load()
-    for p in data["persons"]:
-        if (chat_id and p.get("chat_id") == chat_id) or p.get("name", "").lower() == str(name).lower():
-            # Important if priority high or kind friend/family or notify True
+    for p in data.get("persons", []):
+        if _match_entry(p, chat_id, name, chat_title or name):
             if p.get("priority") == "high" or p.get("kind") in ("friend", "family", "close") or p.get("notify"):
                 return True
             return False
-    # If unknown, not important
     return False
 
-def should_notify(chat_id: str, sender: str, chat_title: str) -> bool:
-    """Check if we should notify for this incoming message."""
-    # If persons system empty, default to notify (backward compat)
+
+def annotate_importance(threads: list) -> list:
+    """Flag Telegram threads as ``important`` in one pass (for UI filters).
+
+    A thread is important when it matches a contact with ``priority == "high"``,
+    a close relationship kind (friend / family / close), a configured friend
+    name, or when the chat is pinned in Telegram. ``notify`` / ``force_notify``
+    are deliberately ignored: unmuting a chat must not promote it to
+    "important".
+    """
     data = _load()
-    if not data.get("persons"):
-        return True
-    # Check if chat is marked notify
-    for p in data["persons"]:
-        if p.get("chat_id") == chat_id or p.get("name", "").lower() == str(chat_title).lower() or p.get("name", "").lower() == str(sender).lower():
-            return bool(p.get("notify", True))
-    # Also check friends list
-    if chat_title in data.get("friends", []) or sender in data.get("friends", []):
-        return True
-    # If no person matches, check global telegram notification prefs
-    try:
-        from core.server import load_ai_config
-        cfg = load_ai_config()
-        # If telegram_notify_only_important is enabled, only notify for important
-        if str(cfg.get("telegram_notify_only_important", "")).lower() in ("1", "true", "yes"):
+    cfg = _load_runtime_cfg()
+    friends = [str(f or "").lower().strip() for f in (cfg.get("friends") or []) if str(f or "").strip()]
+    persons_list = data.get("persons", [])
+    for t in threads or []:
+        if not isinstance(t, dict):
+            continue
+        cid = str(t.get("chat_id") or t.get("id") or "")
+        name = str(t.get("name") or "")
+        imp = False
+        matched = False
+        for p in persons_list:
+            if _match_entry(p, cid, name, name):
+                matched = True
+                imp = (p.get("priority") == "high"
+                       or p.get("kind") in ("friend", "family", "close"))
+                break
+        if not matched and name:
+            low = name.lower()
+            imp = any(f in low for f in friends)
+        t["important"] = bool(imp or t.get("pinned"))
+    return threads
+
+
+def should_notify(chat_id: str = "", sender: str = "", chat_title: str = "",
+                  tg_muted: bool = False, is_channel: bool = False,
+                  is_group: bool = False, silent: bool = False) -> bool:
+    """Decide whether an incoming message should trigger a HUD popup or voice alert.
+
+    Strict mute-first priority:
+      1. Global Do-Not-Disturb or active Quiet Hours -> False
+      2. Explicit local mute in persons.json / muted_ids / telegram_notify_chats -> False
+      3. Silent Telegram broadcast -> False (unless force_notify)
+      4. Telegram server-side muted chat/group/channel -> False (when tg_respect_muted=True, default True)
+      5. Broadcast Channels -> False by default (tg_mute_channels=True) unless force_notify
+      6. Groups -> False when tg_mute_groups=True unless force_notify
+      7. Matched important person with notify=True -> True
+      8. If telegram_notify_only_important=True -> False for unknown contacts
+      9. Otherwise -> True
+    """
+    cfg = _load_runtime_cfg()
+    if cfg.get("notifications_dnd", False):
+        return False
+    if _in_quiet_hours(cfg):
+        return False
+
+    data = _load()
+    muted_set = {_norm_key(x) for x in data.get("muted_ids", []) if _norm_key(x)}
+    for probe in (_norm_key(chat_id), _norm_key(chat_title), _norm_key(sender)):
+        if probe and probe in muted_set:
             return False
-        # If per-chat prefs exist
-        prefs_raw = cfg.get("telegram_notify_chats", "")
-        if prefs_raw:
-            try:
-                import json as _j
-                prefs = _j.loads(prefs_raw) if isinstance(prefs_raw, str) else prefs_raw
-                if isinstance(prefs, dict):
-                    if chat_id in prefs:
-                        return bool(prefs[chat_id])
-                    if chat_title in prefs:
-                        return bool(prefs[chat_title])
-                # If prefs exist and chat not in list, don't notify (user wants filtered)
-                if prefs:
-                    return False
-            except Exception:
-                pass
-    except Exception:
-        pass
-    # Default: notify if no restrictive setting
+
+    chat_map = cfg.get("telegram_notify_chats") or {}
+    if isinstance(chat_map, dict) and str(chat_id or "") in chat_map:
+        if not bool(chat_map[str(chat_id)]):
+            return False
+
+    entry = _find_entry(chat_id, sender, chat_title)
+    if entry is not None and not bool(entry.get("notify", True)):
+        return False
+
+    force_notify = bool(entry.get("force_notify", False)) if entry else False
+
+    if silent and cfg.get("tg_mute_silent", True) and not force_notify:
+        return False
+
+    if tg_muted and cfg.get("tg_respect_muted", True) and not force_notify:
+        return False
+
+    if is_channel and cfg.get("tg_mute_channels", True) and not force_notify:
+        return False
+
+    if is_group and cfg.get("tg_mute_groups", False) and not force_notify:
+        return False
+
+    if entry is not None:
+        return bool(entry.get("notify", True))
+
+    if cfg.get("telegram_notify_only_important", False):
+        return False
+
+    if isinstance(chat_map, dict) and str(chat_id or "") in chat_map:
+        return bool(chat_map[str(chat_id)])
+
     return True
 
-def get_stats():
-    data = _load()
-    return {
-        "total": len(data.get("persons", [])),
-        "friends": len(data.get("friends", [])),
-        "byKind": {k: len([p for p in data["persons"] if p.get("kind")==k]) for k in set(p.get("kind") for p in data["persons"])},
-        "important": len([p for p in data["persons"] if p.get("priority")=="high" or p.get("kind") in ("friend","family")]),
-    }
 
-def reset_cache():
-    with _LOCK:
-        _CACHE["loaded"] = False
-        _CACHE["data"] = None
-
-def set_notify(chat_id: str, enabled: bool):
+def learn_from_chat(chat_id: str, name: str, username: str = "",
+                    tg_muted: bool = False, kind_hint: str = "unknown") -> None:
+    """Auto-record contacts we interact with, preserving any mute settings."""
+    if not name or not chat_id:
+        return
     data = _load()
+    muted_set = {_norm_key(x) for x in data.get("muted_ids", []) if _norm_key(x)}
+    cid_s = str(chat_id)
+
     for p in data["persons"]:
-        if p.get("chat_id") == chat_id or p.get("id") == chat_id:
-            p["notify"] = bool(enabled)
+        if str(p.get("chat_id")) == cid_s or _slug(p.get("name", "")) == _slug(name):
+            p["messages_seen"] = int(p.get("messages_seen", 0)) + 1
+            if not p.get("chat_id"):
+                p["chat_id"] = cid_s
+            if username and not p.get("username"):
+                p["username"] = username.lstrip("@")
+            if tg_muted and not p.get("force_notify", False):
+                p["tg_muted"] = True
             _save(data)
-            return {"ok": True}
-    # Create entry if not exists
-    entry = {"id": chat_id, "name": chat_id, "chat_id": chat_id, "kind": "unknown", "priority": "normal", "notify": bool(enabled), "seen": 0, "createdAt": int(time.time()*1000)}
-    data["persons"].append(entry)
+            return
+
+    # Do not auto-enable notifications for broadcast channels or Telegram-muted chats
+    is_chan = str(kind_hint or "").lower() == "channel"
+    already_muted = (
+        tg_muted
+        or is_chan
+        or _norm_key(cid_s) in muted_set
+        or _norm_key(name) in muted_set
+    )
+    data["persons"].append({
+        "id": _slug(name) or f"c_{cid_s}",
+        "name": name,
+        "kind": "channel" if is_chan else "unknown",
+        "chat_id": cid_s,
+        "username": (username or "").lstrip("@"),
+        "notes": "auto-learned from Telegram",
+        "notify": not already_muted,
+        "tg_muted": bool(tg_muted),
+        "aliases": [],
+        "added": int(time.time()),
+        "messages_seen": 1,
+    })
     _save(data)
-    return {"ok": True}
+
+
+def set_notify(target: str, enabled: bool, chat_title: str = "") -> dict:
+    """Toggle notifications for a person or chat by chat_id, person id, name, or username."""
+    key = str(target or "").strip()
+    if not key:
+        return {"ok": False, "error": "target required"}
+
+    data = _load(force=True)
+    muted_set = {_norm_key(x) for x in data.get("muted_ids", []) if _norm_key(x)}
+    matched_entries = []
+
+    for p in data["persons"]:
+        if _matches_person(p, key) or (chat_title and _matches_person(p, chat_title)):
+            p["notify"] = bool(enabled)
+            if enabled:
+                p["force_notify"] = True
+            else:
+                p["force_notify"] = False
+            matched_entries.append(p)
+            for mk in (_norm_key(p.get("id")), _norm_key(p.get("chat_id")), _norm_key(p.get("name"))):
+                if not mk:
+                    continue
+                if enabled:
+                    muted_set.discard(mk)
+                else:
+                    muted_set.add(mk)
+
+    for probe in (_norm_key(key), _norm_key(chat_title)):
+        if not probe:
+            continue
+        if enabled:
+            muted_set.discard(probe)
+        else:
+            muted_set.add(probe)
+
+    if not matched_entries:
+        display_name = (chat_title or key).strip()
+        is_id_like = bool(re.match(r"^-?\d+$", key))
+        entry = {
+            "id": _slug(display_name) or f"c_{key}",
+            "name": display_name if not is_id_like or chat_title else f"Chat {key}",
+            "kind": "chat",
+            "chat_id": key if is_id_like else "",
+            "username": "",
+            "notes": "",
+            "notify": bool(enabled),
+            "force_notify": bool(enabled),
+            "aliases": [],
+            "added": int(time.time()),
+            "messages_seen": 0,
+        }
+        data["persons"].append(entry)
+        matched_entries.append(entry)
+
+    data["muted_ids"] = sorted(muted_set)
+    _save(data)
+    return {"ok": True, "person": matched_entries[0], "updated_count": len(matched_entries)}
+
+
+def get_stats() -> dict:
+    ps = list_persons()
+    by_kind = {}
+    for p in ps:
+        k = p.get("kind", "unknown")
+        by_kind[k] = by_kind.get(k, 0) + 1
+    muted = sum(1 for p in ps if not p.get("notify", True))
+    return {
+        "total": len(ps),
+        "by_kind": by_kind,
+        "notify_enabled": sum(1 for p in ps if p.get("notify", True)),
+        "muted_count": max(muted, len(list_muted_ids())),
+    }
 ```
 
 ### FILE: C:\Jarvis\core\plan_memory.py
@@ -4883,6 +5810,28 @@ DEFAULT_AI_CONFIG = {
     "wake_enabled": False,
     "wake_phrase": "jarvis",
     "wake_sensitivity": 0.5,
+    "tts_voice": "en-GB-RyanNeural",
+    "mic_gain": 1.25,
+    "vad_threshold": 0.005,
+    "whisper_model_size": "small",
+    "auto_speak_chat": False,
+    "barge_in_enabled": True,
+    "persona_address": "sir",
+    "response_verbosity": "balanced",
+    "auto_handoff_bots": True,
+    "auto_expressions": True,
+    "default_expression": "neutral",
+    "notifications_dnd": False,
+    "quiet_hours_enabled": False,
+    "quiet_hours_start": 23,
+    "quiet_hours_end": 7,
+    "tg_respect_muted": True,
+    "tg_mute_channels": True,
+    "tg_mute_groups": False,
+    "tg_mute_silent": True,
+    "telegram_notify_only_important": False,
+    "tg_speak_alerts": False,
+    "hide_muted_chats": False,
 }
 
 
@@ -4948,6 +5897,8 @@ def migrate_secret_storage():
 # ============================================================================
 STATE = {
     "mode": "idle",                    # idle | listening | thinking | speaking
+    "expression": "neutral",           # 16 animated Sentinel facial expressions
+    "expressionUntil": 0,
     "reply": "At your service, sir.",
     "aiProviderBadge": "HYBRID READY",
     "activePersona": "jarvis",         # jarvis | coding | idea | image | finance | research | study
@@ -4955,6 +5906,8 @@ STATE = {
     "botHandoff": {},
     "conversationMode": False,
     "continuousSession": False,
+    "notificationsDnd": False,
+    "mutedSuppressedCount": 0,
     "focus": {},
     "telegramThreads": [],
     "tgAuth": {},
@@ -4962,9 +5915,22 @@ STATE = {
     "agentComms": [],
     "botHistories": {},
     "botProgress": {},
+    "chatHistory": [],
+    "voiceStatus": {"lastEngine": "ready", "lastHeard": "", "lastAt": 0, "lastError": ""},
     "spotify": {},
     "updatedAt": 0,
 }
+
+TTS_VOICES = [
+    {"id": "en-GB-RyanNeural", "label": "Ryan — Classic British Jarvis", "accent": "British"},
+    {"id": "en-GB-ThomasNeural", "label": "Thomas — Refined Westminster Butler", "accent": "British"},
+    {"id": "en-GB-SoniaNeural", "label": "Sonia — British F.R.I.D.A.Y.", "accent": "British"},
+    {"id": "en-IE-ConnorNeural", "label": "Connor — Irish Tactical AI", "accent": "Irish"},
+    {"id": "en-US-ChristopherNeural", "label": "Christopher — Deep Studio Command", "accent": "US"},
+    {"id": "en-US-GuyNeural", "label": "Guy — American Tactical", "accent": "US"},
+    {"id": "en-US-AriaNeural", "label": "Aria — Crisp Neural Female", "accent": "US"},
+    {"id": "en-AU-WilliamNeural", "label": "William — Australian Commander", "accent": "AU"},
+]
 
 CONVERSATION_MODE_ACTIVE = False
 CONTINUOUS_SESSION_ACTIVE = False
@@ -5083,7 +6049,7 @@ def _speak_worker(text: str, voice: str, gen: int):
             except Exception:
                 speed_pct = 8
             speed_pct = max(-30, min(60, speed_pct))
-            asyncio.run(edge_tts.Communicate(text, voice, rate=f"+{speed_pct}%").save(mp3_path))
+            asyncio.run(edge_tts.Communicate(text, voice, rate=f"{speed_pct:+d}%").save(mp3_path))
         if gen != SPEECH_GEN:
             return
         if os.path.exists(mp3_path) and os.path.getsize(mp3_path) > 800:
@@ -5228,60 +6194,254 @@ def trigger_media(action: str, extra: dict = None):
         send_vk(VK_VOLUME_DOWN)
 
 
+WHISPER_MODEL_LOADED_SIZE = ""
+WHISPER_HALLUCINATION_PHRASES = {
+    "thank you", "thank you.", "thanks for watching", "thanks for watching!",
+    "subtitles by", "amara.org", "you", ".", "bye", "bye.",
+}
+
+
 def load_whisper_background():
     """Preload Faster-Whisper so HUD microphone utterances feel instant."""
-    global WHISPER_MODEL
-    if WHISPER_MODEL is not None:
+    global WHISPER_MODEL, WHISPER_MODEL_LOADED_SIZE
+    cfg = load_ai_config()
+    wanted_size = str(cfg.get("whisper_model_size") or "small").strip().lower()
+    if wanted_size not in ("tiny", "base", "small", "medium"):
+        wanted_size = "small"
+    if WHISPER_MODEL is not None and WHISPER_MODEL_LOADED_SIZE == wanted_size:
         return
     try:
         from faster_whisper import WhisperModel
         try:
-            WHISPER_MODEL = WhisperModel("small", device="cuda", compute_type="float16")
+            WHISPER_MODEL = WhisperModel(wanted_size, device="cuda", compute_type="float16")
         except Exception:
-            WHISPER_MODEL = WhisperModel("small", device="cpu", compute_type="int8")
-        log_msg("Whisper STT armed.")
+            WHISPER_MODEL = WhisperModel(wanted_size, device="cpu", compute_type="int8")
+        WHISPER_MODEL_LOADED_SIZE = wanted_size
+        log_msg(f"Whisper STT ({wanted_size}) armed.")
     except Exception as e:
         log_msg(f"Whisper unavailable: {e}")
 
 
-def handle_pcm_utterance(audio_16k, force_execute: bool = False):
-    """Transcribe a 16 kHz float32 HUD microphone phrase, then route it."""
-    text = ""
+def _pcm_to_wav_bytes(audio_16k) -> bytes:
+    """Encode 16 kHz mono float32 PCM samples into standard 16-bit WAV bytes."""
+    import io
+    import wave
+    arr = np.clip(np.asarray(audio_16k, dtype=np.float32), -1.0, 1.0)
+    pcm16 = (arr * 32767.0).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes(pcm16.tobytes())
+    return buf.getvalue()
+
+
+def transcribe_pcm_16k(audio_16k) -> tuple:
+    """4-tier speech-to-text cascade:
+    1) Local Faster-Whisper (with automatic vad_filter=False fallback if onnxruntime fails)
+    2) Cloud Groq Whisper (whisper-large-v3-turbo)
+    3) Cloud OpenAI Whisper (whisper-1)
+    4) Offline Windows SAPI SpeechRecognitionEngine
+    Returns (transcript_text, engine_name).
+    """
+    if np is None or audio_16k is None:
+        return "", "unavailable"
+    cfg = load_ai_config()
     try:
-        if np is None or audio_16k is None:
-            return
-        audio_16k = np.asarray(audio_16k, dtype=np.float32)
-        if audio_16k.size < 1600:
-            return
-        peak = float(np.max(np.abs(audio_16k)))
-        if peak < 0.008:
-            return
+        gain = max(0.25, min(4.0, float(cfg.get("mic_gain", 1.25) or 1.25)))
+    except Exception:
+        gain = 1.25
+    try:
+        vad_thresh = max(0.001, min(0.08, float(cfg.get("vad_threshold", 0.005) or 0.005)))
+    except Exception:
+        vad_thresh = 0.005
+
+    arr = np.asarray(audio_16k, dtype=np.float32) * gain
+    arr = np.clip(arr, -1.0, 1.0)
+    if arr.size < 1200:
+        return "", "too_short"
+    peak = float(np.max(np.abs(arr)))
+    rms = float(np.sqrt(np.mean(arr * arr)))
+    if peak < vad_thresh and rms < (vad_thresh * 0.5):
+        return "", "silence"
+
+    last_err = ""
+
+    # Tier 1: Local Faster-Whisper
+    try:
         with WHISPER_LOCK:
             if WHISPER_MODEL is None:
                 load_whisper_background()
             model = WHISPER_MODEL
-        if model is None:
-            return
-        segments, _info = model.transcribe(audio_16k, beam_size=1, vad_filter=True,
-                                           vad_parameters=dict(min_silence_duration_ms=350))
-        text = " ".join(s.text for s in segments).strip()
+        if model is not None:
+            try:
+                segments, _info = model.transcribe(
+                    arr, beam_size=1, vad_filter=True,
+                    vad_parameters=dict(min_silence_duration_ms=300),
+                )
+                txt = " ".join(s.text for s in segments).strip()
+            except Exception:
+                segments, _info = model.transcribe(arr, beam_size=1, vad_filter=False)
+                txt = " ".join(s.text for s in segments).strip()
+            if txt and txt.lower().strip(".!? ") not in WHISPER_HALLUCINATION_PHRASES:
+                STATE["voiceStatus"] = {
+                    "lastEngine": "faster_whisper", "lastHeard": txt[:200],
+                    "lastAt": int(time.time() * 1000), "lastError": "",
+                }
+                return txt, "faster_whisper"
     except Exception as e:
-        log_msg(f"STT error: {e}")
-        return
+        last_err = str(e)
+
+    # Tier 2: Groq Whisper API (ultra-fast cloud STT)
+    groq_key = clean_api_key(cfg.get("groq_api_key", ""))
+    if groq_key and requests is not None:
+        try:
+            wav_bytes = _pcm_to_wav_bytes(arr)
+            resp = requests.post(
+                "https://api.groq.com/openai/v1/audio/transcriptions",
+                headers={"Authorization": f"Bearer {groq_key}"},
+                files={"file": ("speech.wav", wav_bytes, "audio/wav")},
+                data={"model": "whisper-large-v3-turbo", "response_format": "json"},
+                timeout=14,
+            )
+            if resp.status_code == 200:
+                txt = str((resp.json() or {}).get("text") or "").strip()
+                if txt and txt.lower().strip(".!? ") not in WHISPER_HALLUCINATION_PHRASES:
+                    STATE["voiceStatus"] = {
+                        "lastEngine": "groq_whisper", "lastHeard": txt[:200],
+                        "lastAt": int(time.time() * 1000), "lastError": "",
+                    }
+                    return txt, "groq_whisper"
+        except Exception as e:
+            last_err = str(e)
+
+    # Tier 3: OpenAI Whisper API
+    oa_key = clean_api_key(cfg.get("openai_api_key", ""))
+    if oa_key and requests is not None:
+        try:
+            wav_bytes = _pcm_to_wav_bytes(arr)
+            resp = requests.post(
+                "https://api.openai.com/v1/audio/transcriptions",
+                headers={"Authorization": f"Bearer {oa_key}"},
+                files={"file": ("speech.wav", wav_bytes, "audio/wav")},
+                data={"model": "whisper-1", "response_format": "json"},
+                timeout=16,
+            )
+            if resp.status_code == 200:
+                txt = str((resp.json() or {}).get("text") or "").strip()
+                if txt and txt.lower().strip(".!? ") not in WHISPER_HALLUCINATION_PHRASES:
+                    STATE["voiceStatus"] = {
+                        "lastEngine": "openai_whisper", "lastHeard": txt[:200],
+                        "lastAt": int(time.time() * 1000), "lastError": "",
+                    }
+                    return txt, "openai_whisper"
+        except Exception as e:
+            last_err = str(e)
+
+    # Tier 4: Offline Windows SAPI SpeechRecognitionEngine
+    if HAS_WIN32:
+        tmp_wav = os.path.join(TTS_CACHE_DIR, f"stt_in_{int(time.time() * 1000) % 99999}.wav")
+        try:
+            with open(tmp_wav, "wb") as f:
+                f.write(_pcm_to_wav_bytes(arr))
+            safe_p = tmp_wav.replace("'", "''")
+            ps = (
+                "Add-Type -AssemblyName System.Speech; "
+                "$r = New-Object System.Speech.Recognition.SpeechRecognitionEngine; "
+                "$r.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar)); "
+                f"$r.SetInputToWaveFile('{safe_p}'); "
+                "$res = $r.Recognize(); "
+                "if ($res) { Write-Output $res.Text }"
+            )
+            out = run_powershell(ps, timeout=12)
+            txt = (out.stdout or "").strip() if out else ""
+            if txt:
+                STATE["voiceStatus"] = {
+                    "lastEngine": "windows_sapi", "lastHeard": txt[:200],
+                    "lastAt": int(time.time() * 1000), "lastError": "",
+                }
+                return txt, "windows_sapi"
+        except Exception as e:
+            last_err = str(e)
+        finally:
+            try:
+                if os.path.exists(tmp_wav):
+                    os.remove(tmp_wav)
+            except Exception:
+                pass
+
+    if last_err:
+        STATE["voiceStatus"]["lastError"] = last_err[:180]
+        log_msg(f"STT cascade note: {last_err}")
+    return "", "no_engine"
+
+
+def set_jarvis_expression(expr_name: str, duration_sec: float = 0):
+    """Update Jarvis's animated facial expression across all HUD surfaces."""
+    try:
+        from core.expressions import resolve_expression
+        resolved = resolve_expression(expr_name) or "neutral"
+    except Exception:
+        resolved = str(expr_name or "neutral")
+    STATE["expression"] = resolved
+    STATE["expressionUntil"] = int((time.time() + float(duration_sec)) * 1000) if duration_sec > 0 else 0
+    return resolved
+
+
+def handle_pcm_utterance(audio_16k, force_execute: bool = False) -> dict:
+    """Transcribe a 16 kHz float32 HUD microphone phrase, then route & speak it."""
+    text, engine = transcribe_pcm_16k(audio_16k)
     if not text:
-        return
+        return {"ok": True, "heard": False, "text": "", "reply": "", "engine": engine}
+
     STATE["lastHeard"] = text
+    cfg = load_ai_config()
+
+    # Instant voice barge-in ("stop", "quiet", "shut up", "cancel")
+    low_clean = re.sub(r"[^a-z\s]", "", text.lower()).strip()
+    if cfg.get("barge_in_enabled", True) and low_clean in ("stop", "jarvis stop", "be quiet", "quiet", "shut up", "silence"):
+        stop_speaking_immediately()
+        STATE["reply"] = f"Stopped, {cfg.get('persona_address') or 'sir'}."
+        set_jarvis_expression("neutral")
+        return {"ok": True, "heard": True, "text": text, "reply": STATE["reply"], "engine": engine}
+
+    wake_phrase = str(cfg.get("wake_phrase") or "jarvis").strip()
     if not force_execute and not CONVERSATION_MODE_ACTIVE:
-        if not re.search(r"\b(jarvis|جارویس)\b", text, re.I):
-            return
-    reply = route_jarvis_command(text, media_fn=trigger_media)
+        matched_wake = bool(re.search(r"\b(jarvis|جارویس)\b", text, re.I))
+        if not matched_wake and wake_phrase:
+            try:
+                from core.wake_word import match_transcript
+                matched_wake = bool(match_transcript(text, wake_phrase).get("matched"))
+            except Exception:
+                pass
+        if not matched_wake:
+            return {"ok": True, "heard": True, "text": text, "reply": "", "engine": engine, "ignoredWake": True}
+
+    clean_cmd = re.sub(r"^\s*(?:hey\s+|ok\s+|hi\s+)?(?:jarvis|جارویس)\s*[,.:!\-]?\s*", "", text, flags=re.I).strip() or text
+    reply = route_jarvis_command(clean_cmd, media_fn=trigger_media)
     STATE["reply"] = reply
+    try:
+        sess = remember_turn("main", clean_cmd, reply)
+        STATE["chatHistory"] = list(sess.get("history") or [])[-24:]
+    except Exception:
+        pass
     speak_async(reply, _voice_for_persona(STATE.get("activePersona", "jarvis")))
+    return {
+        "ok": True, "heard": True, "text": text, "command": clean_cmd,
+        "reply": reply, "engine": engine, "expression": STATE.get("expression", "neutral"),
+    }
 
 
 def _voice_for_persona(persona: str) -> str:
     if persona in TEAM_BOTS:
         return TEAM_BOTS[persona].get("voice", DEFAULT_VOICE)
+    try:
+        custom_voice = str(load_ai_config().get("tts_voice") or "").strip()
+        if custom_voice:
+            return custom_voice
+    except Exception:
+        pass
     return DEFAULT_VOICE
 
 
@@ -5996,13 +7156,47 @@ async def _ensure_tg_connected():
     return TG_CLIENT
 
 
+def _extract_dialog_muted(d) -> bool:
+    """Inspect Telethon's PeerNotifySettings to detect server-side muted chats/channels."""
+    try:
+        raw_dialog = getattr(d, "dialog", None)
+        ns = getattr(raw_dialog, "notify_settings", None)
+        if ns is None:
+            return False
+        if bool(getattr(ns, "silent", False)):
+            return True
+        mute_until = getattr(ns, "mute_until", None)
+        if mute_until is None:
+            return False
+        if isinstance(mute_until, (int, float)):
+            return float(mute_until) > time.time()
+        if hasattr(mute_until, "timestamp"):
+            return float(mute_until.timestamp()) > time.time()
+    except Exception:
+        pass
+    return False
+
+
+def _refresh_tg_unread_counters():
+    unmuted_unread = 0
+    muted_unread = 0
+    for t in TELEGRAM_THREADS:
+        cnt = int(t.get("unread", 0) or 0)
+        if t.get("muted"):
+            muted_unread += cnt
+        else:
+            unmuted_unread += cnt
+    STATE["tgUnread"] = unmuted_unread
+    STATE["tgMutedUnread"] = muted_unread
+
+
 async def _async_bind_tg_events(client):
-    """Register a live new-message handler exactly once."""
+    """Register the unified live Telegram message handler exactly once."""
     global TG_EVENTS_BOUND
     if TG_EVENTS_BOUND or not HAS_TELETHON or events is None:
         return
     try:
-        @client.on(events.NewMessage(incoming=True))
+        @client.on(events.NewMessage())
         async def _on_new_message(event):
             try:
                 await _async_handle_incoming(event)
@@ -6014,41 +7208,218 @@ async def _async_bind_tg_events(client):
         log_msg(f"Telegram listener bind failed: {e}")
 
 
+async def _tg_resolve_entity(name: str, *sources):
+    """Await ``source.<name>()`` on the first object that provides it (event or message)."""
+    for src in sources:
+        fn = getattr(src, name, None)
+        if callable(fn):
+            try:
+                return await fn()
+            except Exception:
+                continue
+    return None
+
+
 async def _async_handle_incoming(event):
-    """Mirror a live Telegram message into the cached chat list + inbox."""
+    """Unified, mute-aware, Focus-Shield-aware handler for live Telegram messages."""
     try:
+        client = TG_CLIENT
         msg = event.message
+        chat = await _tg_resolve_entity("get_chat", event, msg)
+        sender_ent = await _tg_resolve_entity("get_sender", event, msg)
         cid = str(getattr(event, "chat_id", "") or "")
-        th = None
-        for t in TELEGRAM_THREADS:
-            if str(t.get("chat_id") or t.get("id")) == cid:
-                th = t
-                break
-        text = msg.message or ("[" + (tg_media_kind(msg) or "media") + "]")
-        ts_str = msg.date.astimezone().strftime("%I:%M %p").lstrip("0") if msg.date else ""
-        sender = "Contact"
+        chat_title = (getattr(chat, "title", None) or getattr(chat, "first_name", None)
+                      or getattr(sender_ent, "first_name", None) or "Saved Messages")
+        sender_name = (getattr(sender_ent, "first_name", None) or getattr(sender_ent, "title", None)
+                       or getattr(sender_ent, "username", None) or chat_title)
+        txt = (getattr(event, "raw_text", None) or getattr(msg, "message", None)
+               or ("[" + (tg_media_kind(msg) or "Sticker / Media") + "]"))
+        if not txt:
+            return
+        is_out = bool(getattr(event, "out", False))
+        is_group = bool(getattr(event, "is_group", False))
+        is_channel = bool(getattr(event, "is_channel", False) and not is_group)
+        is_silent = bool(getattr(msg, "silent", False))
+        kind = "Group Chat" if is_group else ("Channel" if is_channel else "Personal DM")
+        ts_now = (msg.date.astimezone().strftime("%I:%M %p").lstrip("0")
+                  if getattr(msg, "date", None) else time.strftime("%I:%M %p").lstrip("0"))
+
+        target = next((t for t in TELEGRAM_THREADS if str(t.get("chat_id") or t.get("id")) == cid), None)
+        if not target:
+            target = {
+                "id": cid, "chat_id": cid, "name": chat_title,
+                "avatarColor": AVATAR_PALETTE[len(TELEGRAM_THREADS) % len(AVATAR_PALETTE)],
+                "type": kind, "time": ts_now, "unread": 0, "messages": [],
+                "tgMuted": is_channel or is_silent,
+                "muted": is_channel or is_silent,
+            }
+        elif target in TELEGRAM_THREADS:
+            TELEGRAM_THREADS.remove(target)
+        TELEGRAM_THREADS.insert(0, target)
+
+        target["time"] = ts_now
+        target["lastText"] = txt[:200]
+        if not is_out:
+            target["unread"] = int(target.get("unread", 0)) + 1
+
+        entry = {
+            "id": getattr(msg, "id", 0), "ts": ts_now,
+            "from": "You" if is_out else sender_name,
+            "text": txt[:500], "direction": "out" if is_out else "in",
+            "media": tg_media_kind(msg),
+        }
+        target.setdefault("messages", []).append(entry)
+        target["messages"] = target["messages"][-100:]
+
+        tg_muted_flag = bool(target.get("tgMuted", False))
         try:
-            s_ent = await msg.get_sender()
-            sender = (getattr(s_ent, "first_name", None) or getattr(s_ent, "title", None)
-                      or getattr(s_ent, "username", None) or "Contact")
+            from core import persons as _persons_mod
+            target["muted"] = _persons_mod.is_muted(
+                chat_id=cid, sender=sender_name, chat_title=chat_title, tg_muted=tg_muted_flag
+            ) or (is_channel and bool(load_ai_config().get("tg_mute_channels", True)))
         except Exception:
             pass
-        entry = {"id": msg.id, "ts": ts_str, "from": sender, "text": text[:500],
-                 "direction": "in", "media": tg_media_kind(msg)}
-        if th is not None:
-            th.setdefault("messages", []).append(entry)
-            th["messages"] = th["messages"][-100:]
-            th["lastText"] = text[:200]
-            th["time"] = ts_str
-            th["unread"] = int(th.get("unread", 0)) + 1
+
+        save_tg_threads(TELEGRAM_THREADS)
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+        _refresh_tg_unread_counters()
+
+        if not is_out:
+            TELEGRAM_MESSAGES.append({"threadId": cid, "name": chat_title, **entry})
+            del TELEGRAM_MESSAGES[:-120]
+
+            focus_silenced = bool(FOCUS_STATE.get("active") and FOCUS_STATE.get("blockNotifications", True))
+            notify_ok = not focus_silenced
             try:
-                save_tg_threads(TELEGRAM_THREADS)
+                from core import persons as _persons_mod
+                if notify_ok:
+                    notify_ok = _persons_mod.should_notify(
+                        cid, sender_name, chat_title,
+                        tg_muted=tg_muted_flag,
+                        is_channel=is_channel,
+                        is_group=is_group,
+                        silent=is_silent,
+                    )
+                try:
+                    _persons_mod.learn_from_chat(
+                        cid, chat_title,
+                        getattr(sender_ent, "username", "") or "",
+                        tg_muted=tg_muted_flag,
+                        kind_hint=kind,
+                    )
+                except Exception:
+                    pass
             except Exception:
                 pass
-        TELEGRAM_MESSAGES.append({"threadId": cid, "name": (th or {}).get("name", "Telegram"), **entry})
-        del TELEGRAM_MESSAGES[:-120]
-        STATE["telegramThreads"] = TELEGRAM_THREADS
-        STATE["tgUnread"] = sum(int(t.get("unread", 0) or 0) for t in TELEGRAM_THREADS)
+
+            if notify_ok:
+                STATE["tgNotification"] = {
+                    "id": int(time.time() * 1000) + int(getattr(msg, "id", 0) or 0),
+                    "ts": ts_now, "chat_title": chat_title, "from": sender_name,
+                    "chat_id": cid, "text": txt[:240], "direction": "in", "muted": False,
+                }
+                STATE["reply"] = f"Telegram [{chat_title}] {sender_name}: \"{txt[:70]}\""
+                if bool(load_ai_config().get("tg_speak_alerts", False)):
+                    speak_async(f"New message from {sender_name} in {chat_title}.")
+            else:
+                # Muted or Focus-shielded: never pop up toast or overwrite STATE['reply']!
+                STATE["mutedSuppressedCount"] = int(STATE.get("mutedSuppressedCount", 0)) + 1
+                if focus_silenced:
+                    return
+
+        # Remote agent bridge & direct /jarvis commands (only on incoming messages)
+        if not is_out and client is not None:
+            try:
+                cfg_br = load_ai_config()
+                if cfg_br.get("telegram_agent_enabled"):
+                    allowed_chats = str(cfg_br.get("telegram_agent_chats") or "").strip()
+                    allowed_tools_raw = str(cfg_br.get("telegram_agent_allow_tools") or "").strip()
+                    is_allowed_chat = False
+                    if not allowed_chats:
+                        is_allowed_chat = True
+                    else:
+                        lst = [x.strip().lower() for x in allowed_chats.split(",") if x.strip()]
+                        if cid.lower() in lst or chat_title.lower() in lst or sender_name.lower() in lst:
+                            is_allowed_chat = True
+                    if is_allowed_chat:
+                        yes_match = re.match(r"^yes\s+(\S+)", txt.strip(), re.I)
+                        if yes_match:
+                            run_id = yes_match.group(1).strip()
+                            pending_data = STATE.get("telegram_pending", {}).get(run_id)
+                            if pending_data:
+                                try:
+                                    original_goal = pending_data.get("goal", txt)
+                                    from core import agent_loop as _agent_loop2
+                                    result2 = _agent_loop2.run_agent(
+                                        original_goal, llm=_agent_llm_callable(), max_steps=8,
+                                        confirmed=[p.get("tool") for p in pending_data.get("steps", [])],
+                                        ctx={"audit": lambda a, t, r, d=None: audit(a, t, r, d), "source": "telegram", "chat_id": cid},
+                                        mode="auto",
+                                    )
+                                    ans2 = result2.get("answer") or "Approved and executed, sir."
+                                    summary2 = ", ".join(f"{s.get('tool')}" for s in result2.get("steps", [])[:4]) if result2.get("steps") else "done"
+                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans2}\n\n[confirmed steps: {summary2}]")
+                                    STATE["telegram_pending"].pop(run_id, None)
+                                    audit("agent.remote", original_goal[:200], "confirmed", {"runId": run_id})
+                                except Exception as e:
+                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: Confirm failed: {e}")
+                            else:
+                                await client.send_message(int(cid), "J.A.R.V.I.S.: No pending approval found for that ID. Send your command again.")
+                            return
+                        else:
+                            allow_tools = [x.strip() for x in allowed_tools_raw.split(",") if x.strip()] if allowed_tools_raw else []
+                            if not allow_tools:
+                                from core.tool_registry import _REGISTRY
+                                allow_tools = list(_REGISTRY.keys()) if "_REGISTRY" in dir(__import__("core.tool_registry", fromlist=["_REGISTRY"])) else [
+                                    "system_info", "disk_usage", "list_dir", "read_text_file", "search_files",
+                                    "web_search", "fetch_url", "browser_open", "browser_extract", "internet_status",
+                                    "list_processes", "launch_app", "write_text_file", "shell", "agent_run",
+                                ]
+                            is_wildcard = "*" in allow_tools
+                            from core import agent_loop as _agent_loop
+                            try:
+                                result = _agent_loop.run_agent(
+                                    txt, llm=_agent_llm_callable(), max_steps=8,
+                                    ctx={"audit": lambda a, t, r, d=None: audit(a, t, r, d), "source": "telegram", "chat_id": cid},
+                                    mode="auto",
+                                )
+                            except Exception as e:
+                                await client.send_message(int(cid), f"J.A.R.V.I.S.: Execution error: {e}")
+                                audit("agent.remote", txt[:200], "error", {"error": str(e), "chat": chat_title})
+                                return
+                            steps = result.get("steps") or []
+                            if result.get("needsConfirmation"):
+                                pending = result.get("needsConfirm") or result.get("pending") or []
+                                tool_names = ", ".join(p.get("tool", "unknown") for p in pending[:2]) if pending else "action"
+                                run_id = result.get("runId") or str(int(time.time()))
+                                try:
+                                    STATE.setdefault("telegram_pending", {})[run_id] = {"goal": txt, "steps": pending, "cid": cid, "ts": time.time()}
+                                except Exception:
+                                    pass
+                                await client.send_message(int(cid), f"J.A.R.V.I.S.: Needs approval for {tool_names}. Reply \"yes {run_id}\" to confirm, sir. Steps: {len(steps)} completed so far.")
+                                audit("agent.remote", txt[:200], "needs_confirm", {"tools": tool_names, "chat": chat_title})
+                                return
+                            if not is_wildcard and allow_tools:
+                                denied = [s for s in steps if s.get("tool") not in allow_tools]
+                                if denied:
+                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: Tool '{denied[0].get('tool')}' not allowed. Blocked: {denied[0].get('tool')}")
+                                    audit("agent.remote", txt[:200], "blocked", {"tool": denied[0].get("tool"), "chat": chat_title})
+                                    return
+                            ans = result.get("answer") or result.get("reply") or "Done, sir."
+                            summary = ", ".join(f"{s.get('tool')}" for s in steps[:4]) if steps else "direct reply"
+                            if len(ans) > 800:
+                                ans = ans[:797] + "..."
+                            await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans}\n\n[steps: {summary} | {len(steps)} actions]")
+                            audit("agent.remote", txt[:200], "ok", {"steps": len(steps), "chat": chat_title, "answer": ans[:100]})
+                            return
+            except Exception as _e:
+                log_msg(f"Telegram agent bridge error: {_e}")
+
+            if re.match(r"^\s*(/?jarvis|!jarvis)\b", txt, re.I):
+                cmd_q = re.sub(r"^\s*(/jarvis|!jarvis|jarvis)\s*", "", txt, flags=re.I).strip()
+                if cmd_q:
+                    ans = route_jarvis_command(cmd_q, media_fn=trigger_media)
+                    await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans}")
     except Exception as e:
         log_msg(f"Telegram incoming handler note: {e}")
 
@@ -6136,6 +7507,16 @@ async def _async_sync_dialogs(limit=200):
                     "direction": "out" if is_out else "in",
                 }]
 
+            tg_muted_flag = _extract_dialog_muted(d)
+            eff_muted = tg_muted_flag or (kind == "Channel" and bool(load_ai_config().get("tg_mute_channels", True)))
+            try:
+                from core import persons as _persons_mod
+                eff_muted = _persons_mod.is_muted(
+                    chat_id=cid, sender=name, chat_title=name, tg_muted=tg_muted_flag
+                ) or eff_muted
+            except Exception:
+                pass
+
             new_threads.append({
                 "id": cid,
                 "chat_id": cid,
@@ -6145,6 +7526,8 @@ async def _async_sync_dialogs(limit=200):
                 "time": last_ts,
                 "unread": int(d.unread_count or 0),
                 "pinned": bool(getattr(d, "pinned", False)),
+                "tgMuted": tg_muted_flag,
+                "muted": eff_muted,
                 "messages": cached,
                 "lastText": last_txt,
             })
@@ -6154,6 +7537,7 @@ async def _async_sync_dialogs(limit=200):
     TELEGRAM_THREADS = new_threads
     save_tg_threads(TELEGRAM_THREADS)
     STATE["telegramThreads"] = TELEGRAM_THREADS
+    _refresh_tg_unread_counters()
     _publish_tg_auth(f"Telegram online: {TG_AUTH_STATE['user_name']} - {len(TELEGRAM_THREADS)} chats synced")
     LAST_DIALOG_SYNC = time.time()
     log_msg(f"Telegram synced {len(TELEGRAM_THREADS)} dialogs.")
@@ -6568,9 +7952,10 @@ async def _async_logout():
 
 
 async def _telegram_init():
-    """One-time startup: connect, publish auth state, attach the live message listener."""
+    """One-time startup: connect, publish auth state, attach the unified live message listener."""
     try:
         client = await _ensure_tg_connected()
+        await _async_bind_tg_events(client)
         if await _tg_probe_authorized(client):
             await _async_sync_dialogs(limit=200)
             log_msg(f"Telethon personal account ONLINE: {TG_AUTH_STATE['user_name']}")
@@ -6580,178 +7965,6 @@ async def _telegram_init():
         _publish_tg_auth(f"Telegram idle: {e}")
         log_msg(f"Telethon init error: {e}")
         return
-
-    try:
-        @client.on(events.NewMessage())
-        async def _on_new_msg(event):
-            try:
-                chat = await event.get_chat()
-                sender = await event.get_sender()
-                cid = str(event.chat_id)
-                chat_title = (getattr(chat, "title", None) or getattr(chat, "first_name", None)
-                              or getattr(sender, "first_name", None) or "Saved Messages")
-                sender_name = (getattr(sender, "first_name", None) or getattr(sender, "title", None)
-                               or getattr(sender, "username", None) or chat_title)
-                txt = event.raw_text or ("[Sticker / Media]" if event.media else "")
-                if not txt:
-                    return
-                is_out = bool(event.out)
-                kind = "Group Chat" if event.is_group else ("Channel" if event.is_channel else "Personal DM")
-                ts_now = time.strftime("%I:%M %p").lstrip("0")
-
-                target = next((t for t in TELEGRAM_THREADS if str(t.get("chat_id")) == cid), None)
-                if not target:
-                    target = {
-                        "id": cid, "chat_id": cid, "name": chat_title,
-                        "avatarColor": AVATAR_PALETTE[len(TELEGRAM_THREADS) % len(AVATAR_PALETTE)],
-                        "type": kind, "time": ts_now, "unread": 0, "messages": [],
-                    }
-                elif target in TELEGRAM_THREADS:
-                    TELEGRAM_THREADS.remove(target)
-                TELEGRAM_THREADS.insert(0, target)
-
-                target["time"] = ts_now
-                target["lastText"] = txt
-                if not is_out:
-                    target["unread"] = int(target.get("unread", 0)) + 1
-                target.setdefault("messages", []).append({
-                    "id": event.id, "ts": ts_now, "from": "You" if is_out else sender_name,
-                    "text": txt, "direction": "out" if is_out else "in",
-                })
-                target["messages"] = target["messages"][-80:]
-                save_tg_threads(TELEGRAM_THREADS)
-                STATE["telegramThreads"] = TELEGRAM_THREADS
-
-                if not is_out:
-                    # Notification filtering (v19.6): only notify if chat/person is marked notify
-                    should_notify = True
-                    try:
-                        from core import persons as _persons_mod
-                        should_notify = _persons_mod.should_notify(cid, sender_name, chat_title)
-                        # Also learn from interaction
-                        try:
-                            _persons_mod.learn_from_chat(cid, chat_title, getattr(event, 'sender_username', '') or "")
-                        except Exception:
-                            pass
-                    except Exception:
-                        pass
-                    if should_notify:
-                        STATE["tgNotification"] = {
-                            "id": int(time.time() * 1000) + int(event.id or 0),
-                            "ts": ts_now, "chat_title": chat_title, "from": sender_name,
-                            "chat_id": cid, "text": txt, "direction": "in",
-                        }
-                        STATE["reply"] = f"Telegram [{chat_title}] {sender_name}: \"{txt[:70]}\""
-                    else:
-                        # Still update reply but don't push notification toast
-                        STATE["reply"] = f"Telegram [{chat_title}] {sender_name}: \"{txt[:70]}\" (muted)"
-                    if FOCUS_STATE.get("active"):
-                        # Respect the shield: acknowledge silently during focus sessions.
-                        return
-
-                # Reply to direct commands addressed to Jarvis.
-                # Remote agent bridge (v19.6): whitelisted chats can run agent goals
-                try:
-                    cfg_br = load_ai_config()
-                    if cfg_br.get("telegram_agent_enabled"):
-                        allowed_chats = str(cfg_br.get("telegram_agent_chats") or "").strip()
-                        allowed_tools_raw = str(cfg_br.get("telegram_agent_allow_tools") or "").strip()
-                        # Check if this chat is whitelisted (empty means all? we require explicit)
-                        is_allowed_chat = False
-                        if not allowed_chats:
-                            is_allowed_chat = True  # if enabled and no list, allow all (default read-only)
-                        else:
-                            # allowed_chats is comma separated ids or names
-                            lst = [x.strip().lower() for x in allowed_chats.split(",") if x.strip()]
-                            if cid.lower() in lst or chat_title.lower() in lst or sender_name.lower() in lst:
-                                is_allowed_chat = True
-                        if is_allowed_chat:
-                            # Check for confirm flow: "yes <runId>"
-                            yes_match = re.match(r"^yes\s+(\S+)", txt.strip(), re.I)
-                            if yes_match:
-                                run_id = yes_match.group(1).strip()
-                                pending_data = STATE.get("telegram_pending", {}).get(run_id)
-                                if pending_data:
-                                    # Re-run with confirmation
-                                    try:
-                                        original_goal = pending_data.get("goal", txt)
-                                        from core import agent_loop as _agent_loop2
-                                        result2 = _agent_loop2.run_agent(original_goal, llm=_agent_llm_callable(), max_steps=8, confirmed=[p.get("tool") for p in pending_data.get("steps",[])], ctx={"audit": lambda a,t,r,d=None: audit(a,t,r,d), "source": "telegram", "chat_id": cid}, mode="auto")
-                                        ans2 = result2.get("answer") or "Approved and executed, sir."
-                                        summary2 = ", ".join(f"{s.get('tool')}" for s in result2.get("steps",[])[:4]) if result2.get("steps") else "done"
-                                        await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans2}\n\n[confirmed steps: {summary2}]")
-                                        STATE["telegram_pending"].pop(run_id, None)
-                                        audit("agent.remote", original_goal[:200], "confirmed", {"runId": run_id})
-                                    except Exception as e:
-                                        await client.send_message(int(cid), f"J.A.R.V.I.S.: Confirm failed: {e}")
-                                else:
-                                    await client.send_message(int(cid), "J.A.R.V.I.S.: No pending approval found for that ID. Send your command again.")
-                                return
-                            else:
-                                # Run agent with whitelist filter
-                                allow_tools = [x.strip() for x in allowed_tools_raw.split(",") if x.strip()] if allowed_tools_raw else []
-                                # Default: when enabled without explicit list, allow powerful PC tools
-                                # User can restrict via Vault -> Telegram Agent Allow Tools
-                                if not allow_tools:
-                                    # Secure default: allow all safe+confirm tools, block only dangerous shell without explicit yes
-                                    # For full PC control, user sets telegram_agent_allow_tools = "*"
-                                    from core.tool_registry import _REGISTRY
-                                    allow_tools = list(_REGISTRY.keys()) if '_REGISTRY' in dir(__import__('core.tool_registry', fromlist=['_REGISTRY'])) else ["system_info","disk_usage","list_dir","read_text_file","search_files","web_search","fetch_url","browser_open","browser_extract","internet_status","list_processes","launch_app","write_text_file","shell","agent_run"]
-                                    # If allowlist contains "*", allow all
-                                is_wildcard = "*" in allow_tools
-                                from core import agent_loop as _agent_loop
-                                # Execute with full PC capability - run_agent will handle confirm gate
-                                # For Telegram, we auto-confirm safe tools, require yes for dangerous
-                                try:
-                                    result = _agent_loop.run_agent(txt, llm=_agent_llm_callable(), max_steps=8, ctx={"audit": lambda a,t,r,d=None: audit(a,t,r,d), "source": "telegram", "chat_id": cid}, mode="auto")
-                                except Exception as e:
-                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: Execution error: {e}")
-                                    audit("agent.remote", txt[:200], "error", {"error": str(e), "chat": chat_title})
-                                    return
-                                steps = result.get("steps") or []
-                                # Check confirmation needed
-                                if result.get("needsConfirmation"):
-                                    pending = result.get("needsConfirm") or result.get("pending") or []
-                                    tool_names = ", ".join(p.get("tool","unknown") for p in pending[:2]) if pending else "action"
-                                    run_id = result.get("runId") or str(int(time.time()))
-                                    # Store pending for yes flow (in-memory)
-                                    try:
-                                        STATE.setdefault("telegram_pending", {})[run_id] = {"goal": txt, "steps": pending, "cid": cid, "ts": time.time()}
-                                    except Exception:
-                                        pass
-                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: Needs approval for {tool_names}. Reply \"yes {run_id}\" to confirm, sir. Steps: {len(steps)} completed so far.")
-                                    audit("agent.remote", txt[:200], "needs_confirm", {"tools": tool_names, "chat": chat_title})
-                                    return
-                                # Filter if result used denied tool (only if not wildcard)
-                                if not is_wildcard and allow_tools:
-                                    denied = [s for s in steps if s.get("tool") not in allow_tools]
-                                    if denied:
-                                        await client.send_message(int(cid), f"J.A.R.V.I.S.: Tool '{denied[0].get('tool')}' not allowed. Update Vault -> Telegram Agent Allow Tools to \"*\" for full PC control. Blocked: {denied[0].get('tool')}")
-                                        audit("agent.remote", txt[:200], "blocked", {"tool": denied[0].get("tool"), "chat": chat_title})
-                                        return
-                                ans = result.get("answer") or result.get("reply") or "Done, sir."
-                                summary = ", ".join(f"{s.get('tool')}" for s in steps[:4]) if steps else "direct reply"
-                                # Truncate for Telegram
-                                if len(ans) > 800:
-                                    ans = ans[:797] + "..."
-                                await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans}\n\n[steps: {summary} | {len(steps)} actions]")
-                                audit("agent.remote", txt[:200], "ok", {"steps": len(steps), "chat": chat_title, "answer": ans[:100]})
-                                # Skip normal jarvis command handling
-                                return
-                except Exception as _e:
-                    try:
-                        log_msg(f"Telegram agent bridge error: {_e}")
-                    except Exception:
-                        pass
-                if re.match(r"^\s*(/?jarvis|!jarvis)\b", txt, re.I):
-                    cmd_q = re.sub(r"^\s*(/jarvis|!jarvis|jarvis)\s*", "", txt, flags=re.I).strip()
-                    if cmd_q:
-                        ans = route_jarvis_command(cmd_q, media_fn=trigger_media)
-                        await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans}")
-            except Exception as e:
-                log_msg(f"Telethon event error: {e}")
-    except Exception as e:
-        log_msg(f"Telethon listener error: {e}")
 
 
 def start_telethon_background_loop():
@@ -7467,25 +8680,25 @@ TEAM_BOTS = {
 STATE["botHistories"] = TEAM_CHAT_HISTORIES
 STATE["botProgress"] = BOT_PROGRESS
 
-# Auto-handoff intents: the first matching rule wins.
+# Auto-handoff intents: focused on genuine specialist missions so normal Jarvis chat isn't hijacked.
 HANDOFF_RULES = [
-    ("coding", [r"\b(build|code|coding|program|script|website|web ?app|landing page|game|three\.?js|shader|"
-                r"python|javascript|typescript|react|node|api|backend|frontend|html|css|bug|debug|refactor|"
-                r"app|dashboard|deploy|electron)\b"]),
-    ("image", [r"\b(image|art|artwork|draw|paint|paint me|logo|wallpaper|thumbnail|poster|illustration|"
-               r"render|diffusion|midjourney|design a cover|photo of|4k art|concept art)\b"]),
-    ("finance", [r"\b(stock|stocks|crypto|bitcoin|btc|eth|solana|market|markets|portfolio|invest|investing|"
-                 r"trade|trading|nasdaq|s&p|forex|options|valuation|hedge|earnings|interest rate)\b"]),
-    ("study", [r"\b(teach|tutor|explain|derive|prove|homework|exam|quiz|revise|learn|study|"
-               r"math|physics|chemistry|biology|calculus|algebra|geometry|algorithm|thesis)\b"]),
-    ("idea", [r"\b(startup|business|venture|pitch|monetiz|monetize|product strategy|saas|market fit|"
-              r"business model|mvp|investor|revenue|brand)\b"]),
-    ("research", [r"\b(research|paper|papers|find out|look up|who is|what is the latest|news about|"
-                  r"compare|sources|cite|investigate|deep dive|latest on)\b"]),
+    ("coding", [r"\b(build (?:me |a |an )?(?:3d|website|web ?app|landing page|game|dashboard|full[- ]stack)|"
+                r"three\.?js|webgl|write a (?:python|react|node|html) (?:app|game|site))\b"]),
+    ("image", [r"\b(generate (?:an? )?(?:image|art|artwork|wallpaper|logo|poster)|"
+               r"paint me|draw (?:me |a |an )|4k art|concept art|flux prompt|render an image)\b"]),
+    ("finance", [r"\b(portfolio (?:analysis|risk|sizing)|quant thesis|trade setup|macro thesis|"
+                 r"dcf valuation|kelly criterion)\b"]),
+    ("study", [r"\b(feynman (?:lesson|tutor)|teach me from first principles|exam prep guide|"
+               r"derive step by step)\b"]),
+    ("idea", [r"\b(startup pitch|venture memo|tam sam som|unit economics|go[- ]to[- ]market plan|"
+              r"monetization strategy)\b"]),
+    ("research", [r"\b(deep dive research|investigative brief|arxiv survey|forensic research|"
+                  r"cited research report)\b"]),
 ]
 
 HANDOFF_BLOCKERS = re.compile(
     r"^\s*(hi|hey|hello|yo|sup|thanks|thank you|ok|okay|stop|cancel|pause|resume|"
+    r"open|launch|close|play|volume|mute|unmute|remind|take a note|what time|how are you|"
     r"switch|come back|jarvis)\b", re.I)
 
 
@@ -7494,10 +8707,15 @@ def detect_specialist(text: str):
     low = (text or "").lower()
     if len(low.strip()) < 6 or HANDOFF_BLOCKERS.match(low):
         return None
-    # Explicit mention always wins.
+    # Explicit mention always wins regardless of auto_handoff_bots setting.
     for tid, bot in TEAM_BOTS.items():
         if re.search(rf"\b{bot['shortName'].lower()}\b", low):
             return tid, bot["shortName"]
+    try:
+        if not bool(load_ai_config().get("auto_handoff_bots", True)):
+            return None
+    except Exception:
+        pass
     for tid, patterns in HANDOFF_RULES:
         for pat in patterns:
             m = re.search(pat, low)
@@ -7914,10 +9132,33 @@ def _get_brain_router():
     return _BRAIN_ROUTER
 
 
-def _fast_llm_reply(prompt: str) -> str:
-    sys_p = ("You are J.A.R.V.I.S., Matin's calm British AI butler and operating system mind. "
-             "Answer directly, precisely and briefly (2-5 sentences). Address him as 'sir'.")
-    out, _label = query_smart_hybrid_llm(prompt, sys_p, [{"role": "user", "content": prompt}], max_tokens=700)
+def _fast_llm_reply(prompt: str, session_id: str = "main") -> str:
+    cfg = load_ai_config()
+    addr = str(cfg.get("persona_address") or "sir").strip() or "sir"
+    verb = str(cfg.get("response_verbosity") or "balanced").strip().lower()
+    len_hint = {
+        "concise": "Keep replies ultra-crisp (1-2 short sentences).",
+        "balanced": "Answer directly, precisely and naturally (2-4 sentences unless detail is requested).",
+        "detailed": "Answer thoroughly with structured clarity while remaining conversational.",
+    }.get(verb, "Answer directly, precisely and briefly (2-5 sentences).")
+
+    sys_p = (f"You are J.A.R.V.I.S., Matin's calm, witty, fiercely capable AI butler and operating system mind. "
+             f"{len_hint} Address the user as '{addr}'.")
+
+    # Include recent conversational turns so Jarvis remembers multi-turn spoken/typed context!
+    conv_msgs = []
+    try:
+        sess = get_session(session_id)
+        for turn in (sess.get("history") or [])[-8:]:
+            role = "assistant" if turn.get("role") == "jarvis" else "user"
+            txt = str(turn.get("text") or "").strip()
+            if txt:
+                conv_msgs.append({"role": role, "content": txt[:1200]})
+    except Exception:
+        pass
+    conv_msgs.append({"role": "user", "content": prompt})
+    max_tok = 380 if verb == "concise" else (1400 if verb == "detailed" else 750)
+    out, _label = query_smart_hybrid_llm(prompt, sys_p, conv_msgs, max_tokens=max_tok)
     return out
 
 
@@ -7994,38 +9235,101 @@ def _telegram_voice_send(raw: str, low: str):
 
 
 def route_jarvis_command(user_input: str, media_fn=None) -> str:
+    cfg = load_ai_config()
+    addr = str(cfg.get("persona_address") or "sir").strip() or "sir"
     raw = (user_input or "").strip()
     if not raw:
-        return "At your service, sir."
+        return f"At your service, {addr}."
     low = raw.lower()
     STATE["mode"] = "thinking"
     STATE["lastCommand"] = raw[:400]
+    if cfg.get("auto_expressions", True):
+        STATE["expression"] = "thinking"
+    reply_out = ""
+    explicit_expr = ""
     try:
+        # 0a) Direct expression command ("wink at me", "put on your sunglasses", "look happy")
+        try:
+            from core.expressions import parse_expression_command
+            exp_id, exp_reply = parse_expression_command(raw, address=addr)
+            if exp_id:
+                explicit_expr = set_jarvis_expression(exp_id, duration_sec=30)
+                reply_out = exp_reply
+                return reply_out
+        except Exception:
+            pass
+
+        # 0b) Quick Notes & Smart Reminders voice/chat commands
+        try:
+            from core.notes_reminders import parse_voice_note_or_reminder
+            nr_reply = parse_voice_note_or_reminder(raw, address=addr)
+            if nr_reply:
+                explicit_expr = set_jarvis_expression("happy", duration_sec=8)
+                reply_out = nr_reply
+                return reply_out
+        except Exception:
+            pass
+
+        # 0c) Notification DND & Mute voice commands
+        if re.search(r"\b(do not disturb|dnd)\s+(on|enable|activate|engage)\b", low) or \
+           re.search(r"\b(mute|silence|disable)\s+(all\s+)?notifications\b", low):
+            save_ai_config({"notifications_dnd": True})
+            STATE["notificationsDnd"] = True
+            explicit_expr = set_jarvis_expression("focused", duration_sec=10)
+            reply_out = f"Do Not Disturb engaged, {addr}. All notifications are silenced."
+            return reply_out
+        if re.search(r"\b(do not disturb|dnd)\s+(off|disable|deactivate)\b", low) or \
+           re.search(r"\b(unmute|enable|restore)\s+(all\s+)?notifications\b", low):
+            save_ai_config({"notifications_dnd": False})
+            STATE["notificationsDnd"] = False
+            explicit_expr = set_jarvis_expression("happy", duration_sec=8)
+            reply_out = f"Notifications restored, {addr}."
+            return reply_out
+        m_mute_chat = re.match(r"^(?:jarvis\s*,?\s*)?(mute|unmute)\s+(?:telegram\s+)?(?:chat|channel|group|contact)?\s*(.+)$", raw, re.I)
+        if m_mute_chat and m_mute_chat.group(2).strip().lower() not in ("volume", "audio", "music", "sound", "mic", "microphone", "notifications"):
+            verb_m = m_mute_chat.group(1).lower()
+            chat_target = m_mute_chat.group(2).strip(" .")
+            want_mute = (verb_m == "mute")
+            from core import persons as _p_mod
+            _p_mod.set_notify(chat_target, not want_mute, chat_title=chat_target)
+            th_match = _find_thread(chat_target)
+            if th_match:
+                th_match["muted"] = want_mute
+                save_tg_threads(TELEGRAM_THREADS)
+                _refresh_tg_unread_counters()
+            reply_out = f"{'Muted' if want_mute else 'Unmuted'} notifications for {chat_target}, {addr}."
+            return reply_out
+
         # 1) Persona switching / returning to Jarvis
         if re.search(r"\b(back to jarvis|switch (back )?to jarvis|jarvis come back|return to jarvis)\b", low):
-            return switch_persona("jarvis")
+            reply_out = switch_persona("jarvis")
+            return reply_out
         m_persona = re.search(r"\b(?:switch|talk|link|connect)\s+(?:me\s+)?(?:to|with)\s+(\w+)", low)
         if m_persona:
             name = m_persona.group(1).upper()
             for tid, bot in TEAM_BOTS.items():
                 if bot["shortName"] == name:
-                    return switch_persona(tid)
+                    reply_out = switch_persona(tid)
+                    return reply_out
 
         # 2) Bot progress questions (always fast, never block on a busy bot)
-        if any(k in low for k in ["how much is done", "how far", "progress", "bot status",
+        if any(k in low for k in ["how much is done", "how far", "bot progress", "bot status",
                                   "status report", "what step", "percentage", "percent done"]):
-            return report_bot_progress()
+            reply_out = report_bot_progress()
+            return reply_out
 
         # 3) Focus shield voice control
         focus_reply = _focus_voice_control(low)
         if focus_reply:
-            return focus_reply
+            reply_out = focus_reply
+            return reply_out
 
         # 3b) A bot has comms and is mid-mission -> live steering (Jarvis never blocks it)
         active_persona = STATE.get("activePersona", "jarvis")
         if active_persona in TEAM_BOTS and BOT_PROGRESS[active_persona].get("busy"):
             if not re.search(r"\b(focus|telegram|remember|memorize)\b", low):
-                return interact_with_active_bot(active_persona, raw)
+                reply_out = interact_with_active_bot(active_persona, raw)
+                return reply_out
 
         # 4) Explicit "ask <bot> to ..." handoff
         m_ask = re.search(r"\b(?:ask|tell|have|let|get)\s+(atlas|nova|prism|quant|oracle|sophia)\b\s*(?:to\s+)?(.+)$",
@@ -8035,53 +9339,70 @@ def route_jarvis_command(user_input: str, media_fn=None) -> str:
             task = (m_ask.group(2) or "").strip() or raw
             for tid, bot in TEAM_BOTS.items():
                 if bot["shortName"] == wanted:
-                    return dispatch_specialist(tid, task, f"explicit request to {wanted}")
+                    reply_out = dispatch_specialist(tid, task, f"explicit request to {wanted}")
+                    return reply_out
 
         # 5) Telegram send command
         tg_reply = _telegram_voice_send(raw, low)
         if tg_reply:
-            return tg_reply
+            reply_out = tg_reply
+            return reply_out
 
-        # 6) Telegram read-out
+        # 6) Telegram read-out (excludes muted chats!)
         if "telegram" in low and any(k in low for k in ["read", "inbox", "unread", "messages", "who texted"]):
             try:
-                unread = [t for t in TELEGRAM_THREADS if int(t.get("unread", 0)) > 0]
+                unread = [t for t in TELEGRAM_THREADS if int(t.get("unread", 0)) > 0 and not t.get("muted")]
             except Exception:
                 unread = []
             if not unread:
-                return "No unread Telegram chats, sir. All conversations are up to date."
+                reply_out = f"No unmuted unread Telegram chats, {addr}. All active conversations are caught up."
+                return reply_out
             top = unread[:4]
-            return "Unread Telegram: " + " | ".join(
+            reply_out = "Unread Telegram: " + " | ".join(
                 f"{t['name']} ({t.get('unread', 0)})" for t in top) + "."
+            return reply_out
 
         # 7) Memory capture
-        m_rem = re.match(r"^(?:remember|note|memorize)\s+(?:that\s+)?(.+)$", raw, re.I)
+        m_rem = re.match(r"^(?:remember|memorize)\s+(?:that\s+)?(.+)$", raw, re.I)
         if m_rem:
             fact = m_rem.group(1).strip()
             add_memory_node(fact[:34], "fact", fact, "matin,jarvis")
-            return f"Committed to the neural memory graph, sir: {fact[:110]}"
+            reply_out = f"Committed to the neural memory graph, {addr}: {fact[:110]}"
+            return reply_out
 
-        # 8) Auto handoff to the best specialist bot
-        detected = detect_specialist(raw)
-        if detected:
-            tid, reason = detected
-            return dispatch_specialist(tid, raw, f"matched '{reason}'")
-
-        # 9) Brain intent router (system control, planner, media, apps, tabs, vision)
+        # 8) Brain intent router FIRST (system control, apps, media, volume, battery, vision)
         router = _get_brain_router()
         if router is not None:
             try:
                 answer = router(raw, media_fn or trigger_media)
                 if answer:
-                    return answer
+                    reply_out = answer
+                    return reply_out
             except Exception as e:
                 log_msg(f"Brain route error: {e}")
 
-        # 10) Hybrid LLM fallback
-        return _fast_llm_reply(raw)
+        # 9) Auto handoff to specialist bot only for genuine specialist missions
+        detected = detect_specialist(raw)
+        if detected:
+            tid, reason = detected
+            reply_out = dispatch_specialist(tid, raw, f"matched '{reason}'")
+            return reply_out
+
+        # 10) Hybrid LLM conversational reply (with multi-turn memory)
+        reply_out = _fast_llm_reply(raw)
+        return reply_out
     finally:
         if STATE.get("mode") == "thinking":
             STATE["mode"] = "listening" if CONVERSATION_MODE_ACTIVE else "idle"
+        if not explicit_expr and cfg.get("auto_expressions", True):
+            try:
+                from core.expressions import infer_expression
+                if int(STATE.get("expressionUntil") or 0) <= int(time.time() * 1000):
+                    inferred = infer_expression(reply_out, mode=STATE.get("mode", "idle"),
+                                                focus_active=bool(FOCUS_STATE.get("active")))
+                    STATE["expression"] = inferred if inferred != "neutral" else str(cfg.get("default_expression") or "neutral")
+            except Exception:
+                pass
 
 
 def execute_command_async(cmd: str):
@@ -8183,7 +9504,7 @@ def jarvis_auto_reply_telegram(thread_id: str, instruction: str = "") -> dict:
 # ============================================================================
 # 9. FASTAPI ENDPOINTS
 # ============================================================================
-api = FastAPI(title="J.A.R.V.I.S. Core", version="19.6",
+api = FastAPI(title="J.A.R.V.I.S. Core", version="19.7",
               docs_url=None, redoc_url=None, openapi_url=None)
 
 PUBLIC_PATHS = {"/", "/studio", "/api/health"}
@@ -8275,7 +9596,7 @@ def get_health():
         "ok": True, "mode": STATE["mode"], "aiBadge": STATE["aiProviderBadge"],
         "telegram": {"installed": HAS_TELETHON, "authorized": TG_AUTH_STATE.get("authorized", False), "sessionPreserved": tg_session_ok, "sessionSize": tg_session_size, "sessionPath": TG_SESSION_PATH + ".session"},
         "focusActive": FOCUS_STATE.get("active", False),
-        "version": "19.6",
+        "version": "19.7",
         "apiAuth": bool(API_TOKEN),
         "doctor": STATE.get("doctor"),
         "secretsEncrypted": bool(HAS_WIN32),
@@ -8627,18 +9948,23 @@ STATE.setdefault("notifications", [])
 
 
 def _daemon_notify(payload: dict):
-    """Turn a daemon finding into a HUD toast, a log line and an audit row."""
+    """Turn a daemon finding into a HUD toast, a log line and an audit row (respecting DND & Focus Shield)."""
     try:
         item = dict(payload or {})
         item.setdefault("at", int(time.time() * 1000))
+        cfg = load_ai_config()
+        focus_silenced = bool(FOCUS_STATE.get("active") and FOCUS_STATE.get("blockNotifications", True))
+        dnd_active = bool(cfg.get("notifications_dnd", False))
+        log_msg("Daemon [%s] %s: %s" % (item.get("job", "?"), item.get("title", ""),
+                                        item.get("message", "")))
+        audit("daemon.notify", item.get("job", ""), "suppressed" if (focus_silenced or dnd_active) else "ok",
+              {"title": item.get("title", ""), "level": item.get("level", "")})
+        if focus_silenced or dnd_active:
+            STATE["mutedSuppressedCount"] = int(STATE.get("mutedSuppressedCount", 0)) + 1
+            return
         STATE.setdefault("notifications", [])
         STATE["notifications"].append(item)
         STATE["notifications"] = STATE["notifications"][-40:]
-        log_msg("Daemon [%s] %s: %s" % (item.get("job", "?"), item.get("title", ""),
-                                        item.get("message", "")))
-        audit("daemon.notify", item.get("job", ""), "ok",
-              {"title": item.get("title", ""), "level": item.get("level", "")})
-        cfg = load_ai_config()
         if str(cfg.get("daemons_speak", "")).lower() in ("1", "true", "yes") and item.get("message"):
             speak_async(item["message"], blocking=False)
     except Exception as e:
@@ -8683,36 +10009,29 @@ def post_daemons_flush():
 
 
 def _wake_transcribe(chunks):
-    """Faster-Whisper transcription for the ambient listener."""
+    """4-tier STT transcription for the ambient microphone listener."""
     try:
-        import numpy as _np
+        if np is None:
+            return ""
         flat = []
         for chunk in chunks:
             if isinstance(chunk, (list, tuple)):
                 flat.extend(float(x) for x in chunk)
             else:
                 flat.append(float(chunk))
-        audio = _np.asarray(flat, dtype=_np.float32)
-        if audio.size < 1600:
+        audio = np.asarray(flat, dtype=np.float32)
+        if audio.size < 1200:
             return ""
-        with WHISPER_LOCK:
-            if WHISPER_MODEL is None:
-                load_whisper_background()
-            model = WHISPER_MODEL
-        if model is None:
-            return ""
-        segments, _info = model.transcribe(audio, beam_size=1, vad_filter=True,
-                                          vad_parameters=dict(min_silence_duration_ms=300))
-        return " ".join(seg.text for seg in segments).strip()
+        txt, _eng = transcribe_pcm_16k(audio)
+        return txt
     except Exception as e:
         log_msg("Wake transcription failed: %s" % e)
         return ""
 
 
 def _on_wake(transcript, command):
-    """Wake phrase heard: acknowledge, then execute whatever followed it."""
+    """Wake phrase (or hands-free speech) heard: execute and respond."""
     try:
-        # Barge-in: "stop" cancels speech and agent
         low_trans = str(transcript or "").lower().strip()
         low_cmd = str(command or "").lower().strip()
         if low_trans == "stop" or low_cmd == "stop" or "stop" in low_trans.split() or low_cmd.startswith("stop"):
@@ -8721,7 +10040,7 @@ def _on_wake(transcript, command):
             except Exception:
                 pass
             try:
-                for rid, ev in list(_AGENT_CANCEL.items()):
+                for _rid, ev in list(_AGENT_CANCEL.items()):
                     ev.set()
             except Exception:
                 pass
@@ -8734,6 +10053,7 @@ def _on_wake(transcript, command):
             return
         STATE["wake"] = {"heard": transcript[:240], "command": command[:240],
                          "at": int(time.time() * 1000)}
+        STATE["lastHeard"] = transcript[:240]
         log_msg("Wake word: %s" % transcript[:120])
         audit("wake.detected", command[:120] or transcript[:120], "ok")
         if not command:
@@ -8741,6 +10061,11 @@ def _on_wake(transcript, command):
             return
         reply = route_jarvis_command(command, media_fn=trigger_media)
         STATE["reply"] = reply
+        try:
+            sess = remember_turn("main", command, reply)
+            STATE["chatHistory"] = list(sess.get("history") or [])[-24:]
+        except Exception:
+            pass
         speak_async(reply, _voice_for_persona(STATE.get("activePersona", "jarvis")))
     except Exception as e:
         log_msg("Wake handler failed: %s" % e)
@@ -8753,9 +10078,14 @@ def _wake_listener():
         sensitivity = float(cfg.get("wake_sensitivity", 0.5))
     except Exception:
         sensitivity = 0.5
-    return wake_word.configure(transcribe=_wake_transcribe, on_wake=_on_wake,
-                               phrase=str(cfg.get("wake_phrase") or "jarvis"),
-                               sensitivity=sensitivity)
+    return wake_word.configure(
+        transcribe=_wake_transcribe,
+        on_wake=_on_wake,
+        phrase=str(cfg.get("wake_phrase") or "jarvis"),
+        sensitivity=sensitivity,
+        should_ignore=lambda: STATE.get("mode") == "speaking",
+        is_conversation_mode=lambda: bool(CONVERSATION_MODE_ACTIVE),
+    )
 
 
 @api.get("/api/wake")
@@ -9148,11 +10478,17 @@ def post_router(payload: dict = None):
     audit("router.save", "config", "ok", {"keys": list(p.keys())})
     return JSONResponse({"ok": True, **res})
 
-# ---------------------------------------------------------------- persons (v19.6) - learn my persons and friends
+# ---------------------------------------------------------------- persons & mute filter (v19.7)
 @api.get("/api/persons")
 def get_persons():
     from core import persons as persons_mod
-    return JSONResponse({"ok": True, "persons": persons_mod.list_persons(), "stats": persons_mod.get_stats()})
+    return JSONResponse({
+        "ok": True,
+        "persons": persons_mod.list_persons(),
+        "mutedIds": persons_mod.list_muted_ids(),
+        "stats": persons_mod.get_stats(),
+    })
+
 
 @api.post("/api/persons")
 def post_persons(payload: dict = None):
@@ -9160,21 +10496,44 @@ def post_persons(payload: dict = None):
     p = payload or {}
     action = str(p.get("action") or "add").lower()
     if action == "add":
-        res = persons_mod.add_person(p.get("name") or p.get("person") or "", p.get("username") or "", p.get("kind") or "friend", p.get("priority") or "normal", p.get("notify", True), p.get("chat_id") or "")
+        res = persons_mod.add_person(
+            name=p.get("name") or p.get("person") or "",
+            username=p.get("username") or "",
+            kind=p.get("kind") or "friend",
+            priority=p.get("priority") or "normal",
+            notify=bool(p.get("notify", True)),
+            chat_id=p.get("chat_id") or "",
+            notes=p.get("notes") or "",
+            aliases=p.get("aliases"),
+        )
         audit("persons.add", res.get("person", {}).get("name", ""), "ok" if res.get("ok") else "error")
         return JSONResponse(res)
     elif action == "update":
-        res = persons_mod.update_person(p.get("name") or "", **{k: v for k, v in p.items() if k in ("kind","priority","notify","username")})
+        target = p.get("id") or p.get("chat_id") or p.get("name") or ""
+        res = persons_mod.update_person(
+            target,
+            **{k: v for k, v in p.items() if k in ("name", "kind", "notes", "notify", "username", "chat_id", "force_notify")},
+        )
         return JSONResponse(res)
     elif action == "remove":
-        res = persons_mod.remove_person(p.get("name") or "")
-        audit("persons.remove", p.get("name") or "", "ok")
+        target = p.get("id") or p.get("chat_id") or p.get("name") or ""
+        res = persons_mod.remove_person(target)
+        audit("persons.remove", target, "ok")
         return JSONResponse(res)
     elif action == "notify":
-        res = persons_mod.set_notify(p.get("chat_id") or p.get("name") or "", bool(p.get("enabled", True)))
+        target = str(p.get("chat_id") or p.get("id") or p.get("name") or "")
+        enabled = bool(p.get("enabled", True))
+        res = persons_mod.set_notify(target, enabled, chat_title=str(p.get("name") or ""))
+        th = _find_thread(target)
+        if th:
+            th["muted"] = not enabled
+            save_tg_threads(TELEGRAM_THREADS)
+            STATE["telegramThreads"] = TELEGRAM_THREADS
+            _refresh_tg_unread_counters()
         return JSONResponse(res)
     else:
         return JSONResponse({"ok": False, "error": "unknown_action"}, status_code=400)
+
 
 @api.post("/api/telegram/notify_prefs")
 def post_tg_notify_prefs(payload: dict = None):
@@ -9184,9 +10543,41 @@ def post_tg_notify_prefs(payload: dict = None):
     enabled = bool(p.get("enabled", True))
     if not chat_id:
         return JSONResponse({"ok": False, "error": "chat_id required"}, status_code=400)
-    res = persons_mod.set_notify(chat_id, enabled)
+    th = _find_thread(chat_id)
+    title = str(p.get("name") or (th.get("name") if th else "") or "")
+    persons_mod.set_notify(chat_id, enabled, chat_title=title)
+    if th:
+        th["muted"] = not enabled
+        save_tg_threads(TELEGRAM_THREADS)
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+        _refresh_tg_unread_counters()
     audit("telegram.notify_pref", chat_id, "ok", {"enabled": enabled})
-    return JSONResponse({"ok": True, "chat_id": chat_id, "enabled": enabled})
+    return JSONResponse({"ok": True, "chat_id": chat_id, "enabled": enabled, "muted": not enabled, "threads": TELEGRAM_THREADS})
+
+
+@api.post("/api/telegram/mute")
+def post_tg_mute(payload: dict = None):
+    """Toggle mute state on a Telegram thread (persisted locally and mirrored to HUD)."""
+    p = payload or {}
+    from core import persons as persons_mod
+    tid = str(p.get("threadId") or p.get("chat_id") or p.get("id") or "").strip()
+    if not tid:
+        return JSONResponse({"ok": False, "error": "threadId required"}, status_code=400)
+    th = _find_thread(tid)
+    cur_muted = bool(th.get("muted", False)) if th else False
+    want_muted = (not cur_muted) if "muted" not in p else bool(p.get("muted"))
+    title = str(p.get("name") or (th.get("name") if th else "") or tid)
+    persons_mod.set_notify(tid, not want_muted, chat_title=title)
+    if th:
+        th["muted"] = want_muted
+        save_tg_threads(TELEGRAM_THREADS)
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+        _refresh_tg_unread_counters()
+    if want_muted and str((STATE.get("tgNotification") or {}).get("chat_id") or "") == tid:
+        STATE["tgNotification"] = {}
+    audit("telegram.mute", tid, "ok", {"muted": want_muted})
+    _annotate_tg_importance()
+    return JSONResponse({"ok": True, "threadId": tid, "muted": want_muted, "threads": TELEGRAM_THREADS})
 
 # ---------------------------------------------------------------- forge rollback (v19.6)
 @api.post("/api/forge/rollback")
@@ -9785,6 +11176,15 @@ def post_tg_logout():
         return JSONResponse({"ok": False, "status": str(e)})
 
 
+def _annotate_tg_importance():
+    """Mark threads ``important`` so UIs can offer an Important filter."""
+    try:
+        from core import persons as _p_mod
+        _p_mod.annotate_importance(TELEGRAM_THREADS)
+    except Exception as e:
+        log_msg(f"Importance annotate note: {e}")
+
+
 @api.get("/api/telegram_inbox")
 def get_tg_inbox():
     try:
@@ -9792,6 +11192,7 @@ def get_tg_inbox():
             sync_dialogs_throttled(limit=200, min_interval=18.0, timeout=22)
     except Exception as e:
         log_msg(f"Inbox sync note: {e}")
+    _annotate_tg_importance()
     return JSONResponse({
         "ok": True, "auth": TG_AUTH_STATE, "authorized": TG_AUTH_STATE.get("authorized", False),
         "user": TG_AUTH_STATE.get("user", {}), "threads": TELEGRAM_THREADS,
@@ -9946,19 +11347,387 @@ def get_tg_media_file(fname: str):
     return FileResponse(path, headers={"Cache-Control": "private, max-age=3600"})
 
 
-# ---------------------------------------------------------------- audio / chat
+# ---------------------------------------------------------------- audio / voice / chat
 @api.post("/api/audio_phrase")
 def post_audio_phrase(payload: dict):
     payload = payload or {}
     b64 = payload.get("pcm_b64", "")
     force_ex = bool(payload.get("force_execute", False))
+    wait_sync = bool(payload.get("wait", False))
     if b64 and np is not None:
         try:
             audio_16k = np.frombuffer(base64.b64decode(b64), dtype=np.float32).copy()
+            if wait_sync:
+                res = handle_pcm_utterance(audio_16k, force_ex)
+                return JSONResponse(res)
             threading.Thread(target=handle_pcm_utterance, args=(audio_16k, force_ex), daemon=True).start()
         except Exception as e:
             log_msg(f"audio_phrase error: {e}")
+            if wait_sync:
+                return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
     return JSONResponse({"ok": True})
+
+
+@api.get("/api/voice/status")
+def get_voice_status():
+    cfg = load_ai_config()
+    stt_engines = []
+    try:
+        import faster_whisper  # noqa: F401
+        stt_engines.append({"id": "faster_whisper", "label": "Local Faster-Whisper", "available": True})
+    except Exception:
+        stt_engines.append({"id": "faster_whisper", "label": "Local Faster-Whisper", "available": False})
+    stt_engines.append({"id": "groq_whisper", "label": "Cloud Groq Whisper v3 Turbo", "available": bool(cfg.get("groq_api_key"))})
+    stt_engines.append({"id": "openai_whisper", "label": "Cloud OpenAI Whisper-1", "available": bool(cfg.get("openai_api_key"))})
+    stt_engines.append({"id": "windows_sapi", "label": "Offline Windows SAPI", "available": bool(HAS_WIN32)})
+
+    tts_engines = []
+    try:
+        import edge_tts  # noqa: F401
+        tts_engines.append({"id": "edge_tts", "label": "Microsoft Edge Neural TTS", "available": True})
+    except Exception:
+        tts_engines.append({"id": "edge_tts", "label": "Microsoft Edge Neural TTS", "available": False})
+    tts_engines.append({"id": "kokoro", "label": "Offline Kokoro ONNX", "available": bool(_kokoro_engine() is not None)})
+    tts_engines.append({"id": "windows_sapi", "label": "Offline Windows SAPI Voice", "available": bool(HAS_WIN32)})
+
+    mic_devices = []
+    try:
+        import sounddevice as sd
+        for idx, dev in enumerate(sd.query_devices()):
+            if int(dev.get("max_input_channels") or 0) > 0:
+                mic_devices.append({"index": idx, "name": str(dev.get("name", ""))[:80]})
+    except Exception:
+        pass
+
+    return JSONResponse({
+        "ok": True,
+        "mode": STATE.get("mode", "idle"),
+        "conversationMode": bool(CONVERSATION_MODE_ACTIVE),
+        "wakeEnabled": bool(cfg.get("wake_enabled", False)),
+        "wakePhrase": str(cfg.get("wake_phrase") or "jarvis"),
+        "ttsVoice": str(cfg.get("tts_voice") or DEFAULT_VOICE),
+        "voiceSpeedPct": cfg.get("voice_speed_pct", "8"),
+        "micGain": float(cfg.get("mic_gain", 1.25) or 1.25),
+        "vadThreshold": float(cfg.get("vad_threshold", 0.005) or 0.005),
+        "autoSpeakChat": bool(cfg.get("auto_speak_chat", False)),
+        "bargeInEnabled": bool(cfg.get("barge_in_enabled", True)),
+        "voices": TTS_VOICES,
+        "sttEngines": stt_engines,
+        "ttsEngines": tts_engines,
+        "micDevices": mic_devices,
+        "lastStatus": STATE.get("voiceStatus", {}),
+    })
+
+
+@api.post("/api/voice/speak")
+def post_voice_speak(payload: dict = None):
+    p = payload or {}
+    text = str(p.get("text") or "").strip()
+    if not text:
+        return JSONResponse({"ok": False, "error": "text required"}, status_code=400)
+    voice = str(p.get("voice") or _voice_for_persona(STATE.get("activePersona", "jarvis"))).strip()
+    speak_async(text, voice=voice)
+    return JSONResponse({"ok": True, "text": text, "voice": voice})
+
+
+@api.post("/api/voice/transcribe_text")
+def post_voice_transcribe_text(payload: dict = None):
+    """Route speech already transcribed by browser Web Speech API, remember turn, and speak reply."""
+    p = payload or {}
+    text = str(p.get("text") or "").strip()
+    if not text:
+        return JSONResponse({"ok": False, "error": "text required"}, status_code=400)
+    session_id = str(p.get("sessionId") or "main")
+    STATE["lastHeard"] = text[:240]
+    STATE["voiceStatus"] = {
+        "lastEngine": "browser_web_speech", "lastHeard": text[:200],
+        "lastAt": int(time.time() * 1000), "lastError": "",
+    }
+    clean_cmd = re.sub(r"^\s*(?:hey\s+|ok\s+|hi\s+)?(?:jarvis|جارویس)\s*[,.:!\-]?\s*", "", text, flags=re.I).strip() or text
+    reply = route_jarvis_command(clean_cmd, media_fn=trigger_media)
+    STATE["reply"] = reply
+    session = remember_turn(session_id, clean_cmd, reply)
+    STATE["chatHistory"] = list(session.get("history") or [])[-24:]
+    if p.get("speak", True):
+        speak_async(reply, _voice_for_persona(STATE.get("activePersona", "jarvis")))
+    return JSONResponse({
+        "ok": True, "text": text, "command": clean_cmd, "reply": reply,
+        "expression": STATE.get("expression", "neutral"),
+        "sessionId": session["id"],
+    })
+
+
+@api.post("/api/voice/listen_once")
+def post_voice_listen_once(payload: dict = None):
+    """Capture one utterance directly from host microphone (server-side fallback when WebAudio mic is blocked)."""
+    p = payload or {}
+    try:
+        dur = max(1.5, min(12.0, float(p.get("duration", 4.5) or 4.5)))
+    except Exception:
+        dur = 4.5
+    if np is None:
+        return JSONResponse({"ok": False, "error": "numpy_unavailable"}, status_code=400)
+    try:
+        import sounddevice as sd
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": "sounddevice_unavailable", "detail": str(e)}, status_code=400)
+    STATE["mode"] = "listening"
+    STATE["expression"] = "listening"
+    try:
+        frames = int(16000 * dur)
+        rec = sd.rec(frames, samplerate=16000, channels=1, dtype="float32")
+        sd.wait()
+        audio_16k = rec.reshape(-1)
+        res = handle_pcm_utterance(audio_16k, force_execute=True)
+        return JSONResponse(res)
+    except Exception as e:
+        STATE["mode"] = "listening" if CONVERSATION_MODE_ACTIVE else "idle"
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+# ---------------------------------------------------------------- expressions / notes / reminders / options / telemetry
+@api.get("/api/expressions")
+def get_expressions():
+    from core.expressions import list_expressions
+    return JSONResponse({
+        "ok": True,
+        "current": STATE.get("expression", "neutral"),
+        "expressions": list_expressions(),
+    })
+
+
+@api.post("/api/expression")
+def post_expression(payload: dict = None):
+    p = payload or {}
+    name = str(p.get("expression") or p.get("id") or "neutral").strip()
+    try:
+        dur = max(0.0, min(3600.0, float(p.get("durationSec", 25) or 25)))
+    except Exception:
+        dur = 25.0
+    resolved = set_jarvis_expression(name, duration_sec=dur)
+    return JSONResponse({"ok": True, "expression": resolved})
+
+
+@api.get("/api/notes")
+def get_notes(q: str = "", tag: str = ""):
+    from core import notes_reminders
+    return JSONResponse({"ok": True, "notes": notes_reminders.list_notes(query=q, tag=tag)})
+
+
+@api.post("/api/notes")
+def post_notes(payload: dict = None):
+    from core import notes_reminders
+    p = payload or {}
+    act = str(p.get("action") or "add").lower()
+    if act == "add":
+        res = notes_reminders.add_note(
+            title=p.get("title", ""), content=p.get("content", ""),
+            tags=p.get("tags"), pinned=bool(p.get("pinned", False)),
+            color=p.get("color", "#00F0FF"),
+        )
+        return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+    elif act in ("update", "pin"):
+        patch = {k: p[k] for k in ("title", "content", "tags", "pinned", "color") if k in p}
+        res = notes_reminders.update_note(p.get("id", ""), **patch)
+        return JSONResponse(res, status_code=200 if res.get("ok") else 404)
+    elif act in ("delete", "remove"):
+        return JSONResponse(notes_reminders.delete_note(p.get("id", "")))
+    return JSONResponse({"ok": False, "error": "unknown_action"}, status_code=400)
+
+
+@api.get("/api/reminders")
+def get_reminders(includeDone: bool = False):
+    from core import notes_reminders
+    return JSONResponse({"ok": True, "reminders": notes_reminders.list_reminders(include_done=bool(includeDone))})
+
+
+@api.post("/api/reminders")
+def post_reminders(payload: dict = None):
+    from core import notes_reminders
+    p = payload or {}
+    act = str(p.get("action") or "add").lower()
+    if act == "add":
+        res = notes_reminders.add_reminder(
+            text=p.get("text", ""),
+            due_at_ms=p.get("dueAt"),
+            in_minutes=p.get("inMinutes"),
+            time_hhmm=p.get("time"),
+            priority=p.get("priority", "normal"),
+        )
+        return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+    elif act in ("complete", "done"):
+        res = notes_reminders.complete_reminder(p.get("id", ""))
+        return JSONResponse(res, status_code=200 if res.get("ok") else 404)
+    elif act in ("delete", "remove"):
+        return JSONResponse(notes_reminders.delete_reminder(p.get("id", "")))
+    return JSONResponse({"ok": False, "error": "unknown_action"}, status_code=400)
+
+
+@api.get("/api/notifications/settings")
+def get_notification_settings():
+    cfg = load_ai_config()
+    from core import persons as persons_mod
+    return JSONResponse({
+        "ok": True,
+        "settings": {
+            "notifications_dnd": bool(cfg.get("notifications_dnd", False)),
+            "quiet_hours_enabled": bool(cfg.get("quiet_hours_enabled", False)),
+            "quiet_hours_start": int(cfg.get("quiet_hours_start", 23) or 23),
+            "quiet_hours_end": int(cfg.get("quiet_hours_end", 7) or 7),
+            "tg_respect_muted": bool(cfg.get("tg_respect_muted", True)),
+            "tg_mute_channels": bool(cfg.get("tg_mute_channels", True)),
+            "tg_mute_groups": bool(cfg.get("tg_mute_groups", False)),
+            "tg_mute_silent": bool(cfg.get("tg_mute_silent", True)),
+            "telegram_notify_only_important": bool(cfg.get("telegram_notify_only_important", False)),
+            "tg_speak_alerts": bool(cfg.get("tg_speak_alerts", False)),
+            "hide_muted_chats": bool(cfg.get("hide_muted_chats", False)),
+        },
+        "mutedSuppressedCount": int(STATE.get("mutedSuppressedCount", 0)),
+        "mutedIds": persons_mod.list_muted_ids(),
+        "notifications": STATE.get("notifications", [])[-25:],
+    })
+
+
+@api.post("/api/notifications/settings")
+def post_notification_settings(payload: dict = None):
+    p = payload or {}
+    allowed_keys = (
+        "notifications_dnd", "quiet_hours_enabled", "quiet_hours_start", "quiet_hours_end",
+        "tg_respect_muted", "tg_mute_channels", "tg_mute_groups", "tg_mute_silent",
+        "telegram_notify_only_important", "tg_speak_alerts", "hide_muted_chats",
+    )
+    patch = {k: p[k] for k in allowed_keys if k in p}
+    cfg = save_ai_config(patch)
+    STATE["notificationsDnd"] = bool(cfg.get("notifications_dnd", False))
+    if STATE["notificationsDnd"]:
+        STATE["tgNotification"] = {}
+    # Re-evaluate thread mute flags immediately when channel/group rules change
+    try:
+        from core import persons as _p_mod
+        for t in TELEGRAM_THREADS:
+            cid = str(t.get("chat_id") or t.get("id") or "")
+            is_chan = str(t.get("type") or "") == "Channel"
+            is_grp = str(t.get("type") or "") == "Group Chat"
+            t["muted"] = (
+                _p_mod.is_muted(chat_id=cid, sender=t.get("name", ""), chat_title=t.get("name", ""), tg_muted=bool(t.get("tgMuted")))
+                or (is_chan and bool(cfg.get("tg_mute_channels", True)))
+                or (is_grp and bool(cfg.get("tg_mute_groups", False)))
+            )
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+        _refresh_tg_unread_counters()
+    except Exception:
+        pass
+    audit("notifications.settings", "update", "ok", {"keys": list(patch.keys())})
+    return get_notification_settings()
+
+
+@api.post("/api/notifications/clear")
+def post_notifications_clear():
+    STATE["notifications"] = []
+    STATE["tgNotification"] = {}
+    return JSONResponse({"ok": True})
+
+
+OPTION_KEYS = (
+    "tts_voice", "voice_speed_pct", "voice_offline", "mic_gain", "vad_threshold",
+    "whisper_model_size", "wake_enabled", "wake_phrase", "wake_sensitivity",
+    "auto_speak_chat", "barge_in_enabled", "persona_address", "response_verbosity",
+    "auto_handoff_bots", "auto_expressions", "default_expression",
+    "notifications_dnd", "quiet_hours_enabled", "quiet_hours_start", "quiet_hours_end",
+    "tg_respect_muted", "tg_mute_channels", "tg_mute_groups", "tg_mute_silent",
+    "telegram_notify_only_important", "tg_speak_alerts", "hide_muted_chats",
+    "preferred_provider", "ai_prefer_local", "openrouter_model", "ollama_model",
+    "focus_autostart_minutes",
+)
+
+
+@api.get("/api/options")
+def get_options():
+    cfg = load_ai_config()
+    opts = {k: cfg.get(k, DEFAULT_AI_CONFIG.get(k)) for k in OPTION_KEYS}
+    return JSONResponse({
+        "ok": True,
+        "options": opts,
+        "voices": TTS_VOICES,
+    })
+
+
+@api.post("/api/options")
+def post_options(payload: dict = None):
+    p = payload or {}
+    src = p.get("options") if isinstance(p.get("options"), dict) else p
+    patch = {k: src[k] for k in OPTION_KEYS if k in src}
+    cfg = save_ai_config(patch)
+    STATE["notificationsDnd"] = bool(cfg.get("notifications_dnd", False))
+    if "default_expression" in patch and STATE.get("mode") == "idle":
+        set_jarvis_expression(str(cfg.get("default_expression") or "neutral"))
+    if any(k in patch for k in ("wake_enabled", "wake_phrase", "wake_sensitivity")):
+        try:
+            lst = _wake_listener()
+            if "wake_enabled" in patch:
+                lst.start() if cfg.get("wake_enabled") else lst.stop()
+        except Exception:
+            pass
+    audit("options.save", "options", "ok", {"keys": list(patch.keys())})
+    return get_options()
+
+
+BOOT_TIME = time.time()
+
+
+@api.get("/api/system/telemetry")
+def get_system_telemetry():
+    import platform
+    import shutil
+    cpu_pct = 0.0
+    ram_used_gb = 0.0
+    ram_total_gb = 0.0
+    ram_pct = 0.0
+    battery = None
+    proc_count = 0
+    if psutil is not None:
+        try:
+            cpu_pct = round(float(psutil.cpu_percent(interval=None)), 1)
+            vm = psutil.virtual_memory()
+            ram_used_gb = round(vm.used / (1024 ** 3), 2)
+            ram_total_gb = round(vm.total / (1024 ** 3), 2)
+            ram_pct = round(float(vm.percent), 1)
+            proc_count = len(psutil.pids())
+            bat = psutil.sensors_battery()
+            if bat is not None:
+                battery = {"percent": round(float(bat.percent), 0), "plugged": bool(bat.power_plugged)}
+        except Exception:
+            pass
+    disk_target = "C:\\" if HAS_WIN32 else "/"
+    try:
+        du = shutil.disk_usage(disk_target)
+        disk = {
+            "path": disk_target,
+            "usedGb": round(du.used / (1024 ** 3), 1),
+            "freeGb": round(du.free / (1024 ** 3), 1),
+            "totalGb": round(du.total / (1024 ** 3), 1),
+            "pct": round(100.0 * du.used / max(1, du.total), 1),
+        }
+    except Exception:
+        disk = {"path": disk_target, "usedGb": 0, "freeGb": 0, "totalGb": 0, "pct": 0}
+    _refresh_tg_unread_counters()
+    return JSONResponse({
+        "ok": True,
+        "cpuPct": cpu_pct,
+        "ram": {"usedGb": ram_used_gb, "totalGb": ram_total_gb, "pct": ram_pct},
+        "disk": disk,
+        "battery": battery,
+        "processCount": proc_count,
+        "uptimeSec": int(time.time() - BOOT_TIME),
+        "platform": platform.system() + " " + platform.release(),
+        "python": platform.python_version(),
+        "telegram": {
+            "unmutedUnread": int(STATE.get("tgUnread", 0)),
+            "mutedUnread": int(STATE.get("tgMutedUnread", 0)),
+            "mutedSuppressed": int(STATE.get("mutedSuppressedCount", 0)),
+        },
+        "activeBots": [k for k in TEAM_IDS if BOT_PROGRESS.get(k, {}).get("busy")],
+    })
 
 
 SESSIONS = {}
@@ -10040,8 +11809,14 @@ def post_chat_sync(payload: dict):
     reply = route_jarvis_command(cmd, media_fn=trigger_media)
     STATE["reply"] = reply
     session = remember_turn(session_id, cmd, reply)
+    if session_id == "main":
+        STATE["chatHistory"] = list(session.get("history") or [])[-24:]
+    want_speak = (payload or {}).get("speak")
+    if want_speak is True or (want_speak is None and bool(load_ai_config().get("auto_speak_chat", False))):
+        speak_async(reply, _voice_for_persona(STATE.get("activePersona", "jarvis")))
     return JSONResponse({"ok": True, "reply": reply, "sessionId": session["id"],
                          "sessionTurns": len(session.get("history") or []),
+                         "expression": STATE.get("expression", "neutral"),
                          "activePersona": STATE.get("activePersona", "jarvis"),
                          "botProgress": BOT_PROGRESS})
 
@@ -10096,7 +11871,12 @@ def post_chat_stream(payload: dict = None):
 
         reply = result.get("reply") or STATE.get("reply") or "Done, sir."
         session_id = str((payload or {}).get("sessionId") or "main")
-        remember_turn(session_id, cmd, reply)
+        sess = remember_turn(session_id, cmd, reply)
+        if session_id == "main":
+            STATE["chatHistory"] = list(sess.get("history") or [])[-24:]
+        want_speak = (payload or {}).get("speak")
+        if want_speak is True or (want_speak is None and bool(load_ai_config().get("auto_speak_chat", False))):
+            speak_async(reply, _voice_for_persona(STATE.get("activePersona", "jarvis")))
         # Deliver in readable slices so the HUD can render progressively.
         for index in range(0, len(reply), 90):
             yield sse({"type": "delta", "text": reply[index:index + 90]})
@@ -10105,6 +11885,7 @@ def post_chat_stream(payload: dict = None):
                    "steps": result.get("steps") or [],
                    "elapsedMs": int((time.time() - started) * 1000),
                    "sessionId": str((payload or {}).get("sessionId") or "main"),
+                   "expression": STATE.get("expression", "neutral"),
                    "activePersona": STATE.get("activePersona", "jarvis"),
                    "botProgress": BOT_PROGRESS})
 
@@ -10146,7 +11927,7 @@ async def websocket_endpoint(ws: WebSocket):
 
             # Chat lists and transcripts are heavy - only stream them when they change.
             sig = "|".join(
-                f"{t.get('id')}:{t.get('time')}:{t.get('unread')}:{len(t.get('messages') or [])}"
+                f"{t.get('id')}:{t.get('time')}:{t.get('unread')}:{t.get('muted')}:{len(t.get('messages') or [])}"
                 for t in TELEGRAM_THREADS)
             if sig != last_sig:
                 payload["telegramThreads"] = TELEGRAM_THREADS
@@ -10195,10 +11976,11 @@ def save_briefing_state():
 
 
 def compose_briefing() -> str:
-    """Short, genuinely useful morning brief from local state only."""
+    """Short, genuinely useful morning brief from local state only (excludes muted chats)."""
     stats = load_focus_stats()
     today = stats.get(time.strftime("%Y-%m-%d")) or {}
-    unread = sum(int(t.get("unread", 0) or 0) for t in TELEGRAM_THREADS)
+    unmuted_threads = [t for t in TELEGRAM_THREADS if int(t.get("unread", 0) or 0) > 0 and not t.get("muted")]
+    unread = sum(int(t.get("unread", 0) or 0) for t in unmuted_threads)
     pending_bots = [k for k in TEAM_IDS if BOT_PROGRESS.get(k, {}).get("busy")]
     hour = time.localtime().tm_hour
     part = "morning" if hour < 12 else ("afternoon" if hour < 18 else "evening")
@@ -10210,8 +11992,15 @@ def compose_briefing() -> str:
     if focus_streak(stats):
         lines.append("Focus streak: %d day(s)." % focus_streak(stats))
     if unread:
-        lines.append("%d unread Telegram message(s) waiting in %d chat(s)." % (
-            unread, len([t for t in TELEGRAM_THREADS if int(t.get("unread", 0) or 0)])))
+        lines.append("%d unmuted unread Telegram message(s) waiting in %d chat(s)." % (
+            unread, len(unmuted_threads)))
+    try:
+        from core import notes_reminders
+        rems = notes_reminders.list_reminders()
+        if rems:
+            lines.append("%d upcoming reminder(s) scheduled." % len(rems))
+    except Exception:
+        pass
     if pending_bots:
         lines.append("Specialist bots still running: %s." % ", ".join(pending_bots))
     doctor = STATE.get("doctor") or {}
@@ -10219,6 +12008,37 @@ def compose_briefing() -> str:
         lines.append("Doctor reports %d required issue(s) - run python doctor.py." %
                      int(doctor.get("requiredFailed", 0)))
     return " ".join(lines)
+
+
+def reminders_worker():
+    """Poll due reminders every 5 seconds and deliver spoken/HUD alerts (unless DND)."""
+    from core import notes_reminders
+    while True:
+        try:
+            time.sleep(5)
+            due_items = notes_reminders.pop_due_reminders()
+            if not due_items:
+                continue
+            cfg = load_ai_config()
+            dnd = bool(cfg.get("notifications_dnd", False))
+            addr = str(cfg.get("persona_address") or "sir").strip() or "sir"
+            for r in due_items:
+                msg_txt = f"Reminder, {addr}: {r.get('text', '')}"
+                log_msg(msg_txt)
+                if not dnd:
+                    set_jarvis_expression("excited", duration_sec=15)
+                    STATE["reply"] = msg_txt
+                    STATE.setdefault("notifications", []).append({
+                        "job": "reminder",
+                        "level": "info",
+                        "title": "Smart Reminder",
+                        "message": r.get("text", ""),
+                        "at": int(time.time() * 1000),
+                    })
+                    STATE["notifications"] = STATE["notifications"][-40:]
+                    speak_async(msg_txt)
+        except Exception:
+            pass
 
 
 def briefing_worker():
@@ -10300,8 +12120,15 @@ def _start_background_services():
         log_msg("Daemons: proactive checks started.")
     except Exception as e:
         log_msg("Daemons failed to start: %s" % e)
+    try:
+        boot_cfg = load_ai_config()
+        STATE["notificationsDnd"] = bool(boot_cfg.get("notifications_dnd", False))
+        set_jarvis_expression(str(boot_cfg.get("default_expression") or "neutral"))
+    except Exception:
+        pass
     threading.Thread(target=_startup_doctor_probe, daemon=True).start()
     threading.Thread(target=briefing_worker, daemon=True).start()
+    threading.Thread(target=reminders_worker, daemon=True).start()
     threading.Thread(target=_auto_backup_worker, daemon=True).start()
     threading.Thread(target=focus_schedule_worker, daemon=True).start()
     threading.Thread(target=load_whisper_background, daemon=True).start()
@@ -12496,6 +14323,13 @@ def clipboard_write(text):
 def notify(title, message):
     title = str(title or "Jarvis")[:60]
     message = str(message or "")[:400]
+    try:
+        from core.persons import _load_runtime_cfg, _in_quiet_hours
+        cfg = _load_runtime_cfg()
+        if cfg.get("notifications_dnd") or _in_quiet_hours(cfg):
+            return {"ok": True, "suppressed": True, "reason": "dnd_or_quiet_hours", "title": title}
+    except Exception:
+        pass
     if not _is_windows():
         return {"ok": False, "error": "notifications are Windows-only here", "title": title}
     script = (
@@ -12565,6 +14399,49 @@ def disk_usage(path=""):
     return {"path": target, "totalGb": round(usage.total / 1e9, 1),
             "freeGb": round(usage.free / 1e9, 1),
             "usedPercent": round(100 * usage.used / max(1, usage.total), 1)}
+
+
+@tool(name="note_add", category="pc", permission="safe",
+      description="Save a quick note to the user's Jarvis scratchpad.",
+      parameters={"type": "object", "properties": {
+          "title": {"type": "string"},
+          "content": {"type": "string"},
+          "pinned": {"type": "boolean"}},
+          "required": ["content"]})
+def note_add(content, title="", pinned=False):
+    from core import notes_reminders
+    return notes_reminders.add_note(title=title, content=content, pinned=bool(pinned))
+
+
+@tool(name="note_list", category="pc", permission="safe",
+      description="List or search saved notes in the Jarvis scratchpad.",
+      parameters={"type": "object", "properties": {
+          "query": {"type": "string"}},
+          "required": []})
+def note_list(query=""):
+    from core import notes_reminders
+    return {"notes": notes_reminders.list_notes(query=query)[:25]}
+
+
+@tool(name="reminder_add", category="pc", permission="safe",
+      description="Set a timed reminder (in minutes or HH:MM) in Jarvis.",
+      parameters={"type": "object", "properties": {
+          "text": {"type": "string"},
+          "in_minutes": {"type": "number"},
+          "time_hhmm": {"type": "string"}},
+          "required": ["text"]})
+def reminder_add(text, in_minutes=15, time_hhmm=""):
+    from core import notes_reminders
+    return notes_reminders.add_reminder(text=text, in_minutes=in_minutes, time_hhmm=time_hhmm or None)
+
+
+@tool(name="reminder_list", category="pc", permission="safe",
+      description="List upcoming active reminders.",
+      parameters={"type": "object", "properties": {}, "required": []})
+def reminder_list():
+    from core import notes_reminders
+    return {"reminders": notes_reminders.list_reminders()[:25]}
+
 ```
 
 ### FILE: C:\Jarvis\core\tools_web.py
@@ -13532,11 +15409,14 @@ class Listener:
     """Ambient microphone listener with an injectable transcriber."""
 
     def __init__(self, transcribe=None, on_wake=None, phrase=DEFAULT_PHRASE,
-                 sensitivity=DEFAULT_SENSITIVITY):
+                 sensitivity=DEFAULT_SENSITIVITY, should_ignore=None,
+                 is_conversation_mode=None):
         self.transcribe = transcribe
         self.on_wake = on_wake
         self.phrase = phrase or DEFAULT_PHRASE
         self.sensitivity = sensitivity
+        self.should_ignore = should_ignore
+        self.is_conversation_mode = is_conversation_mode
         self._lock = threading.Lock()
         self._thread = None
         self._stop = False
@@ -13596,7 +15476,7 @@ class Listener:
 
     # ------------------------------------------------------------- transcript
     def process_transcript(self, text: str) -> dict:
-        """Handle one transcript: wake when the phrase is present."""
+        """Handle one transcript: wake when the phrase is present (or hands-free mode is active)."""
         text = str(text or "").strip()
         if not text:
             return {"matched": False}
@@ -13605,7 +15485,14 @@ class Listener:
             self._stats["lastHeard"] = text[:240]
         result = match_transcript(text, self.phrase)
         if not result["matched"]:
-            return result
+            if callable(self.is_conversation_mode):
+                try:
+                    if self.is_conversation_mode():
+                        result = {"matched": True, "phrase": "(hands-free)", "command": text, "distance": 0}
+                except Exception:
+                    pass
+            if not result["matched"]:
+                return result
         now = time.time()
         if (now - self._last_wake) * 1000 < WAKE_COOLDOWN_MS:
             return {**result, "cooldown": True}
@@ -13702,6 +15589,12 @@ class Listener:
                                 blocksize=block) as stream:
                 while not self._stop:
                     data, _overflow = stream.read(block)
+                    if callable(self.should_ignore):
+                        try:
+                            if self.should_ignore():
+                                continue
+                        except Exception:
+                            pass
                     self.feed_audio([float(x[0]) for x in data])
         except Exception as e:
             self._set(state="error", error="microphone error: %s" % e)
@@ -13710,14 +15603,17 @@ class Listener:
 _DEFAULT = {"listener": None, "transcribe": None, "on_wake": None}
 
 
-def configure(transcribe=None, on_wake=None, phrase=None, sensitivity=None) -> Listener:
+def configure(transcribe=None, on_wake=None, phrase=None, sensitivity=None,
+              should_ignore=None, is_conversation_mode=None) -> Listener:
     """Create (or reconfigure) the singleton listener."""
     global _DEFAULT
     listener = _DEFAULT.get("listener")
     if listener is None:
         listener = Listener(transcribe=transcribe, on_wake=on_wake,
                             phrase=phrase or DEFAULT_PHRASE,
-                            sensitivity=DEFAULT_SENSITIVITY if sensitivity is None else sensitivity)
+                            sensitivity=DEFAULT_SENSITIVITY if sensitivity is None else sensitivity,
+                            should_ignore=should_ignore,
+                            is_conversation_mode=is_conversation_mode)
         _DEFAULT["listener"] = listener
     else:
         if callable(transcribe):
@@ -13728,6 +15624,10 @@ def configure(transcribe=None, on_wake=None, phrase=None, sensitivity=None) -> L
             listener.phrase = phrase
         if sensitivity is not None:
             listener.sensitivity = sensitivity
+        if callable(should_ignore):
+            listener.should_ignore = should_ignore
+        if callable(is_conversation_mode):
+            listener.is_conversation_mode = is_conversation_mode
     # Auto-detect missing dependencies and set helpful error
     if not callable(listener.transcribe):
         try:
@@ -13998,20 +15898,51 @@ const http = require('node:http');
 process.on('uncaughtException', () => {});
 process.on('unhandledRejection', () => {});
 
-// ---------- local API token (created by core/server.py on first boot) ----------
-const API_TOKEN_FILE = 'C:\\Jarvis\\storage\\api_token.txt';
+// Allow WebAudio microphone capture & Focus ambient soundscapes without gesture deadlock.
+try {
+  app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+} catch {}
+
+// ---------- portable JARVIS_HOME resolution (matches core/paths.py) ----------
+function resolveJarvisHome() {
+  const envHome = (process.env.JARVIS_HOME || '').trim();
+  if (envHome) return path.resolve(envHome);
+  if (process.platform === 'win32' && fs.existsSync('C:\\Jarvis\\core\\server.py')) {
+    return 'C:\\Jarvis';
+  }
+  return path.resolve(__dirname, '..');
+}
+
+const JARVIS_HOME = resolveJarvisHome();
+const STORAGE_DIR = path.join(JARVIS_HOME, 'storage');
+const API_TOKEN_FILE = path.join(STORAGE_DIR, 'api_token.txt');
+const UI_SETTINGS_FILE = path.join(STORAGE_DIR, 'ui_settings.json');
+const SPOTIFY_STATUS_FILE = path.join(STORAGE_DIR, 'spotify_status.json');
+const SPOTIFY_ACTION_FILE = path.join(STORAGE_DIR, 'spotify_action.json');
+
 let API_TOKEN = '';
-function refreshApiToken() {
-  try { API_TOKEN = fs.readFileSync(API_TOKEN_FILE, 'utf8').trim(); } catch { API_TOKEN = ''; }
+let API_TOKEN_MTIME = 0;
+
+function refreshApiToken(force = false) {
+  try {
+    const st = fs.statSync(API_TOKEN_FILE);
+    if (force || !API_TOKEN || st.mtimeMs !== API_TOKEN_MTIME) {
+      API_TOKEN = fs.readFileSync(API_TOKEN_FILE, 'utf8').trim();
+      API_TOKEN_MTIME = st.mtimeMs;
+    }
+  } catch {
+    if (force) API_TOKEN = '';
+  }
   return API_TOKEN;
 }
+
 function apiHeaders(extra) {
-  if (!API_TOKEN) refreshApiToken();
+  refreshApiToken(false);
   const headers = Object.assign({}, extra || {});
   if (API_TOKEN) headers['X-Jarvis-Token'] = API_TOKEN;
   return headers;
 }
-refreshApiToken();
+refreshApiToken(true);
 
 function hardenWindow(win) {
   if (!win || !win.webContents) return;
@@ -14032,11 +15963,36 @@ function hardenWindow(win) {
 }
 
 function installApiTokenInjector() {
-  // Every renderer request to the local API gets the token, without exposing it to page JS.
+  // Every renderer HTTP + WebSocket request to the local API receives X-Jarvis-Token automatically.
   try {
-    const filter = { urls: ['http://127.0.0.1:17780/*', 'http://localhost:17780/*', 'ws://127.0.0.1:17780/*'] };
+    const filter = {
+      urls: [
+        'http://127.0.0.1:17780/*',
+        'http://localhost:17780/*',
+        'ws://127.0.0.1:17780/*',
+        'ws://localhost:17780/*'
+      ]
+    };
     session.defaultSession.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
       callback({ requestHeaders: apiHeaders(details.requestHeaders) });
+    });
+  } catch {}
+}
+
+function installMediaPermissions() {
+  // Ensure microphone / WebAudio capture works seamlessly inside both Electron windows.
+  try {
+    const allowed = new Set([
+      'media',
+      'audioCapture',
+      'microphone',
+      'notifications',
+      'clipboard-read',
+      'clipboard-sanitized-write'
+    ]);
+    session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+      callback(allowed.has(permission));
     });
   } catch {}
 }
@@ -14058,11 +16014,10 @@ app.on('second-instance', (_event, commandLine) => {
   }
 });
 
-const UI_SETTINGS_FILE = 'C:\\Jarvis\\storage\\ui_settings.json';
 let uiSettings = {
   hudOpacity: 0.95,
-  glowIntensity: 0.35,
-  pillHeight: 52,
+  glowIntensity: 0.38,
+  pillHeight: 54,
   lyricFontSize: 13.5,
   borderWidth: 1.5,
   vinylSpeed: 6.5,
@@ -14070,10 +16025,20 @@ let uiSettings = {
   hudPosition: 'top-center',
   hudDisplay: 0,
   voiceSpeedPct: 8,
+  micGain: 1.25,
   highContrast: false,
-  chameleonSync: true,
+  reducedMotion: false,
+  chameleonSync: false,
+  themePreset: 'stark_cyan',
   customAccentHex: '#00F0FF',
   avatarSkin: 'stark_mk85',
+  defaultExpression: 'neutral',
+  autoExpressions: true,
+  eyeTracking: true,
+  dndMode: false,
+  hideMutedChats: false,
+  autoSpeakChat: false,
+  fontScale: 1.0,
   floatingNotes: true,
   hudVisible: true
 };
@@ -14081,14 +16046,24 @@ let uiSettings = {
 function sanitizeSettings(raw) {
   const s = { ...uiSettings, ...(raw || {}) };
   s.hudOpacity = Math.max(0.65, Math.min(1.0, Number(s.hudOpacity) || 0.95));
-  s.glowIntensity = Math.max(0.1, Math.min(0.85, Number(s.glowIntensity) || 0.35));
-  s.pillHeight = Math.max(44, Math.min(64, Number(s.pillHeight) || 52));
-  s.lyricFontSize = Math.max(11, Math.min(17, Number(s.lyricFontSize) || 13.5));
+  s.glowIntensity = Math.max(0.08, Math.min(0.9, Number(s.glowIntensity) || 0.38));
+  s.pillHeight = Math.max(44, Math.min(68, Number(s.pillHeight) || 54));
+  s.lyricFontSize = Math.max(11, Math.min(18, Number(s.lyricFontSize) || 13.5));
   s.borderWidth = Math.max(1, Math.min(3.5, Number(s.borderWidth) || 1.5));
   s.vinylSpeed = Math.max(2, Math.min(14, Number(s.vinylSpeed) || 6.5));
   s.pillRadius = Number(s.pillRadius) || 999;
-  s.voiceSpeedPct = Math.max(-20, Math.min(40, Number(s.voiceSpeedPct) ?? 8));
+  s.voiceSpeedPct = Math.max(-25, Math.min(50, Number(s.voiceSpeedPct) ?? 8));
+  s.micGain = Math.max(0.25, Math.min(4.0, Number(s.micGain) || 1.25));
+  s.fontScale = Math.max(0.85, Math.min(1.25, Number(s.fontScale) || 1.0));
   s.hudDisplay = Math.max(0, Math.floor(Number(s.hudDisplay) || 0));
+  s.highContrast = Boolean(s.highContrast);
+  s.reducedMotion = Boolean(s.reducedMotion);
+  s.chameleonSync = Boolean(s.chameleonSync);
+  s.autoExpressions = s.autoExpressions !== false;
+  s.eyeTracking = s.eyeTracking !== false;
+  s.dndMode = Boolean(s.dndMode);
+  s.hideMutedChats = Boolean(s.hideMutedChats);
+  s.autoSpeakChat = Boolean(s.autoSpeakChat);
   return s;
 }
 
@@ -14139,15 +16114,24 @@ function moveHudToNextDisplay() {
 function saveUiSettings(patch) {
   uiSettings = sanitizeSettings({ ...uiSettings, ...patch });
   try {
-    fs.mkdirSync('C:\\Jarvis\\storage', { recursive: true });
+    fs.mkdirSync(STORAGE_DIR, { recursive: true });
     fs.writeFileSync(UI_SETTINGS_FILE, JSON.stringify(uiSettings, null, 2), 'utf-8');
   } catch {}
   if (patch && patch.hudPosition) {
     applyHudPosition(uiSettings.hudPosition);
   }
-  if (patch && patch.voiceSpeedPct !== undefined) {
-    safePostRequest('/api/ai_config', { voice_speed_pct: uiSettings.voiceSpeedPct });
+  const cfgSync = {};
+  if (patch && patch.voiceSpeedPct !== undefined) cfgSync.voice_speed_pct = uiSettings.voiceSpeedPct;
+  if (patch && patch.micGain !== undefined) cfgSync.mic_gain = uiSettings.micGain;
+  if (patch && patch.dndMode !== undefined) cfgSync.notifications_dnd = uiSettings.dndMode;
+  if (patch && patch.hideMutedChats !== undefined) cfgSync.hide_muted_chats = uiSettings.hideMutedChats;
+  if (patch && patch.autoSpeakChat !== undefined) cfgSync.auto_speak_chat = uiSettings.autoSpeakChat;
+  if (patch && patch.autoExpressions !== undefined) cfgSync.auto_expressions = uiSettings.autoExpressions;
+  if (patch && patch.defaultExpression !== undefined) cfgSync.default_expression = uiSettings.defaultExpression;
+  if (Object.keys(cfgSync).length > 0) {
+    safePostRequest('/api/options', cfgSync);
   }
+  updateEffectiveThemeAccent();
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('ui-settings-update', uiSettings);
     if (patch && patch.hudVisible !== undefined) {
@@ -14167,11 +16151,18 @@ let lastSpotifySpawnTs = 0;
 let cachedAccent = { r: 0, g: 240, b: 255, hex: '#00f0ff' };
 
 function getPythonwPath() {
-  const venvPyw = 'C:\\Jarvis\\venv\\Scripts\\pythonw.exe';
-  const venvPy = 'C:\\Jarvis\\venv\\Scripts\\python.exe';
-  if (fs.existsSync(venvPyw)) return venvPyw;
-  if (fs.existsSync(venvPy)) return venvPy;
-  return 'pythonw';
+  const candidates = [
+    path.join(JARVIS_HOME, 'venv', 'Scripts', 'pythonw.exe'),
+    path.join(JARVIS_HOME, 'venv', 'Scripts', 'python.exe'),
+    path.join(JARVIS_HOME, '.venv', 'Scripts', 'pythonw.exe'),
+    path.join(JARVIS_HOME, '.venv', 'Scripts', 'python.exe'),
+    path.join(JARVIS_HOME, 'venv', 'bin', 'python'),
+    path.join(JARVIS_HOME, '.venv', 'bin', 'python')
+  ];
+  for (const p of candidates) {
+    try { if (fs.existsSync(p)) return p; } catch {}
+  }
+  return process.platform === 'win32' ? 'pythonw' : 'python3';
 }
 
 function getCoreLaunch() {
@@ -14181,24 +16172,28 @@ function getCoreLaunch() {
     path.join(process.resourcesPath || '', 'jarvis-core', 'jarvis-core')
   ];
   for (const exe of candidates) {
-    try { if (exe && fs.existsSync(exe)) return { cmd: exe, args: [] }; } catch { }
+    try { if (exe && fs.existsSync(exe)) return { cmd: exe, args: [] }; } catch {}
   }
-  return { cmd: getPythonwPath(), args: ['C:\\Jarvis\\core\\server.py'] };
+  const serverScript = path.join(JARVIS_HOME, 'core', 'server.py');
+  const resolved = fs.existsSync(serverScript) ? serverScript : 'C:\\Jarvis\\core\\server.py';
+  return { cmd: getPythonwPath(), args: [resolved] };
 }
 
 function spawnSpotifyDaemonNow() {
   if (isQuittingApp) return;
   lastSpotifySpawnTs = Date.now();
   try {
-    spawn(getPythonwPath(), ['C:\\Jarvis\\services\\spotify\\spotify_daemon.py'], { detached: true, stdio: 'ignore', windowsHide: true });
+    const spDaemon = path.join(JARVIS_HOME, 'services', 'spotify', 'spotify_daemon.py');
+    if (fs.existsSync(spDaemon)) {
+      spawn(getPythonwPath(), [spDaemon], { detached: true, stdio: 'ignore', windowsHide: true });
+    }
   } catch {}
 }
 
 async function pollSpotifyFileAsync() {
   if (isQuittingApp) return;
   try {
-    const spFile = 'C:\\Jarvis\\storage\\spotify_status.json';
-    const raw = await fs.promises.readFile(spFile, 'utf-8');
+    const raw = await fs.promises.readFile(SPOTIFY_STATUS_FILE, 'utf-8');
     if (raw && raw.trim().startsWith('{')) {
       const parsed = JSON.parse(raw);
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -14214,10 +16209,9 @@ async function pollSpotifyFileAsync() {
 function ensureBackendDaemons() {
   if (isQuittingApp) return;
   try {
-    const spFile = 'C:\\Jarvis\\storage\\spotify_status.json';
-    let needsSpotifyRestart = !fs.existsSync(spFile);
+    let needsSpotifyRestart = !fs.existsSync(SPOTIFY_STATUS_FILE);
     if (!needsSpotifyRestart) {
-      const stat = fs.statSync(spFile);
+      const stat = fs.statSync(SPOTIFY_STATUS_FILE);
       if (Date.now() - stat.mtimeMs > 5000) needsSpotifyRestart = true;
     }
     if (needsSpotifyRestart && Date.now() - lastSpotifySpawnTs > 6000) {
@@ -14249,33 +16243,35 @@ function updateEffectiveThemeAccent() {
     return;
   }
   try {
-    const rawHex = systemPreferences.getAccentColor() || '00f0ffff';
-    let r = parseInt(rawHex.slice(0, 2), 16);
-    let g = parseInt(rawHex.slice(2, 4), 16);
-    let b = parseInt(rawHex.slice(4, 6), 16);
-    const maxC = Math.max(r, g, b, 1);
-    if (maxC < 145) {
-      const scale = 215 / maxC;
-      r = Math.min(255, Math.round(r * scale));
-      g = Math.min(255, Math.round(g * scale));
-      b = Math.min(255, Math.round(b * scale));
+    if (typeof systemPreferences.getAccentColor === 'function') {
+      const rawHex = systemPreferences.getAccentColor() || '00f0ffff';
+      let r = parseInt(rawHex.slice(0, 2), 16);
+      let g = parseInt(rawHex.slice(2, 4), 16);
+      let b = parseInt(rawHex.slice(4, 6), 16);
+      const maxC = Math.max(r, g, b, 1);
+      if (maxC < 145) {
+        const scale = 215 / maxC;
+        r = Math.min(255, Math.round(r * scale));
+        g = Math.min(255, Math.round(g * scale));
+        b = Math.min(255, Math.round(b * scale));
+      }
+      const hex = '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
+      cachedAccent = { r, g, b, hex };
+      return;
     }
-    const hex = '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
-    cachedAccent = { r, g, b, hex };
   } catch {}
+  cachedAccent = hexToRgbObj(uiSettings.customAccentHex || '#00F0FF');
 }
 
 let mainWindow = null;
 let controlWindow = null;
 let tray = null;
 const WIN_W = 1440;
-const WIN_H = 580;
+const WIN_H = 620;
 
-// GRACEFUL SHUTDOWN - Preserves Telegram session + prevents corruption
 function fullShutdownAndQuit() {
   isQuittingApp = true;
   try {
-    // Graceful: ask core to disconnect Telegram + flush session to disk
     safePostRequest('/api/shutdown', { confirm: 'SHUTDOWN' });
   } catch {}
   try {
@@ -14284,43 +16280,43 @@ function fullShutdownAndQuit() {
       tray = null;
     }
   } catch {}
-  // Give core 2.5s to gracefully disconnect Telethon and save session
   setTimeout(() => {
     try {
-      // Only force-kill if still running after graceful window
-      execSync('taskkill /F /T /IM pythonw.exe /IM python.exe >nul 2>&1');
+      if (process.platform === 'win32') {
+        execSync('taskkill /F /T /IM pythonw.exe /IM python.exe >nul 2>&1');
+      }
     } catch {}
     try {
       if (controlWindow && !controlWindow.isDestroyed()) controlWindow.destroy();
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
     } catch {}
     app.quit();
-    // process.exit only after windows closed
     setTimeout(() => { try { process.exit(0); } catch {} }, 300);
   }, 2500);
 }
 
 app.on('before-quit', () => {
   isQuittingApp = true;
-  // Don't force-kill here - let fullShutdownAndQuit handle graceful sequence
-  // This prevents session corruption from abrupt SIGKILL during normal window close
 });
 
-function openControlCenterApp() {
+function openControlCenterApp(initialTab) {
   if (controlWindow && !controlWindow.isDestroyed()) {
     if (controlWindow.isMinimized()) controlWindow.restore();
     controlWindow.show();
     controlWindow.focus();
+    if (initialTab) {
+      controlWindow.webContents.send('switch-control-tab', initialTab);
+    }
     return;
   }
 
-  const icoPath = 'C:\\Jarvis\\jarvis.ico';
+  const icoPath = path.join(JARVIS_HOME, 'jarvis.ico');
   controlWindow = new BrowserWindow({
-    width: 1260,
-    height: 780,
-    y: 78,
-    minWidth: 1020,
-    minHeight: 650,
+    width: 1340,
+    height: 830,
+    y: 56,
+    minWidth: 1040,
+    minHeight: 660,
     frame: false,
     transparent: false,
     backgroundColor: '#03060E',
@@ -14338,6 +16334,14 @@ function openControlCenterApp() {
 
   hardenWindow(controlWindow);
   controlWindow.loadFile(path.join(__dirname, 'control.html'));
+  controlWindow.webContents.once('did-finish-load', () => {
+    if (controlWindow && !controlWindow.isDestroyed()) {
+      controlWindow.webContents.send('ui-settings-update', uiSettings);
+      if (initialTab) {
+        controlWindow.webContents.send('switch-control-tab', initialTab);
+      }
+    }
+  });
   controlWindow.on('closed', () => {
     controlWindow = null;
   });
@@ -14347,7 +16351,7 @@ function createHudWindow() {
   const primaryDisplay = screen.getPrimaryDisplay();
   const { width: screenW } = primaryDisplay.workAreaSize;
   const winX = Math.round((screenW - WIN_W) / 2);
-  const icoPath = 'C:\\Jarvis\\jarvis.ico';
+  const icoPath = path.join(JARVIS_HOME, 'jarvis.ico');
 
   mainWindow = new BrowserWindow({
     x: winX,
@@ -14391,7 +16395,10 @@ function createHudWindow() {
       tray.on('click', () => openControlCenterApp());
       tray.setContextMenu(Menu.buildFromTemplate([
         { label: 'Open J.A.R.V.I.S. Control Center (Alt+J)', click: () => openControlCenterApp() },
+        { label: 'Toggle Hands-Free Talk Mode (F8)', click: () => { if (mainWindow) mainWindow.webContents.send('f8-pressed'); } },
+        { label: 'Push-to-Talk Utterance (F9)', click: () => { if (mainWindow) mainWindow.webContents.send('ptt-pressed'); } },
         { label: 'Stop Speaking Immediately (Esc)', click: () => safePostRequest('/api/stop_speaking', {}) },
+        { label: 'Toggle Do Not Disturb', click: () => saveUiSettings({ dndMode: !uiSettings.dndMode }) },
         { label: 'Show Dynamic Island HUD', click: () => saveUiSettings({ hudVisible: true }) },
         { label: 'Relink Spotify Daemon', click: () => spawnSpotifyDaemonNow() },
         { type: 'separator' },
@@ -14403,6 +16410,7 @@ function createHudWindow() {
   let lastCx = 0, lastCy = 0;
   setInterval(() => {
     if (isQuittingApp || !mainWindow || mainWindow.isDestroyed()) return;
+    if (uiSettings.eyeTracking === false) return;
     const cursor = screen.getCursorScreenPoint();
     if (Math.abs(cursor.x - lastCx) < 2 && Math.abs(cursor.y - lastCy) < 2) return;
     lastCx = cursor.x; lastCy = cursor.y;
@@ -14411,7 +16419,11 @@ function createHudWindow() {
     const centerY = bounds.y + 38;
     const lookX = Math.max(-1, Math.min(1, (cursor.x - centerX) / 450));
     const lookY = Math.max(-1, Math.min(1, (cursor.y - centerY) / 350));
-    mainWindow.webContents.send('fast-tick', { lookX, lookY, cursorX: cursor.x, cursorY: cursor.y, winX: bounds.x, winY: bounds.y, accent: cachedAccent });
+    const tickPayload = { lookX, lookY, cursorX: cursor.x, cursorY: cursor.y, winX: bounds.x, winY: bounds.y, accent: cachedAccent };
+    mainWindow.webContents.send('fast-tick', tickPayload);
+    if (controlWindow && !controlWindow.isDestroyed()) {
+      controlWindow.webContents.send('fast-tick', tickPayload);
+    }
   }, 33);
 
   setInterval(() => {
@@ -14430,7 +16442,7 @@ ipcMain.on('set-ignore-mouse', (_event, ignore) => {
   }
 });
 
-ipcMain.on('open-control-app', () => openControlCenterApp());
+ipcMain.on('open-control-app', (_event, initialTab) => openControlCenterApp(initialTab));
 ipcMain.on('control-window-act', (_event, act) => {
   if (!controlWindow || controlWindow.isDestroyed()) return;
   if (act === 'min') controlWindow.minimize();
@@ -14445,7 +16457,7 @@ ipcMain.handle('save-ui-settings', async (_event, patch) => saveUiSettings(patch
 
 ipcMain.handle('relink-spotify', async () => {
   spawnSpotifyDaemonNow();
-  try { exec('start spotify:'); } catch {}
+  try { if (process.platform === 'win32') exec('start spotify:'); } catch {}
   return { ok: true, message: 'Spotify Daemon restarted and linked!' };
 });
 
@@ -14461,7 +16473,7 @@ function safePostRequest(pathStr, payload, callback) {
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(dataToSend)
       }),
-      timeout: 5000
+      timeout: 25000
     }, (res) => {
       let body = '';
       res.on('data', chunk => { body += chunk; });
@@ -14483,55 +16495,55 @@ function safePostRequest(pathStr, payload, callback) {
 
 ipcMain.handle('jarvis-chat', async (_event, userPrompt) => {
   const clean = (userPrompt || '').trim();
+  if (!clean) return { ok: false, reply: '' };
   return new Promise((resolve) => {
-    safePostRequest('/api/command', { command: clean }, (res) => {
-      resolve({ ok: true, reply: (res && res.reply) ? res.reply : 'Processing command, sir...' });
+    safePostRequest('/api/chat_sync', { command: clean, sessionId: 'main' }, (res) => {
+      resolve({
+        ok: Boolean(res && res.ok !== false),
+        reply: (res && res.reply) ? res.reply : 'Command processed, sir.',
+        expression: res && res.expression ? res.expression : 'neutral'
+      });
     });
   });
 });
 
 ipcMain.on('media-control', (_event, payload) => {
-  const act = payload.action;
+  const act = payload && payload.action;
   if (act === 'volume' || act === 'seek' || act === 'shuffle' || act === 'repeat' || act === 'like') {
     try {
-      fs.writeFileSync('C:\\Jarvis\\storage\\spotify_action.json', JSON.stringify({
+      fs.mkdirSync(STORAGE_DIR, { recursive: true });
+      fs.writeFileSync(SPOTIFY_ACTION_FILE, JSON.stringify({
         type: act,
         value: payload.value ?? 75,
-        position: payload.position ?? 0
+        position: payload.position ?? 0,
+        ts: Date.now() / 1000
       }), 'utf-8');
     } catch {}
-  } else if (act === 'next') {
-    exec(`powershell -Command "(New-Object -ComObject WScript.Shell).SendKeys([char]176)"`);
-  } else if (act === 'prev') {
-    exec(`powershell -Command "$w = New-Object -ComObject WScript.Shell; $w.SendKeys([char]177); Start-Sleep -Milliseconds 60; $w.SendKeys([char]177)"`);
-  } else if (act === 'toggle') {
-    exec(`powershell -Command "(New-Object -ComObject WScript.Shell).SendKeys([char]179)"`);
-  } else if (act === 'mute') {
-    exec(`powershell -Command "(New-Object -ComObject WScript.Shell).SendKeys([char]173)"`);
+  } else {
+    safePostRequest('/api/media', { action: act || 'toggle', extra: payload || {} });
   }
 });
 
 ipcMain.on('system-action', (_event, act) => {
   if (act === 'lock') {
-    exec('rundll32.exe user32.dll,LockWorkStation');
+    if (process.platform === 'win32') exec('rundll32.exe user32.dll,LockWorkStation');
   } else if (act === 'control-app') {
     openControlCenterApp();
   } else if (act === 'stop-speaking') {
     safePostRequest('/api/stop_speaking', {});
   } else if (act === 'relink-spotify') {
     spawnSpotifyDaemonNow();
-  } else if (act === 'biometrics') {
-    shell.openExternal('http://127.0.0.1:17782');
   } else if (act === 'studio') {
-    shell.openExternal('http://127.0.0.1:17779');
+    shell.openExternal('http://127.0.0.1:17780/studio');
   } else if (act === 'quit') {
     fullShutdownAndQuit();
   }
 });
 
 app.whenReady().then(async () => {
+  installMediaPermissions();
   installApiTokenInjector();
-  refreshApiToken();
+  refreshApiToken(true);
   createHudWindow();
   if (process.argv.includes('--control-center')) {
     setTimeout(() => openControlCenterApp(), 400);
@@ -14539,11 +16551,26 @@ app.whenReady().then(async () => {
   setTimeout(() => {
     ensureBackendDaemons();
     setInterval(ensureBackendDaemons, 5000);
-  }, 3000);
+  }, 2500);
 
   try {
+    // Route voice hotkeys to exactly ONE window: the focused Control Center wins,
+    // otherwise the HUD. Sending to both made F8 toggle Hands-Free twice (net: no
+    // change) and made F9 record the same utterance in two windows.
+    const voiceHotkeyTarget = () => {
+      if (controlWindow && !controlWindow.isDestroyed() && controlWindow.isVisible() && controlWindow.isFocused()) {
+        return controlWindow;
+      }
+      if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
+      return null;
+    };
     globalShortcut.register('F8', () => {
-      if (mainWindow) mainWindow.webContents.send('f8-pressed');
+      const target = voiceHotkeyTarget();
+      if (target) target.webContents.send('f8-pressed');
+    });
+    globalShortcut.register('F9', () => {
+      const target = voiceHotkeyTarget();
+      if (target) target.webContents.send('ptt-pressed');
     });
     globalShortcut.register('Control+Alt+M', () => {
       moveHudToNextDisplay();
@@ -14552,6 +16579,10 @@ app.whenReady().then(async () => {
       openControlCenterApp();
     });
   } catch {}
+});
+
+app.on('will-quit', () => {
+  try { globalShortcut.unregisterAll(); } catch {}
 });
 ```
 
@@ -14568,7 +16599,7 @@ const ALLOWED_INVOKE = new Set([
 ]);
 
 const ALLOWED_SEND = new Set([
-  'media-control', 'set-ignore-mouse', 'control-window-act', 'system-action'
+  'media-control', 'set-ignore-mouse', 'control-window-act', 'system-action', 'open-control-app'
 ]);
 
 function invoke(channel, ...args) {
@@ -14614,1776 +16645,2118 @@ contextBridge.exposeInMainWorld('jarvisBridge', {
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* https://api.qrserver.com https://t.me https://*.telegram.org https://*.cdn-telegram.org; media-src 'self' data: blob: http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; frame-src 'self' http://127.0.0.1:*;" />
-<title>J.A.R.V.I.S.</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' http://127.0.0.1:* http://localhost:*; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http://127.0.0.1:*; media-src 'self' data: blob: http://127.0.0.1:*; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* https://lrclib.net; font-src 'self' data:;" />
+<title>J.A.R.V.I.S. // Dynamic Island HUD v19.7</title>
 <style>
-  @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after {
-      animation-duration: 0.001ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.001ms !important;
-      scroll-behavior: auto !important;
-    }
-  }
-  :focus-visible {
-    outline: 2px solid var(--accent-hex, #00F0FF);
-    outline-offset: 2px;
-  }
   :root {
+    --accent: #00F0FF;
     --accent-rgb: 0, 240, 255;
-    --accent-hex: #00F0FF;
-    --accent2: #A855F7; --glow: rgba(0,240,255,0.4);
-    --hud-opacity: 0.96;
-    --glow-alpha: 0.35;
-    --vinyl-speed: 6.5s;
-    --pill-radius: 999px;
-    --pill-height: 52px;
-    --lyric-size: 13.5px;
+    --accent-2: #38BDF8;
+    --bg-glass: rgba(5, 10, 22, 0.94);
+    --bg-card: rgba(11, 18, 36, 0.82);
+    --border-col: rgba(0, 240, 255, 0.34);
+    --text-main: #F8FAFC;
+    --text-dim: #94A3B8;
+    --text-muted: #64748B;
+    --ok: #10B981;
+    --warn: #F59E0B;
+    --danger: #EF4444;
+    --pill-h: 54px;
+    --pill-r: 999px;
     --border-w: 1.5px;
+    --glow-alpha: 0.38;
+    --lyric-size: 13.2px;
+    --vinyl-speed: 6.5s;
+    --font-scale: 1;
   }
-  * { user-select: none; box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    background: transparent;
-    font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
-    color: #F8FAFC;
+
+  body.high-contrast {
+    --bg-glass: rgba(2, 4, 10, 0.99);
+    --border-col: rgba(255, 255, 255, 0.85);
+    --text-main: #FFFFFF;
+    --text-dim: #E2E8F0;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+
+  html, body {
+    width: 100%;
+    height: 100%;
     overflow: hidden;
-    display: flex;
-    justify-content: center;
+    background: transparent;
+    font-family: 'Segoe UI Variable Display', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    color: var(--text-main);
+    font-size: calc(13px * var(--font-scale));
     -webkit-font-smoothing: antialiased;
   }
-  .mono { font-family: 'JetBrains Mono', 'Consolas', monospace; }
-  .hidden { display: none !important; }
-  .flex { display: flex; }
 
-  @keyframes lyricSlide {
-    0% { opacity: 0; transform: translate3d(0, 7px, 0); }
-    100% { opacity: 1; transform: translate3d(0, 0, 0); }
-  }
-  .lyric-animated {
-    display: inline-block;
-    animation: lyricSlide 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-    background: linear-gradient(90deg, #FFFFFF 0%, var(--accent-hex) 55%, #E879F9 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    font-weight: 800;
-    white-space: nowrap;
-    padding: 0 4px;
-  }
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(var(--accent-rgb), 0.28); border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(var(--accent-rgb), 0.55); }
 
-  @keyframes spinVinyl {
-    from { transform: rotate3d(0, 0, 1, 0deg); }
-    to { transform: rotate3d(0, 0, 1, 360deg); }
-  }
-  .vinyl-disc {
-    border-radius: 50%;
-    position: relative;
-    background-size: cover;
-    background-position: center;
-    background-color: #0B1324;
-    box-shadow: 0 0 0 2px #030712, 0 0 0 3.5px rgba(var(--accent-rgb), 0.75), 0 4px 14px rgba(0, 0, 0, 0.85);
-    animation: spinVinyl var(--vinyl-speed) linear infinite;
-    animation-play-state: paused;
-    transition: width 0.24s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease;
-    flex-shrink: 0;
-  }
-  .vinyl-disc.spinning { animation-play-state: running; }
-  .vinyl-disc.collapsed-disc {
-    width: 0px !important;
-    height: 0px !important;
-    opacity: 0;
-    box-shadow: none;
-    pointer-events: none;
-  }
-  .vinyl-disc::after {
-    content: '';
-    position: absolute;
-    inset: 36%;
-    border-radius: 50%;
-    background: radial-gradient(circle, #020409 45%, var(--accent-hex) 58%, #0F172A 78%);
-    border: 1px solid rgba(255, 255, 255, 0.5);
+  #hudRoot {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 8px;
     pointer-events: none;
   }
 
-  /* Beautiful HUD enhancements */
-  @keyframes hudGlow { 0%, 100% { box-shadow: 0 0 20px rgba(var(--accent-rgb), 0.3); } 50% { box-shadow: 0 0 30px rgba(var(--accent-rgb), 0.5); } }
-  @keyframes subtleFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1px); } }
-  #shell {
-    max-width: calc(100vw - 6px);
-    margin-top: 8px;
-    width: 480px;
-    height: var(--pill-height);
-    border-radius: var(--pill-radius);
-    animation: subtleFloat 6s ease-in-out infinite;
-    background:
-      radial-gradient(120% 140% at 50% -30%, rgba(var(--accent-rgb), var(--glow-alpha)) 0%, rgba(10, 16, 30, var(--hud-opacity)) 55%, rgba(4, 7, 15, var(--hud-opacity)) 100%);
-    border: var(--border-w) solid rgba(var(--accent-rgb), 0.82);
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.92), 0 0 24px rgba(var(--accent-rgb), 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.24);
-    transition: width 0.2s cubic-bezier(0.16, 1, 0.3, 1),
-                height 0.22s cubic-bezier(0.16, 1, 0.3, 1),
-                border-radius 0.22s cubic-bezier(0.16, 1, 0.3, 1),
-                border-color 0.2s ease;
-    overflow: hidden;
+  /* ==================== DYNAMIC ISLAND PILL ==================== */
+  #islandShell {
+    pointer-events: auto;
     position: relative;
     display: flex;
     flex-direction: column;
-    justify-content: flex-start;
-  }
-  #shell.tg-alert {
-    border-color: #38BDF8 !important;
-    box-shadow: 0 16px 44px rgba(0,0,0,0.95), 0 0 32px rgba(56, 189, 248, 0.65) !important;
-  }
-
-  #peekDrawer { display: none !important; height: 0; opacity: 0; overflow: hidden; pointer-events: none; }
-  #shell.peek { height: 100px !important; border-radius: 26px; border-color: rgba(var(--accent-rgb), 0.95); }
-  #shell.peek #peekDrawer { display: flex !important; height: 44px; opacity: 1; pointer-events: auto; }
-  #shell.expanded { width: 980px !important; height: 555px !important; border-radius: 28px; border-color: rgba(var(--accent-rgb), 0.9); }
-
-  .island-clock {
-    display: flex; align-items: center; gap: 7px; padding: 5px 12px; border-radius: 999px;
-    background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.18) 0%, rgba(9, 15, 28, 0.94) 100%);
-    border: 1px solid rgba(var(--accent-rgb), 0.45);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
-    flex-shrink: 0; cursor: pointer;
-  }
-  .clock-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-hex); box-shadow: 0 0 8px var(--accent-hex); }
-  .clock-time { font-size: 13px; font-weight: 800; letter-spacing: 0.05em; color: #FFFFFF; display: flex; align-items: baseline; }
-  .clock-sec { font-size: 9.5px; color: var(--accent-hex); margin-left: 2px; font-weight: 700; }
-  .clock-date { font-size: 9.5px; font-weight: 800; color: #CBD5E1; letter-spacing: 0.06em; text-transform: uppercase; border-left: 1px solid rgba(255, 255, 255, 0.18); padding-left: 7px; }
-
-  #textMeasurer {
-    position: fixed; top: -9999px; left: -9999px; visibility: hidden;
-    white-space: nowrap; font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
-    font-size: var(--lyric-size); font-weight: 800; padding: 0 8px; pointer-events: none;
+    align-items: stretch;
+    min-width: 620px;
+    max-width: 1060px;
+    background: var(--bg-glass);
+    border: var(--border-w) solid var(--border-col);
+    border-radius: var(--pill-r);
+    box-shadow:
+      0 14px 42px rgba(0, 0, 0, 0.72),
+      0 0 28px rgba(var(--accent-rgb), calc(var(--glow-alpha) * 0.55)),
+      inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(24px) saturate(165%);
+    transition: max-width 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+                border-radius 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+                border-color 0.22s ease,
+                box-shadow 0.25s ease;
   }
 
-  .bento-card {
-    background: linear-gradient(180deg, rgba(13, 22, 41, 0.96) 0%, rgba(5, 9, 20, 0.99) 100%);
+  #islandShell.expanded {
+    width: 900px;
+    max-width: 940px;
+    border-radius: 24px;
+    box-shadow:
+      0 24px 68px rgba(0, 0, 0, 0.88),
+      0 0 42px rgba(var(--accent-rgb), calc(var(--glow-alpha) * 0.7)),
+      inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  }
+
+  #islandShell.listening-glow {
+    border-color: rgba(16, 185, 129, 0.85);
+    box-shadow: 0 14px 42px rgba(0, 0, 0, 0.75), 0 0 32px rgba(16, 185, 129, 0.45);
+  }
+
+  #islandShell.speaking-glow {
+    border-color: rgba(var(--accent-rgb), 0.92);
+    box-shadow: 0 14px 42px rgba(0, 0, 0, 0.75), 0 0 36px rgba(var(--accent-rgb), 0.58);
+  }
+
+  #islandBar {
+    height: var(--pill-h);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 12px 0 10px;
+    min-width: 0;
+  }
+
+  /* Avatar Orb */
+  .avatar-wrap {
+    position: relative;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: radial-gradient(circle at 50% 45%, rgba(var(--accent-rgb), 0.2), rgba(3, 7, 18, 0.9));
+    border: 1px solid rgba(var(--accent-rgb), 0.42);
+    transition: transform 0.18s ease, border-color 0.2s ease;
+  }
+  .avatar-wrap:hover { transform: scale(1.07); border-color: var(--accent); }
+  #avatarCanvas { width: 38px; height: 38px; border-radius: 50%; display: block; }
+
+  .expr-dot {
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #070D1D;
+    border: 1px solid rgba(var(--accent-rgb), 0.6);
+    font-size: 8.5px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+
+  /* Center Teleprompter / Music / Reply */
+  .island-center {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    padding: 4px 6px;
+    border-radius: 12px;
+    transition: background 0.16s ease;
+  }
+  .island-center:hover { background: rgba(255, 255, 255, 0.04); }
+
+  .mini-vinyl {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: radial-gradient(circle, #0B1224 24%, #1E293B 26%, #0F172A 55%, #020617 100%);
+    border: 1.5px solid rgba(var(--accent-rgb), 0.45);
+    background-size: cover;
+    background-position: center;
+    position: relative;
+    display: none;
+  }
+  .mini-vinyl.active { display: block; }
+  .mini-vinyl.playing { animation: spinVinyl var(--vinyl-speed) linear infinite; }
+  .mini-vinyl::after {
+    content: '';
+    position: absolute;
+    inset: 10px;
+    border-radius: 50%;
+    background: #030712;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+  }
+  @keyframes spinVinyl { to { transform: rotate(360deg); } }
+
+  .status-col {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+  }
+  .status-top-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .persona-tag {
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    padding: 1.5px 6px;
+    border-radius: 99px;
+    color: var(--accent);
+    background: rgba(var(--accent-rgb), 0.14);
     border: 1px solid rgba(var(--accent-rgb), 0.32);
-    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-    border-radius: 22px;
-  }
-  .nav-btn {
-    height: 28px; padding: 0 12px; border-radius: 999px;
-    background: linear-gradient(180deg, rgba(24, 36, 64, 0.94) 0%, rgba(10, 16, 30, 0.98) 100%);
-    border: 1px solid rgba(var(--accent-rgb), 0.42); color: #E2E8F0; font-size: 11px; font-weight: 700;
-    white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
-    transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
     flex-shrink: 0;
   }
-  .nav-btn svg { width: 13px; height: 13px; stroke: currentColor; stroke-width: 2.2; fill: none; flex-shrink: 0; }
-  .nav-btn:hover, .nav-btn.active { background: rgba(var(--accent-rgb), 0.28); border-color: var(--accent-hex); color: #FFFFFF; transform: translateY(-1px); }
-
-  .vec-circle {
-    width: 30px; height: 30px; border-radius: 50%; background: rgba(15, 23, 42, 0.94);
-    border: 1px solid rgba(var(--accent-rgb), 0.42); color: #E2E8F0;
-    display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
-    transition: transform 0.14s ease, border-color 0.14s ease;
+  #lyricOrTitle {
+    font-size: var(--lyric-size);
+    font-weight: 600;
+    color: var(--text-main);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
-  .vec-circle svg { width: 14px; height: 14px; fill: currentColor; }
-  .vec-circle:hover { border-color: var(--accent-hex); background: rgba(var(--accent-rgb), 0.25); color: #FFFFFF; transform: scale(1.08); }
-
-  /* TELEGRAM SPLIT-PANE CHAT ITEM */
-  /* Dynamic Island text hardening: never overlaps the right-side controls */
-  #pillTitle { min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #pillCenterArea { min-width: 0; overflow: hidden; }
-  #pillLeftCluster, #pillRightCluster { flex-shrink: 0; }
-  #activeBotPillBadge { max-width: 118px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #focusPillTxt { white-space: nowrap; }
-
-  /* Sentinel avatar hover polish (canvas skins stay crisp via HiDPI scaling) */
-  #miniAvatar, #mainAvatar {
-    transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), filter 0.18s ease;
-    transform-origin: 50% 60%;
-    will-change: transform;
-  }
-  #miniAvatar:hover { transform: scale(1.09); filter: drop-shadow(0 0 9px rgba(var(--accent-rgb), 0.85)); }
-  #mainAvatar:hover { transform: scale(1.045); filter: drop-shadow(0 0 16px rgba(var(--accent-rgb), 0.8)); }
-
-  .tg-chat-row {
-    display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 12px;
-    cursor: pointer; transition: 0.15s; border: 1px solid transparent;
-  }
-  .tg-chat-row:hover { background: rgba(255, 255, 255, 0.05); }
-  .tg-chat-row.active { background: rgba(56, 189, 248, 0.18); border-color: rgba(56, 189, 248, 0.55); }
-  .tg-avatar {
-    width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
-    font-size: 13px; font-weight: 900; color: #FFF; flex-shrink: 0;
-    box-shadow: inset 0 1px 1px rgba(255,255,255,0.35);
-  }
-  .tg-bubble-in {
-    align-self: flex-start; background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(56, 189, 248, 0.28);
-    padding: 7px 11px; border-radius: 14px 14px 14px 4px; max-width: 82%; font-size: 12px; color: #F8FAFC;
-  }
-  .tg-bubble-out {
-    align-self: flex-end; background: linear-gradient(135deg, rgba(0, 240, 255, 0.22), rgba(56, 189, 248, 0.18));
-    border: 1px solid rgba(0, 240, 255, 0.48); padding: 7px 11px; border-radius: 14px 14px 4px 14px;
-    max-width: 82%; font-size: 12px; color: #FFFFFF;
+  #statusToast {
+    font-size: 11.5px;
+    color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
   }
 
-  .chat-shell { background: rgba(7, 12, 24, 0.96); border: 1px solid rgba(var(--accent-rgb), 0.42); border-radius: 16px; }
-  .lyric-line { padding: 6px 10px; border-radius: 10px; font-size: 12px; color: rgba(203, 213, 225, 0.45); transition: 0.18s; cursor: pointer; }
-  .lyric-line.active { font-size: 13.5px; font-weight: 800; color: #FFF; background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.26), rgba(168, 85, 247, 0.16)); border-left: 3px solid var(--accent-hex); }
-  .inp-hud { background: #030712; border: 1px solid rgba(var(--accent-rgb), 0.38); border-radius: 10px; padding: 7px 11px; font-size: 12px; color: #FFF; outline: none; }
-  input[type=range] { -webkit-appearance: none; width: 100%; height: 4px; background: rgba(255, 255, 255, 0.16); border-radius: 99px; cursor: pointer; }
-  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #FFF; border: 2px solid var(--accent-hex); }
-  ::-webkit-scrollbar { width: 4px; }
-  ::-webkit-scrollbar-thumb { background: rgba(var(--accent-rgb), 0.35); border-radius: 99px; }
+  /* Live Mic Equalizer Bars */
+  .mic-eq {
+    display: none;
+    align-items: center;
+    gap: 2px;
+    height: 18px;
+    padding: 0 4px;
+  }
+  .mic-eq.on { display: flex; }
+  .mic-eq span {
+    width: 3px;
+    height: 5px;
+    border-radius: 3px;
+    background: var(--ok);
+    transition: height 0.07s ease;
+  }
+
+  /* Right Action Cluster */
+  .island-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .pill-btn {
+    height: 31px;
+    padding: 0 10px;
+    border-radius: 99px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(15, 23, 42, 0.72);
+    color: var(--text-main);
+    font-size: 11.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+  .pill-btn:hover {
+    background: rgba(var(--accent-rgb), 0.16);
+    border-color: rgba(var(--accent-rgb), 0.55);
+    color: #FFFFFF;
+  }
+  .pill-btn.icon-only { width: 31px; padding: 0; justify-content: center; }
+
+  .pill-btn.ptt-active {
+    background: rgba(239, 68, 68, 0.24);
+    border-color: #EF4444;
+    color: #FCA5A5;
+    box-shadow: 0 0 14px rgba(239, 68, 68, 0.45);
+  }
+  .pill-btn.talk-active {
+    background: rgba(16, 185, 129, 0.22);
+    border-color: #10B981;
+    color: #6EE7B7;
+    box-shadow: 0 0 14px rgba(16, 185, 129, 0.35);
+  }
+  .pill-btn.dnd-active {
+    background: rgba(245, 158, 11, 0.2);
+    border-color: rgba(245, 158, 11, 0.65);
+    color: #FCD34D;
+  }
+
+  .badge-pill {
+    display: none;
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 99px;
+    font-size: 11px;
+    font-weight: 700;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+  }
+  .badge-pill.show { display: inline-flex; }
+  #tgBadgePill {
+    background: rgba(56, 189, 248, 0.18);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    color: #7DD3FC;
+  }
+  #focusBadgePill {
+    background: rgba(16, 185, 129, 0.18);
+    border: 1px solid rgba(16, 185, 129, 0.45);
+    color: #6EE7B7;
+  }
+
+  /* ==================== EXPANDED COMMAND DECK ==================== */
+  #deckDrawer {
+    display: none;
+    flex-direction: column;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 10px 14px 14px;
+    gap: 10px;
+    max-height: 495px;
+  }
+  #islandShell.expanded #deckDrawer { display: flex; }
+
+  .deck-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .deck-tabs {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .deck-tab {
+    padding: 5px 12px;
+    border-radius: 99px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: rgba(15, 23, 42, 0.55);
+    color: var(--text-dim);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .deck-tab:hover { color: var(--text-main); border-color: rgba(var(--accent-rgb), 0.35); }
+  .deck-tab.active {
+    background: rgba(var(--accent-rgb), 0.18);
+    border-color: var(--accent);
+    color: #FFFFFF;
+    box-shadow: 0 0 14px rgba(var(--accent-rgb), 0.22);
+  }
+
+  .deck-pane { display: none; flex-direction: column; gap: 10px; min-height: 290px; max-height: 410px; }
+  .deck-pane.active { display: flex; }
+
+  /* Pane 1: Comms (Live Chat & Voice) */
+  #hudChatFeed {
+    flex: 1;
+    min-height: 205px;
+    max-height: 270px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 14px;
+    background: rgba(3, 7, 18, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .chat-msg {
+    max-width: 86%;
+    padding: 8px 12px;
+    border-radius: 13px;
+    font-size: 12.5px;
+    line-height: 1.48;
+    word-break: break-word;
+    user-select: text;
+  }
+  .chat-msg.user {
+    align-self: flex-end;
+    background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.24), rgba(56, 189, 248, 0.16));
+    border: 1px solid rgba(var(--accent-rgb), 0.42);
+    color: #F8FAFC;
+  }
+  .chat-msg.jarvis {
+    align-self: flex-start;
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: #E2E8F0;
+  }
+  .chat-msg-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 3px;
+    font-size: 10px;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .mini-act-btn {
+    background: none;
+    border: none;
+    color: var(--text-dim);
+    cursor: pointer;
+    font-size: 10.5px;
+    padding: 1px 4px;
+    border-radius: 4px;
+  }
+  .mini-act-btn:hover { color: var(--accent); background: rgba(255, 255, 255, 0.06); }
+
+  .quick-chips {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+  .chip {
+    padding: 4px 10px;
+    border-radius: 99px;
+    font-size: 11px;
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: var(--text-dim);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  .chip:hover { border-color: var(--accent); color: #FFF; background: rgba(var(--accent-rgb), 0.14); }
+
+  .chat-input-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .hud-input {
+    flex: 1;
+    height: 36px;
+    padding: 0 13px;
+    border-radius: 11px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(3, 7, 18, 0.78);
+    color: #FFF;
+    font-size: 12.5px;
+    outline: none;
+    user-select: text;
+  }
+  .hud-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.18); }
+
+  /* Pane 2: Music & Lyrics */
+  .music-grid {
+    display: grid;
+    grid-template-columns: 230px 1fr;
+    gap: 12px;
+    flex: 1;
+    min-height: 0;
+  }
+  .music-card {
+    background: var(--bg-card);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 16px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    text-align: center;
+  }
+  #deckArt {
+    width: 96px;
+    height: 96px;
+    border-radius: 16px;
+    background: linear-gradient(135deg, #0F172A, #1E293B);
+    border: 1px solid rgba(var(--accent-rgb), 0.35);
+    background-size: cover;
+    background-position: center;
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);
+  }
+  #deckTrack { font-weight: 700; font-size: 13px; max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #deckArtist { font-size: 11.5px; color: var(--text-dim); max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .media-btns { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+  .lyrics-box {
+    background: rgba(3, 7, 18, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 16px;
+    padding: 12px 14px;
+    overflow-y: auto;
+    max-height: 265px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .lyric-line { font-size: 12.5px; color: var(--text-muted); transition: all 0.2s ease; }
+  .lyric-line.active { color: var(--accent); font-weight: 700; font-size: 14px; }
+
+  /* Pane 3: Telegram (Mute-Aware) */
+  .tg-deck-grid {
+    display: grid;
+    grid-template-columns: 260px 1fr;
+    gap: 10px;
+    flex: 1;
+    min-height: 250px;
+    max-height: 320px;
+  }
+  .tg-side {
+    background: rgba(3, 7, 18, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .tg-filter-bar {
+    display: flex;
+    gap: 4px;
+    padding: 7px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  }
+  .tg-fbtn {
+    flex: 1;
+    padding: 3px 6px;
+    font-size: 10.5px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .tg-fbtn.active { background: rgba(var(--accent-rgb), 0.18); border-color: rgba(var(--accent-rgb), 0.45); color: #FFF; }
+  #hudTgList { flex: 1; overflow-y: auto; padding: 5px; display: flex; flex-direction: column; gap: 3px; }
+  .tg-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 8px;
+    border-radius: 9px;
+    cursor: pointer;
+    min-width: 0;
+  }
+  .tg-item:hover, .tg-item.active { background: rgba(var(--accent-rgb), 0.14); }
+  .tg-item.is-muted { opacity: 0.56; }
+  .tg-item-name { flex: 1; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .tg-mute-btn {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 2px 4px;
+    border-radius: 5px;
+  }
+  .tg-mute-btn:hover { background: rgba(255, 255, 255, 0.1); color: #FFF; }
+  .tg-main {
+    background: rgba(3, 7, 18, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    padding: 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-width: 0;
+  }
+  #hudTgMsgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; }
+
+  /* Pane 4: Focus & Ambient Soundscapes */
+  .focus-deck-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .deck-box {
+    background: var(--bg-card);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 15px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .sound-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  /* Pane 5: Expressions, Notes & Quick Deck */
+  .expr-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: 6px;
+  }
+  .expr-card {
+    padding: 6px 4px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(15, 23, 42, 0.68);
+    color: var(--text-dim);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    font-size: 10px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .expr-card:hover { border-color: rgba(var(--accent-rgb), 0.5); color: #FFF; transform: translateY(-1px); }
+  .expr-card.active {
+    background: rgba(var(--accent-rgb), 0.22);
+    border-color: var(--accent);
+    color: #FFF;
+  }
+  .expr-card .ei { font-size: 15px; }
+
+  /* ==================== NOTIFICATION POPUP BANNER ==================== */
+  #notifBanner {
+    pointer-events: auto;
+    margin-top: 8px;
+    width: 440px;
+    background: rgba(8, 14, 30, 0.96);
+    border: 1px solid rgba(var(--accent-rgb), 0.5);
+    border-radius: 16px;
+    padding: 10px 13px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.78);
+    display: none;
+    flex-direction: column;
+    gap: 7px;
+    backdrop-filter: blur(20px);
+  }
+  #notifBanner.show { display: flex; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
 </style>
 </head>
 <body>
-
-<span id="textMeasurer"></span>
-
-<div id="shell" onmouseenter="onIslandEnter()" onmouseleave="onIslandLeave()">
-
-  <!-- STAGE 1 & 2: DYNAMIC ISLAND BAR -->
-  <div id="compactWrap" style="width:100%;display:flex;flex-direction:column;padding:0 14px;">
-    <div id="pillInnerRow" style="width:100%;height:var(--pill-height);min-height:var(--pill-height);display:flex;align-items:center;justify-content:space-between;gap:10px;">
-      
-      <div id="pillLeftCluster" style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-        <canvas id="miniAvatar" style="width:40px;height:40px;cursor:pointer;" onclick="pokeAvatar(event)" ondblclick="expandHud()"></canvas>
-        <span id="activeBotPillBadge" class="mono hidden" onclick="onBotBadgeClick(event)" style="font-size:10px;font-weight:800;padding:3px 8px;border-radius:99px;background:rgba(0,240,255,0.2);border:1px solid var(--accent-hex);color:#FFF;cursor:pointer;" title="Click to switch back to Jarvis">
-          ATLAS // 50%
-        </span>
-        <div id="pillCover" class="vinyl-disc collapsed-disc" onclick="expandHud()" style="width:32px;height:32px;cursor:pointer;"></div>
-        <div id="eqWrap" onclick="expandHud()" style="display:none;align-items:center;gap:3px;height:16px;cursor:pointer;">
-          <span id="eq0" style="width:2.5px;height:5px;background:var(--accent-hex);border-radius:99px;"></span>
-          <span id="eq1" style="width:2.5px;height:11px;background:#38BDF8;border-radius:99px;"></span>
-          <span id="eq2" style="width:2.5px;height:7px;background:#818CF8;border-radius:99px;"></span>
-          <span id="eq3" style="width:2.5px;height:13px;background:#C084FC;border-radius:99px;"></span>
-        </div>
+<div id="hudRoot">
+  <div id="islandShell" role="region" aria-label="Jarvis Dynamic Island">
+    <!-- Top Compact Island Bar -->
+    <div id="islandBar">
+      <div class="avatar-wrap" id="avatarOrbBtn" title="Poke Jarvis or click to cycle expression">
+        <canvas id="avatarCanvas" width="76" height="76"></canvas>
+        <div class="expr-dot" id="exprBadgeDot">◉</div>
       </div>
 
-      <div id="pillCenterArea" onclick="onPillCenterClick()" style="flex:1;min-width:0;overflow:hidden;display:flex;align-items:center;justify-content:center;cursor:pointer;margin:0 6px;">
-        <div id="pillTitle" style="font-size:var(--lyric-size);font-weight:800;color:#F8FAFC;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;text-align:center;">
-          J.A.R.V.I.S. // Online
-        </div>
-      </div>
-
-      <div id="pillRightCluster" style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
-        <button id="btnStopSpeech" onclick="event.stopPropagation(); stopSpeakingNow()" class="nav-btn hidden" style="height:26px;padding:0 10px;background:rgba(244,63,94,0.32);border-color:#F43F5E;color:#FDA4AF;font-size:10px;font-weight:800;">
-          STOP (ESC)
-        </button>
-
-        <div id="focusPillBadge" class="island-clock hidden" onclick="openHudSubTab('focus')" style="border-color:#10B981;background:rgba(16,185,129,0.22);" title="Focus Shield Active">
-          <span class="clock-dot" style="background:#10B981;box-shadow:0 0 8px #10B981;"></span>
-          <span id="focusPillTxt" class="mono" style="font-size:11.5px;font-weight:800;color:#6EE7B7;">STUDY 25:00</span>
-        </div>
-
-        <div class="island-clock" onclick="expandHud()">
-          <span class="clock-dot"></span>
-          <div class="clock-time mono">
-            <span id="clockHHMM">00:00</span><span id="clockSS" class="clock-sec">00</span>
+      <div class="island-center" id="islandExpandArea" title="Click to toggle Command Deck">
+        <div class="mini-vinyl" id="miniVinyl"></div>
+        <div class="status-col">
+          <div class="status-top-row">
+            <span class="persona-tag" id="personaTag">JARVIS</span>
+            <div id="lyricOrTitle">All systems online and standing by, sir.</div>
           </div>
-          <span id="clockDate" class="clock-date mono">SUN</span>
+          <div id="statusToast" aria-live="polite">Click 🎤 or press F9 to speak • F8 Hands-Free • Alt+J Studio</div>
         </div>
+        <div class="mic-eq" id="micEqBars" title="Live Microphone Input">
+          <span id="eq0"></span><span id="eq1"></span><span id="eq2"></span><span id="eq3"></span><span id="eq4"></span>
+        </div>
+      </div>
+
+      <div class="island-actions">
+        <div class="badge-pill" id="tgBadgePill" title="Unmuted unread Telegram messages">💬 <span id="tgBadgeCount">0</span></div>
+        <div class="badge-pill" id="focusBadgePill" title="Active Focus Shield timer">🛡️ <span id="focusBadgeTime">25:00</span></div>
+
+        <button class="pill-btn" id="pttBtn" title="Push-to-Talk (F9) — Click and speak directly to Jarvis">
+          <span id="pttIcon">🎤</span><span id="pttLabel">Speak</span>
+        </button>
+        <button class="pill-btn" id="talkModeBtn" title="Toggle Hands-Free Continuous Talk Mode (F8)">
+          <span>◎</span><span id="talkModeLabel">Talk</span>
+        </button>
+        <button class="pill-btn icon-only" id="dndBtn" title="Toggle Do Not Disturb (Silence all notifications)">🔔</button>
+        <button class="pill-btn icon-only" id="openStudioBtn" title="Open Master Control Center (Alt+J)">⊞</button>
+        <button class="pill-btn icon-only" id="drawerToggleBtn" title="Expand / Collapse Command Deck">▾</button>
       </div>
     </div>
 
-    <div id="peekDrawer" style="width:100%;padding:4px 0;border-top:1px solid rgba(255,255,255,0.12);align-items:center;justify-content:space-between;gap:8px;">
-      <div style="display:flex;align-items:center;gap:6px;">
-        <button class="vec-circle" style="width:28px;height:28px;" onclick="mediaAct('prev')"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg></button>
-        <button class="vec-circle" style="width:30px;height:30px;background:var(--accent-hex);color:#020617;border:none;" onclick="mediaAct('toggle')"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
-        <button class="vec-circle" style="width:28px;height:28px;" onclick="mediaAct('next')"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
-        <button id="pillLyricsBtn" class="nav-btn active" style="height:26px;font-size:10.5px;" onclick="event.stopPropagation(); toggleDynamicLyrics()">
-          <span id="pillLyricsTxt">Lyrics: ON</span>
-        </button>
+    <!-- Expanded 5-Tab Command Deck -->
+    <div id="deckDrawer">
+      <div class="deck-nav">
+        <div class="deck-tabs" role="tablist">
+          <button class="deck-tab active" data-pane="comms">💬 Comms &amp; Voice</button>
+          <button class="deck-tab" data-pane="music">🎵 Music &amp; Lyrics</button>
+          <button class="deck-tab" data-pane="telegram">✈️ Telegram</button>
+          <button class="deck-tab" data-pane="focus">🛡️ Focus &amp; Audio</button>
+          <button class="deck-tab" data-pane="expressions">🎭 Expressions &amp; Deck</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button class="pill-btn" id="stopVoiceBtn" title="Stop Jarvis speech immediately" style="height:27px;font-size:11px;">⏹ Quiet</button>
+          <button class="pill-btn" id="openFullAppBtn" style="height:27px;font-size:11px;">⚡ Full Control Center</button>
+        </div>
       </div>
 
-      <div style="display:flex;align-items:center;gap:6px;">
-        <button class="nav-btn" style="height:26px;font-size:10.5px;" onclick="event.stopPropagation(); openHudSubTab('focus')">
-          <span>Focus Timer</span>
-        </button>
-        <button class="nav-btn" style="height:26px;font-size:10.5px;" onclick="event.stopPropagation(); openHudSubTab('tg')">
-          <span>Telegram Chats</span>
-        </button>
-        <button id="pillListenBtn" class="nav-btn" style="height:26px;font-size:10.5px;" onclick="event.stopPropagation(); toggleConversationMode()">
-          <span id="pillListenTxt">Talk: OFF</span>
-        </button>
-        <button class="nav-btn active" style="height:26px;font-size:10.5px;" onclick="sysAct('control-app')">
-          <span>Master App</span>
-        </button>
+      <!-- PANE 1: COMMS & VOICE -->
+      <div class="deck-pane active" id="pane-comms">
+        <div id="hudChatFeed" aria-live="polite"></div>
+        <div class="quick-chips">
+          <span class="chip" data-cmd="What is my system status right now?">⚡ System Status</span>
+          <span class="chip" data-cmd="Read my unread Telegram messages">✈️ Unread Telegram</span>
+          <span class="chip" data-cmd="Start focus for 25 minutes on Deep Work">🛡️ 25m Focus</span>
+          <span class="chip" data-cmd="Read my notes">📝 My Notes</span>
+          <span class="chip" data-cmd="What are my reminders?">⏰ Reminders</span>
+          <span class="chip" data-cmd="Put on your sunglasses">🕶️ Cool Shades</span>
+          <span class="chip" data-cmd="Wink at me">😉 Wink</span>
+        </div>
+        <div class="chat-input-row">
+          <button class="pill-btn" id="deckMicBtn" title="Speak now (F9)">🎤 Voice</button>
+          <input class="hud-input" id="hudChatInput" type="text" placeholder="Talk or type anything to J.A.R.V.I.S. (e.g. 'Remind me in 10 minutes to stretch')..." />
+          <label style="display:flex;align-items:center;gap:4px;font-size:11px;color:var(--text-dim);cursor:pointer;" title="Speak replies out loud">
+            <input type="checkbox" id="hudAutoSpeakChk" /> 🔊 Speak
+          </label>
+          <button class="pill-btn" id="hudSendBtn" style="background:rgba(var(--accent-rgb),0.22);border-color:var(--accent);">Send ↵</button>
+        </div>
+      </div>
+
+      <!-- PANE 2: MUSIC & LYRICS -->
+      <div class="deck-pane" id="pane-music">
+        <div class="music-grid">
+          <div class="music-card">
+            <div id="deckArt"></div>
+            <div id="deckTrack">No Track Playing</div>
+            <div id="deckArtist">Open Spotify to link live audio</div>
+            <div class="media-btns">
+              <button class="pill-btn icon-only" data-media="prev" title="Previous">⏮</button>
+              <button class="pill-btn" data-media="toggle" id="deckPlayBtn" style="padding:0 14px;">⏯ Play</button>
+              <button class="pill-btn icon-only" data-media="next" title="Next">⏭</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;width:100%;margin-top:4px;">
+              <span style="font-size:11px;color:var(--text-dim);">🔉</span>
+              <input type="range" id="deckVolSlider" min="0" max="100" value="75" style="flex:1;accent-color:var(--accent);" />
+              <button class="pill-btn" id="relinkSpBtn" style="height:24px;font-size:10px;padding:0 8px;">Relink</button>
+            </div>
+          </div>
+          <div class="lyrics-box" id="deckLyricsBox">
+            <div class="lyric-line active">Synced LRC lyrics stream automatically when music plays.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANE 3: TELEGRAM (MUTE-PROOF) -->
+      <div class="deck-pane" id="pane-telegram">
+        <div class="tg-deck-grid">
+          <div class="tg-side">
+            <div class="tg-filter-bar">
+              <button class="tg-fbtn active" data-tgf="unmuted">🔔 Active</button>
+              <button class="tg-fbtn" data-tgf="unread">Unread</button>
+              <button class="tg-fbtn" data-tgf="all">All</button>
+            </div>
+            <div id="hudTgList"></div>
+          </div>
+          <div class="tg-main">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <div id="hudTgActiveTitle" style="font-weight:700;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;">Select a conversation</div>
+              <div style="display:flex;gap:5px;">
+                <button class="pill-btn" id="hudTgMuteActiveBtn" style="height:25px;font-size:10.5px;display:none;">🔕 Mute</button>
+                <button class="pill-btn" id="hudTgAiReplyBtn" style="height:25px;font-size:10.5px;">✨ AI Reply</button>
+                <button class="pill-btn" id="hudTgOpenFullBtn" style="height:25px;font-size:10.5px;">Full View ↗</button>
+              </div>
+            </div>
+            <div id="hudTgMsgs">
+              <div style="color:var(--text-muted);font-size:12px;margin:auto;">Muted channels &amp; groups are automatically silenced.</div>
+            </div>
+            <div class="chat-input-row">
+              <input class="hud-input" id="hudTgInput" type="text" placeholder="Write a Telegram reply..." style="height:32px;" />
+              <button class="pill-btn" id="hudTgSendBtn" style="height:32px;">Send</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANE 4: FOCUS SHIELD & BRAINWAVE AUDIO -->
+      <div class="deck-pane" id="pane-focus">
+        <div class="focus-deck-grid">
+          <div class="deck-box">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-weight:700;color:var(--accent);">🛡️ Focus Shield Timer</span>
+              <span id="deckFocusClock" style="font-family:monospace;font-size:18px;font-weight:800;">25:00</span>
+            </div>
+            <input class="hud-input" id="deckFocusGoal" type="text" placeholder="Session goal (e.g. Ship v19.7 architecture)..." style="height:32px;" />
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="pill-btn" data-fmin="15">15m</button>
+              <button class="pill-btn" data-fmin="25">25m Pomodoro</button>
+              <button class="pill-btn" data-fmin="50">50m Deep</button>
+              <button class="pill-btn" data-fmin="90">90m Lock</button>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="pill-btn" id="focusPauseBtn" style="flex:1;justify-content:center;">⏸ Pause / Resume</button>
+              <button class="pill-btn" id="focusStopBtn" style="flex:1;justify-content:center;border-color:rgba(239,68,68,0.4);color:#FCA5A5;">⏹ End Session</button>
+            </div>
+          </div>
+
+          <div class="deck-box">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span style="font-weight:700;color:#A855F7;">🎧 Neural Ambient Soundscapes</span>
+              <span id="ambientStatusLbl" style="font-size:11px;color:var(--text-dim);">Off</span>
+            </div>
+            <div class="sound-grid">
+              <button class="pill-btn amb-btn active" data-amb="off" style="justify-content:center;">⏹ Off</button>
+              <button class="pill-btn amb-btn" data-amb="gamma" style="justify-content:center;">⚡ 40Hz Gamma</button>
+              <button class="pill-btn amb-btn" data-amb="beta" style="justify-content:center;">🔥 14Hz Beta</button>
+              <button class="pill-btn amb-btn" data-amb="alpha" style="justify-content:center;">🌊 10Hz Alpha</button>
+              <button class="pill-btn amb-btn" data-amb="brown" style="justify-content:center;">☁️ Brown Noise</button>
+              <button class="pill-btn amb-btn" data-amb="rain" style="justify-content:center;">🌧️ Cyber Rain</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;margin-top:auto;">
+              <span style="font-size:11px;color:var(--text-dim);">Ambient Vol</span>
+              <input type="range" id="ambientVolSlider" min="5" max="100" value="35" style="flex:1;accent-color:#A855F7;" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANE 5: 16 EXPRESSIONS, QUICK NOTES & TELEMETRY -->
+      <div class="deck-pane" id="pane-expressions">
+        <div style="display:flex;align-items:center;justify-content:space-between;">
+          <span style="font-size:11.5px;font-weight:700;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.07em;">🎭 Jarvis Live Expressions (16 Modes)</span>
+          <span id="telemetryMiniBar" style="font-size:11px;color:var(--accent);font-family:monospace;">CPU --% • RAM --% • DISK --%</span>
+        </div>
+        <div class="expr-grid" id="hudExprGrid"></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:2px;">
+          <div class="chat-input-row">
+            <input class="hud-input" id="quickNoteInp" type="text" placeholder="📝 Quick note to scratchpad..." style="height:32px;" />
+            <button class="pill-btn" id="quickNoteBtn" style="height:32px;">Save</button>
+          </div>
+          <div class="chat-input-row">
+            <input class="hud-input" id="quickRemInp" type="text" placeholder="⏰ Reminder (e.g. Stretch)..." style="height:32px;" />
+            <button class="pill-btn" id="quickRemBtn" style="height:32px;">+15m</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>
 
-  <!-- STAGE 3: EXPANDED COMMAND DECK -->
-  <div id="deckView" class="hidden" style="width:100%;height:100%;padding:16px 20px;flex-direction:column;justify-content:space-between;gap:12px;">
-    <div style="display:flex;align-items:center;justify-content:space-between;">
-      <div style="display:flex;align-items:center;gap:10px;">
-        <span style="width:10px;height:10px;border-radius:50%;background:var(--accent-hex);box-shadow:0 0 12px var(--accent-hex);"></span>
-        <span class="mono" style="font-size:14px;font-weight:800;letter-spacing:0.18em;color:#FFF;">J.A.R.V.I.S. // COMMAND DECK</span>
-        <div style="display:flex;align-items:center;gap:6px;background:rgba(2,6,23,0.85);border:1px solid rgba(var(--accent-rgb),0.3);border-radius:99px;padding:3px 10px;">
-          <span style="font-size:9.5px;color:#CBD5E1;" class="mono">MIC</span>
-          <div style="width:48px;height:5px;background:#1E293B;border-radius:99px;overflow:hidden;">
-            <div id="micLevelBar" style="width:0%;height:100%;background:linear-gradient(90deg,#10B981,var(--accent-hex));"></div>
-          </div>
-        </div>
-        <span id="aiBadgeTop" class="mono" style="font-size:9.5px;font-weight:700;padding:3px 10px;border-radius:99px;background:rgba(16,185,129,0.18);color:#6EE7B7;border:1px solid rgba(16,185,129,0.45);">
-          CLOUD CASCADE READY
-        </span>
-      </div>
-
-      <div style="display:flex;align-items:center;gap:6px;">
-        <button id="hudTabBtn_music" class="nav-btn active" onclick="switchHudSubTab('music')">Music &amp; Lyrics</button>
-        <button id="hudTabBtn_tg" class="nav-btn" onclick="switchHudSubTab('tg')">Telegram Messenger</button>
-        <button id="hudTabBtn_focus" class="nav-btn" onclick="switchHudSubTab('focus')">Focus &amp; Study Studio</button>
-        <button class="nav-btn active" onclick="sysAct('control-app')">Master App (Alt+J)</button>
-        <button class="vec-circle" style="width:28px;height:28px;" onclick="collapseHud()" title="Collapse">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg>
-        </button>
+  <!-- Incoming Notification Toast (Strictly Unmuted Only!) -->
+  <div id="notifBanner" role="status" aria-live="polite">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+      <div style="font-weight:700;font-size:12.5px;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;" id="notifTitle">Telegram</div>
+      <div style="display:flex;align-items:center;gap:5px;">
+        <button class="pill-btn" id="notifMuteChatBtn" style="height:23px;font-size:10.5px;padding:0 8px;" title="Mute this chat permanently">🔕 Mute Chat</button>
+        <button class="pill-btn icon-only" id="notifCloseBtn" style="width:23px;height:23px;font-size:11px;">✕</button>
       </div>
     </div>
-
-    <div style="flex:1;display:grid;grid-template-columns:255px 1fr;gap:14px;overflow:hidden;">
-      <!-- LEFT: SENTINEL 3D DROID / ACTIVE BOT MECH -->
-      <div class="bento-card" style="padding:14px;display:flex;flex-direction:column;justify-content:space-between;align-items:center;">
-        <div style="width:100%;display:flex;align-items:center;justify-content:space-between;font-size:10px;font-weight:700;color:#CBD5E1;">
-          <span id="skinNameLbl">1/18 MARK LXXXV CORE</span>
-          <button onclick="cycleSentinelSkin()" class="mono" style="font-size:10px;color:var(--accent-hex);background:none;border:none;cursor:pointer;">SKIN &rarr;</button>
-        </div>
-        <div onclick="pokeAvatar(event)" style="margin:auto 0;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;">
-          <canvas id="mainAvatar" style="width:185px;height:175px;"></canvas>
-        </div>
-        <div style="width:100%;display:flex;gap:6px;">
-          <button id="btnReturnJarvisHud" class="nav-btn hidden" style="flex:1;justify-content:center;height:32px;border-color:#FACC15;color:#FEF08A;" onclick="switchBackToJarvis(event)">
-            Back to Jarvis
-          </button>
-          <button class="nav-btn active" style="flex:1;justify-content:center;height:32px;" onclick="sysAct('control-app')">
-            <span>6 Bots &amp; 3D Web</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- RIGHT PANEL A: SPOTIFY VINYL & SYNCED LYRICS -->
-      <div id="hudPanel_music" class="bento-card" style="padding:16px;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;">
-        <div style="display:flex;align-items:center;justify-content:space-between;">
-          <div style="display:flex;align-items:center;gap:14px;min-width:0;">
-            <div id="mainCover" class="vinyl-disc" style="width:56px;height:56px;flex-shrink:0;"></div>
-            <div style="overflow:hidden;">
-              <div id="mainTrack" style="font-size:15px;font-weight:800;color:#FFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Spotify Ready</div>
-              <div id="mainArtist" style="font-size:12px;font-weight:600;color:var(--accent-hex);margin-top:2px;">Play any track on Spotify</div>
-            </div>
-          </div>
-          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-            <button onclick="adjustLyricOffset(-0.25)" class="nav-btn" style="height:26px;padding:0 8px;font-size:10px;">-0.25s</button>
-            <button onclick="adjustLyricOffset(0.25)" class="nav-btn" style="height:26px;padding:0 8px;font-size:10px;">+0.25s</button>
-            <button class="vec-circle" onclick="mediaAct('prev')"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg></button>
-            <button id="playBtn" style="width:36px;height:36px;border-radius:50%;background:var(--accent-hex);color:#020617;border:none;display:flex;align-items:center;justify-content:center;cursor:pointer;" onclick="mediaAct('toggle')"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></button>
-            <button class="vec-circle" onclick="mediaAct('next')"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
-          </div>
-        </div>
-
-        <div id="karaokeBox" style="flex:1;background:rgba(2,6,23,0.85);border:1px solid rgba(var(--accent-rgb),0.22);border-radius:14px;padding:10px 14px;margin:10px 0;overflow-y:auto;display:flex;flex-direction:column;gap:5px;">
-          <div class="lyric-line active" style="text-align:center;margin:auto 0;">Play any song on Spotify for real-time synced lyrics</div>
-        </div>
-
-        <div style="display:flex;align-items:center;gap:14px;">
-          <div style="flex:1;">
-            <div class="mono" style="display:flex;justify-content:space-between;font-size:10px;color:#CBD5E1;margin-bottom:3px;">
-              <span id="curTime">0:00</span><span id="totTime">0:00</span>
-            </div>
-            <input type="range" id="scrubber" min="0" max="200" value="0" onchange="mediaAct('seek', {position: this.value})" />
-          </div>
-          <div style="width:130px;display:flex;align-items:center;gap:6px;">
-            <span class="mono" style="font-size:9.5px;color:#94A3B8;">VOL</span>
-            <input type="range" id="volSlider" min="0" max="100" value="75" onchange="onVolCommit(this.value)" />
-          </div>
-        </div>
-      </div>
-
-      <!-- RIGHT PANEL B: TRUE TELEGRAM SPLIT-PANE MESSENGER IN HUD -->
-      <div id="hudPanel_tg" class="bento-card hidden" style="padding:10px;display:grid;grid-template-columns:236px minmax(0,1fr);gap:10px;overflow:hidden;">
-        <!-- Left column: auth + search + every DM / group chat -->
-        <div style="background:rgba(2,6,23,0.85);border:1px solid rgba(56,189,248,0.22);border-radius:14px;padding:8px;display:flex;flex-direction:column;gap:6px;overflow:hidden;min-width:0;">
-          <div id="hudTgAuthBox" style="display:flex;flex-direction:column;gap:5px;border:1px solid rgba(56,189,248,0.28);border-radius:10px;padding:6px;background:rgba(8,15,30,0.9);">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
-              <span class="mono" style="font-size:9px;font-weight:800;color:#7DD3FC;">LINK TELEGRAM</span>
-              <button class="nav-btn active" style="height:20px;padding:0 6px;font-size:9px;" onclick="hudStartQrLogin()">QR Login</button>
-            </div>
-            <div id="hudTgAuthStatus" class="mono" style="font-size:8.8px;color:#94A3B8;line-height:1.35;">Not linked yet - scan the QR code or use a phone code.</div>
-            <img id="hudTgQrImg" class="hidden" alt="Telegram QR" style="width:96px;height:96px;border-radius:8px;background:#FFF;align-self:center;" />
-            <div style="display:flex;gap:4px;">
-              <input id="hudTgPhoneInp" class="inp-hud" style="flex:1;min-width:0;padding:4px 6px;font-size:10px;" placeholder="+905..." onkeydown="if(event.key==='Enter') hudSendTgCode()" />
-              <button class="nav-btn" style="height:24px;padding:0 6px;font-size:9px;" onclick="hudSendTgCode()">Code</button>
-            </div>
-            <div style="display:flex;gap:4px;">
-              <input id="hudTgCodeInp" class="inp-hud" style="flex:1;min-width:0;padding:4px 6px;font-size:10px;" placeholder="5-digit code" onkeydown="if(event.key==='Enter') hudVerifyTgCode()" />
-              <input id="hudTg2faInp" type="password" class="inp-hud" style="width:56px;padding:4px 6px;font-size:10px;" placeholder="2FA" onkeydown="if(event.key==='Enter') hudVerifyTgCode()" />
-            </div>
-            <button class="nav-btn active" style="height:24px;font-size:9.5px;justify-content:center;" onclick="hudVerifyTgCode()">Verify &amp; Sync All Chats</button>
-          </div>
-
-          <div style="display:flex;gap:4px;align-items:center;">
-            <input id="hudTgSearch" aria-label="Search Telegram chats" class="inp-hud" style="flex:1;min-width:0;padding:5px 8px;font-size:10.5px;" placeholder="Search DMs &amp; groups..." oninput="renderHudTelegramUI()" />
-            <button class="nav-btn" style="height:26px;padding:0 7px;font-size:9.5px;" onclick="hudSyncTg(true)" title="Pull latest chats from Telegram">Sync</button>
-          </div>
-
-          <div id="hudTgChatList" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:2px;min-height:0;">
-            <div class="mono" style="font-size:10px;color:#64748B;padding:10px 4px;">Loading chats...</div>
-          </div>
-        </div>
-
-        <!-- Right column: full history + composer -->
-        <div style="display:flex;flex-direction:column;overflow:hidden;min-width:0;gap:6px;">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.08);min-width:0;">
-            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
-              <div id="hudTgActiveAvatar" class="tg-avatar" style="width:30px;height:30px;font-size:12px;">T</div>
-              <div style="min-width:0;">
-                <div id="hudTgActiveName" style="font-size:12px;font-weight:800;color:#FFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px;">No chat selected</div>
-                <div id="hudTgActiveType" class="mono" style="font-size:9px;color:#38BDF8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px;">Personal DM</div>
-              </div>
-            </div>
-            <div style="display:flex;gap:4px;flex-shrink:0;">
-              <button class="nav-btn" style="height:24px;padding:0 7px;font-size:9.5px;" onclick="hudTgLoadFullHistory()">History</button>
-              <button class="nav-btn active" style="height:24px;padding:0 7px;font-size:9.5px;" onclick="jarvisAutoReplyTgHud()">Let Jarvis Reply</button>
-            </div>
-          </div>
-
-          <div id="hudTgMessagesBox" style="flex:1;overflow-y:auto;padding:6px 4px;display:flex;flex-direction:column;gap:6px;min-height:0;"></div>
-
-          <div style="display:flex;gap:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.08);">
-            <input id="hudTgMsg" aria-label="Message the selected chat" class="inp-hud" style="flex:1;min-width:0;" placeholder="Write a message to this chat..." onkeydown="if(event.key==='Enter') sendTgFromHud(false)" />
-            <button class="nav-btn active" style="height:32px;" onclick="sendTgFromHud(false)">Send</button>
-            <button class="nav-btn" style="height:32px;" onclick="sendTgFromHud(true)" title="Send directly through the Telegram Desktop app">TG App &rarr;</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- RIGHT PANEL C: UPGRADED FOCUS & STUDY STUDIO (CIRCULAR RING + 40HZ AUDIO + GOAL + LOG) -->
-      <div id="hudPanel_focus" class="bento-card hidden" style="padding:14px;display:grid;grid-template-columns:235px 1fr;gap:14px;overflow:hidden;">
-        <!-- Left: Animated SVG Circular Ring Timer -->
-        <div style="background:rgba(2,6,23,0.85);border:1px solid rgba(16,185,129,0.28);border-radius:16px;padding:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;">
-          <svg width="165" height="165" viewBox="0 0 165 165">
-            <circle cx="82.5" cy="82.5" r="70" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="8"/>
-            <circle id="hudFocusRingCircle" cx="82.5" cy="82.5" r="70" fill="none" stroke="#10B981" stroke-width="8" stroke-linecap="round"
-              stroke-dasharray="439.8" stroke-dashoffset="0" transform="rotate(-90 82.5 82.5)" style="transition:stroke-dashoffset 0.5s ease;"/>
-          </svg>
-          <div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;">
-            <div id="hudFocusBigClock" class="mono" style="font-size:32px;font-weight:900;color:#FFF;">25:00</div>
-            <div id="hudFocusSubLabel" class="mono" style="font-size:9px;color:#6EE7B7;margin-top:2px;">CYCLE 1/4</div>
-          </div>
-          <div id="hudFocusXpBadge" class="mono" style="font-size:10px;color:#FACC15;margin-top:6px;font-weight:800;">120 FOCUS XP &bull; 0 BLOCKED</div>
-        </div>
-
-        <!-- Right: Study Goal, Presets, Ambient Focus Audio & Live Blocked Log -->
-        <div style="display:flex;flex-direction:column;justify-content:space-between;gap:8px;overflow:hidden;">
-          <div style="display:flex;gap:6px;">
-            <input id="hudFocusGoalInp" class="inp-hud" style="flex:1;" value="Deep Study & Coding Session" placeholder="Current Study / Work Goal..." />
-            <button class="nav-btn active" style="height:32px;" onclick="startFocusHud(25, 'study', 'Pomodoro')">25m</button>
-            <button class="nav-btn active" style="height:32px;" onclick="startFocusHud(50, 'work', 'Deep Work')">50m</button>
-            <button class="nav-btn active" style="height:32px;" onclick="startFocusHud(90, 'study', 'Exam Lock')">90m</button>
-          </div>
-
-          <div style="display:flex;align-items:center;justify-content:space-between;background:rgba(2,6,23,0.85);border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:7px 10px;">
-            <span class="mono" style="font-size:10px;color:#CBD5E1;">AMBIENT BRAINWAVE AUDIO:</span>
-            <div style="display:flex;gap:5px;">
-              <button id="audBtn_off" class="nav-btn active" style="height:24px;padding:0 8px;font-size:10px;" onclick="setFocusAudio('off')">Off</button>
-              <button id="audBtn_brown" class="nav-btn" style="height:24px;padding:0 8px;font-size:10px;" onclick="setFocusAudio('brown')">Brown Noise</button>
-              <button id="audBtn_gamma" class="nav-btn" style="height:24px;padding:0 8px;font-size:10px;" onclick="setFocusAudio('gamma')">40Hz Gamma</button>
-            </div>
-          </div>
-
-          <div id="hudFocusBlockedList" class="mono" style="flex:1;background:rgba(2,6,23,0.85);border:1px solid rgba(244,63,94,0.22);border-radius:12px;padding:8px 10px;font-size:10.5px;color:#FDA4AF;overflow-y:auto;">
-            [SHIELD READY] YouTube, Instagram, TikTok, Reddit, Discord, Steam &amp; Toast Notifications are blocked during active sessions.
-          </div>
-
-          <div style="display:flex;gap:6px;">
-            <button class="nav-btn" style="flex:1;justify-content:center;" onclick="controlFocusHud('pause')">Pause / Resume</button>
-            <button class="nav-btn" style="flex:1;justify-content:center;" onclick="controlFocusHud('add_time')">+5 Mins</button>
-            <button class="nav-btn" style="flex:1;justify-content:center;color:#FDA4AF;border-color:#F43F5E;" onclick="controlFocusHud('stop')">End Session</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div id="bottomChatShell" class="chat-shell" style="display:flex;align-items:center;gap:12px;padding:9px 14px;">
-      <span id="statusToast" role="status" aria-live="polite" class="mono" style="font-size:11.5px;color:var(--accent-hex);max-width:340px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
-        At your service, sir.
-      </span>
-      <input id="jarvisChatInp" type="text" aria-label="Message Jarvis" placeholder="Ask Jarvis or active Bot ('Build a 3D site', 'How much is done?', 'Start focus mode')..." style="flex:1;background:transparent;border:none;font-size:12.5px;color:#FFF;outline:none;" onkeydown="if(event.key==='Enter') sendJarvisChat()" />
-      <button id="btnHudStopSpeech" onclick="stopSpeakingNow()" class="nav-btn hidden" style="height:32px;background:rgba(244,63,94,0.28);border-color:#F43F5E;color:#FDA4AF;">Stop Voice (Esc)</button>
-      <button id="btnVoiceListen" class="nav-btn" style="height:32px;padding:0 14px;" onclick="toggleConversationMode()">
-        <span id="btnListenText">Talk Mode: OFF (F8)</span>
-      </button>
-      <button onclick="sendJarvisChat()" style="height:32px;padding:0 18px;border-radius:12px;background:var(--accent-hex);color:#020617;font-weight:800;font-size:12px;border:none;cursor:pointer;">Send</button>
+    <div id="notifBody" style="font-size:12px;color:var(--text-main);line-height:1.4;max-height:54px;overflow:hidden;"></div>
+    <div class="chat-input-row">
+      <input class="hud-input" id="notifReplyInp" type="text" placeholder="Quick reply..." style="height:29px;font-size:11.5px;" />
+      <button class="pill-btn" id="notifSendBtn" style="height:29px;font-size:11px;">Reply</button>
+      <button class="pill-btn" id="notifAiBtn" style="height:29px;font-size:11px;">✨ AI</button>
     </div>
   </div>
 </div>
 
 <script>
-const ipcRenderer = window.jarvisIpc || {
-  invoke: async () => null,
-  send: () => {},
-  on: () => {},
-  once: () => {},
-  removeListener: () => {}
-};
+(() => {
+  const API = 'http://127.0.0.1:17780';
+  const ipc = window.jarvisIpc || { invoke: async () => ({}), send: () => {}, on: () => () => {} };
 
-const BOT_PERSONAS = {
-  coding:   { name: 'ATLAS',  skin: 'dj',        col: '#00F0FF', prop: 'laptop' },
-  idea:     { name: 'NOVA',   skin: 'crown',     col: '#FACC15', prop: 'bulb' },
-  image:    { name: 'PRISM',  skin: 'wizard',    col: '#EC4899', prop: 'prism' },
-  finance:  { name: 'QUANT',  skin: 'tophat',    col: '#10B981', prop: 'chart' },
-  research: { name: 'ORACLE', skin: 'detective', col: '#A855F7', prop: 'radar' },
-  study:    { name: 'SOPHIA', skin: 'halo',      col: '#3B82F6', prop: 'cap' }
-};
+  const THEME_PRESETS = {
+    stark_cyan: { accent: '#00F0FF', rgb: '0, 240, 255' },
+    arc_gold: { accent: '#FACC15', rgb: '250, 204, 21' },
+    crimson_mk: { accent: '#F43F5E', rgb: '244, 63, 94' },
+    emerald_matrix: { accent: '#10B981', rgb: '16, 185, 129' },
+    royal_nebula: { accent: '#A855F7', rgb: '168, 85, 247' },
+    minimal_frost: { accent: '#E2E8F0', rgb: '226, 232, 240' }
+  };
 
-const SENTINEL_SKINS = [
-  { id: 'stark_mk85', name: '1/18 MARK LXXXV CORE',     primary: '#00F0FF' },
-  { id: 'samurai',    name: '2/18 CYBER RONIN KABUTO',  primary: '#F43F5E' },
-  { id: 'ninja',      name: '3/18 SHADOW SHINOBI',      primary: '#A855F7' },
-  { id: 'crown',      name: '4/18 SOVEREIGN EMPEROR',   primary: '#FACC15' },
-  { id: 'dj',         name: '5/18 NEON BASS SYNTH DJ',  primary: '#22D3EE' },
-  { id: 'wizard',     name: '6/18 CHRONOMANCER MAGE',   primary: '#C084FC' },
-  { id: 'astronaut',  name: '7/18 ORBITAL VANGUARD',    primary: '#38BDF8' },
-  { id: 'demon',      name: '8/18 CRIMSON ONI MECHA',   primary: '#DC2626' },
-  { id: 'halo',       name: '9/18 SERAPHIM GUARDIAN',   primary: '#FDE047' },
-  { id: 'pirate',     name: '10/18 CORSAIR ADMIRAL',    primary: '#EF4444' },
-  { id: 'viking',     name: '11/18 VALHALLA BERSERKER', primary: '#F97316' },
-  { id: 'detective',  name: '12/18 NOIR CYBER SLEUTH',  primary: '#D97706' },
-  { id: 'neko',       name: '13/18 PHANTOM NEKO PULSE', primary: '#EC4899' },
-  { id: 'pharaoh',    name: '14/18 SOLAR PHARAOH',      primary: '#FACC15' },
-  { id: 'tophat',     name: '15/18 VICTORIAN LORD',     primary: '#38BDF8' },
-  { id: 'santa',      name: '16/18 CRYO WINTER OPS',    primary: '#EF4444' },
-  { id: 'chef',       name: '17/18 LE CHEF SUPREME',    primary: '#FFFFFF' },
-  { id: 'classic',    name: '18/18 SENTINEL PRIME',     primary: '#00F0FF' }
-];
+  const EXPRESSION_LIST = [
+    { id: 'neutral', label: 'Calm', icon: '◉', color: '#00F0FF' },
+    { id: 'happy', label: 'Happy', icon: '◠', color: '#38BDF8' },
+    { id: 'excited', label: 'Excited', icon: '✦', color: '#FACC15' },
+    { id: 'thinking', label: 'Thinking', icon: '◌', color: '#A855F7' },
+    { id: 'listening', label: 'Listening', icon: '◎', color: '#10B981' },
+    { id: 'speaking', label: 'Speaking', icon: '≋', color: '#00F0FF' },
+    { id: 'focused', label: 'Focused', icon: '⌖', color: '#10B981' },
+    { id: 'love', label: 'Love', icon: '♥', color: '#EC4899' },
+    { id: 'wink', label: 'Wink', icon: '😉', color: '#22D3EE' },
+    { id: 'surprised', label: 'Surprised', icon: '!', color: '#F59E0B' },
+    { id: 'sleepy', label: 'Sleepy', icon: '☾', color: '#818CF8' },
+    { id: 'angry', label: 'Alert', icon: '⚡', color: '#EF4444' },
+    { id: 'sad', label: 'Sorry', icon: '◡', color: '#60A5FA' },
+    { id: 'cool', label: 'Shades', icon: '🕶', color: '#06B6D4' },
+    { id: 'confused', label: 'Puzzled', icon: '?', color: '#FBBF24' },
+    { id: 'celebrating', label: 'Victory', icon: '★', color: '#34D399' }
+  ];
 
-let activePersona = 'jarvis', botProgressMap = {};
-let tgThreads = [], selectedTgThreadId = 'shayan_gaga';
-let skinIdx = 0, avatarSkin = 'stark_mk85', customEyeColor = '', floatingNotesEnabled = true;
-let hudStage = 'compact', hoverTimer = null, dynamicLyricsMode = true, conversationMode = false, micPeak = 0;
-let lookX = 0, lookY = 0, curX = 0, curY = 0, tick = 0;
-let isJarvisSpeaking = false, speechCooldownUntil = 0, isBlinking = false, jarvisStatusLine = '';
-let themeAccentHex = '#00F0FF', themeAccentRGB = '0, 240, 255';
-const melodyNotes = [], noteSymbols = ['\u266A', '\u266B', '\u266C'];
+  const SKIN_COLORS = {
+    stark_mk85: '#00F0FF', iron_patriot: '#3B82F6', stealth_ghost: '#94A3B8',
+    gold_emperor: '#FACC15', cyber_samurai: '#F43F5E', emerald_viper: '#10B981',
+    crimson_omega: '#EF4444', void_nebula: '#A855F7', frost_guardian: '#7DD3FC',
+    solar_flare: '#FB923C', neon_synth: '#EC4899', quantum_prism: '#2DD4BF'
+  };
 
-let pokeTimestamps = [], pokeRecoil = 0.0, dizzyUntil = 0;
-let lastTgNotifId = 0, tgBannerUntil = 0, tgBannerText = '';
+  let uiSettings = {
+    hudOpacity: 0.95, glowIntensity: 0.38, pillHeight: 54, lyricFontSize: 13.2,
+    borderWidth: 1.5, vinylSpeed: 6.5, pillRadius: 999, avatarSkin: 'stark_mk85',
+    themePreset: 'stark_cyan', customAccentHex: '#00F0FF', dndMode: false,
+    autoSpeakChat: false, micGain: 1.25, fontScale: 1
+  };
 
-let spotifyState = { active: false, playing: false, track: 'Spotify Ready', artist: '', cover_url: '', position: 0, duration: 0, updatedAtMs: Date.now(), currentLyric: '', lyrics: [] };
-let lastPlayingTrueTs = 0, lastCoverUrl = '', lyricLeadOffsetSec = 0.15, lastRenderedTrack = '', lastActiveLyricIdx = -2;
+  let wsState = {
+    mode: 'idle', expression: 'neutral', reply: 'All systems online and standing by, sir.',
+    activePersona: 'jarvis', conversationMode: false, notificationsDnd: false,
+    telegramThreads: [], focus: {}
+  };
 
-// BUILT-IN WEBAUDIO FOCUS SOUNDSCAPE SYNTHESIZER
-let focusAudioCtx = null, focusAudioNode = null;
-function setFocusAudio(mode) {
-  ['off', 'brown', 'gamma'].forEach(m => {
-    const b = document.getElementById('audBtn_' + m);
-    if (b) b.classList.toggle('active', m === mode);
-  });
-  if (focusAudioNode) {
-    try { focusAudioNode.disconnect(); } catch {}
-    focusAudioNode = null;
+  let lookTarget = { x: 0, y: 0 };
+  let lookCurr = { x: 0, y: 0 };
+  let pokeCount = 0;
+  let dizzyUntil = 0;
+  let isExpanded = false;
+  let activePane = 'comms';
+
+  // Voice & Microphone State
+  let audioCtx = null;
+  let micStream = null;
+  let micProcessor = null;
+  let micReady = false;
+  let pttRecording = false;
+  let pttChunks = [];
+  let vadSpeaking = false;
+  let vadChunks = [];
+  let vadSilenceFrames = 0;
+  let liveMicRms = 0;
+  let webSpeechRec = null;
+
+  // Spotify & Lyrics State
+  let spData = { is_playing: false, title: '', artist: '', position: 0, duration: 0, cover_url: '' };
+  let lrcLines = [];
+  let lastLyricsKey = '';
+
+  // Telegram & Notification State
+  let wsBootSynced = false;
+  let lastTgNotifId = 0;
+  let activeNotifChatId = '';
+  let tgFilter = 'unmuted';
+  let activeTgThreadId = '';
+  let renderedChatSig = '';
+
+  // Ambient Soundscape Audio Nodes
+  let ambCtx = null;
+  let ambNodes = [];
+  let ambGain = null;
+  let currentAmb = 'off';
+
+  const islandShell = document.getElementById('islandShell');
+  const notifBanner = document.getElementById('notifBanner');
+
+  // ==================== MOUSE HIT-TEST PASS-THROUGH ====================
+  let mouseOverInteractive = false;
+  function updateHitRegion(ev) {
+    const r1 = islandShell.getBoundingClientRect();
+    const inIsland = ev.clientX >= r1.left - 8 && ev.clientX <= r1.right + 8 &&
+                     ev.clientY >= r1.top - 8 && ev.clientY <= r1.bottom + 8;
+    let inNotif = false;
+    if (notifBanner.classList.contains('show')) {
+      const r2 = notifBanner.getBoundingClientRect();
+      inNotif = ev.clientX >= r2.left - 6 && ev.clientX <= r2.right + 6 &&
+                ev.clientY >= r2.top - 6 && ev.clientY <= r2.bottom + 6;
+    }
+    const inside = inIsland || inNotif;
+    if (inside !== mouseOverInteractive) {
+      mouseOverInteractive = inside;
+      ipc.send('set-ignore-mouse', !inside);
+    }
   }
-  if (mode === 'off') return;
-  if (!focusAudioCtx) focusAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
-  if (focusAudioCtx.state === 'suspended') focusAudioCtx.resume();
+  window.addEventListener('mousemove', updateHitRegion, { passive: true });
 
-  if (mode === 'brown') {
-    const bufSize = 4096;
-    const node = focusAudioCtx.createScriptProcessor(bufSize, 1, 1);
-    let lastOut = 0.0;
-    node.onaudioprocess = (e) => {
-      const out = e.outputBuffer.getChannelData(0);
-      for (let i = 0; i < bufSize; i++) {
-        const white = Math.random() * 2 - 1;
-        out[i] = (lastOut + (0.02 * white)) / 1.02;
-        lastOut = out[i];
-        out[i] *= 0.18;
+  // ==================== PURE-BROWSER FLOAT32 -> BASE64 (NO NODE BUFFER!) ====================
+  function float32ToBase64(float32Arr) {
+    const bytes = new Uint8Array(float32Arr.buffer, float32Arr.byteOffset, float32Arr.byteLength);
+    const chunkSize = 0x8000;
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      const sub = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+      binary += String.fromCharCode.apply(null, sub);
+    }
+    return window.btoa(binary);
+  }
+
+  function mergeFloat32(chunks) {
+    let total = 0;
+    for (const c of chunks) total += c.length;
+    const out = new Float32Array(total);
+    let off = 0;
+    for (const c of chunks) {
+      out.set(c, off);
+      off += c.length;
+    }
+    return out;
+  }
+
+  function downsampleTo16k(buffer, inputRate) {
+    if (inputRate === 16000) return new Float32Array(buffer);
+    const ratio = inputRate / 16000;
+    const newLen = Math.round(buffer.length / ratio);
+    const result = new Float32Array(newLen);
+    for (let i = 0; i < newLen; i++) {
+      const idx = Math.min(buffer.length - 1, Math.floor(i * ratio));
+      result[i] = buffer[idx];
+    }
+    return result;
+  }
+
+  // ==================== MICROPHONE CAPTURE + FALLBACKS ====================
+  async function ensureMicrophone() {
+    if (micReady && audioCtx) {
+      if (audioCtx.state === 'suspended') {
+        try { await audioCtx.resume(); } catch {}
       }
-    };
-    node.connect(focusAudioCtx.destination);
-    focusAudioNode = node;
-  } else if (mode === 'gamma') {
-    const oscL = focusAudioCtx.createOscillator();
-    const oscR = focusAudioCtx.createOscillator();
-    const gain = focusAudioCtx.createGain();
-    oscL.frequency.value = 200;
-    oscR.frequency.value = 240; // 40Hz Gamma binaural beat
-    gain.gain.value = 0.04;
-    oscL.connect(gain); oscR.connect(gain);
-    gain.connect(focusAudioCtx.destination);
-    oscL.start(); oscR.start();
-    focusAudioNode = gain;
-  }
-}
-
-// SPLIT-PANE TELEGRAM RENDERER IN HUD
-
-async function hudStartQrLogin() {
-  const st = document.getElementById('hudTgAuthStatus');
-  if (st) st.textContent = 'Generating a secure Telegram QR code...';
-  try {
-    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_qr_login', { method: 'POST' })).json();
-    applyTgAuth(d.auth || d);
-    if (d.qr_url) {
-      const img = document.getElementById('hudTgQrImg');
-      if (img) {
-        img.src = 'https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=' + encodeURIComponent(d.qr_url);
-        img.classList.remove('hidden');
-      }
+      return true;
     }
-    if (d.authorized) { await hudSyncTg(false); return; }
-    pollTgAuthUntilLinked();
-  } catch (e) {
-    if (st) st.textContent = 'QR login failed: ' + e;
-  }
-}
-
-function escapeHtml(s) {
-  return String(s == null ? '' : s)
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
-
-function applyTgAuth(auth) {
-  if (!auth) return;
-  const box = document.getElementById('hudTgAuthBox');
-  const st  = document.getElementById('hudTgAuthStatus');
-  const img = document.getElementById('hudTgQrImg');
-  if (st) st.textContent = auth.status || '';
-  if (box) box.classList.toggle('hidden', Boolean(auth.authorized));
-  if (img) {
-    if (auth.qr_url) {
-      img.src = 'https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=' + encodeURIComponent(auth.qr_url);
-      img.classList.remove('hidden');
-    } else if (auth.authorized) {
-      img.classList.add('hidden');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return false;
     }
-  }
-}
-
-function renderHudTelegramUI() {
-  const listEl = document.getElementById('hudTgChatList');
-  const msgBox = document.getElementById('hudTgMessagesBox');
-  if (!listEl || !msgBox) return;
-
-  const q = (document.getElementById('hudTgSearch')?.value || '').trim().toLowerCase();
-  const filtered = tgThreads.filter(t => {
-    if (!q) return true;
-    const msgs = t.messages || [];
-    const lastM = msgs.length ? (msgs[msgs.length - 1].text || '') : (t.lastText || '');
-    return (t.name || '').toLowerCase().includes(q) || lastM.toLowerCase().includes(q);
-  });
-
-  if (!filtered.length) {
-    listEl.innerHTML = `<div class="mono" style="font-size:10px;color:#64748B;padding:10px 4px;line-height:1.5;">${
-      tgThreads.length ? 'No chats match that search.' : 'No chats loaded yet. Use QR Login or a phone code above.'
-    }</div>`;
-  } else {
-    listEl.innerHTML = filtered.map(t => {
-      const msgs = t.messages || [];
-      const lastM = msgs.length ? (msgs[msgs.length - 1].text || '') : (t.lastText || '');
-      const isSel = String(t.id) === String(selectedTgThreadId);
-      const initials = escapeHtml((t.name || 'T').slice(0, 1).toUpperCase());
-      const kind = t.type === 'Group Chat' ? 'GROUP' : (t.type === 'Channel' ? 'CHAN' : 'DM');
-      return `<div class="tg-chat-row ${isSel ? 'active' : ''}" onclick="selectHudTgThread('${escapeHtml(String(t.id))}')">
-        <div class="tg-avatar" style="background:${escapeHtml(t.avatarColor || '#38BDF8')};">${initials}</div>
-        <div style="flex:1;min-width:0;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
-            <span style="font-size:11px;font-weight:800;color:#FFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(t.name)}</span>
-            <span class="mono" style="font-size:8.5px;color:#94A3B8;flex-shrink:0;">${escapeHtml(t.time || '')}</span>
-          </div>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-top:1px;">
-            <span style="font-size:10px;color:#94A3B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;" dir="auto">${escapeHtml(lastM)}</span>
-            <span class="mono" style="font-size:7.5px;color:#475569;flex-shrink:0;">${kind}</span>
-            ${t.unread ? `<span class="mono" style="font-size:8.5px;background:#38BDF8;color:#020617;font-weight:900;padding:0 5px;border-radius:99px;flex-shrink:0;">${t.unread}</span>` : ''}
-          </div>
-        </div>
-      </div>`;
-    }).join('');
-  }
-
-  const activeT = tgThreads.find(t => String(t.id) === String(selectedTgThreadId)) || tgThreads[0];
-  const nameEl = document.getElementById('hudTgActiveName');
-  const typeEl = document.getElementById('hudTgActiveType');
-  const avEl   = document.getElementById('hudTgActiveAvatar');
-  if (!activeT) {
-    if (nameEl) nameEl.textContent = 'No chat selected';
-    if (typeEl) typeEl.textContent = 'Link Telegram to load DMs and groups';
-    msgBox.innerHTML = '<div class="mono" style="font-size:10.5px;color:#64748B;margin:auto;text-align:center;line-height:1.6;">Link your account with QR Login, then click any DM or group to load its full history.</div>';
-    return;
-  }
-  selectedTgThreadId = String(activeT.id);
-  if (nameEl) nameEl.textContent = activeT.name || 'Chat';
-  if (typeEl) typeEl.textContent = `${activeT.type || 'Personal DM'} \u2022 ${(activeT.messages || []).length} messages`;
-  if (avEl) {
-    avEl.textContent = (activeT.name || 'T').slice(0, 1).toUpperCase();
-    avEl.style.background = activeT.avatarColor || '#38BDF8';
-  }
-
-  const msgs = activeT.messages || [];
-  if (!msgs.length) {
-    msgBox.innerHTML = '<div class="mono" style="font-size:10.5px;color:#64748B;margin:auto;text-align:center;">No messages loaded yet. Press History to fetch this conversation.</div>';
-    return;
-  }
-  msgBox.innerHTML = msgs.map(m => {
-    const mediaBadge = (m.media === 'photo' && m.thumb)
-      ? `<img src="${escapeHtml(m.thumb)}" loading="lazy" alt="photo" style="max-width:150px;max-height:120px;border-radius:7px;margin-bottom:3px;display:block;object-fit:cover;" onerror="this.style.display='none'" />`
-      : (m.media ? `<div class="mono" style="font-size:8px;font-weight:800;color:#7DD3FC;margin-bottom:2px;">[${escapeHtml(String(m.media).toUpperCase())}]</div>` : '');
-    const replyHint = m.replyTo ? `<div class="mono" style="font-size:7.5px;color:#94A3B8;border-left:2px solid #38BDF8;padding-left:4px;margin-bottom:2px;">replying to #${escapeHtml(String(m.replyTo))}</div>` : '';
-    return `<div class="${m.direction === 'out' ? 'tg-bubble-out' : 'tg-bubble-in'}" dir="auto">
-      ${replyHint}${mediaBadge}
-      <div style="white-space:pre-wrap;word-break:break-word;">${escapeHtml(m.text)}</div>
-      <div class="mono" style="font-size:8.5px;color:rgba(203,213,225,0.65);text-align:right;margin-top:2px;">${escapeHtml(m.ts || '')} ${m.direction === 'out' ? '\u2713\u2713' : ''}</div>
-    </div>`;
-  }).join('');
-  msgBox.scrollTop = msgBox.scrollHeight;
-}
-
-let tgSyncBusy = false;
-async function hudSyncTg(silent = false) {
-  if (tgSyncBusy) return;
-  tgSyncBusy = true;
-  try {
-    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_inbox')).json();
-    applyTgAuth(d.auth);
-    if (d.threads) { tgThreads = d.threads; renderHudTelegramUI(); }
-    if (!silent) {
-      const toast = document.getElementById('statusToast');
-      if (toast) toast.textContent = d.authorized
-        ? `Telegram synced: ${tgThreads.length} chats loaded.`
-        : (d.auth && d.auth.status) || 'Telegram is not linked yet.';
-    }
-  } catch {
-    if (!silent) {
-      const toast = document.getElementById('statusToast');
-      if (toast) toast.textContent = 'Core server offline - start Jarvis to sync Telegram.';
-    }
-  } finally {
-    tgSyncBusy = false;
-  }
-}
-
-async function hudTgLoadFullHistory() {
-  if (!selectedTgThreadId) return;
-  const toast = document.getElementById('statusToast');
-  if (toast) toast.textContent = 'Loading full chat history...';
-  await selectHudTgThread(selectedTgThreadId, true);
-  if (toast) toast.textContent = 'History loaded.';
-}
-
-let tgQrPollTimer = null;
-function pollTgAuthUntilLinked() {
-  if (tgQrPollTimer) clearInterval(tgQrPollTimer);
-  let attempts = 0;
-  tgQrPollTimer = setInterval(async () => {
-    attempts++;
     try {
-      const d = await (await fetch('http://127.0.0.1:17780/api/telegram_auth_status')).json();
-      applyTgAuth(d.auth);
-      if (d.threads && d.threads.length) { tgThreads = d.threads; renderHudTelegramUI(); }
-      if (d.auth && d.auth.authorized) {
-        clearInterval(tgQrPollTimer); tgQrPollTimer = null;
-        const toast = document.getElementById('statusToast');
-        if (toast) toast.textContent = `Telegram linked: ${tgThreads.length} chats loaded.`;
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+      });
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') {
+        try { await audioCtx.resume(); } catch {}
+      }
+      const source = audioCtx.createMediaStreamSource(micStream);
+      micProcessor = audioCtx.createScriptProcessor(4096, 1, 1);
+      const gainSink = audioCtx.createGain();
+      gainSink.gain.value = 0;
+      source.connect(micProcessor);
+      micProcessor.connect(gainSink);
+      gainSink.connect(audioCtx.destination);
+
+      micProcessor.onaudioprocess = (ev) => {
+        const raw = ev.inputBuffer.getChannelData(0);
+        const gain = Number(uiSettings.micGain || 1.25);
+        let sum = 0;
+        for (let i = 0; i < raw.length; i++) {
+          const v = Math.max(-1, Math.min(1, raw[i] * gain));
+          sum += v * v;
+        }
+        liveMicRms = Math.sqrt(sum / raw.length);
+        updateMicEqualizer(liveMicRms);
+
+        // Do not self-record while Jarvis is speaking via TTS
+        if (wsState.mode === 'speaking' && !pttRecording) return;
+
+        const pcm16 = downsampleTo16k(raw, audioCtx.sampleRate);
+
+        // 1) Push-to-Talk active buffer
+        if (pttRecording) {
+          pttChunks.push(pcm16);
+          if (pttChunks.length > 95) {
+            finishPushToTalk();
+          }
+          return;
+        }
+
+        // 2) Hands-Free Talk Mode (or local wake-word VAD)
+        if (!wsState.conversationMode) return;
+        const threshold = 0.011;
+        if (liveMicRms > threshold) {
+          vadSpeaking = true;
+          vadSilenceFrames = 0;
+          vadChunks.push(pcm16);
+          if (vadChunks.length > 75) {
+            const phrase = mergeFloat32(vadChunks);
+            vadChunks = [];
+            vadSpeaking = false;
+            shipAudioPhrase(phrase, true);
+          }
+        } else if (vadSpeaking) {
+          vadChunks.push(pcm16);
+          vadSilenceFrames++;
+          if (vadSilenceFrames >= 7) {
+            const phrase = mergeFloat32(vadChunks);
+            vadChunks = [];
+            vadSpeaking = false;
+            vadSilenceFrames = 0;
+            if (phrase.length >= 2800) {
+              shipAudioPhrase(phrase, true);
+            }
+          }
+        }
+      };
+
+      micReady = true;
+      return true;
+    } catch (err) {
+      setStatusToast('Mic access fallback engaged — using server/browser speech engine.');
+      return false;
+    }
+  }
+
+  function updateMicEqualizer(rms) {
+    const eq = document.getElementById('micEqBars');
+    const active = pttRecording || wsState.conversationMode;
+    eq.classList.toggle('on', active);
+    if (!active) return;
+    const norm = Math.min(1, rms * 14);
+    for (let i = 0; i < 5; i++) {
+      const bar = document.getElementById('eq' + i);
+      if (bar) {
+        const h = Math.max(4, Math.round(4 + norm * (14 - Math.abs(2 - i) * 2.5) * (0.7 + Math.random() * 0.5)));
+        bar.style.height = h + 'px';
+      }
+    }
+  }
+
+  async function shipAudioPhrase(float32Pcm, forceExecute) {
+    try {
+      setStatusToast('Transcribing voice...');
+      const b64 = float32ToBase64(float32Pcm);
+      const resp = await fetch(API + '/api/audio_phrase', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pcm_b64: b64, force_execute: Boolean(forceExecute), wait: true })
+      });
+      const data = await resp.json();
+      if (data && data.heard && data.reply) {
+        setStatusToast(data.reply);
+        loadMainSessionHistory();
+      } else if (data && data.heard && data.ignoredWake) {
+        setStatusToast('Heard "' + data.text + '" (say "Jarvis" or press Speak / F8).');
+      } else if (forceExecute) {
+        // Fallback: try Web Speech API or server listen_once if no STT engine transcribed
+        setStatusToast('No speech detected — try speaking closer to the mic.');
+      }
+    } catch (err) {
+      setStatusToast('Voice link retrying...');
+    }
+  }
+
+  async function togglePushToTalk() {
+    const pttBtn = document.getElementById('pttBtn');
+    const pttLabel = document.getElementById('pttLabel');
+    if (pttRecording) {
+      await finishPushToTalk();
+      return;
+    }
+    // Interrupt ongoing speech immediately so user can talk
+    fetch(API + '/api/stop_speaking', { method: 'POST' }).catch(() => {});
+
+    const okMic = await ensureMicrophone();
+    if (okMic) {
+      pttChunks = [];
+      pttRecording = true;
+      pttBtn.classList.add('ptt-active');
+      pttLabel.textContent = 'Done';
+      islandShell.classList.add('listening-glow');
+      setStatusToast('Listening... speak now, then click Done (or press F9).');
+      return;
+    }
+
+    // Fallback 1: Browser Web Speech API
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SR) {
+      try {
+        webSpeechRec = new SR();
+        webSpeechRec.lang = 'en-US';
+        webSpeechRec.interimResults = false;
+        pttBtn.classList.add('ptt-active');
+        pttLabel.textContent = 'Listening';
+        setStatusToast('Listening via browser speech engine...');
+        webSpeechRec.onresult = async (e) => {
+          const transcript = e.results[0][0].transcript;
+          pttBtn.classList.remove('ptt-active');
+          pttLabel.textContent = 'Speak';
+          if (transcript) {
+            const r = await fetch(API + '/api/voice/transcribe_text', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ text: transcript, speak: true })
+            }).then(x => x.json());
+            if (r && r.reply) setStatusToast(r.reply);
+            loadMainSessionHistory();
+          }
+        };
+        webSpeechRec.onerror = () => {
+          pttBtn.classList.remove('ptt-active');
+          pttLabel.textContent = 'Speak';
+        };
+        webSpeechRec.onend = () => {
+          pttBtn.classList.remove('ptt-active');
+          pttLabel.textContent = 'Speak';
+        };
+        webSpeechRec.start();
+        return;
+      } catch {}
+    }
+
+    // Fallback 2: Server-side host microphone capture
+    pttBtn.classList.add('ptt-active');
+    pttLabel.textContent = '4.5s...';
+    setStatusToast('Listening on host microphone (4.5s)...');
+    try {
+      const r = await fetch(API + '/api/voice/listen_once', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ duration: 4.5 })
+      }).then(x => x.json());
+      if (r && r.reply) {
+        setStatusToast(r.reply);
+        loadMainSessionHistory();
+      } else {
+        setStatusToast(r && r.error ? ('Mic note: ' + r.error) : 'No speech heard.');
+      }
+    } catch {
+      setStatusToast('Could not reach Jarvis voice core.');
+    } finally {
+      pttBtn.classList.remove('ptt-active');
+      pttLabel.textContent = 'Speak';
+    }
+  }
+
+  async function finishPushToTalk() {
+    const pttBtn = document.getElementById('pttBtn');
+    const pttLabel = document.getElementById('pttLabel');
+    pttRecording = false;
+    pttBtn.classList.remove('ptt-active');
+    pttLabel.textContent = 'Speak';
+    islandShell.classList.remove('listening-glow');
+    updateMicEqualizer(0);
+    if (!pttChunks.length) return;
+    const phrase = mergeFloat32(pttChunks);
+    pttChunks = [];
+    if (phrase.length < 1600) {
+      setStatusToast('Utterance too short — hold or click Speak, talk, then click Done.');
+      return;
+    }
+    await shipAudioPhrase(phrase, true);
+  }
+
+  async function toggleHandsFreeMode() {
+    await ensureMicrophone();
+    try {
+      const r = await fetch(API + '/api/conversation_mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+      }).then(x => x.json());
+      if (r && typeof r.conversationMode === 'boolean') {
+        wsState.conversationMode = r.conversationMode;
+        syncTalkButtons();
+        setStatusToast(r.reply || (r.conversationMode ? 'Hands-Free Talk ON' : 'Hands-Free Talk OFF'));
       }
     } catch {}
-    if (attempts > 40 && tgQrPollTimer) { clearInterval(tgQrPollTimer); tgQrPollTimer = null; }
-  }, 3000);
-}
-
-async function hudSendTgCode() {
-  const phone = (document.getElementById('hudTgPhoneInp')?.value || '').trim();
-  const st = document.getElementById('hudTgAuthStatus');
-  if (!phone) { if (st) st.textContent = 'Enter your phone number with country code (e.g. +905...).'; return; }
-  if (st) st.textContent = 'Requesting a login code from Telegram...';
-  try {
-    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_auth_send_code', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone })
-    })).json();
-    applyTgAuth(d.auth);
-    if (st) st.textContent = d.status || 'Code sent!';
-    pollTgAuthUntilLinked();
-  } catch (e) {
-    if (st) st.textContent = 'Send code failed: ' + e;
   }
-}
 
-async function hudVerifyTgCode() {
-  const phone = (document.getElementById('hudTgPhoneInp')?.value || '').trim();
-  const code = (document.getElementById('hudTgCodeInp')?.value || '').trim();
-  const password = (document.getElementById('hudTg2faInp')?.value || '').trim();
-  const st = document.getElementById('hudTgAuthStatus');
-  if (st) st.textContent = 'Verifying and syncing every chat...';
-  try {
-    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_auth_sign_in', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone, code, password })
-    })).json();
-    applyTgAuth(d.auth);
-    if (st) st.textContent = d.status || 'Verifying...';
-    if (d.threads) { tgThreads = d.threads; renderHudTelegramUI(); }
-    if (d.authorized) await hudSyncTg(false);
-    else if (d.needs_2fa && st) st.textContent = d.status;
-  } catch (e) {
-    if (st) st.textContent = 'Verify failed: ' + e;
+  function syncTalkButtons() {
+    const btn = document.getElementById('talkModeBtn');
+    const lbl = document.getElementById('talkModeLabel');
+    btn.classList.toggle('talk-active', Boolean(wsState.conversationMode));
+    lbl.textContent = wsState.conversationMode ? 'Live' : 'Talk';
+    islandShell.classList.toggle('listening-glow', Boolean(wsState.conversationMode || pttRecording));
   }
-}
 
-async function selectHudTgThread(tid, force = false) {
-  const changed = String(tid) !== String(selectedTgThreadId);
-  selectedTgThreadId = String(tid);
-  renderHudTelegramUI();
-  const msgBox = document.getElementById('hudTgMessagesBox');
-  const activeT = tgThreads.find(t => String(t.id) === String(selectedTgThreadId));
-  if (msgBox && activeT && (!activeT.messages || !activeT.messages.length || force)) {
-    msgBox.innerHTML = '<div class="mono" style="font-size:10.5px;color:#64748B;margin:auto;">Loading full history from Telegram...</div>';
+  // ==================== 16-EXPRESSION SENTINEL AVATAR ENGINE ====================
+  const avatarCanvas = document.getElementById('avatarCanvas');
+  const ctx = avatarCanvas.getContext('2d');
+
+  function getActiveExpression() {
+    if (Date.now() < dizzyUntil) return 'dizzy';
+    if (pttRecording) return 'listening';
+    if (wsState.mode === 'speaking') return 'speaking';
+    if (wsState.mode === 'thinking') return 'thinking';
+    if (wsState.mode === 'listening' && wsState.expression === 'neutral') return 'listening';
+    return wsState.expression || uiSettings.defaultExpression || 'neutral';
   }
-  try {
-    const r = await fetch('http://127.0.0.1:17780/api/telegram_select', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ threadId: String(tid), force: Boolean(force), limit: force ? 120 : 60 })
-    });
-    const d = await r.json();
-    if (d.threads) { tgThreads = d.threads; renderHudTelegramUI(); }
-  } catch {}
-}
 
-async function stopSpeakingNow() {
-  isJarvisSpeaking = false;
-  speechCooldownUntil = Date.now() + 400;
-  try { await fetch('http://127.0.0.1:17780/api/stop_speaking', { method: 'POST' }); } catch {}
-}
-window.addEventListener('keydown', (e) => { if (e.key === 'Escape') stopSpeakingNow(); });
+  function drawAvatar(ts) {
+    const w = avatarCanvas.width;
+    const h = avatarCanvas.height;
+    ctx.clearRect(0, 0, w, h);
 
-async function switchBackToJarvis(ev) {
-  if (ev) ev.stopPropagation();
-  activePersona = 'jarvis';
-  const badge = document.getElementById('activeBotPillBadge');
-  if (badge) badge.classList.add('hidden');
-  const retBtn = document.getElementById('btnReturnJarvisHud');
-  if (retBtn) retBtn.classList.add('hidden');
-  const skinLbl = document.getElementById('skinNameLbl');
-  if (skinLbl) skinLbl.textContent = SENTINEL_SKINS[skinIdx].name;
-  const toast = document.getElementById('statusToast');
-  if (toast) toast.textContent = 'J.A.R.V.I.S. back on comms - specialist bots keep working in the background.';
-  try {
-    await fetch('http://127.0.0.1:17780/api/switch_persona', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ persona: 'jarvis' })
-    });
-  } catch {}
-}
+    lookCurr.x += (lookTarget.x - lookCurr.x) * 0.16;
+    lookCurr.y += (lookTarget.y - lookCurr.y) * 0.16;
 
-function updateIslandClock() {
-  const now = new Date();
-  document.getElementById('clockHHMM').textContent = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-  document.getElementById('clockSS').textContent = String(now.getSeconds()).padStart(2, '0');
-  const days = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-  document.getElementById('clockDate').textContent = `${days[now.getDay()]} ${now.getDate()} ${months[now.getMonth()]}`;
-}
-updateIslandClock();
-setInterval(updateIslandClock, 1000);
-setInterval(() => { isBlinking = true; setTimeout(() => { isBlinking = false; }, 125); }, 4200);
+    const expr = getActiveExpression();
+    const exprMeta = EXPRESSION_LIST.find(e => e.id === expr);
+    const skinHex = SKIN_COLORS[uiSettings.avatarSkin] || uiSettings.customAccentHex || '#00F0FF';
+    const col = (expr === 'angry' ? '#EF4444' : expr === 'love' ? '#EC4899' : expr === 'excited' ? '#FACC15' : skinHex);
 
-function switchHudSubTab(tab) {
-  ['music', 'tg', 'focus'].forEach(t => {
-    document.getElementById('hudPanel_' + t).classList.toggle('hidden', t !== tab);
-    document.getElementById('hudTabBtn_' + t).classList.toggle('active', t === tab);
-  });
-  if (tab === 'tg') renderHudTelegramUI();
-}
-function openHudSubTab(tab) { expandHud(); switchHudSubTab(tab); }
-function onBotBadgeClick(ev) {
-  if (ev) ev.stopPropagation();
-  if (BOT_PERSONAS[activePersona]) switchBackToJarvis(ev);
-  else sysAct('control-app');
-}
+    const cx = w / 2;
+    const cy = h / 2;
+    const t = ts * 0.004;
 
-function onPillCenterClick() {
-  if (Date.now() < tgBannerUntil) openHudSubTab('tg');
-  else expandHud();
-}
+    // Outer Halo Pulse
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 33 + Math.sin(t) * 1.5, 0, Math.PI * 2);
+    ctx.strokeStyle = col + '55';
+    ctx.lineWidth = 2;
+    ctx.stroke();
 
-async function startFocusHud(minutes, mode, label) {
-  const goal = document.getElementById('hudFocusGoalInp').value.trim() || 'Deep Study';
-  await fetch('http://127.0.0.1:17780/api/focus', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'start', minutes, mode, label, goal, blockDistractions: true, blockNotifications: true })
-  });
-}
-async function controlFocusHud(action) {
-  await fetch('http://127.0.0.1:17780/api/focus', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action, extraMinutes: 5 })
-  });
-}
+    // Head Core Visor
+    const grad = ctx.createRadialGradient(cx, cy - 6, 4, cx, cy, 32);
+    grad.addColorStop(0, '#111C38');
+    grad.addColorStop(1, '#040814');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 30, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
 
-async function sendTgFromHud(useDesktop = false) {
-  const msg = document.getElementById('hudTgMsg').value.trim();
-  if (!msg) return;
-  document.getElementById('hudTgMsg').value = '';
-  const res = await fetch('http://127.0.0.1:17780/api/telegram', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ recipient: selectedTgThreadId, message: msg, useDesktop })
-  });
-  const d = await res.json();
-  if (d.threads) { tgThreads = d.threads; renderHudTelegramUI(); }
-}
-async function jarvisAutoReplyTgHud() {
-  const msg = document.getElementById('hudTgMsg').value.trim();
-  document.getElementById('hudTgMsg').value = '';
-  const res = await fetch('http://127.0.0.1:17780/api/telegram_ai_reply', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ threadId: selectedTgThreadId, instruction: msg })
-  });
-  const d = await res.json();
-  if (d.threads) { tgThreads = d.threads; renderHudTelegramUI(); }
-}
+    const gx = lookCurr.x * 5.5;
+    const gy = lookCurr.y * 4.2;
+    const lx = cx - 10 + gx;
+    const rx = cx + 10 + gx;
+    const ey = cy - 3 + gy;
 
-function pokeAvatar(ev) {
-  if (ev) ev.stopPropagation();
-  const now = Date.now();
-  pokeTimestamps = pokeTimestamps.filter(t => now - t < 3200);
-  pokeTimestamps.push(now);
-  pokeRecoil = 1.0;
-  if (pokeTimestamps.length >= 4) {
-    dizzyUntil = now + 4200;
-    pokeTimestamps = [];
-  }
-}
+    ctx.fillStyle = col;
+    ctx.strokeStyle = col;
+    ctx.shadowColor = col;
+    ctx.shadowBlur = 10;
+    ctx.lineCap = 'round';
 
-function cycleSentinelSkin() {
-  activePersona = 'jarvis';
-  skinIdx = (skinIdx + 1) % SENTINEL_SKINS.length;
-  avatarSkin = SENTINEL_SKINS[skinIdx].id;
-  document.getElementById('skinNameLbl').textContent = SENTINEL_SKINS[skinIdx].name;
-  ipcRenderer.invoke('save-ui-settings', { avatarSkin });
-}
+    const blink = (Math.sin(ts * 0.0018) > 0.985) && !['wink', 'sleepy', 'cool', 'surprised'].includes(expr);
 
-function applyUiSettings(s) {
-  if (!s) return;
-  if (s.hudOpacity !== undefined) document.documentElement.style.setProperty('--hud-opacity', String(s.hudOpacity));
-  if (s.glowIntensity !== undefined) document.documentElement.style.setProperty('--glow-alpha', String(s.glowIntensity));
-  if (s.vinylSpeed !== undefined) document.documentElement.style.setProperty('--vinyl-speed', s.vinylSpeed + 's');
-  if (s.pillRadius !== undefined) document.documentElement.style.setProperty('--pill-radius', s.pillRadius + 'px');
-  if (s.pillHeight !== undefined) document.documentElement.style.setProperty('--pill-height', s.pillHeight + 'px');
-  if (s.lyricFontSize !== undefined) document.documentElement.style.setProperty('--lyric-size', s.lyricFontSize + 'px');
-  if (s.borderWidth !== undefined) document.documentElement.style.setProperty('--border-w', s.borderWidth + 'px');
-  if (s.eyeColor !== undefined) customEyeColor = s.eyeColor;
-  if (s.avatarSkin) {
-    avatarSkin = s.avatarSkin;
-    const found = SENTINEL_SKINS.findIndex(k => k.id === avatarSkin);
-    if (found >= 0) { skinIdx = found; document.getElementById('skinNameLbl').textContent = SENTINEL_SKINS[found].name; }
-  }
-  if (s.floatingNotes !== undefined) floatingNotesEnabled = Boolean(s.floatingNotes);
-  lastTargetWidth = 0;
-  updateDynamicIslandElasticWidth();
-}
-ipcRenderer.invoke('get-ui-settings').then(applyUiSettings);
-ipcRenderer.on('ui-settings-update', (_ev, s) => applyUiSettings(s));
-ipcRenderer.on('expand-hud', () => expandHud());
+    if (blink) {
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(lx - 5, ey); ctx.lineTo(lx + 5, ey);
+      ctx.moveTo(rx - 5, ey); ctx.lineTo(rx + 5, ey);
+      ctx.stroke();
+    } else if (expr === 'happy' || expr === 'celebrating') {
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(lx, ey + 2, 5.2, Math.PI, 0, false);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(rx, ey + 2, 5.2, Math.PI, 0, false);
+      ctx.stroke();
+    } else if (expr === 'wink') {
+      ctx.beginPath(); ctx.arc(lx, ey, 4.4, 0, Math.PI * 2); ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(rx, ey + 1, 5, Math.PI, 0, false); ctx.stroke();
+    } else if (expr === 'love') {
+      const drawHeart = (hx, hy, s) => {
+        ctx.beginPath();
+        ctx.moveTo(hx, hy + s * 0.6);
+        ctx.bezierCurveTo(hx - s, hy - s * 0.4, hx - s * 0.5, hy - s * 1.1, hx, hy - s * 0.4);
+        ctx.bezierCurveTo(hx + s * 0.5, hy - s * 1.1, hx + s, hy - s * 0.4, hx, hy + s * 0.6);
+        ctx.fill();
+      };
+      drawHeart(lx, ey, 6.2);
+      drawHeart(rx, ey, 6.2);
+    } else if (expr === 'cool') {
+      ctx.fillStyle = col;
+      ctx.fillRect(lx - 8, ey - 4, 14, 8);
+      ctx.fillRect(rx - 6, ey - 4, 14, 8);
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.moveTo(lx + 6, ey - 2); ctx.lineTo(rx - 6, ey - 2); ctx.stroke();
+    } else if (expr === 'angry' || expr === 'focused') {
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(lx - 6, ey - 3); ctx.lineTo(lx + 5, ey + 1);
+      ctx.moveTo(rx + 6, ey - 3); ctx.lineTo(rx - 5, ey + 1);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(lx, ey + 2, 3.3, 0, Math.PI * 2);
+      ctx.arc(rx, ey + 2, 3.3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (expr === 'surprised') {
+      ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.arc(lx, ey, 5.5, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(rx, ey, 5.5, 0, Math.PI * 2); ctx.stroke();
+    } else if (expr === 'sleepy') {
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(lx, ey - 1, 5, 0, Math.PI, false);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(rx, ey - 1, 5, 0, Math.PI, false);
+      ctx.stroke();
+    } else if (expr === 'sad') {
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(lx - 5, ey + 1); ctx.lineTo(lx + 4, ey - 2);
+      ctx.moveTo(rx + 5, ey + 1); ctx.lineTo(rx - 4, ey - 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(lx, ey + 3, 3.4, 0, Math.PI * 2);
+      ctx.arc(rx, ey + 3, 3.4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (expr === 'confused' || expr === 'thinking') {
+      ctx.beginPath(); ctx.arc(lx, ey + 1, 3.6, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(rx, ey - 1.5, 5.1, 0, Math.PI * 2); ctx.fill();
+    } else if (expr === 'dizzy') {
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.arc(lx, ey, 5, t * 2, t * 2 + 4.5); ctx.stroke();
+      ctx.beginPath(); ctx.arc(rx, ey, 5, -t * 2, -t * 2 + 4.5); ctx.stroke();
+    } else {
+      // neutral, excited, listening, speaking
+      const r = expr === 'excited' ? 5.2 + Math.sin(t * 3) * 0.8 : 4.4;
+      ctx.beginPath(); ctx.arc(lx, ey, r, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(rx, ey, r, 0, Math.PI * 2); ctx.fill();
+    }
 
-let lastTargetWidth = 480;
-function updateDynamicIslandElasticWidth() {
-  if (hudStage === 'expanded') return;
-  const shell = document.getElementById('shell');
-  const titleEl = document.getElementById('pillTitle');
-  const measurer = document.getElementById('textMeasurer');
-  const leftCluster = document.getElementById('pillLeftCluster');
-  const rightCluster = document.getElementById('pillRightCluster');
-  if (!shell || !titleEl || !measurer) return;
-
-  const rawTxt = (titleEl.textContent || 'J.A.R.V.I.S.').trim();
-  let baseFontPx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--lyric-size')) || 13.5;
-  if (rawTxt.length > 75) baseFontPx = Math.max(11.0, baseFontPx - 2.0);
-  else if (rawTxt.length > 55) baseFontPx = Math.max(11.8, baseFontPx - 1.2);
-  titleEl.style.fontSize = baseFontPx + 'px';
-  measurer.style.fontSize = baseFontPx + 'px';
-
-  measurer.textContent = rawTxt;
-  const textPx = Math.min(760, Math.ceil(measurer.getBoundingClientRect().width));
-  const leftPx = leftCluster ? leftCluster.offsetWidth : 110;
-  const rightPx = rightCluster ? rightCluster.offsetWidth : 190;
-
-  const minW = hudStage === 'peek' ? 740 : 420;
-  const viewportW = Math.max(360, (window.innerWidth || WIN_FALLBACK_W) - 14);
-  const idealWidth = Math.max(Math.min(minW, viewportW), Math.min(1410, viewportW, leftPx + rightPx + textPx + 88));
-  const titleSpace = Math.max(90, idealWidth - leftPx - rightPx - 46);
-  titleEl.style.maxWidth = titleSpace + 'px';
-  if (Math.abs(idealWidth - lastTargetWidth) > 4) {
-    lastTargetWidth = idealWidth;
-    shell.style.width = idealWidth + 'px';
-  }
-}
-
-var WIN_FALLBACK_W = 1440;
-window.addEventListener('resize', () => {
-  lastTargetWidth = 0;
-  if (hudStage !== 'expanded') updateDynamicIslandElasticWidth();
-});
-
-async function relinkSpotifyNow() { await ipcRenderer.invoke('relink-spotify'); }
-
-function downsampleTo16kHz(float32Buffer, inputSampleRate) {
-  if (inputSampleRate === 16000) return float32Buffer;
-  const ratio = inputSampleRate / 16000;
-  const newLength = Math.round(float32Buffer.length / ratio);
-  const result = new Float32Array(newLength);
-  for (let i = 0; i < newLength; i++) {
-    result[i] = float32Buffer[Math.min(float32Buffer.length - 1, Math.floor(i * ratio))];
-  }
-  return result;
-}
-
-async function initDirectWebAudioMic() {
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }
-    });
-    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const nativeRate = audioCtx.sampleRate || 48000;
-    const source = audioCtx.createMediaStreamSource(stream);
-    const processor = audioCtx.createScriptProcessor(4096, 1, 1);
-    let phraseChunks = [], preRoll = [], speaking = false, silenceCount = 0, ambientFloor = 0.006;
-
-    processor.onaudioprocess = (e) => {
-      if (isJarvisSpeaking || Date.now() < speechCooldownUntil) {
-        phraseChunks = []; preRoll = []; speaking = false; silenceCount = 0;
-        return;
+    // Mouth / Equalizer
+    const my = cy + 12 + gy * 0.5;
+    if (expr === 'speaking') {
+      for (let i = -2; i <= 2; i++) {
+        const bh = 3 + Math.abs(Math.sin(t * 4.2 + i * 1.1)) * 8;
+        ctx.fillRect(cx + i * 5 - 1.5 + gx * 0.4, my - bh / 2, 3, bh);
       }
+    } else if (expr === 'listening') {
+      const pulse = 4 + Math.min(9, liveMicRms * 85 + Math.abs(Math.sin(t * 3)) * 3);
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(cx + gx * 0.4, my, pulse * 0.45, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (['happy', 'excited', 'love', 'cool', 'wink', 'celebrating'].includes(expr)) {
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(cx + gx * 0.4, my - 2, 7, 0.15 * Math.PI, 0.85 * Math.PI, false);
+      ctx.stroke();
+    } else if (expr === 'sad') {
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(cx + gx * 0.4, my + 5, 6, 1.15 * Math.PI, 1.85 * Math.PI, false);
+      ctx.stroke();
+    } else if (expr === 'surprised') {
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.arc(cx + gx * 0.4, my, 3.8, 0, Math.PI * 2); ctx.stroke();
+    } else {
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 6 + gx * 0.4, my);
+      ctx.lineTo(cx + 6 + gx * 0.4, my);
+      ctx.stroke();
+    }
 
-      const rawInput = e.inputBuffer.getChannelData(0);
-      const input16k = downsampleTo16kHz(rawInput, nativeRate);
+    ctx.restore();
+    const dot = document.getElementById('exprBadgeDot');
+    if (dot && exprMeta) dot.textContent = exprMeta.icon;
+    requestAnimationFrame(drawAvatar);
+  }
+  requestAnimationFrame(drawAvatar);
 
-      let sum = 0;
-      for (let i = 0; i < input16k.length; i++) sum += input16k[i] * input16k[i];
-      const rms = Math.sqrt(sum / input16k.length);
-      micPeak = Math.min(1.0, rms * 24.0);
-      const bar = document.getElementById('micLevelBar');
-      if (bar) bar.style.width = Math.round(micPeak * 100) + '%';
+  // ==================== EXPRESSION GRID & POKE ====================
+  function renderExpressionGrid() {
+    const grid = document.getElementById('hudExprGrid');
+    grid.innerHTML = EXPRESSION_LIST.map(e => `
+      <button class="expr-card ${wsState.expression === e.id ? 'active' : ''}" data-expr="${e.id}" title="${e.label}">
+        <span class="ei">${e.icon}</span>
+        <span>${e.label}</span>
+      </button>
+    `).join('');
+    grid.querySelectorAll('.expr-card').forEach(btn => {
+      btn.onclick = async () => {
+        const id = btn.dataset.expr;
+        wsState.expression = id;
+        renderExpressionGrid();
+        await fetch(API + '/api/expression', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expression: id, durationSec: 45 })
+        }).catch(() => {});
+      };
+    });
+  }
+  renderExpressionGrid();
 
-      if (!speaking) ambientFloor = Math.max(0.005, Math.min(0.025, ambientFloor * 0.95 + rms * 0.05));
-      const startThreshold = Math.max(0.014, ambientFloor * 1.75);
-      const stopThreshold  = Math.max(0.010, ambientFloor * 1.3);
+  document.getElementById('avatarOrbBtn').onclick = () => {
+    pokeCount++;
+    if (pokeCount >= 4) {
+      dizzyUntil = Date.now() + 4000;
+      pokeCount = 0;
+      setStatusToast('Whoa, sir — gyroscopes spinning!');
+      return;
+    }
+    const idx = EXPRESSION_LIST.findIndex(e => e.id === (wsState.expression || 'neutral'));
+    const next = EXPRESSION_LIST[(idx + 1) % EXPRESSION_LIST.length];
+    wsState.expression = next.id;
+    renderExpressionGrid();
+    fetch(API + '/api/expression', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expression: next.id, durationSec: 30 })
+    }).catch(() => {});
+  };
 
-      if (rms > startThreshold) {
-        if (!speaking) { speaking = true; phraseChunks = [...preRoll]; }
-        phraseChunks.push(input16k);
-        silenceCount = 0;
-        if (phraseChunks.length >= 42) { shipAudioPhrase(phraseChunks); phraseChunks = []; speaking = false; }
-      } else {
-        if (speaking) {
-          phraseChunks.push(input16k);
-          if (rms < stopThreshold) silenceCount++;
-          if (silenceCount >= 5) {
-            speaking = false; silenceCount = 0;
-            if (phraseChunks.length >= 3) shipAudioPhrase(phraseChunks);
-            phraseChunks = [];
-          }
-        } else {
-          preRoll.push(input16k);
-          if (preRoll.length > 4) preRoll.shift();
+  // ==================== EXPAND / TABS / CHAT ====================
+  function setExpanded(flag, pane) {
+    isExpanded = Boolean(flag);
+    islandShell.classList.toggle('expanded', isExpanded);
+    document.getElementById('drawerToggleBtn').textContent = isExpanded ? '▴' : '▾';
+    if (pane) switchDeckPane(pane);
+    if (isExpanded && activePane === 'comms') {
+      loadMainSessionHistory();
+      setTimeout(() => document.getElementById('hudChatInput').focus(), 60);
+    }
+  }
+
+  function switchDeckPane(pane) {
+    activePane = pane;
+    document.querySelectorAll('.deck-tab').forEach(b => b.classList.toggle('active', b.dataset.pane === pane));
+    document.querySelectorAll('.deck-pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + pane));
+    if (pane === 'telegram') renderHudTelegram();
+    if (pane === 'expressions') fetchTelemetryMini();
+  }
+
+  document.getElementById('islandExpandArea').onclick = () => setExpanded(!isExpanded);
+  document.getElementById('drawerToggleBtn').onclick = () => setExpanded(!isExpanded);
+  document.querySelectorAll('.deck-tab').forEach(btn => {
+    btn.onclick = () => switchDeckPane(btn.dataset.pane);
+  });
+
+  function setStatusToast(txt) {
+    const clean = String(txt || '').replace(/\s+/g, ' ').trim();
+    if (clean) document.getElementById('statusToast').textContent = clean;
+  }
+
+  function escapeHtml(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function renderChatFeed(turns) {
+    const feed = document.getElementById('hudChatFeed');
+    const items = Array.isArray(turns) ? turns : [];
+    const sig = items.map(t => (t.role || '') + ':' + (t.text || '').slice(0, 40)).join('|');
+    if (sig === renderedChatSig && items.length > 0) return;
+    renderedChatSig = sig;
+    if (!items.length) {
+      feed.innerHTML = `<div style="color:var(--text-muted);font-size:12px;margin:auto;text-align:center;">
+        Ready for voice or text commands, sir.<br/>Click <b>🎤 Speak</b> (or press <b>F9</b>) to talk directly to J.A.R.V.I.S.
+      </div>`;
+      return;
+    }
+    feed.innerHTML = items.map((m, idx) => {
+      const isUser = m.role === 'user';
+      return `<div class="chat-msg ${isUser ? 'user' : 'jarvis'}">
+        <div class="chat-msg-meta">
+          <span>${isUser ? 'YOU' : 'J.A.R.V.I.S.'}</span>
+          ${!isUser ? `<span>
+            <button class="mini-act-btn" data-speak="${idx}" title="Speak aloud">🔊</button>
+            <button class="mini-act-btn" data-copy="${idx}" title="Copy">📋</button>
+          </span>` : ''}
+        </div>
+        <div>${escapeHtml(m.text || '')}</div>
+      </div>`;
+    }).join('');
+    feed.scrollTop = feed.scrollHeight;
+
+    feed.querySelectorAll('[data-speak]').forEach(b => {
+      b.onclick = () => {
+        const msg = items[Number(b.dataset.speak)];
+        if (msg && msg.text) {
+          fetch(API + '/api/voice/speak', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: msg.text })
+          }).catch(() => {});
         }
+      };
+    });
+    feed.querySelectorAll('[data-copy]').forEach(b => {
+      b.onclick = () => {
+        const msg = items[Number(b.dataset.copy)];
+        if (msg && msg.text && navigator.clipboard) navigator.clipboard.writeText(msg.text);
+      };
+    });
+  }
+
+  async function loadMainSessionHistory() {
+    if (Array.isArray(wsState.chatHistory) && wsState.chatHistory.length > 0) {
+      renderChatFeed(wsState.chatHistory);
+      return;
+    }
+    renderChatFeed([]);
+  }
+
+  async function sendHudChat(rawText) {
+    const inp = document.getElementById('hudChatInput');
+    const cmd = String(rawText !== undefined ? rawText : inp.value).trim();
+    if (!cmd) return;
+    if (rawText === undefined) inp.value = '';
+    const speak = document.getElementById('hudAutoSpeakChk').checked;
+
+    wsState.chatHistory = [...(wsState.chatHistory || []), { role: 'user', text: cmd }];
+    renderedChatSig = '';
+    renderChatFeed(wsState.chatHistory);
+    setStatusToast('Thinking...');
+
+    try {
+      const r = await fetch(API + '/api/chat_sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command: cmd, sessionId: 'main', speak })
+      }).then(x => x.json());
+      if (r && r.reply) {
+        wsState.chatHistory = [...(wsState.chatHistory || []), { role: 'jarvis', text: r.reply }];
+        renderedChatSig = '';
+        renderChatFeed(wsState.chatHistory);
+        setStatusToast(r.reply);
+      }
+    } catch {
+      setStatusToast('Core server reconnecting...');
+    }
+  }
+
+  document.getElementById('hudSendBtn').onclick = () => sendHudChat();
+  document.getElementById('hudChatInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') sendHudChat();
+  });
+  document.querySelectorAll('.chip').forEach(c => {
+    c.onclick = () => sendHudChat(c.dataset.cmd);
+  });
+
+  // ==================== TELEGRAM MUTE-AWARE MINI DECK ====================
+  function renderHudTelegram() {
+    const threads = Array.isArray(wsState.telegramThreads) ? wsState.telegramThreads : [];
+    const filtered = threads.filter(t => {
+      if (tgFilter === 'unmuted') return !t.muted;
+      if (tgFilter === 'unread') return Number(t.unread || 0) > 0 && !t.muted;
+      return true;
+    });
+    const listEl = document.getElementById('hudTgList');
+    if (!filtered.length) {
+      listEl.innerHTML = `<div style="color:var(--text-muted);font-size:11.5px;padding:12px;text-align:center;">No chats in this view.</div>`;
+    } else {
+      listEl.innerHTML = filtered.slice(0, 40).map(t => {
+        const cid = String(t.chat_id || t.id);
+        const active = cid === activeTgThreadId;
+        const unread = Number(t.unread || 0);
+        return `<div class="tg-item ${active ? 'active' : ''} ${t.muted ? 'is-muted' : ''}" data-cid="${escapeHtml(cid)}">
+          <div class="tg-item-name">${t.muted ? '🔕 ' : ''}${escapeHtml(t.name || 'Chat')}</div>
+          ${unread > 0 ? `<span style="font-size:10px;padding:1px 6px;border-radius:99px;background:${t.muted ? 'rgba(148,163,184,0.2)' : 'rgba(56,189,248,0.25)'};">${unread}</span>` : ''}
+          <button class="tg-mute-btn" data-mutecid="${escapeHtml(cid)}" title="${t.muted ? 'Unmute chat' : 'Mute chat'}">${t.muted ? '🔕' : '🔔'}</button>
+        </div>`;
+      }).join('');
+    }
+
+    listEl.querySelectorAll('.tg-item').forEach(row => {
+      row.onclick = (ev) => {
+        if (ev.target.closest('.tg-mute-btn')) return;
+        activeTgThreadId = row.dataset.cid;
+        renderHudTelegram();
+      };
+    });
+    listEl.querySelectorAll('.tg-mute-btn').forEach(btn => {
+      btn.onclick = async (ev) => {
+        ev.stopPropagation();
+        const cid = btn.dataset.mutecid;
+        const r = await fetch(API + '/api/telegram/mute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ threadId: cid })
+        }).then(x => x.json()).catch(() => null);
+        if (r && Array.isArray(r.threads)) {
+          wsState.telegramThreads = r.threads;
+          renderHudTelegram();
+        }
+      };
+    });
+
+    const cur = threads.find(t => String(t.chat_id || t.id) === activeTgThreadId);
+    const muteBtn = document.getElementById('hudTgMuteActiveBtn');
+    const msgsEl = document.getElementById('hudTgMsgs');
+    if (!cur) {
+      muteBtn.style.display = 'none';
+      return;
+    }
+    document.getElementById('hudTgActiveTitle').textContent = (cur.muted ? '🔕 ' : '') + cur.name;
+    muteBtn.style.display = 'inline-flex';
+    muteBtn.textContent = cur.muted ? '🔔 Unmute' : '🔕 Mute';
+    muteBtn.onclick = async () => {
+      const r = await fetch(API + '/api/telegram/mute', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ threadId: activeTgThreadId })
+      }).then(x => x.json()).catch(() => null);
+      if (r && Array.isArray(r.threads)) {
+        wsState.telegramThreads = r.threads;
+        renderHudTelegram();
       }
     };
-    source.connect(processor);
-    processor.connect(audioCtx.destination);
-  } catch {}
-}
 
-async function shipAudioPhrase(chunks) {
-  if (isJarvisSpeaking || Date.now() < speechCooldownUntil) return;
-  let totalLen = 0; chunks.forEach(c => { totalLen += c.length; });
-  const merged = new Float32Array(totalLen);
-  let offset = 0; chunks.forEach(c => { merged.set(c, offset); offset += c.length; });
-  const b64 = Buffer.from(new Uint8Array(merged.buffer)).toString('base64');
-  try {
-    await fetch('http://127.0.0.1:17780/api/audio_phrase', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pcm_b64: b64, force_execute: conversationMode })
-    });
-  } catch {}
-}
-initDirectWebAudioMic();
-
-async function toggleConversationMode() {
-  const nextVal = !conversationMode;
-  conversationMode = nextVal;
-  updateConvButtons();
-  try {
-    const res = await fetch('http://127.0.0.1:17780/api/conversation_mode', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enable: nextVal })
-    });
-    const d = await res.json();
-    conversationMode = Boolean(d.conversationMode);
-    updateConvButtons();
-    lastPillRenderedString = '';
-    updateDynamicPillText();
-  } catch {}
-}
-
-function updateConvButtons() {
-  const b1 = document.getElementById('pillListenTxt');
-  const b2 = document.getElementById('btnListenText');
-  const btn1 = document.getElementById('pillListenBtn');
-  const btn2 = document.getElementById('btnVoiceListen');
-  if (b1) b1.textContent = conversationMode ? 'Talk: ON' : 'Talk: OFF';
-  if (b2) b2.textContent = conversationMode ? 'Talk Mode: ON (Speak Freely)' : 'Talk Mode: OFF (F8)';
-  if (btn1) btn1.classList.toggle('active', conversationMode);
-  if (btn2) btn2.classList.toggle('active', conversationMode);
-}
-ipcRenderer.on('f8-pressed', () => toggleConversationMode());
-
-function onVolCommit(val) { ipcRenderer.send('media-control', { action: 'volume', value: Number(val) }); }
-function adjustLyricOffset(delta) { lyricLeadOffsetSec = Math.round((lyricLeadOffsetSec + delta) * 100) / 100; }
-
-function getInterpolatedSongPosition() {
-  const sp = spotifyState;
-  if (!sp || !sp.active) return 0;
-  if (!sp.playing) return sp.position || 0;
-  const elapsed = Math.max(0, (Date.now() - (sp.updatedAtMs || Date.now())) / 1000.0);
-  return Math.min(sp.duration || 300, (sp.position || 0) + elapsed);
-}
-
-let lastPlayStateForWidth = false;
-function updateRealTimeLyricsTick() {
-  const sp = spotifyState;
-  if (sp && sp.active && sp.playing) lastPlayingTrueTs = Date.now();
-  const isPlayingSmooth = Boolean(sp && sp.active && (sp.playing || (Date.now() - lastPlayingTrueTs < 1500)));
-
-  const pillDisc = document.getElementById('pillCover');
-  pillDisc.classList.toggle('collapsed-disc', !isPlayingSmooth);
-  pillDisc.classList.toggle('spinning', Boolean(sp && sp.playing));
-
-  const eqW = document.getElementById('eqWrap');
-  eqW.style.display = isPlayingSmooth ? 'flex' : 'none';
-
-  if (isPlayingSmooth !== lastPlayStateForWidth) {
-    lastPlayStateForWidth = isPlayingSmooth;
-    lastTargetWidth = 0;
-    setTimeout(updateDynamicIslandElasticWidth, 50);
+    const msgs = Array.isArray(cur.messages) ? cur.messages.slice(-18) : [];
+    msgsEl.innerHTML = msgs.length ? msgs.map(m => `
+      <div class="chat-msg ${m.direction === 'out' ? 'user' : 'jarvis'}" style="padding:6px 10px;font-size:12px;">
+        <div style="font-size:9.5px;color:var(--text-muted);">${escapeHtml(m.from || '')} • ${escapeHtml(m.ts || '')}</div>
+        <div>${escapeHtml(m.text || '')}</div>
+      </div>
+    `).join('') : `<div style="color:var(--text-muted);font-size:12px;margin:auto;">Open Full View to load complete history.</div>`;
+    msgsEl.scrollTop = msgsEl.scrollHeight;
   }
 
-  if (!sp || !sp.active) { updateDynamicPillText(); return; }
-  const livePos = getInterpolatedSongPosition();
-  if (hudStage === 'expanded') {
-    document.getElementById('curTime').textContent = fmtSec(livePos);
-    const sc = document.getElementById('scrubber');
-    if (document.activeElement !== sc && sp.duration > 0) { sc.max = sp.duration; sc.value = livePos; }
-  }
-
-  const lines = sp.lyrics || [];
-  let activeIdx = -1, activeTxt = '';
-  if (lines.length > 0) {
-    const targetTime = livePos + lyricLeadOffsetSec;
-    for (let i = 0; i < lines.length; i++) {
-      if (targetTime >= lines[i].time) activeIdx = i;
-      else break;
-    }
-    if (activeIdx >= 0) activeTxt = lines[activeIdx].text;
-  }
-  sp.currentLyric = activeTxt;
-
-  if (hudStage === 'expanded' && lines.length > 0 && activeIdx !== lastActiveLyricIdx) {
-    lastActiveLyricIdx = activeIdx;
-    lines.forEach((_, idx) => {
-      const el = document.getElementById('lyric_line_' + idx);
-      if (el) el.className = 'lyric-line' + (idx === activeIdx ? ' active' : '');
-    });
-    const activeEl = document.getElementById('lyric_line_' + activeIdx);
-    if (activeEl) activeEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }
-  updateDynamicPillText();
-}
-
-function toggleDynamicLyrics() {
-  dynamicLyricsMode = !dynamicLyricsMode;
-  const lbl = `Lyrics: ${dynamicLyricsMode ? 'ON' : 'OFF'}`;
-  document.getElementById('pillLyricsTxt').textContent = lbl;
-  document.getElementById('pillLyricsBtn').classList.toggle('active', dynamicLyricsMode);
-  lastPillRenderedString = '';
-  updateDynamicPillText();
-}
-
-function rebuildKaraokeDOM(sp) {
-  const box = document.getElementById('karaokeBox'); if (!box) return;
-  const trackKey = `${sp.artist}::${sp.track}::${(sp.lyrics || []).length}`;
-  if (trackKey === lastRenderedTrack) return;
-  lastRenderedTrack = trackKey; lastActiveLyricIdx = -2; box.innerHTML = '';
-  if (!sp.lyrics || sp.lyrics.length === 0) {
-    box.innerHTML = `<div class="lyric-line active" style="text-align:center;margin:auto 0;">${sp.track || 'Spotify Ready'}${sp.artist ? ' - ' + sp.artist : ''}</div>`;
-    return;
-  }
-  sp.lyrics.forEach((line, idx) => {
-    const div = document.createElement('div');
-    div.id = 'lyric_line_' + idx; div.className = 'lyric-line'; div.textContent = line.text;
-    div.onclick = () => mediaAct('seek', { position: line.time });
-    box.appendChild(div);
+  document.querySelectorAll('.tg-fbtn').forEach(b => {
+    b.onclick = () => {
+      tgFilter = b.dataset.tgf;
+      document.querySelectorAll('.tg-fbtn').forEach(x => x.classList.toggle('active', x === b));
+      renderHudTelegram();
+    };
   });
-}
 
-let lastPillRenderedString = '';
-function updateDynamicPillText() {
-  const pillTitle = document.getElementById('pillTitle');
-  const shell = document.getElementById('shell');
-  const sp = spotifyState;
-  const isPlayingSmooth = Boolean(sp && sp.active && (sp.playing || (Date.now() - lastPlayingTrueTs < 1500)));
+  document.getElementById('hudTgSendBtn').onclick = async () => {
+    const inp = document.getElementById('hudTgInput');
+    const text = inp.value.trim();
+    if (!activeTgThreadId || !text) return;
+    inp.value = '';
+    const r = await fetch(API + '/api/telegram_send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: activeTgThreadId, text })
+    }).then(x => x.json()).catch(() => null);
+    if (r && Array.isArray(r.threads)) {
+      wsState.telegramThreads = r.threads;
+      renderHudTelegram();
+    }
+  };
 
-  let nextStr = '', useLyricAnim = false;
-  if (Date.now() < tgBannerUntil && tgBannerText) {
-    nextStr = tgBannerText;
-    shell.classList.add('tg-alert');
-  } else {
-    shell.classList.remove('tg-alert');
-    if (jarvisStatusLine) {
-      nextStr = jarvisStatusLine;
-    } else if (isPlayingSmooth) {
-      if (dynamicLyricsMode && sp.currentLyric && sp.currentLyric.trim()) {
-        nextStr = sp.currentLyric.trim().replace(/^[\u266A\u266B\s]+/, '');
-        useLyricAnim = true;
+  document.getElementById('hudTgAiReplyBtn').onclick = async () => {
+    if (!activeTgThreadId) return;
+    setStatusToast('Drafting & sending AI Telegram reply...');
+    const r = await fetch(API + '/api/telegram_auto_reply', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: activeTgThreadId })
+    }).then(x => x.json()).catch(() => null);
+    if (r && r.reply) setStatusToast(r.reply);
+    if (r && Array.isArray(r.threads)) {
+      wsState.telegramThreads = r.threads;
+      renderHudTelegram();
+    }
+  };
+
+  document.getElementById('hudTgOpenFullBtn').onclick = () => ipc.send('open-control-app', 'telegram');
+
+  // ==================== FOCUS SHIELD & NEURAL AMBIENT AUDIO ====================
+  document.querySelectorAll('[data-fmin]').forEach(btn => {
+    btn.onclick = async () => {
+      const minutes = Number(btn.dataset.fmin);
+      const goal = document.getElementById('deckFocusGoal').value.trim() || 'Deep Work Session';
+      await fetch(API + '/api/focus', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'start', minutes, goal, blockNotifications: true })
+      }).catch(() => {});
+    };
+  });
+  document.getElementById('focusPauseBtn').onclick = () => {
+    fetch(API + '/api/focus', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: wsState.focus && wsState.focus.paused ? 'resume' : 'pause' })
+    }).catch(() => {});
+  };
+  document.getElementById('focusStopBtn').onclick = () => {
+    fetch(API + '/api/focus', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'stop' })
+    }).catch(() => {});
+  };
+
+  function stopAmbientAudio() {
+    ambNodes.forEach(n => { try { n.stop && n.stop(); n.disconnect && n.disconnect(); } catch {} });
+    ambNodes = [];
+  }
+
+  function startAmbientSoundscape(mode) {
+    stopAmbientAudio();
+    currentAmb = mode;
+    document.querySelectorAll('.amb-btn').forEach(b => b.classList.toggle('active', b.dataset.amb === mode));
+    document.getElementById('ambientStatusLbl').textContent = mode === 'off' ? 'Off' : mode.toUpperCase() + ' ACTIVE';
+    if (mode === 'off') return;
+
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!ambCtx) ambCtx = new Ctx();
+    if (ambCtx.state === 'suspended') ambCtx.resume();
+    ambGain = ambCtx.createGain();
+    ambGain.gain.value = (Number(document.getElementById('ambientVolSlider').value) || 35) / 300;
+    ambGain.connect(ambCtx.destination);
+
+    if (mode === 'brown' || mode === 'rain') {
+      const bufSize = ambCtx.sampleRate * 2;
+      const buf = ambCtx.createBuffer(1, bufSize, ambCtx.sampleRate);
+      const out = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < bufSize; i++) {
+        const white = Math.random() * 2 - 1;
+        out[i] = mode === 'brown' ? (last = (last + 0.02 * white) / 1.02) * 3.2 : white * 0.45;
+      }
+      const src = ambCtx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const filter = ambCtx.createBiquadFilter();
+      filter.type = mode === 'brown' ? 'lowpass' : 'bandpass';
+      filter.frequency.value = mode === 'brown' ? 420 : 1200;
+      src.connect(filter);
+      filter.connect(ambGain);
+      src.start();
+      ambNodes.push(src, filter);
+    } else {
+      const beat = mode === 'gamma' ? 40 : mode === 'beta' ? 14 : 10;
+      const base = 200;
+      const oscL = ambCtx.createOscillator();
+      const oscR = ambCtx.createOscillator();
+      const panL = ambCtx.createStereoPanner ? ambCtx.createStereoPanner() : null;
+      const panR = ambCtx.createStereoPanner ? ambCtx.createStereoPanner() : null;
+      oscL.frequency.value = base;
+      oscR.frequency.value = base + beat;
+      if (panL && panR) {
+        panL.pan.value = -0.8; panR.pan.value = 0.8;
+        oscL.connect(panL); panL.connect(ambGain);
+        oscR.connect(panR); panR.connect(ambGain);
       } else {
-        nextStr = `${sp.track || 'Unknown Track'}${sp.artist ? '  \u2022  ' + sp.artist : ''}`;
+        oscL.connect(ambGain); oscR.connect(ambGain);
+      }
+      oscL.start(); oscR.start();
+      ambNodes.push(oscL, oscR);
+    }
+  }
+
+  document.querySelectorAll('.amb-btn').forEach(b => {
+    b.onclick = () => startAmbientSoundscape(b.dataset.amb);
+  });
+  document.getElementById('ambientVolSlider').oninput = (e) => {
+    if (ambGain) ambGain.gain.value = Number(e.target.value) / 300;
+  };
+
+  // ==================== QUICK NOTES, REMINDERS & TELEMETRY ====================
+  document.getElementById('quickNoteBtn').onclick = async () => {
+    const inp = document.getElementById('quickNoteInp');
+    const content = inp.value.trim();
+    if (!content) return;
+    inp.value = '';
+    await fetch(API + '/api/notes', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'add', content, tags: ['hud'] })
+    }).catch(() => {});
+    setStatusToast('Saved note: "' + content.slice(0, 48) + '"');
+  };
+
+  document.getElementById('quickRemBtn').onclick = async () => {
+    const inp = document.getElementById('quickRemInp');
+    const text = inp.value.trim();
+    if (!text) return;
+    inp.value = '';
+    await fetch(API + '/api/reminders', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'add', text, inMinutes: 15 })
+    }).catch(() => {});
+    setStatusToast('Reminder set (+15m): "' + text.slice(0, 48) + '"');
+  };
+
+  async function fetchTelemetryMini() {
+    try {
+      const d = await fetch(API + '/api/system/telemetry').then(x => x.json());
+      if (d && d.ok) {
+        document.getElementById('telemetryMiniBar').textContent =
+          `CPU ${d.cpuPct}% • RAM ${d.ram.pct}% • DISK ${d.disk.pct}%`;
+      }
+    } catch {}
+  }
+
+  // ==================== BUTTONS & DND & NOTIFICATIONS ====================
+  document.getElementById('pttBtn').onclick = () => togglePushToTalk();
+  document.getElementById('deckMicBtn').onclick = () => togglePushToTalk();
+  document.getElementById('talkModeBtn').onclick = () => toggleHandsFreeMode();
+  document.getElementById('openStudioBtn').onclick = () => ipc.send('open-control-app');
+  document.getElementById('openFullAppBtn').onclick = () => ipc.send('open-control-app');
+  document.getElementById('stopVoiceBtn').onclick = () => fetch(API + '/api/stop_speaking', { method: 'POST' }).catch(() => {});
+  document.getElementById('tgBadgePill').onclick = () => setExpanded(true, 'telegram');
+  document.getElementById('focusBadgePill').onclick = () => setExpanded(true, 'focus');
+
+  document.getElementById('dndBtn').onclick = async () => {
+    const nextDnd = !Boolean(wsState.notificationsDnd || uiSettings.dndMode);
+    wsState.notificationsDnd = nextDnd;
+    uiSettings.dndMode = nextDnd;
+    syncDndButton();
+    if (nextDnd) notifBanner.classList.remove('show');
+    ipc.invoke('save-ui-settings', { dndMode: nextDnd }).catch(() => {});
+    await fetch(API + '/api/notifications/settings', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ notifications_dnd: nextDnd })
+    }).catch(() => {});
+    setStatusToast(nextDnd ? 'Do Not Disturb ON — all notifications silenced.' : 'Notifications restored.');
+  };
+
+  function syncDndButton() {
+    const dnd = Boolean(wsState.notificationsDnd || uiSettings.dndMode);
+    const btn = document.getElementById('dndBtn');
+    btn.textContent = dnd ? '🔕' : '🔔';
+    btn.classList.toggle('dnd-active', dnd);
+  }
+
+  document.getElementById('notifCloseBtn').onclick = () => notifBanner.classList.remove('show');
+  document.getElementById('notifMuteChatBtn').onclick = async () => {
+    if (!activeNotifChatId) return;
+    await fetch(API + '/api/telegram/mute', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: activeNotifChatId, muted: true })
+    }).catch(() => {});
+    notifBanner.classList.remove('show');
+    setStatusToast('Chat muted — you will not be interrupted by it again.');
+  };
+  document.getElementById('notifSendBtn').onclick = async () => {
+    const inp = document.getElementById('notifReplyInp');
+    const txt = inp.value.trim();
+    if (!activeNotifChatId || !txt) return;
+    inp.value = '';
+    await fetch(API + '/api/telegram_send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: activeNotifChatId, text: txt })
+    }).catch(() => {});
+    notifBanner.classList.remove('show');
+  };
+  document.getElementById('notifAiBtn').onclick = async () => {
+    if (!activeNotifChatId) return;
+    notifBanner.classList.remove('show');
+    await fetch(API + '/api/telegram_auto_reply', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId: activeNotifChatId })
+    }).catch(() => {});
+  };
+
+  // ==================== MEDIA & LYRICS ====================
+  document.querySelectorAll('[data-media]').forEach(btn => {
+    btn.onclick = () => ipc.send('media-control', { action: btn.dataset.media });
+  });
+  document.getElementById('deckVolSlider').oninput = (e) => {
+    ipc.send('media-control', { action: 'volume', value: Number(e.target.value) });
+  };
+  document.getElementById('relinkSpBtn').onclick = () => ipc.invoke('relink-spotify');
+
+  async function fetchSyncedLyrics(title, artist) {
+    const key = `${title}__${artist}`;
+    if (!title || key === lastLyricsKey) return;
+    lastLyricsKey = key;
+    lrcLines = [];
+    try {
+      const url = `https://lrclib.net/api/get?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}`;
+      const res = await fetch(url).then(x => x.json());
+      const synced = res && res.syncedLyrics ? res.syncedLyrics : '';
+      if (synced) {
+        lrcLines = synced.split('\n').map(line => {
+          const m = line.match(/^\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$/);
+          return m ? { t: Number(m[1]) * 60 + Number(m[2]), text: m[3].trim() } : null;
+        }).filter(x => x && x.text);
+      }
+    } catch {}
+  }
+
+  function updateSpotifyUi(sp) {
+    spData = sp || {};
+    const playing = Boolean(spData.is_playing && spData.title);
+    const vinyl = document.getElementById('miniVinyl');
+    vinyl.classList.toggle('active', Boolean(spData.title));
+    vinyl.classList.toggle('playing', playing);
+    if (spData.cover_url) {
+      vinyl.style.backgroundImage = `url("${spData.cover_url}")`;
+      document.getElementById('deckArt').style.backgroundImage = `url("${spData.cover_url}")`;
+    }
+    document.getElementById('deckTrack').textContent = spData.title || 'No Track Playing';
+    document.getElementById('deckArtist').textContent = spData.artist || 'Spotify Standby';
+    document.getElementById('deckPlayBtn').textContent = playing ? '⏸ Pause' : '▶ Play';
+
+    if (playing) {
+      fetchSyncedLyrics(spData.title, spData.artist || '');
+      const pos = Number(spData.position || 0);
+      let activeLine = `${spData.title} — ${spData.artist || ''}`;
+      let activeIdx = -1;
+      for (let i = 0; i < lrcLines.length; i++) {
+        if (pos >= lrcLines[i].t) { activeLine = '♪ ' + lrcLines[i].text; activeIdx = i; }
+      }
+      document.getElementById('lyricOrTitle').textContent = activeLine;
+      if (lrcLines.length && activePane === 'music') {
+        const box = document.getElementById('deckLyricsBox');
+        box.innerHTML = lrcLines.map((l, i) => `<div class="lyric-line ${i === activeIdx ? 'active' : ''}">${escapeHtml(l.text)}</div>`).join('');
       }
     } else {
-      const botMeta = BOT_PERSONAS[activePersona];
-      if (botMeta) {
-        const pr = botProgressMap[activePersona];
-        nextStr = (pr && pr.busy) ? `${botMeta.name} // ${pr.stage} (${pr.pct}%)` : `${botMeta.name} // Online & Ready`;
-      } else {
-        nextStr = conversationMode ? 'Listening Freely \u2014 Speak Anytime' : 'J.A.R.V.I.S. // Standing By';
-      }
+      document.getElementById('lyricOrTitle').textContent = wsState.reply || 'All systems online and standing by, sir.';
     }
   }
 
-  if (nextStr !== lastPillRenderedString) {
-    lastPillRenderedString = nextStr;
-    if (useLyricAnim) pillTitle.innerHTML = `<span class="lyric-animated">${nextStr}</span>`;
-    else pillTitle.textContent = nextStr;
-    updateDynamicIslandElasticWidth();
-  }
-}
-
-function onIslandEnter() {
-  ipcRenderer.send('set-ignore-mouse', false);
-  clearTimeout(hoverTimer);
-  if (hudStage === 'compact') {
-    hoverTimer = setTimeout(() => {
-      if (hudStage === 'compact') {
-        hudStage = 'peek';
-        document.getElementById('shell').classList.add('peek');
-        lastTargetWidth = 0;
-        updateDynamicIslandElasticWidth();
-      }
-    }, 60);
-  }
-}
-
-function onIslandLeave() {
-  clearTimeout(hoverTimer);
-  hoverTimer = setTimeout(() => {
-    if (hudStage === 'peek') {
-      hudStage = 'compact';
-      document.getElementById('shell').classList.remove('peek');
-      lastTargetWidth = 0;
-      updateDynamicIslandElasticWidth();
-    }
-    if (hudStage !== 'expanded') {
-      ipcRenderer.send('set-ignore-mouse', true);
-    }
-  }, 75);
-}
-
-function expandHud() {
-  clearTimeout(hoverTimer);
-  hudStage = 'expanded';
-  const shell = document.getElementById('shell');
-  shell.style.width = '';
-  shell.classList.remove('peek');
-  shell.classList.add('expanded');
-  document.getElementById('compactWrap').classList.add('hidden');
-  const deck = document.getElementById('deckView');
-  deck.classList.remove('hidden');
-  deck.classList.add('flex');
-  ipcRenderer.send('set-ignore-mouse', false);
-}
-
-function collapseHud() {
-  clearTimeout(hoverTimer);
-  hudStage = 'compact';
-  const shell = document.getElementById('shell');
-  shell.classList.remove('expanded', 'peek');
-  const deck = document.getElementById('deckView');
-  deck.classList.add('hidden');
-  deck.classList.remove('flex');
-  document.getElementById('compactWrap').classList.remove('hidden');
-  lastTargetWidth = 0;
-  updateDynamicIslandElasticWidth();
-}
-
-function setupHiDPICanvas(id, logicalW, logicalH) {
-  const c = document.getElementById(id); if (!c) return null;
-  const dpr = window.devicePixelRatio || 2;
-  const targetW = Math.round(logicalW * dpr);
-  const targetH = Math.round(logicalH * dpr);
-  if (c.width !== targetW || c.height !== targetH) { c.width = targetW; c.height = targetH; }
-  const ctx = c.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return { ctx, w: logicalW, h: logicalH };
-}
-
-function updateAndDrawMelodies(ctx, cx, cy, scale, isDancing, accent) {
-  if (!floatingNotesEnabled) return;
-  if (isDancing && tick % 24 === 0 && melodyNotes.length < 5) {
-    const side = Math.random() > 0.5 ? 1 : -1;
-    melodyNotes.push({
-      x: cx + side * (30 + Math.random() * 12) * scale, y: cy + (5 - Math.random() * 14) * scale,
-      vx: side * 0.2 * scale, vy: -0.5 * scale,
-      sym: noteSymbols[Math.floor(Math.random() * noteSymbols.length)], alpha: 1.0, phase: Math.random() * Math.PI * 2,
-      color: Math.random() > 0.5 ? accent : '#E879F9'
-    });
-  }
-  for (let i = melodyNotes.length - 1; i >= 0; i--) {
-    const n = melodyNotes[i];
-    n.x += n.vx + Math.sin(tick * 0.08 + n.phase) * 0.2 * scale; n.y += n.vy; n.alpha -= 0.016;
-    if (n.alpha <= 0) { melodyNotes.splice(i, 1); continue; }
-    ctx.save(); ctx.globalAlpha = Math.max(0, n.alpha);
-    ctx.font = `bold ${Math.max(9, Math.round(13 * scale))}px 'Segoe UI', sans-serif`;
-    ctx.fillStyle = n.color; ctx.fillText(n.sym, n.x, n.y); ctx.restore();
-  }
-}
-
-function drawSentinelAccessory(ctx, skin, scale, vx, vy, eyeY, accent) {
-  ctx.save();
-  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-  if (skin === 'stark_mk85') {
-    ctx.fillStyle = '#FACC15'; ctx.strokeStyle = '#EF4444'; ctx.lineWidth = 2.2 * scale;
-    ctx.beginPath(); ctx.moveTo(-22 * scale, -44 * scale); ctx.lineTo(22 * scale, -44 * scale); ctx.lineTo(12 * scale, -20 * scale); ctx.lineTo(0, -16 * scale); ctx.lineTo(-12 * scale, -20 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#00F0FF'; ctx.beginPath(); ctx.arc(0, -32 * scale, 4.5 * scale, 0, Math.PI * 2); ctx.fill();
-  } else if (skin === 'samurai') {
-    ctx.fillStyle = '#991B1B'; ctx.strokeStyle = '#FACC15'; ctx.lineWidth = 2.2 * scale;
-    ctx.beginPath(); ctx.moveTo(-44 * scale, -34 * scale); ctx.quadraticCurveTo(0, -56 * scale, 44 * scale, -34 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#FACC15';
-    ctx.beginPath(); ctx.moveTo(0, -44 * scale); ctx.lineTo(-38 * scale, -78 * scale); ctx.lineTo(-12 * scale, -48 * scale); ctx.closePath(); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(0, -44 * scale); ctx.lineTo(38 * scale, -78 * scale); ctx.lineTo(12 * scale, -48 * scale); ctx.closePath(); ctx.fill();
-  } else if (skin === 'ninja') {
-    ctx.fillStyle = '#1E1B4B'; ctx.strokeStyle = '#A855F7'; ctx.lineWidth = 2 * scale;
-    ctx.beginPath(); ctx.roundRect(-42 * scale, -38 * scale, 84 * scale, 12 * scale, 5 * scale); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#E2E8F0'; ctx.beginPath(); ctx.roundRect(-16 * scale, -36 * scale, 32 * scale, 8 * scale, 3 * scale); ctx.fill();
-  } else if (skin === 'crown') {
-    ctx.fillStyle = '#FACC15'; ctx.strokeStyle = '#FEF08A'; ctx.lineWidth = 2 * scale;
-    ctx.beginPath(); ctx.moveTo(-32 * scale, -44 * scale); ctx.lineTo(-38 * scale, -74 * scale); ctx.lineTo(-16 * scale, -56 * scale); ctx.lineTo(0, -82 * scale); ctx.lineTo(16 * scale, -56 * scale); ctx.lineTo(38 * scale, -74 * scale); ctx.lineTo(32 * scale, -44 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
-  } else if (skin === 'dj') {
-    ctx.strokeStyle = '#EC4899'; ctx.lineWidth = 5 * scale;
-    ctx.beginPath(); ctx.arc(0, 0, 50 * scale, Math.PI * 1.08, Math.PI * 1.92); ctx.stroke();
-    [-1, 1].forEach(s => { ctx.fillStyle = '#0F172A'; ctx.strokeStyle = '#22D3EE'; ctx.lineWidth = 2.2 * scale; ctx.beginPath(); ctx.roundRect(s * 46 * scale - 8 * scale, -18 * scale, 16 * scale, 36 * scale, 7 * scale); ctx.fill(); ctx.stroke(); });
-  } else if (skin === 'wizard') {
-    ctx.fillStyle = '#2E1065'; ctx.strokeStyle = '#C084FC'; ctx.lineWidth = 2.2 * scale;
-    ctx.beginPath(); ctx.ellipse(0, -44 * scale, 48 * scale, 10 * scale, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(-28 * scale, -45 * scale); ctx.quadraticCurveTo(0, -90 * scale, 14 * scale, -92 * scale); ctx.lineTo(28 * scale, -45 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
-  } else if (skin === 'astronaut') {
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)'; ctx.lineWidth = 2.5 * scale;
-    ctx.beginPath(); ctx.arc(0, 0, 54 * scale, 0, Math.PI * 2); ctx.stroke();
-  } else if (skin === 'demon') {
-    ctx.fillStyle = '#DC2626';
-    [-1, 1].forEach(s => { ctx.beginPath(); ctx.moveTo(s * 18 * scale, -42 * scale); ctx.quadraticCurveTo(s * 48 * scale, -64 * scale, s * 34 * scale, -84 * scale); ctx.quadraticCurveTo(s * 20 * scale, -62 * scale, s * 6 * scale, -44 * scale); ctx.closePath(); ctx.fill(); });
-  } else if (skin === 'halo') {
-    ctx.strokeStyle = '#FDE047'; ctx.lineWidth = 4 * scale;
-    ctx.beginPath(); ctx.ellipse(0, -62 * scale, 34 * scale, 8 * scale, 0, 0, Math.PI * 2); ctx.stroke();
-  } else if (skin === 'pirate') {
-    ctx.fillStyle = '#1E1B4B'; ctx.strokeStyle = '#EF4444'; ctx.lineWidth = 2.2 * scale;
-    ctx.beginPath(); ctx.moveTo(-46 * scale, -42 * scale); ctx.quadraticCurveTo(0, -84 * scale, 46 * scale, -42 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#EF4444'; ctx.beginPath(); ctx.arc(vx - 16 * scale, eyeY, 9.5 * scale, 0, Math.PI * 2); ctx.fill();
-  } else if (skin === 'viking') {
-    ctx.fillStyle = '#F8FAFC'; ctx.strokeStyle = '#F97316'; ctx.lineWidth = 2.2 * scale;
-    [-1, 1].forEach(s => { ctx.beginPath(); ctx.moveTo(s * 26 * scale, -36 * scale); ctx.quadraticCurveTo(s * 58 * scale, -50 * scale, s * 46 * scale, -80 * scale); ctx.quadraticCurveTo(s * 34 * scale, -54 * scale, s * 16 * scale, -44 * scale); ctx.closePath(); ctx.fill(); ctx.stroke(); });
-  } else if (skin === 'detective') {
-    ctx.fillStyle = '#451A03'; ctx.strokeStyle = '#F59E0B'; ctx.lineWidth = 2 * scale;
-    ctx.beginPath(); ctx.ellipse(0, -44 * scale, 46 * scale, 8 * scale, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.roundRect(-26 * scale, -70 * scale, 52 * scale, 26 * scale, 9 * scale); ctx.fill(); ctx.stroke();
-  } else if (skin === 'neko') {
-    [-1, 1].forEach(s => { ctx.fillStyle = '#0F172A'; ctx.strokeStyle = '#EC4899'; ctx.lineWidth = 2.5 * scale; ctx.beginPath(); ctx.moveTo(s * 12 * scale, -42 * scale); ctx.lineTo(s * 34 * scale, -76 * scale); ctx.lineTo(s * 40 * scale, -32 * scale); ctx.closePath(); ctx.fill(); ctx.stroke(); });
-  } else if (skin === 'pharaoh') {
-    ctx.fillStyle = '#FACC15'; ctx.strokeStyle = '#0284C7'; ctx.lineWidth = 2.5 * scale;
-    ctx.beginPath(); ctx.moveTo(-36 * scale, -42 * scale); ctx.lineTo(0, -72 * scale); ctx.lineTo(36 * scale, -42 * scale); ctx.closePath(); ctx.fill(); ctx.stroke();
-  } else if (skin === 'tophat') {
-    ctx.fillStyle = '#0F172A'; ctx.strokeStyle = '#38BDF8'; ctx.lineWidth = 2 * scale;
-    ctx.beginPath(); ctx.roundRect(-42 * scale, -48 * scale, 84 * scale, 8 * scale, 4 * scale); ctx.fill(); ctx.stroke();
-    ctx.beginPath(); ctx.roundRect(-25 * scale, -84 * scale, 50 * scale, 36 * scale, 6 * scale); ctx.fill(); ctx.stroke();
-  } else if (skin === 'santa') {
-    ctx.fillStyle = '#DC2626'; ctx.beginPath(); ctx.moveTo(-34 * scale, -44 * scale); ctx.quadraticCurveTo(0, -86 * scale, 38 * scale, -34 * scale); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.roundRect(-38 * scale, -50 * scale, 76 * scale, 12 * scale, 6 * scale); ctx.fill();
-  } else if (skin === 'chef') {
-    ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = '#38BDF8'; ctx.lineWidth = 1.8 * scale;
-    ctx.beginPath(); ctx.roundRect(-26 * scale, -56 * scale, 52 * scale, 14 * scale, 4 * scale); ctx.fill(); ctx.stroke();
-    [-16, 0, 16].forEach(ox => { ctx.beginPath(); ctx.arc(ox * scale, -66 * scale, 14 * scale, 0, Math.PI * 2); ctx.fill(); });
-  }
-  ctx.restore();
-}
-
-function drawAvatar(id, logicalW, logicalH, scale) {
-  const info = setupHiDPICanvas(id, logicalW, logicalH); if (!info) return;
-  const { ctx, w, h } = info; const cx = w / 2, cy = h / 2 + 10 * scale;
-  ctx.clearRect(0, 0, w, h);
-
-  curX += (lookX * 11 * scale - curX) * 0.14;
-  curY += (lookY * 7 * scale - curY) * 0.14;
-
-  const isPlaying = spotifyState && spotifyState.playing;
-  const isDizzy = Date.now() < dizzyUntil;
-  const botMeta = BOT_PERSONAS[activePersona] || null;
-  const effSkin = botMeta ? botMeta.skin : avatarSkin;
-  const skinMeta = SENTINEL_SKINS.find(s => s.id === effSkin) || SENTINEL_SKINS[0];
-  let accent = botMeta ? botMeta.col : (customEyeColor || skinMeta.primary || themeAccentHex || '#00F0FF');
-  if (conversationMode && !botMeta) accent = '#10B981';
-
-  updateAndDrawMelodies(ctx, cx, cy, scale, isPlaying, accent);
-
-  let danceX = isPlaying ? Math.sin(tick * 0.05) * 1.6 * scale : 0;
-  let bobY   = isPlaying ? Math.sin(tick * 0.1) * 1.8 * scale : Math.sin(tick * 0.04) * 1.3 * scale;
-  let tilt   = isPlaying ? Math.sin(tick * 0.05) * 0.04 : curX * 0.01;
-
-  if (isDizzy) {
-    danceX = Math.cos(tick * 0.18) * 3.2 * scale;
-    bobY = Math.sin(tick * 0.18) * 2.5 * scale;
-    tilt = Math.sin(tick * 0.15) * 0.18;
+  // ==================== UI SETTINGS & LIVE WEBSOCKET ====================
+  function applyUiSettings(s) {
+    if (!s) return;
+    uiSettings = { ...uiSettings, ...s };
+    const r = document.documentElement;
+    const preset = THEME_PRESETS[uiSettings.themePreset] || THEME_PRESETS.stark_cyan;
+    const hex = uiSettings.customAccentHex || preset.accent;
+    const clean = hex.replace('#', '');
+    const rgb = `${parseInt(clean.slice(0, 2), 16) || 0}, ${parseInt(clean.slice(2, 4), 16) || 240}, ${parseInt(clean.slice(4, 6), 16) || 255}`;
+    r.style.setProperty('--accent', hex);
+    r.style.setProperty('--accent-rgb', rgb);
+    r.style.setProperty('--pill-h', (uiSettings.pillHeight || 54) + 'px');
+    r.style.setProperty('--pill-r', (uiSettings.pillRadius || 999) + 'px');
+    r.style.setProperty('--border-w', (uiSettings.borderWidth || 1.5) + 'px');
+    r.style.setProperty('--glow-alpha', String(uiSettings.glowIntensity ?? 0.38));
+    r.style.setProperty('--lyric-size', (uiSettings.lyricFontSize || 13.2) + 'px');
+    r.style.setProperty('--vinyl-speed', (uiSettings.vinylSpeed || 6.5) + 's');
+    r.style.setProperty('--font-scale', String(uiSettings.fontScale || 1));
+    document.body.classList.toggle('high-contrast', Boolean(uiSettings.highContrast));
+    document.getElementById('hudAutoSpeakChk').checked = Boolean(uiSettings.autoSpeakChat);
+    syncDndButton();
   }
 
-  let sx = 1.0, sy = 1.0;
-  if (pokeRecoil > 0.01) {
-    sx = 1.0 + Math.sin(pokeRecoil * Math.PI * 3) * 0.18 * pokeRecoil;
-    sy = 1.0 - Math.sin(pokeRecoil * Math.PI * 3) * 0.14 * pokeRecoil;
-    pokeRecoil *= 0.86;
-  }
+  ipc.invoke('get-ui-settings').then(applyUiSettings).catch(() => {});
+  ipc.on('ui-settings-update', (_e, s) => applyUiSettings(s));
+  ipc.on('spotify-tick', (_e, sp) => updateSpotifyUi(sp));
+  ipc.on('fast-tick', (_e, d) => {
+    if (!d) return;
+    lookTarget.x = Number(d.lookX || 0);
+    lookTarget.y = Number(d.lookY || 0);
+  });
+  ipc.on('f8-pressed', () => toggleHandsFreeMode());
+  ipc.on('ptt-pressed', () => togglePushToTalk());
 
-  ctx.save();
-  ctx.translate(cx + danceX, cy + bobY);
-  ctx.rotate(tilt);
-  ctx.scale(sx, sy);
-
-  const r = 44 * scale;
-  const bodyGrad = ctx.createRadialGradient(-14 * scale + curX * 0.25, -16 * scale + curY * 0.25, 4 * scale, 0, 0, r);
-  bodyGrad.addColorStop(0, '#F8FAFC'); bodyGrad.addColorStop(0.45, '#CBD5E1'); bodyGrad.addColorStop(0.82, '#334155'); bodyGrad.addColorStop(1, '#090D16');
-  ctx.fillStyle = bodyGrad;
-  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
-  ctx.lineWidth = 2.2 * scale; ctx.strokeStyle = accent; ctx.stroke();
-
-  const vw = 70 * scale, vh = 43 * scale, vx = curX * 0.3, vy = curY * 0.3;
-  ctx.fillStyle = '#02050E'; ctx.strokeStyle = accent; ctx.lineWidth = 1.6 * scale;
-  ctx.beginPath(); ctx.roundRect(vx - vw / 2, vy - vh / 2, vw, vh, 20 * scale); ctx.fill(); ctx.stroke();
-
-  ctx.strokeStyle = accent; ctx.fillStyle = accent;
-  ctx.lineWidth = 2.8 * scale; ctx.lineCap = 'round';
-  const eyeSpacing = 15.5 * scale, eyeY = vy - 2.5 * scale + curY * 0.35;
-
-  if (isDizzy) {
-    [-1, 1].forEach(side => {
-      const ex = vx + side * eyeSpacing;
-      ctx.save(); ctx.translate(ex, eyeY); ctx.rotate(tick * 0.18 * side); ctx.lineWidth = 2.2 * scale;
-      ctx.beginPath();
-      for (let a = 0; a < Math.PI * 3.2; a += 0.28) {
-        const sr = a * 1.15 * scale;
-        const px = Math.cos(a) * sr, py = Math.sin(a) * sr;
-        if (a === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
-      ctx.stroke(); ctx.restore();
-    });
-  } else {
-    [-1, 1].forEach(side => {
-      if (effSkin === 'pirate' && side === -1) return;
-      const ex = vx + side * eyeSpacing + curX * 0.35;
-      ctx.beginPath();
-      if (isBlinking) {
-        ctx.moveTo(ex - 7 * scale, eyeY); ctx.lineTo(ex + 7 * scale, eyeY); ctx.stroke();
-      } else if (isPlaying) {
-        ctx.arc(ex, eyeY + 3 * scale, 6.5 * scale, Math.PI * 1.12, Math.PI * 1.88); ctx.stroke();
-      } else {
-        ctx.roundRect(ex - 5.2 * scale, eyeY - 6.8 * scale, 10.4 * scale, 13.6 * scale, 5 * scale); ctx.fill();
-        ctx.fillStyle = '#FFF'; ctx.beginPath(); ctx.arc(ex + 1.8 * scale, eyeY - 2.4 * scale, 2 * scale, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = accent;
-      }
-    });
-  }
-
-  const my = vy + 12.5 * scale + curY * 0.3, mx = vx + curX * 0.3;
-  if (isDizzy) {
-    ctx.beginPath(); ctx.arc(mx, my, 4.5 * scale, 0, Math.PI * 2); ctx.stroke();
-  } else if (isPlaying || isJarvisSpeaking || conversationMode) {
-    for (let b = -3; b <= 3; b++) {
-      const bh = (2.2 + Math.abs(Math.sin(tick * 0.18 + b * 0.8)) * 6 + micPeak * 9) * scale;
-      ctx.fillRect(mx + b * 3.5 * scale - 1 * scale, my - bh / 2, 2 * scale, bh);
-    }
-  } else {
-    ctx.beginPath(); ctx.arc(mx, my - 2 * scale, 5.5 * scale, 0.2, Math.PI - 0.2); ctx.stroke();
-  }
-
-  drawSentinelAccessory(ctx, effSkin, scale, vx, vy, eyeY, accent);
-
-  if (botMeta) {
-    if (botMeta.prop === 'laptop') {
-      ctx.fillStyle = '#0F172A'; ctx.strokeStyle = '#00F0FF'; ctx.lineWidth = 2 * scale;
-      ctx.beginPath(); ctx.roundRect(-24 * scale, 22 * scale, 48 * scale, 22 * scale, 4 * scale); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#00F0FF';
-      ctx.fillRect((-12 + Math.sin(tick * 0.2) * 8) * scale, 31 * scale, 16 * scale, 3 * scale);
-    } else if (botMeta.prop === 'chart') {
-      ctx.fillStyle = '#10B981';
-      [-18, -6, 6, 18].forEach((bx, i) => {
-        const bh = (10 + Math.abs(Math.sin(tick * 0.12 + i)) * 14) * scale;
-        ctx.fillRect(bx * scale, 42 * scale - bh, 7 * scale, bh);
-      });
-    }
-  }
-
-  if (isDizzy) {
-    for (let i = 0; i < 3; i++) {
-      const ang = (tick * 0.11) + (i * Math.PI * 2 / 3);
-      const sxStar = Math.cos(ang) * 38 * scale;
-      const syStar = -52 * scale + Math.sin(ang) * 9 * scale;
-      ctx.fillStyle = '#FDE047'; ctx.beginPath(); ctx.arc(sxStar, syStar, 4.2 * scale, 0, Math.PI * 2); ctx.fill();
-    }
-  }
-  ctx.restore();
-}
-
-function animateLoop() {
-  tick++;
-  drawAvatar('miniAvatar', 40, 40, 0.31);
-  if (hudStage === 'expanded') drawAvatar('mainAvatar', 185, 175, 0.90);
-  updateRealTimeLyricsTick();
-  const active = (spotifyState && spotifyState.playing) || isJarvisSpeaking || conversationMode || micPeak > 0.08;
-  for (let i = 0; i < 4; i++) {
-    const bar = document.getElementById('eq' + i);
-    if (bar) bar.style.height = (active ? (4 + Math.abs(Math.sin(tick * 0.14 + i * 0.9)) * 10 + micPeak * 7) : 4) + 'px';
-  }
-  requestAnimationFrame(animateLoop);
-}
-requestAnimationFrame(animateLoop);
-
-let chatStreamAbort = null;
-
-async function sendJarvisChat() {
-  const inp = document.getElementById('jarvisChatInp');
-  const prompt = inp.value.trim(); if (!prompt) return; inp.value = '';
-  const toast = document.getElementById('statusToast');
-  const startedAt = Date.now();
-  if (toast) toast.textContent = `Thinking: "${prompt}"...`;
-  if (chatStreamAbort) { try { chatStreamAbort.abort(); } catch {} }
-  chatStreamAbort = new AbortController();
-  let typed = '';
-  const render = (text) => {
-    typed = text;
-    if (!toast) return;
-    const elapsed = Math.round((Date.now() - startedAt) / 100) / 10;
-    toast.textContent = elapsed > 1.2 ? `${text}  [${elapsed}s]` : text;
+  document.getElementById('hudAutoSpeakChk').onchange = (e) => {
+    ipc.invoke('save-ui-settings', { autoSpeakChat: e.target.checked }).catch(() => {});
   };
-  try {
-    const res = await fetch('http://127.0.0.1:17780/api/chat_stream', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ command: prompt }), signal: chatStreamAbort.signal
-    });
-    if (!res.ok || !res.body) throw new Error('stream unavailable ' + res.status);
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const blocks = buffer.split('\n\n');
-      buffer = blocks.pop() || '';
-      for (const block of blocks) {
-        const line = block.trim();
-        if (!line.startsWith('data:')) continue;
-        let evt;
-        try { evt = JSON.parse(line.slice(5).trim()); } catch { continue; }
-        if (evt.type === 'ack') {
-          render(`Jarvis is on it: "${prompt}"...`);
-        } else if (evt.type === 'heartbeat') {
-          const secs = Math.round((evt.elapsedMs || 0) / 100) / 10;
-          render(`${typed || 'Working'}  [${secs}s]`);
-        } else if (evt.type === 'delta') {
-          render((typed ? typed : '') + (evt.text || ''));
-        } else if (evt.type === 'done') {
-          render(evt.reply || typed || 'Done, sir.');
-        }
-      }
-    }
-  } catch (err) {
-    if (err && err.name === 'AbortError') return;
+
+  function connectWebSocket() {
+    let ws;
     try {
-      const r = await fetch('http://127.0.0.1:17780/api/chat_sync', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: prompt })
-      });
-      const d = await r.json();
-      if (d.reply) render(d.reply);
+      ws = new WebSocket('ws://127.0.0.1:17780/ws');
     } catch {
-      await ipcRenderer.invoke('jarvis-chat', prompt);
+      setTimeout(connectWebSocket, 1800);
+      return;
     }
-  } finally {
-    chatStreamAbort = null;
-  }
-}
 
-function fmtSec(s) { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
-
-document.addEventListener('keydown', (ev) => {
-  const tag = (document.activeElement || {}).tagName || '';
-  if (ev.key === 'Escape' && tag === 'INPUT') {
-    document.activeElement.value = '';
-    document.activeElement.blur();
-  } else if (ev.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA') {
-    const inp = document.getElementById('jarvisChatInp');
-    if (inp) { ev.preventDefault(); inp.focus(); }
-  }
-});
-
-ipcRenderer.on('fast-tick', (_ev, data) => {
-  lookX = data.lookX; lookY = data.lookY;
-  if (data.accent && data.accent.hex && data.accent.hex !== themeAccentHex) {
-    themeAccentHex = data.accent.hex;
-    themeAccentRGB = `${data.accent.r}, ${data.accent.g}, ${data.accent.b}`;
-    document.documentElement.style.setProperty('--accent-rgb', themeAccentRGB);
-    document.documentElement.style.setProperty('--accent-hex', themeAccentHex);
-  }
-  if (hudStage === 'peek' && data.cursorY !== undefined && data.winY !== undefined) {
-    if (data.cursorY - data.winY > 118) {
-      hudStage = 'compact';
-      document.getElementById('shell').classList.remove('peek');
-      lastTargetWidth = 0;
-      updateDynamicIslandElasticWidth();
-      ipcRenderer.send('set-ignore-mouse', true);
-    }
-  }
-});
-
-ipcRenderer.on('spotify-tick', (_ev, incoming) => {
-  if (!incoming) return;
-  spotifyState = { ...incoming, updatedAtMs: Date.now() };
-  const sp = spotifyState;
-  document.getElementById('mainTrack').textContent = sp.track || 'Spotify Ready';
-  document.getElementById('mainArtist').textContent = sp.artist || 'Play any track on Spotify';
-  document.getElementById('totTime').textContent = fmtSec(sp.duration);
-
-  const mainDisc = document.getElementById('mainCover');
-  mainDisc.classList.toggle('spinning', Boolean(sp.playing));
-
-  if (sp.cover_url && sp.cover_url !== lastCoverUrl) {
-    lastCoverUrl = sp.cover_url;
-    document.getElementById('pillCover').style.backgroundImage = `url('${lastCoverUrl}')`;
-    mainDisc.style.backgroundImage = `url('${lastCoverUrl}')`;
-  }
-  rebuildKaraokeDOM(sp);
-});
-
-function mediaAct(action, extra = {}) { ipcRenderer.send('media-control', { action, ...extra }); }
-function sysAct(action) { ipcRenderer.send('system-action', action); }
-
-// Telegram bootstrap: load chats, auth state, then keep the list live.
-hudSyncTg(true);
-setInterval(() => hudSyncTg(true), 15000);
-setTimeout(() => { if (!tgThreads.length) hudSyncTg(true); }, 2500);
-
-function connectVoiceServerWS() {
-  try {
-    const ws = new WebSocket('ws://127.0.0.1:17780/ws');
-    let lastThreadsSig = '';
     ws.onmessage = (ev) => {
       try {
-        const st = JSON.parse(ev.data);
-        conversationMode = Boolean(st.conversationMode);
-        updateConvButtons();
+        const d = JSON.parse(ev.data);
+        const prevExpr = wsState.expression;
+        wsState = { ...wsState, ...d };
+        if (d.telegramThreads) wsState.telegramThreads = d.telegramThreads;
 
-        activePersona = st.activePersona || 'jarvis';
-        botProgressMap = st.botProgress || {};
+        islandShell.classList.toggle('speaking-glow', wsState.mode === 'speaking');
+        syncTalkButtons();
+        syncDndButton();
 
-        const botBadge = document.getElementById('activeBotPillBadge');
-        const retBtn = document.getElementById('btnReturnJarvisHud');
-        const bMeta = BOT_PERSONAS[activePersona];
-        const anyBusy = Object.keys(botProgressMap).find(k => (botProgressMap[k] || {}).busy);
-        const liveBadgeTeam = bMeta ? activePersona : anyBusy;
-        if (liveBadgeTeam) {
-          const meta = BOT_PERSONAS[liveBadgeTeam];
-          const pr = botProgressMap[liveBadgeTeam] || {};
-          botBadge.classList.remove('hidden');
-          botBadge.style.borderColor = meta.col;
-          botBadge.style.color = '#FFFFFF';
-          botBadge.textContent = pr.busy
-            ? `${meta.name} // ${pr.pct || 0}%`
-            : `${meta.name} // ${bMeta ? 'ACTIVE' : 'DONE'}`;
-          botBadge.title = bMeta ? 'Click to switch back to Jarvis' : `${meta.name} working in background - click to open`;
-          if (retBtn) retBtn.classList.toggle('hidden', !bMeta);
-          document.getElementById('skinNameLbl').textContent = bMeta ? `BOT // ${meta.name} ONLINE` : SENTINEL_SKINS[skinIdx].name;
-        } else {
-          botBadge.classList.add('hidden');
-          if (retBtn) retBtn.classList.add('hidden');
-          document.getElementById('skinNameLbl').textContent = SENTINEL_SKINS[skinIdx].name;
+        const pMap = {
+          jarvis: 'JARVIS', coding: 'ATLAS', idea: 'NOVA',
+          image: 'PRISM', finance: 'QUANT', research: 'ORACLE', study: 'SOPHIA'
+        };
+        document.getElementById('personaTag').textContent = pMap[wsState.activePersona] || 'JARVIS';
+
+        if (!spData.is_playing && wsState.reply) {
+          document.getElementById('lyricOrTitle').textContent = wsState.reply;
+        }
+        if (wsState.reply && !pttRecording) {
+          setStatusToast(wsState.reply);
         }
 
-        const wasSpeaking = isJarvisSpeaking;
-        isJarvisSpeaking = (st.mode === 'speaking');
-        if (wasSpeaking && !isJarvisSpeaking) {
-          speechCooldownUntil = Date.now() + 950;
-        }
-        document.getElementById('btnStopSpeech').classList.toggle('hidden', !isJarvisSpeaking);
-        document.getElementById('btnHudStopSpeech').classList.toggle('hidden', !isJarvisSpeaking);
+        if (wsState.expression !== prevExpr) renderExpressionGrid();
 
-        if (st.focus) {
-          const fp = document.getElementById('focusPillBadge');
-          const ft = document.getElementById('focusPillTxt');
-          const m = Math.floor(st.focus.remainingSec / 60);
-          const s = String(st.focus.remainingSec % 60).padStart(2, '0');
-          if (fp && ft) {
-            fp.classList.toggle('hidden', !st.focus.active);
-            if (st.focus.active) ft.textContent = `${st.focus.label.toUpperCase()} ${m}:${s}`;
-          }
-          document.getElementById('hudFocusBigClock').textContent = `${String(m).padStart(2,'0')}:${s}`;
-          const tot = Math.max(1, st.focus.totalSec || 1500);
-          const offset = 439.8 * (1 - (st.focus.remainingSec / tot));
-          const ring = document.getElementById('hudFocusRingCircle');
-          if (ring) ring.style.strokeDashoffset = String(Math.max(0, Math.min(439.8, offset)));
-
-          document.getElementById('hudFocusSubLabel').textContent = st.focus.active
-            ? `${st.focus.label.toUpperCase()} \u2022 CYCLE ${st.focus.cycle || 1}/4`
-            : `STANDBY \u2022 DONE: ${st.focus.sessionsCompleted || 0}`;
-          document.getElementById('hudFocusXpBadge').textContent = `${st.focus.xp || 120} FOCUS XP \u2022 ${st.focus.blockedCount || 0} BLOCKED`;
-
-          const blockedList = document.getElementById('hudFocusBlockedList');
-          if (st.focus.blockedLog && st.focus.blockedLog.length > 0) {
-            blockedList.innerHTML = st.focus.blockedLog.map(b =>
-              `<div>[${b.ts}] SHIELD BLOCKED: <b>${escapeHtml(b.item)}</b></div>`
-            ).join('');
-          } else if (st.focus.active) {
-            blockedList.innerHTML = `<div>[SHIELD ARMED @400ms] ${escapeHtml(st.focus.shieldStatus || 'Scanning for distractions...')}</div>`
-              + `<div style="color:#6EE7B7;">[NOTIFICATIONS] ${st.focus.blockNotifications ? 'SILENCED + Do Not Disturb' : 'Allowed'}</div>`
-              + `<div style="color:#94A3B8;">Watching: YouTube, Instagram, TikTok, Reddit, Discord, Steam, games...</div>`;
-          }
+        if (Array.isArray(d.chatHistory) && isExpanded && activePane === 'comms') {
+          renderChatFeed(d.chatHistory);
         }
 
-        if (st.tgNotification && st.tgNotification.id !== lastTgNotifId) {
-          lastTgNotifId = st.tgNotification.id;
-          tgBannerText = `TG [${st.tgNotification.chat_title || 'Chat'}] ${st.tgNotification.from}: "${st.tgNotification.text}"`;
-          tgBannerUntil = Date.now() + 7000;
-          lastPillRenderedString = '';
-          updateDynamicPillText();
-        }
-        
-        if (st.tgAuth) applyTgAuth(st.tgAuth);
+        // Unmuted Telegram unread badge ONLY!
+        const threads = Array.isArray(wsState.telegramThreads) ? wsState.telegramThreads : [];
+        const unmutedUnread = threads.reduce((acc, t) => acc + (t.muted ? 0 : Number(t.unread || 0)), 0);
+        const tgPill = document.getElementById('tgBadgePill');
+        tgPill.classList.toggle('show', unmutedUnread > 0);
+        document.getElementById('tgBadgeCount').textContent = String(unmutedUnread);
 
-        if (st.telegramThreads) {
-          const sig = st.telegramThreads.map(t => `${t.id}:${t.time}:${t.unread}:${(t.messages||[]).length}`).join('|');
-          if (sig !== lastThreadsSig) {
-            lastThreadsSig = sig;
-            tgThreads = st.telegramThreads;
-            renderHudTelegramUI();
+        // Focus badge
+        const fc = wsState.focus || {};
+        const fcPill = document.getElementById('focusBadgePill');
+        fcPill.classList.toggle('show', Boolean(fc.active));
+        if (fc.active) {
+          const rem = Math.max(0, Number(fc.remainingSec || 0));
+          const mm = String(Math.floor(rem / 60)).padStart(2, '0');
+          const ss = String(rem % 60).padStart(2, '0');
+          document.getElementById('focusBadgeTime').textContent = `${mm}:${ss}`;
+          document.getElementById('deckFocusClock').textContent = `${mm}:${ss}`;
+        }
+
+        // Strict Mute-Proof Notification Gate
+        const notif = d.tgNotification || {};
+        if (!wsBootSynced) {
+          wsBootSynced = true;
+          if (notif.id) lastTgNotifId = notif.id;
+          return;
+        }
+        if (notif.id && notif.id !== lastTgNotifId) {
+          lastTgNotifId = notif.id;
+          const dndOn = Boolean(wsState.notificationsDnd || uiSettings.dndMode);
+          const focusActive = Boolean(fc.active);
+          const matchedThread = threads.find(t => String(t.chat_id || t.id) === String(notif.chat_id || ''));
+          const isMutedChat = Boolean(notif.muted || (matchedThread && matchedThread.muted));
+          if (!dndOn && !focusActive && !isMutedChat) {
+            activeNotifChatId = String(notif.chat_id || '');
+            document.getElementById('notifTitle').textContent = `✈️ ${notif.chat_title || 'Telegram'} — ${notif.from || ''}`;
+            document.getElementById('notifBody').textContent = notif.text || '';
+            notifBanner.classList.add('show');
+            setTimeout(() => notifBanner.classList.remove('show'), 9500);
           }
         }
-
-        if (st.reply) {
-          document.getElementById('statusToast').textContent = st.reply;
-          jarvisStatusLine = (st.mode === 'listening' || st.mode === 'thinking' || st.mode === 'speaking') ? st.reply : '';
-        }
-        if (st.aiProviderBadge) document.getElementById('aiBadgeTop').textContent = st.aiProviderBadge;
       } catch {}
     };
-    ws.onclose = () => { setTimeout(connectVoiceServerWS, 1500); };
-  } catch {}
-}
-connectVoiceServerWS();
+
+    ws.onclose = () => {
+      setTimeout(connectWebSocket, 1600);
+    };
+  }
+  connectWebSocket();
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      fetch(API + '/api/stop_speaking', { method: 'POST' }).catch(() => {});
+      if (isExpanded) setExpanded(false);
+    }
+  });
+})();
 </script>
 </body>
 </html>
@@ -16592,6 +18965,225 @@ connectVoiceServerWS();
   input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #FFF; border: 2px solid var(--accent-hex); }
   ::-webkit-scrollbar { width: 5px; }
   ::-webkit-scrollbar-thumb { background: rgba(var(--accent-rgb), 0.35); border-radius: 99px; }
+
+  /* =====================================================================
+     v19.7 MASTER CONTROL CENTER DESIGN SYSTEM
+     ===================================================================== */
+  :root {
+    --surface-1: rgba(10, 17, 34, 0.72);
+    --surface-2: rgba(16, 26, 50, 0.78);
+    --hairline: rgba(255, 255, 255, 0.07);
+    --radius-lg: 18px; --radius-md: 13px; --radius-sm: 9px;
+    --font-scale: 1;
+  }
+  body.high-contrast { --text-secondary: #E2E8F0; --text-muted: #CBD5E1; }
+  body.high-contrast .card { border-color: rgba(var(--accent-rgb), 0.75); background: #02050D; }
+  body.reduce-motion *, body.reduce-motion *::before, body.reduce-motion *::after {
+    animation-duration: 0.001ms !important; transition-duration: 0.001ms !important;
+  }
+  html { font-size: calc(16px * var(--font-scale)); }
+  input, textarea, select, [contenteditable="true"] { user-select: text; }
+  .muted-txt { color: var(--text-secondary); }
+  .tiny { font-size: 10px; }
+  .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .grow { flex: 1; min-width: 0; }
+  .ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .sec-title { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 11.5px; font-weight: 800; letter-spacing: 0.08em; color: var(--accent-hex); text-transform: uppercase; display: flex; align-items: center; gap: 8px; }
+  .sec-title .sub { color: var(--text-muted); font-weight: 700; letter-spacing: 0.02em; text-transform: none; font-size: 10.5px; }
+  .divider { height: 1px; background: var(--hairline); margin: 4px 0; }
+
+  /* Aurora backdrop */
+  .aurora { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+  .aurora::before, .aurora::after {
+    content: ''; position: absolute; width: 60vw; height: 60vw; border-radius: 50%;
+    filter: blur(90px); opacity: 0.16; animation: auroraDrift 26s ease-in-out infinite alternate;
+  }
+  .aurora::before { background: rgb(var(--accent-rgb)); top: -25vw; left: -10vw; }
+  .aurora::after { background: var(--accent2); bottom: -30vw; right: -15vw; animation-delay: -9s; }
+  @keyframes auroraDrift { 0% { transform: translate3d(0,0,0) scale(1); } 100% { transform: translate3d(6vw,4vw,0) scale(1.15); } }
+
+  /* Live status bar */
+  .statusbar {
+    height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 14px;
+    background: rgba(3, 7, 18, 0.88); border-bottom: 1px solid var(--hairline);
+    position: relative; z-index: 9; overflow: hidden;
+  }
+  .sb-chip {
+    height: 26px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 99px;
+    background: var(--surface-1); border: 1px solid var(--hairline); color: #CBD5E1;
+    font-size: 10.5px; font-weight: 700; white-space: nowrap; min-width: 0; flex-shrink: 0;
+    font-family: 'JetBrains Mono', Consolas, monospace;
+  }
+  button.sb-chip { cursor: pointer; transition: all 0.16s ease; }
+  button.sb-chip:hover { border-color: rgba(var(--accent-rgb), 0.6); color: #FFF; }
+  .sb-chip.on { background: rgba(var(--accent-rgb), 0.18); border-color: rgba(var(--accent-rgb), 0.7); color: #FFF; }
+  .sb-chip.warn { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.6); color: #FDE68A; }
+  .sb-chip.rec { background: rgba(239, 68, 68, 0.22); border-color: #EF4444; color: #FECACA; animation: recPulse 1.1s ease-in-out infinite; }
+  @keyframes recPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(239,68,68,0.5); } 50% { box-shadow: 0 0 0 5px rgba(239,68,68,0); } }
+  .sb-dot { width: 7px; height: 7px; border-radius: 50%; background: #64748B; flex-shrink: 0; }
+  .sb-dot.ok { background: var(--success); box-shadow: 0 0 8px var(--success); }
+  .sb-dot.err { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+  .sb-dot.busy { background: var(--warning); box-shadow: 0 0 8px var(--warning); }
+  .sb-meter { width: 46px; height: 5px; border-radius: 99px; background: rgba(255,255,255,0.1); overflow: hidden; }
+  .sb-meter > i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent-hex), var(--accent2)); transition: width 0.6s ease; }
+  .sb-spacer { flex: 1; min-width: 0; }
+  kbd { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 9.5px; padding: 1px 5px; border-radius: 5px; border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.06); color: #CBD5E1; }
+
+  /* Sidebar */
+  .side-scroll { overflow-y: auto; min-height: 0; padding-right: 2px; }
+  .nav-group { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 9.5px; font-weight: 800; letter-spacing: 0.16em; color: var(--text-muted); padding: 10px 6px 4px; text-transform: uppercase; }
+  .sidebar-btn { height: 36px; }
+  .sidebar-btn span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .sidebar-btn .nav-badge { margin-left: auto; font-size: 9.5px; font-weight: 900; padding: 1px 6px; border-radius: 99px; background: var(--accent-hex); color: #020617; flex-shrink: 0; }
+  .sidebar-btn .nav-badge:empty { display: none; }
+  .mini-reactor { display: flex; align-items: center; gap: 10px; padding: 9px; border-radius: 14px; background: var(--surface-1); border: 1px solid rgba(var(--accent-rgb), 0.25); cursor: pointer; }
+  .mini-reactor canvas { width: 54px; height: 54px; flex-shrink: 0; }
+
+  /* Cards & tiles */
+  .glass { background: linear-gradient(180deg, var(--surface-2), rgba(5, 9, 20, 0.86)); border: 1px solid rgba(var(--accent-rgb), 0.2); border-radius: var(--radius-lg); padding: 14px; box-shadow: 0 10px 30px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.06); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); min-width: 0; }
+  .ws-grid { display: grid; gap: 14px; min-width: 0; }
+  .kpi { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: var(--radius-md); background: var(--surface-1); border: 1px solid var(--hairline); min-width: 0; }
+  .kpi .k-lbl { font-size: 10px; font-weight: 800; letter-spacing: 0.1em; color: var(--text-muted); text-transform: uppercase; font-family: 'JetBrains Mono', Consolas, monospace; }
+  .kpi .k-val { font-size: 22px; font-weight: 900; color: #FFF; font-variant-numeric: tabular-nums; }
+  .kpi .k-sub { font-size: 10.5px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar { height: 6px; border-radius: 99px; background: rgba(255,255,255,0.08); overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0%; border-radius: 99px; background: linear-gradient(90deg, var(--accent-hex), var(--accent2)); transition: width 0.6s ease; }
+  .bar.hot > i { background: linear-gradient(90deg, #F59E0B, #EF4444); }
+  .qa-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .qa { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 11px 12px; border-radius: var(--radius-md); background: var(--surface-1); border: 1px solid var(--hairline); color: #E2E8F0; cursor: pointer; text-align: left; transition: all 0.16s ease; min-width: 0; }
+  .qa:hover { border-color: rgba(var(--accent-rgb), 0.6); background: rgba(var(--accent-rgb), 0.1); transform: translateY(-2px); }
+  .qa .qa-ico { font-size: 17px; }
+  .qa .qa-t { font-size: 11.5px; font-weight: 800; }
+  .qa .qa-s { font-size: 10px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .qa.on { border-color: var(--accent-hex); background: rgba(var(--accent-rgb), 0.16); }
+
+  /* Switch / segmented */
+  .switch { position: relative; width: 36px; height: 20px; flex-shrink: 0; display: inline-block; }
+  .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+  .switch .slider { position: absolute; inset: 0; border-radius: 99px; background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.12); transition: all 0.18s ease; cursor: pointer; }
+  .switch .slider::before { content: ''; position: absolute; width: 14px; height: 14px; left: 2px; top: 2px; border-radius: 50%; background: #FFF; transition: transform 0.18s ease; }
+  .switch input:checked + .slider { background: var(--accent-hex); border-color: var(--accent-hex); }
+  .switch input:checked + .slider::before { transform: translateX(16px); background: #020617; }
+  .switch input:focus-visible + .slider { outline: 2px solid var(--accent-hex); outline-offset: 2px; }
+  .opt-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 2px; border-bottom: 1px solid var(--hairline); min-width: 0; }
+  .opt-row:last-child { border-bottom: none; }
+  .opt-row .o-t { font-size: 12px; font-weight: 700; color: #F1F5F9; }
+  .opt-row .o-s { font-size: 10.5px; color: var(--text-muted); margin-top: 2px; }
+  .opt-row > div:first-child { min-width: 0; }
+  .seg { display: inline-flex; padding: 3px; gap: 3px; border-radius: 11px; background: rgba(2, 5, 13, 0.8); border: 1px solid var(--hairline); flex-wrap: wrap; }
+  .seg button { height: 26px; padding: 0 11px; border-radius: 8px; border: none; background: transparent; color: var(--text-secondary); font-size: 11px; font-weight: 800; cursor: pointer; white-space: nowrap; }
+  .seg button:hover { color: #FFF; }
+  .seg button.active { background: rgba(var(--accent-rgb), 0.22); color: #FFF; box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.55); }
+  .seg button .cnt { margin-left: 5px; font-size: 9.5px; opacity: 0.75; }
+
+  /* Chat */
+  .chat-feed { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: rgba(2, 5, 13, 0.72); border: 1px solid var(--hairline); border-radius: var(--radius-md); min-height: 0; }
+  .msg { display: flex; gap: 9px; max-width: 86%; min-width: 0; animation: tabSlideIn 0.2s ease; }
+  .msg .av { width: 28px; height: 28px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 900; }
+  .msg .bub { padding: 9px 12px; border-radius: 14px; font-size: 12.5px; line-height: 1.5; color: #F1F5F9; white-space: pre-wrap; word-break: break-word; min-width: 0; user-select: text; }
+  .msg .meta { font-size: 9.5px; color: var(--text-muted); margin-top: 3px; font-family: 'JetBrains Mono', Consolas, monospace; }
+  .msg.user { align-self: flex-end; flex-direction: row-reverse; }
+  .msg.user .av { background: rgba(168, 85, 247, 0.3); color: #E9D5FF; }
+  .msg.user .bub { background: linear-gradient(135deg, rgba(168, 85, 247, 0.28), rgba(var(--accent-rgb), 0.18)); border: 1px solid rgba(168, 85, 247, 0.4); border-top-right-radius: 4px; }
+  .msg.jarvis .av { background: rgba(var(--accent-rgb), 0.22); color: var(--accent-hex); }
+  .msg.jarvis .bub { background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(var(--accent-rgb), 0.3); border-top-left-radius: 4px; }
+  .msg .speak-btn { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 10px; padding: 0 4px; }
+  .msg .speak-btn:hover { color: var(--accent-hex); }
+  .typing { display: inline-flex; gap: 4px; padding: 4px 2px; }
+  .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-hex); animation: typingDot 1.1s infinite ease-in-out; }
+  .typing i:nth-child(2) { animation-delay: 0.15s; } .typing i:nth-child(3) { animation-delay: 0.3s; }
+  @keyframes typingDot { 0%, 80%, 100% { opacity: 0.25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-3px); } }
+  .composer { display: flex; gap: 8px; align-items: center; padding: 8px; border-radius: var(--radius-md); background: var(--surface-1); border: 1px solid rgba(var(--accent-rgb), 0.28); }
+  .composer .inp { border: none; background: transparent; box-shadow: none; }
+  .mic-orb { width: 42px; height: 42px; border-radius: 50%; border: 1.5px solid rgba(var(--accent-rgb), 0.6); background: radial-gradient(circle at 35% 30%, rgba(var(--accent-rgb), 0.35), rgba(2,5,13,0.95)); color: #FFF; font-size: 17px; cursor: pointer; flex-shrink: 0; transition: all 0.16s ease; position: relative; }
+  .mic-orb:hover { transform: scale(1.06); }
+  .mic-orb.rec { border-color: #EF4444; background: radial-gradient(circle at 35% 30%, rgba(239,68,68,0.6), rgba(60,8,8,0.95)); animation: recPulse 1.1s ease-in-out infinite; }
+  .level { height: 8px; border-radius: 99px; background: rgba(255,255,255,0.07); overflow: hidden; }
+  .level > i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, #10B981, #FACC15 70%, #EF4444); transition: width 0.08s linear; }
+  .eng { display: flex; align-items: center; gap: 8px; font-size: 11px; padding: 5px 0; color: #CBD5E1; min-width: 0; }
+  .eng .tag { margin-left: auto; font-size: 9.5px; font-weight: 800; font-family: 'JetBrains Mono', Consolas, monospace; padding: 1px 7px; border-radius: 99px; flex-shrink: 0; }
+  .eng .tag.ok { background: rgba(16,185,129,0.18); color: #6EE7B7; }
+  .eng .tag.no { background: rgba(100,116,139,0.18); color: #94A3B8; }
+  .suggest { display: flex; gap: 6px; flex-wrap: wrap; }
+  .suggest button { height: 26px; padding: 0 10px; border-radius: 99px; border: 1px solid var(--hairline); background: var(--surface-1); color: #CBD5E1; font-size: 10.5px; font-weight: 700; cursor: pointer; }
+  .suggest button:hover { border-color: rgba(var(--accent-rgb), 0.6); color: #FFF; }
+
+  /* Mute manager */
+  .mm-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 12px; background: var(--surface-1); border: 1px solid var(--hairline); min-width: 0; }
+  .mm-row.is-muted { opacity: 0.62; }
+  .mm-row .mm-av { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 900; color: #FFF; flex-shrink: 0; font-size: 12px; }
+  .bell { width: 30px; height: 30px; border-radius: 9px; border: 1px solid var(--hairline); background: rgba(2,5,13,0.6); cursor: pointer; font-size: 14px; flex-shrink: 0; transition: all 0.15s ease; }
+  .bell:hover { border-color: var(--accent-hex); transform: scale(1.06); }
+  .bell.muted { border-color: rgba(239, 68, 68, 0.55); background: rgba(239, 68, 68, 0.12); }
+  .pill { font-size: 9.5px; font-weight: 800; padding: 1px 7px; border-radius: 99px; flex-shrink: 0; font-family: 'JetBrains Mono', Consolas, monospace; }
+  .pill.unread { background: #38BDF8; color: #020617; }
+  .pill.imp { background: rgba(250, 204, 21, 0.2); color: #FDE047; border: 1px solid rgba(250, 204, 21, 0.45); }
+  .pill.mute { background: rgba(239, 68, 68, 0.16); color: #FCA5A5; border: 1px solid rgba(239, 68, 68, 0.4); }
+  .tg-row .bell { width: 26px; height: 26px; font-size: 12px; }
+  .tg-row.is-muted { opacity: 0.6; }
+  .tg-filter { display: flex; gap: 4px; }
+
+  /* Expression studio */
+  .expr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; }
+  .expr-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 8px; border-radius: 15px; background: var(--surface-1); border: 1.5px solid var(--hairline); cursor: pointer; transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1); min-width: 0; color: #E2E8F0; }
+  .expr-card:hover { transform: translateY(-3px); border-color: var(--ec, var(--accent-hex)); box-shadow: 0 10px 22px rgba(0,0,0,0.4), 0 0 16px color-mix(in srgb, var(--ec, #00F0FF) 30%, transparent); }
+  .expr-card.active { border-color: var(--ec, var(--accent-hex)); background: color-mix(in srgb, var(--ec, #00F0FF) 14%, rgba(10,17,34,0.8)); }
+  .expr-card canvas { width: 84px; height: 84px; }
+  .expr-card .e-l { font-size: 11.5px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .expr-card .e-d { font-size: 9.5px; color: var(--text-muted); text-align: center; line-height: 1.35; height: 26px; overflow: hidden; }
+
+  /* Notes & reminders */
+  .note-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; align-content: start; }
+  .note { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 14px; background: var(--surface-1); border: 1px solid var(--hairline); border-top: 3px solid var(--nc, var(--accent-hex)); min-width: 0; animation: tabSlideIn 0.2s ease; }
+  .note .n-t { font-size: 12.5px; font-weight: 800; color: #FFF; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 50px; }
+  .note .n-c { font-size: 11.5px; color: #CBD5E1; line-height: 1.5; white-space: pre-wrap; word-break: break-word; max-height: 120px; overflow: hidden; user-select: text; }
+  .note .n-tags { display: flex; gap: 4px; flex-wrap: wrap; }
+  .note .n-tags span { font-size: 9.5px; padding: 1px 6px; border-radius: 99px; background: rgba(255,255,255,0.06); color: var(--text-secondary); }
+  .note .n-act { position: absolute; top: 8px; right: 8px; display: flex; gap: 3px; }
+  .icon-btn { width: 24px; height: 24px; border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--text-muted); cursor: pointer; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .icon-btn:hover { border-color: var(--hairline); background: rgba(255,255,255,0.06); color: #FFF; }
+  .swatches { display: flex; gap: 6px; }
+  .swatch { width: 20px; height: 20px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
+  .swatch.active { border-color: #FFF; box-shadow: 0 0 0 2px rgba(255,255,255,0.15); }
+  .rem { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 12px; background: var(--surface-1); border: 1px solid var(--hairline); border-left: 3px solid var(--rc, var(--accent-hex)); min-width: 0; }
+  .rem.done { opacity: 0.5; text-decoration: line-through; }
+  .rem.overdue { border-left-color: #EF4444; background: rgba(239, 68, 68, 0.08); }
+  .rem .r-when { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 10px; color: var(--text-secondary); flex-shrink: 0; text-align: right; }
+
+  /* Theme presets */
+  .theme-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .theme-tile { display: flex; align-items: center; gap: 8px; padding: 9px 10px; border-radius: 12px; border: 1.5px solid var(--hairline); background: var(--surface-1); color: #E2E8F0; cursor: pointer; font-size: 11px; font-weight: 800; min-width: 0; }
+  .theme-tile .tt-sw { width: 22px; height: 22px; border-radius: 7px; flex-shrink: 0; }
+  .theme-tile.active { border-color: var(--accent-hex); box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.25); }
+
+  /* Toasts */
+  .toast-stack { position: fixed; right: 18px; bottom: 18px; z-index: 10050; display: flex; flex-direction: column; gap: 8px; pointer-events: none; max-width: 380px; }
+  .toast { pointer-events: auto; display: flex; align-items: flex-start; gap: 10px; padding: 11px 14px; border-radius: 14px; background: rgba(8, 14, 30, 0.97); border: 1px solid rgba(var(--accent-rgb), 0.45); box-shadow: 0 16px 40px rgba(0,0,0,0.6); color: #F1F5F9; font-size: 12px; line-height: 1.45; animation: toastIn 0.26s cubic-bezier(0.16, 1, 0.3, 1); min-width: 0; }
+  .toast.ok { border-color: rgba(16, 185, 129, 0.6); } .toast.err { border-color: rgba(239, 68, 68, 0.65); } .toast.warn { border-color: rgba(245, 158, 11, 0.6); }
+  .toast .t-ico { font-size: 15px; flex-shrink: 0; }
+  .toast .t-body { flex: 1; min-width: 0; word-break: break-word; }
+  .toast.out { animation: toastOut 0.22s ease forwards; }
+  @keyframes toastIn { from { opacity: 0; transform: translate3d(20px, 6px, 0) scale(0.97); } to { opacity: 1; transform: none; } }
+  @keyframes toastOut { to { opacity: 0; transform: translate3d(20px, 0, 0); } }
+
+  /* Command palette */
+  .palette-backdrop { position: fixed; inset: 0; z-index: 10040; background: rgba(1, 3, 8, 0.6); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; }
+  .palette { width: min(620px, 92vw); border-radius: 18px; background: rgba(8, 14, 30, 0.98); border: 1px solid rgba(var(--accent-rgb), 0.5); box-shadow: 0 30px 80px rgba(0,0,0,0.7), 0 0 40px rgba(var(--accent-rgb), 0.15); overflow: hidden; animation: toastIn 0.2s ease; }
+  .palette input { width: 100%; height: 52px; padding: 0 18px; background: transparent; border: none; border-bottom: 1px solid var(--hairline); color: #FFF; font-size: 15px; outline: none; }
+  .palette .p-list { max-height: 50vh; overflow-y: auto; padding: 6px; }
+  .p-item { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-radius: 11px; cursor: pointer; color: #E2E8F0; font-size: 12.5px; min-width: 0; }
+  .p-item .p-ico { width: 22px; text-align: center; flex-shrink: 0; }
+  .p-item .p-grp { margin-left: auto; font-size: 9.5px; color: var(--text-muted); font-family: 'JetBrains Mono', Consolas, monospace; text-transform: uppercase; letter-spacing: 0.1em; flex-shrink: 0; }
+  .p-item.sel, .p-item:hover { background: rgba(var(--accent-rgb), 0.16); color: #FFF; }
+  .p-foot { display: flex; gap: 14px; padding: 8px 14px; border-top: 1px solid var(--hairline); font-size: 10px; color: var(--text-muted); }
+
+  .empty { padding: 22px 12px; text-align: center; color: var(--text-muted); font-size: 11.5px; line-height: 1.6; }
+  .empty .e-ico { font-size: 26px; display: block; margin-bottom: 6px; opacity: 0.7; }
+  @media (max-width: 1180px) {
+    .qa-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .dash-top, .voice-grid, .notify-grid, .expr-layout, .notes-layout, .opts-grid { grid-template-columns: 1fr !important; }
+  }
 </style>
 </head>
 <body>
@@ -16600,7 +19192,7 @@ connectVoiceServerWS();
   <div class="titlebar">
     <div style="display:flex;align-items:center;gap:12px;">
       <span style="width:10px;height:10px;border-radius:50%;background:var(--accent-hex);box-shadow:0 0 12px var(--accent-hex);"></span>
-      <span class="mono" style="font-size:13.5px;font-weight:900;letter-spacing:0.18em;color:#FFF;">J.A.R.V.I.S. // STARK OS COMMAND CENTER</span>
+      <span class="mono" style="font-size:13.5px;font-weight:900;letter-spacing:0.18em;color:#FFF;">J.A.R.V.I.S. // MASTER CONTROL CENTER <span style="color:var(--accent-hex);">v19.7</span></span>
       <span id="appAiBadge" class="mono" style="font-size:10px;padding:3px 10px;border-radius:99px;background:rgba(16,185,129,0.18);color:#34D399;border:1px solid rgba(16,185,129,0.45);">FRONTIER CLOUD CASCADE</span>
       <span id="appDoctorBadge" class="mono" title="Boot doctor verdict" style="font-size:10px;padding:3px 10px;border-radius:99px;background:rgba(148,163,184,0.14);color:#CBD5E1;border:1px solid rgba(148,163,184,0.35);">DIAGNOSTICS ...</span>
     </div>
@@ -16613,56 +19205,422 @@ connectVoiceServerWS();
     </div>
   </div>
 
+
+  <!-- LIVE STATUS BAR (v19.7) -->
+  <div class="statusbar" role="toolbar" aria-label="Jarvis live status">
+    <span class="sb-chip" id="sbCore" title="Core server link"><span class="sb-dot" id="sbCoreDot"></span><span id="sbCoreTxt">CORE …</span></span>
+    <span class="sb-chip" id="sbMode" title="Current Jarvis mode"><span class="sb-dot" id="sbModeDot"></span><span id="sbModeTxt">IDLE</span></span>
+    <button class="sb-chip" id="sbExpr" title="Active expression — click to open Expression Studio" onclick="switchTab('expr')"><span id="sbExprIco">◉</span><span id="sbExprTxt">neutral</span></button>
+    <span class="sb-chip" id="sbVoice" title="Voice engine status"><span>🎙</span><span id="sbVoiceTxt" class="ellipsis" style="max-width:150px;">voice …</span></span>
+    <button class="sb-chip" id="sbPtt" title="Push-to-Talk (F9 while this window is focused)" onclick="ccTogglePtt()"><span>🎤</span><span id="sbPttTxt">Push-to-Talk</span></button>
+    <button class="sb-chip" id="sbHands" title="Hands-Free conversation mode (F8)" onclick="ccToggleHandsFree()"><span>🗣</span><span id="sbHandsTxt">Hands-Free</span></button>
+    <button class="sb-chip" id="sbDnd" title="Do Not Disturb — silences every notification" onclick="ccToggleDnd()"><span id="sbDndIco">🔔</span><span id="sbDndTxt">Alerts on</span></button>
+    <span class="sb-spacer"></span>
+    <span class="sb-chip" title="CPU load">CPU <span class="sb-meter"><i id="sbCpuBar"></i></span><span id="sbCpuTxt">–</span></span>
+    <span class="sb-chip" title="Memory usage">RAM <span class="sb-meter"><i id="sbRamBar"></i></span><span id="sbRamTxt">–</span></span>
+    <span class="sb-chip" title="Disk usage">DISK <span class="sb-meter"><i id="sbDiskBar"></i></span><span id="sbDiskTxt">–</span></span>
+    <button class="sb-chip" title="Command palette" onclick="openPalette()"><span>⌘</span><span>Search</span><kbd>Ctrl K</kbd></button>
+  </div>
+
   <!-- MAIN BODY -->
-  <div style="flex:1;display:grid;grid-template-columns:245px 1fr;overflow:hidden;position:relative;z-index:2;">
+  <div style="flex:1;display:grid;grid-template-columns:250px minmax(0,1fr);overflow:hidden;position:relative;z-index:2;min-height:0;">
 
     <!-- SIDEBAR -->
-    <aside style="background:rgba(2,5,12,0.92);border-right:1px solid rgba(var(--accent-rgb),0.22);padding:14px;display:flex;flex-direction:column;justify-content:space-between;">
-      <div style="display:flex;flex-direction:column;gap:5px;">
-        <button id="nav_bots" class="sidebar-btn active" onclick="switchTab('bots')">
+    <aside style="background:rgba(2,5,12,0.9);border-right:1px solid rgba(var(--accent-rgb),0.2);padding:12px;display:flex;flex-direction:column;gap:10px;min-height:0;" aria-label="Control Center navigation">
+      <div class="mini-reactor" onclick="switchTab('expr')" title="Live Jarvis avatar — click to change expression">
+        <canvas id="miniReactor" width="108" height="108" aria-hidden="true"></canvas>
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:12.5px;font-weight:900;color:#FFF;letter-spacing:0.06em;">J.A.R.V.I.S.</div>
+          <div id="miniReactorExpr" class="mono ellipsis" style="font-size:10px;color:var(--accent-hex);">neutral · idle</div>
+          <div id="miniReactorSkin" class="mono ellipsis" style="font-size:9.5px;color:var(--text-muted);">skin: stark_mk85</div>
+        </div>
+      </div>
+      <nav class="side-scroll" style="flex:1;display:flex;flex-direction:column;gap:3px;">
+        <div class="nav-group">Command</div>
+        <button id="nav_dash" class="sidebar-btn active" onclick="switchTab('dash')">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+          <span>Dashboard &amp; Telemetry</span>
+        </button>
+        <button id="nav_voice" class="sidebar-btn" onclick="switchTab('voice')">
+          <svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/></svg>
+          <span>Voice &amp; Live Chat</span>
+        </button>
+        <button id="nav_bots" class="sidebar-btn" onclick="switchTab('bots')">
           <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/></svg>
-          <span>6 Specialist Bots (ATLAS..)</span>
-        </button>
-        <button id="nav_focus" class="sidebar-btn" onclick="switchTab('focus')">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-          <span>Focus Shield &amp; Study Timer</span>
-        </button>
-        <button id="nav_apps" class="sidebar-btn" onclick="switchTab('apps')">
-          <svg viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-          <span>Telegram Split-Pane Chat</span>
+          <span>Specialist Bots</span>
         </button>
         <button id="nav_workflow" class="sidebar-btn" onclick="switchTab('workflow')">
           <svg viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-          <span>Animated Workflow Schema</span>
+          <span>Workflow Schema</span>
         </button>
-        <button id="nav_ui" class="sidebar-btn" onclick="switchTab('ui')">
-          <svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
-          <span>18 Skins &amp; UI Studio</span>
+
+        <div class="nav-group">Comms</div>
+        <button id="nav_apps" class="sidebar-btn" onclick="switchTab('apps')">
+          <svg viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          <span>Telegram Messenger</span><span id="navTgBadge" class="nav-badge"></span>
         </button>
-        <button id="nav_image" class="sidebar-btn" onclick="switchTab('image')">
-          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-          <span>PRISM 4K Picture Lab</span>
+        <button id="nav_notify" class="sidebar-btn" onclick="switchTab('notify')">
+          <svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span>Notifications &amp; Mute</span><span id="navMuteBadge" class="nav-badge" style="background:#F87171;"></span>
+        </button>
+
+        <div class="nav-group">Personal</div>
+        <button id="nav_notes" class="sidebar-btn" onclick="switchTab('notes')">
+          <svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+          <span>Notes &amp; Reminders</span><span id="navRemBadge" class="nav-badge"></span>
+        </button>
+        <button id="nav_focus" class="sidebar-btn" onclick="switchTab('focus')">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          <span>Focus Studio</span>
         </button>
         <button id="nav_memory" class="sidebar-btn" onclick="switchTab('memory')">
           <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
-          <span>3D Iron Man Memory Graph</span>
+          <span>3D Memory Graph</span>
+        </button>
+        <button id="nav_image" class="sidebar-btn" onclick="switchTab('image')">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+          <span>PRISM Picture Lab</span>
+        </button>
+
+        <div class="nav-group">Personalize</div>
+        <button id="nav_expr" class="sidebar-btn" onclick="switchTab('expr')">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+          <span>Expression Studio</span>
+        </button>
+        <button id="nav_ui" class="sidebar-btn" onclick="switchTab('ui')">
+          <svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+          <span>Skins &amp; HUD Studio</span>
+        </button>
+        <button id="nav_options" class="sidebar-btn" onclick="switchTab('options')">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Options &amp; Preferences</span>
         </button>
         <button id="nav_vault" class="sidebar-btn" onclick="switchTab('vault')">
           <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          <span>Hybrid AI Cascade Vault</span>
+          <span>AI Key Vault</span>
         </button>
-      </div>
+      </nav>
       <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px;display:flex;flex-direction:column;gap:6px;">
         <button class="btn w-full" onclick="toggleHudVisibility()">Show / Hide Top HUD</button>
-        <button class="btn btn-primary w-full" onclick="ipcRenderer.invoke('relink-spotify')">Relink Spotify</button>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+          <button class="btn" onclick="toggleDoctorPanel()" title="Diagnostics, logs, audit, backups, daemons">🩺 Ops</button>
+          <button class="btn" onclick="ipcRenderer.invoke('relink-spotify')" title="Relink Spotify">♫ Spotify</button>
+        </div>
       </div>
     </aside>
 
     <!-- MAIN VIEWPORT -->
-    <main style="padding:16px;overflow-y:auto;height:100%;">
+    <main id="ccMain" style="padding:16px;overflow-y:auto;height:100%;min-width:0;">
+
+      <!-- ============ v19.7 DASHBOARD & TELEMETRY ============ -->
+      <div id="view_dash" class="tab-pane" style="display:flex;flex-direction:column;gap:14px;">
+        <div class="ws-grid dash-top" style="grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);">
+          <div class="glass" style="display:flex;gap:18px;align-items:center;min-height:190px;">
+            <canvas id="dashReactor" width="340" height="340" style="width:170px;height:170px;flex-shrink:0;" aria-hidden="true"></canvas>
+            <div class="col grow" style="gap:6px;">
+              <div id="dashGreeting" style="font-size:22px;font-weight:900;color:#FFF;">Good evening, sir.</div>
+              <div id="dashClock" class="mono" style="font-size:12px;color:var(--text-secondary);">--:--</div>
+              <div id="dashLastReply" class="muted-txt" style="font-size:12.5px;line-height:1.5;max-height:58px;overflow:hidden;" aria-live="polite">All systems nominal.</div>
+              <div class="composer" style="margin-top:6px;">
+                <button class="mic-orb" id="dashMicBtn" style="width:34px;height:34px;font-size:14px;" onclick="ccTogglePtt()" aria-label="Push to talk">🎤</button>
+                <input id="dashAskInp" class="inp grow" placeholder="Ask Jarvis anything… (Enter)" aria-label="Ask Jarvis" onkeydown="if(event.key==='Enter'){ccSendChat(this.value);this.value='';}" />
+                <button class="btn btn-primary" onclick="const i=document.getElementById('dashAskInp');ccSendChat(i.value);i.value='';">Send</button>
+              </div>
+            </div>
+          </div>
+          <div class="glass col">
+            <div class="sec-title">Quick Actions <span class="sub">one click, no menus</span></div>
+            <div class="qa-grid">
+              <button class="qa" onclick="ccTogglePtt()"><span class="qa-ico">🎤</span><span class="qa-t">Talk</span><span class="qa-s">Push-to-Talk · F9</span></button>
+              <button class="qa" id="qaHands" onclick="ccToggleHandsFree()"><span class="qa-ico">🗣</span><span class="qa-t">Hands-Free</span><span class="qa-s">Continuous · F8</span></button>
+              <button class="qa" id="qaDnd" onclick="ccToggleDnd()"><span class="qa-ico">🔕</span><span class="qa-t">Do Not Disturb</span><span class="qa-s">Silence alerts</span></button>
+              <button class="qa" onclick="ccStopSpeech()"><span class="qa-ico">⏹</span><span class="qa-t">Stop Speech</span><span class="qa-s">Barge-in · Esc</span></button>
+              <button class="qa" onclick="ccQuickFocus(25)"><span class="qa-ico">⏱</span><span class="qa-t">Focus 25</span><span class="qa-s">Pomodoro shield</span></button>
+              <button class="qa" onclick="switchTab('notes');setTimeout(()=>document.getElementById('remTextInp').focus(),80)"><span class="qa-ico">⏰</span><span class="qa-t">Reminder</span><span class="qa-s">Smart scheduler</span></button>
+              <button class="qa" onclick="toggleDoctorPanel()"><span class="qa-ico">🩺</span><span class="qa-t">Diagnostics</span><span class="qa-s">Doctor &amp; logs</span></button>
+              <button class="qa" onclick="ccPokeExpression('celebrating')"><span class="qa-ico">★</span><span class="qa-t">Celebrate</span><span class="qa-s">Victory face</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="ws-grid" style="grid-template-columns:repeat(6,minmax(0,1fr));">
+          <div class="kpi"><span class="k-lbl">CPU</span><span class="k-val" id="kCpu">–</span><div class="bar"><i id="kCpuBar"></i></div><span class="k-sub" id="kProc">– processes</span></div>
+          <div class="kpi"><span class="k-lbl">Memory</span><span class="k-val" id="kRam">–</span><div class="bar"><i id="kRamBar"></i></div><span class="k-sub" id="kRamSub">– / – GB</span></div>
+          <div class="kpi"><span class="k-lbl">Disk</span><span class="k-val" id="kDisk">–</span><div class="bar"><i id="kDiskBar"></i></div><span class="k-sub" id="kDiskSub">– GB free</span></div>
+          <div class="kpi"><span class="k-lbl">Uptime</span><span class="k-val" id="kUp">–</span><span class="k-sub" id="kPlat">–</span></div>
+          <div class="kpi" style="cursor:pointer;" onclick="switchTab('apps')"><span class="k-lbl">Unread (alerting)</span><span class="k-val" id="kTgUnread">0</span><span class="k-sub" id="kTgMuted">0 in muted chats</span></div>
+          <div class="kpi" style="cursor:pointer;" onclick="switchTab('notify')"><span class="k-lbl">Muted · suppressed</span><span class="k-val" id="kSuppressed">0</span><span class="k-sub">alerts blocked by mute rules</span></div>
+        </div>
+
+        <div class="ws-grid" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1fr);">
+          <div class="glass col" style="min-height:260px;">
+            <div class="row"><div class="sec-title grow">Recent Conversation</div><button class="btn" style="height:26px;" onclick="switchTab('voice')">Open chat →</button></div>
+            <div id="dashChatPreview" class="col" style="gap:6px;overflow:hidden;"></div>
+          </div>
+          <div class="glass col">
+            <div class="row"><div class="sec-title grow">Upcoming Reminders</div><button class="btn" style="height:26px;" onclick="switchTab('notes')">All →</button></div>
+            <div id="dashReminders" class="col" style="gap:6px;"></div>
+          </div>
+          <div class="glass col">
+            <div class="row"><div class="sec-title grow">Pinned Notes</div><button class="btn" style="height:26px;" onclick="switchTab('notes')">All →</button></div>
+            <div id="dashNotes" class="col" style="gap:6px;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ v19.7 VOICE & LIVE CHAT HUB ============ -->
+      <div id="view_voice" class="tab-pane hidden ws-grid voice-grid" style="grid-template-columns:minmax(0,1fr) 360px;height:calc(100vh - 120px);">
+        <div class="glass col" style="min-height:0;">
+          <div class="row">
+            <div class="sec-title grow">Live Conversation <span class="sub" id="voiceSessionLbl">session: main</span></div>
+            <label class="row tiny muted-txt" title="Speak every Jarvis reply aloud"><span class="switch"><input type="checkbox" id="chatSpeakChk" /><span class="slider"></span></span>Speak replies</label>
+            <button class="btn" style="height:28px;" onclick="ccClearChat()">Clear</button>
+          </div>
+          <div id="ccChatFeed" class="chat-feed" aria-live="polite" aria-label="Conversation with Jarvis"></div>
+          <div class="suggest" id="chatSuggest">
+            <button onclick="ccSendChat('What can you do?')">What can you do?</button>
+            <button onclick="ccSendChat('Remind me in 10 minutes to stretch')">Remind me in 10 min…</button>
+            <button onclick="ccSendChat('Take a note: ideas for the weekend')">Take a note…</button>
+            <button onclick="ccSendChat('Look happy')">Look happy</button>
+            <button onclick="ccSendChat('System status')">System status</button>
+            <button onclick="ccSendChat('Mute notifications')">Do not disturb</button>
+          </div>
+          <div class="composer">
+            <button class="mic-orb" id="chatMicBtn" onclick="ccTogglePtt()" aria-label="Push to talk (F9)" title="Push-to-Talk (F9)">🎤</button>
+            <textarea id="ccChatInp" class="inp grow" rows="1" style="resize:none;max-height:120px;" placeholder="Message Jarvis… (Enter to send · Shift+Enter for new line)" aria-label="Message Jarvis"></textarea>
+            <button class="btn btn-primary" style="height:38px;padding:0 18px;" onclick="ccSendFromComposer()">Send</button>
+          </div>
+          <div class="row tiny muted-txt" id="voiceHint" aria-live="polite">Tip: press F9 to talk, F8 for hands-free conversation, Esc to interrupt Jarvis.</div>
+        </div>
+
+        <div class="col" style="gap:12px;overflow-y:auto;min-height:0;">
+          <div class="glass col">
+            <div class="sec-title">Capture</div>
+            <div class="row">
+              <button class="btn btn-primary grow" id="vPttBtn" onclick="ccTogglePtt()">🎤 Push-to-Talk</button>
+              <button class="btn grow" id="vHandsBtn" onclick="ccToggleHandsFree()">🗣 Hands-Free</button>
+            </div>
+            <div class="row tiny muted-txt"><span>Mic level</span><div class="level grow"><i id="vMicLevel"></i></div><span id="vMicDb" class="mono">–</span></div>
+            <div class="row">
+              <button class="btn grow" onclick="ccTestMic()">Test Mic (3s)</button>
+              <button class="btn grow" onclick="ccTestVoice()">Test Voice</button>
+              <button class="btn" onclick="ccHostListen()" title="Record with the PC's default microphone on the server side">Host Mic</button>
+            </div>
+            <div class="row tiny muted-txt">Capture path: <b id="vCapturePath" class="mono" style="color:var(--accent-hex);">auto</b></div>
+          </div>
+
+          <div class="glass col">
+            <div class="sec-title">Voice &amp; Speech</div>
+            <label class="tiny muted-txt" for="optVoice">Jarvis voice</label>
+            <select id="optVoice" class="inp" onchange="ccSaveVoiceOpts()"></select>
+            <div><div class="row tiny muted-txt"><span class="grow">Speaking speed</span><span id="optSpeedLbl" class="mono">+8%</span></div><input id="optSpeed" type="range" min="-25" max="50" value="8" oninput="ccVoiceSliderLabels()" onchange="ccSaveVoiceOpts()" aria-label="Speaking speed" /></div>
+            <div><div class="row tiny muted-txt"><span class="grow">Microphone gain</span><span id="optGainLbl" class="mono">1.25×</span></div><input id="optGain" type="range" min="0.25" max="4" step="0.05" value="1.25" oninput="ccVoiceSliderLabels()" onchange="ccSaveVoiceOpts()" aria-label="Microphone gain" /></div>
+            <div><div class="row tiny muted-txt"><span class="grow">Voice activity threshold</span><span id="optVadLbl" class="mono">0.005</span></div><input id="optVad" type="range" min="0.002" max="0.03" step="0.001" value="0.005" oninput="ccVoiceSliderLabels()" onchange="ccSaveVoiceOpts()" aria-label="Voice activity threshold" /></div>
+            <label class="tiny muted-txt" for="optWhisper">Local Whisper model</label>
+            <select id="optWhisper" class="inp" onchange="ccSaveVoiceOpts()">
+              <option value="tiny">tiny — fastest</option><option value="base">base — balanced</option><option value="small">small — accurate (default)</option><option value="medium">medium — best (GPU)</option>
+            </select>
+            <div class="opt-row"><div><div class="o-t">Wake word</div><div class="o-s">Say the phrase to start talking</div></div><span class="switch"><input type="checkbox" id="optWake" onchange="ccSaveVoiceOpts()" /><span class="slider"></span></span></div>
+            <input id="optWakePhrase" class="inp" placeholder="Wake phrase (jarvis)" onchange="ccSaveVoiceOpts()" aria-label="Wake phrase" />
+            <div class="opt-row"><div><div class="o-t">Barge-in</div><div class="o-s">Talking interrupts Jarvis</div></div><span class="switch"><input type="checkbox" id="optBarge" onchange="ccSaveVoiceOpts()" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Offline voice only</div><div class="o-s">Never use cloud TTS</div></div><span class="switch"><input type="checkbox" id="optOffline" onchange="ccSaveVoiceOpts()" /><span class="slider"></span></span></div>
+          </div>
+
+          <div class="glass col">
+            <div class="row"><div class="sec-title grow">Engines</div><button class="icon-btn" onclick="ccLoadVoiceStatus()" title="Refresh">⟳</button></div>
+            <div class="tiny muted-txt">Speech-to-text (tried in order)</div>
+            <div id="vSttList"></div>
+            <div class="tiny muted-txt" style="margin-top:4px;">Text-to-speech</div>
+            <div id="vTtsList"></div>
+            <div class="tiny muted-txt" style="margin-top:4px;">Host microphones</div>
+            <div id="vMicList" class="tiny mono muted-txt">–</div>
+            <div id="vLastStatus" class="tiny mono muted-txt" style="margin-top:4px;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ v19.7 NOTIFICATIONS & MUTE CENTER ============ -->
+      <div id="view_notify" class="tab-pane hidden ws-grid notify-grid" style="grid-template-columns:380px minmax(0,1fr);height:calc(100vh - 120px);">
+        <div class="col" style="gap:12px;overflow-y:auto;min-height:0;">
+          <div class="glass col">
+            <div class="sec-title">Global Rules</div>
+            <div class="opt-row"><div><div class="o-t">Do Not Disturb</div><div class="o-s">Silence every banner, sound and spoken alert</div></div><span class="switch"><input type="checkbox" id="nsDnd" data-ns="notifications_dnd" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Respect Telegram mutes</div><div class="o-s">Chats muted in Telegram never alert here</div></div><span class="switch"><input type="checkbox" id="nsRespect" data-ns="tg_respect_muted" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Mute all channels</div><div class="o-s">Broadcast channels stay silent</div></div><span class="switch"><input type="checkbox" data-ns="tg_mute_channels" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Mute all groups</div><div class="o-s">Only DMs can alert</div></div><span class="switch"><input type="checkbox" data-ns="tg_mute_groups" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Honour silent messages</div><div class="o-s">Messages sent silently don't alert</div></div><span class="switch"><input type="checkbox" data-ns="tg_mute_silent" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Important people only</div><div class="o-s">Only priority contacts break through</div></div><span class="switch"><input type="checkbox" data-ns="telegram_notify_only_important" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Speak alerts aloud</div><div class="o-s">Jarvis announces unmuted messages</div></div><span class="switch"><input type="checkbox" data-ns="tg_speak_alerts" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Hide muted chats</div><div class="o-s">Remove muted chats from HUD lists</div></div><span class="switch"><input type="checkbox" data-ns="hide_muted_chats" /><span class="slider"></span></span></div>
+          </div>
+          <div class="glass col">
+            <div class="sec-title">Quiet Hours</div>
+            <div class="opt-row"><div><div class="o-t">Enable quiet hours</div><div class="o-s">Automatic nightly Do Not Disturb</div></div><span class="switch"><input type="checkbox" data-ns="quiet_hours_enabled" /><span class="slider"></span></span></div>
+            <div class="row">
+              <label class="tiny muted-txt grow">From <select id="nsQhStart" class="inp" data-ns-num="quiet_hours_start"></select></label>
+              <label class="tiny muted-txt grow">Until <select id="nsQhEnd" class="inp" data-ns-num="quiet_hours_end"></select></label>
+            </div>
+          </div>
+          <div class="glass col">
+            <div class="row"><div class="sec-title grow">Recent Alerts</div><button class="btn" style="height:26px;" onclick="ccClearNotifications()">Clear</button></div>
+            <div class="tiny muted-txt"><b id="nsSuppressed" style="color:#FCA5A5;">0</b> alerts blocked by mute rules this session</div>
+            <div id="nsRecent" class="col" style="gap:6px;"></div>
+          </div>
+        </div>
+
+        <div class="glass col" style="min-height:0;">
+          <div class="row" style="flex-wrap:wrap;">
+            <div class="sec-title grow">Mute Manager <span class="sub">per-chat control · syncs with HUD instantly</span></div>
+            <div class="seg" id="mmFilter" role="tablist" aria-label="Filter chats">
+              <button data-f="all" class="active">All<span class="cnt" id="mmCntAll"></span></button>
+              <button data-f="unread">Unread<span class="cnt" id="mmCntUnread"></span></button>
+              <button data-f="important">Important<span class="cnt" id="mmCntImp"></span></button>
+              <button data-f="muted">Muted<span class="cnt" id="mmCntMuted"></span></button>
+            </div>
+          </div>
+          <div class="row">
+            <input id="mmSearch" class="inp grow" placeholder="Search chats, groups, channels…" aria-label="Search chats" oninput="renderMuteManager()" />
+            <button class="btn" onclick="ccBulkMute(true)" title="Mute every chat in the current filter">🔕 Mute shown</button>
+            <button class="btn" onclick="ccBulkMute(false)" title="Unmute every chat in the current filter">🔔 Unmute shown</button>
+          </div>
+          <div id="mmList" class="col" style="gap:6px;overflow-y:auto;flex:1;min-height:0;"></div>
+          <div class="divider"></div>
+          <div class="sec-title">Muted by name / id <span class="sub">people &amp; chats Jarvis will never announce</span></div>
+          <div id="mmMutedIds" class="row" style="flex-wrap:wrap;gap:6px;"></div>
+        </div>
+      </div>
+
+      <!-- ============ v19.7 EXPRESSION STUDIO ============ -->
+      <div id="view_expr" class="tab-pane hidden ws-grid expr-layout" style="grid-template-columns:minmax(0,1fr) 330px;">
+        <div class="glass col">
+          <div class="row"><div class="sec-title grow">17 Living Expressions <span class="sub">click to show on the HUD</span></div>
+            <label class="tiny muted-txt row">Hold for
+              <select id="exprDuration" class="inp" style="width:110px;height:28px;padding:2px 8px;">
+                <option value="8">8 seconds</option><option value="25" selected>25 seconds</option><option value="120">2 minutes</option><option value="600">10 minutes</option><option value="3600">1 hour</option>
+              </select>
+            </label>
+          </div>
+          <div id="exprGrid" class="expr-grid"></div>
+        </div>
+        <div class="col" style="gap:12px;">
+          <div class="glass col" style="align-items:center;">
+            <canvas id="exprPreview" width="440" height="440" style="width:220px;height:220px;" aria-hidden="true"></canvas>
+            <div id="exprPreviewLbl" style="font-size:15px;font-weight:900;color:#FFF;">Calm Standby</div>
+            <div id="exprPreviewDesc" class="tiny muted-txt" style="text-align:center;line-height:1.5;">Attentive visor with smooth gaze tracking.</div>
+            <div class="row"><button class="btn" onclick="ccPokeExpression('dizzy')">🌀 Poke</button><button class="btn" onclick="ccPokeExpression(CC.options.default_expression||'neutral', 1)">Reset</button></div>
+          </div>
+          <div class="glass col">
+            <div class="sec-title">Behaviour</div>
+            <div class="opt-row"><div><div class="o-t">Auto expressions</div><div class="o-s">Face follows the mood of each reply</div></div><span class="switch"><input type="checkbox" id="exAuto" onchange="ccSaveExprOpts()" /><span class="slider"></span></span></div>
+            <div class="opt-row"><div><div class="o-t">Eye tracking</div><div class="o-s">Visor follows your cursor</div></div><span class="switch"><input type="checkbox" id="exEyes" onchange="ccSaveExprOpts()" /><span class="slider"></span></span></div>
+            <label class="tiny muted-txt" for="exDefault">Resting expression</label>
+            <select id="exDefault" class="inp" onchange="ccSaveExprOpts()"></select>
+            <div class="tiny muted-txt" style="line-height:1.5;">Voice works too: “Jarvis, look happy”, “wink at me”, “put on your sunglasses”.</div>
+            <button class="btn" onclick="switchTab('ui')">🎭 Change avatar skin →</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ v19.7 NOTES & SMART REMINDERS ============ -->
+      <div id="view_notes" class="tab-pane hidden ws-grid notes-layout" style="grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);">
+        <div class="glass col">
+          <div class="row"><div class="sec-title grow">Quick Notes <span class="sub" id="notesCount"></span></div>
+            <input id="noteSearch" class="inp" style="width:220px;height:30px;" placeholder="Search notes or #tag…" aria-label="Search notes" oninput="ccDebouncedNotes()" />
+          </div>
+          <div class="col" style="gap:6px;padding:10px;border-radius:13px;background:var(--surface-1);border:1px solid var(--hairline);">
+            <input id="noteTitleInp" class="inp" placeholder="Title (optional)" aria-label="Note title" />
+            <textarea id="noteBodyInp" class="inp" rows="3" placeholder="Write a note… (Ctrl+Enter to save)" aria-label="Note content" onkeydown="if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)) ccAddNote()"></textarea>
+            <div class="row">
+              <input id="noteTagsInp" class="inp grow" placeholder="tags, comma separated" aria-label="Note tags" />
+              <div class="swatches" id="noteSwatches"></div>
+              <label class="row tiny muted-txt"><span class="switch"><input type="checkbox" id="notePinChk" /><span class="slider"></span></span>Pin</label>
+              <button class="btn btn-primary" onclick="ccAddNote()">Save note</button>
+            </div>
+          </div>
+          <div id="notesGrid" class="note-grid"></div>
+        </div>
+        <div class="glass col">
+          <div class="sec-title">Smart Reminders <span class="sub" id="remCount"></span></div>
+          <div class="col" style="gap:6px;padding:10px;border-radius:13px;background:var(--surface-1);border:1px solid var(--hairline);">
+            <input id="remTextInp" class="inp" placeholder="Remind me to…" aria-label="Reminder text" onkeydown="if(event.key==='Enter') ccAddReminder()" />
+            <div class="row">
+              <div class="seg" id="remWhenSeg">
+                <button data-m="5">5m</button><button data-m="15" class="active">15m</button><button data-m="30">30m</button><button data-m="60">1h</button><button data-m="240">4h</button><button data-m="at">At…</button>
+              </div>
+              <input id="remTimeInp" type="time" class="inp hidden" style="width:110px;height:30px;" aria-label="Reminder time" />
+            </div>
+            <div class="row">
+              <select id="remPriority" class="inp" style="width:130px;height:30px;padding:2px 8px;" aria-label="Priority"><option value="low">Low priority</option><option value="normal" selected>Normal</option><option value="high">High priority</option></select>
+              <span class="grow"></span>
+              <button class="btn btn-primary" onclick="ccAddReminder()">Add reminder</button>
+            </div>
+          </div>
+          <div class="row"><span class="tiny muted-txt grow">Jarvis announces reminders out loud when they're due (silenced by DND).</span>
+            <label class="row tiny muted-txt"><span class="switch"><input type="checkbox" id="remShowDone" onchange="ccLoadReminders()" /><span class="slider"></span></span>Done</label></div>
+          <div id="remList" class="col" style="gap:6px;overflow-y:auto;"></div>
+        </div>
+      </div>
+
+      <!-- ============ v19.7 OPTIONS & PREFERENCES ============ -->
+      <div id="view_options" class="tab-pane hidden ws-grid opts-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;">
+        <div class="glass col">
+          <div class="sec-title">Theme</div>
+          <div id="themeGrid" class="theme-grid"></div>
+          <div class="opt-row"><div><div class="o-t">Custom accent</div><div class="o-s">Overrides the preset colour</div></div><input id="opAccent" type="color" value="#00F0FF" style="width:44px;height:26px;background:transparent;border:none;cursor:pointer;" onchange="ccSetTheme('custom', this.value)" aria-label="Custom accent colour" /></div>
+          <div><div class="row tiny muted-txt"><span class="grow">Interface scale</span><span id="opScaleLbl" class="mono">100%</span></div><input id="opScale" type="range" min="0.85" max="1.25" step="0.05" value="1" oninput="ccApplyScale(this.value)" onchange="ccSaveUi({fontScale:Number(this.value)})" aria-label="Interface scale" /></div>
+          <div class="opt-row"><div><div class="o-t">Reduced motion</div><div class="o-s">Calmer animations everywhere</div></div><span class="switch"><input type="checkbox" id="opMotion" onchange="ccSaveUi({reducedMotion:this.checked})" /><span class="slider"></span></span></div>
+          <div class="opt-row"><div><div class="o-t">High contrast</div><div class="o-s">Stronger borders &amp; text</div></div><span class="switch"><input type="checkbox" id="opContrast" onchange="ccSaveUi({highContrast:this.checked})" /><span class="slider"></span></span></div>
+          <div class="opt-row"><div><div class="o-t">Floating music notes</div><div class="o-s">Particles around the HUD while music plays</div></div><span class="switch"><input type="checkbox" id="opNotes" onchange="ccSaveUi({floatingNotes:this.checked})" /><span class="slider"></span></span></div>
+        </div>
+
+        <div class="glass col">
+          <div class="sec-title">Personality</div>
+          <label class="tiny muted-txt" for="opAddress">How Jarvis addresses you</label>
+          <div class="row"><select id="opAddress" class="inp grow" data-opt="persona_address"><option value="sir">Sir</option><option value="ma'am">Ma'am</option><option value="boss">Boss</option><option value="chief">Chief</option><option value="friend">Friend</option></select></div>
+          <label class="tiny muted-txt">Reply length</label>
+          <div class="seg" id="opVerbosity" data-opt-seg="response_verbosity"><button data-v="brief">Brief</button><button data-v="balanced">Balanced</button><button data-v="detailed">Detailed</button></div>
+          <div class="opt-row"><div><div class="o-t">Speak chat replies</div><div class="o-s">Typed messages get spoken answers</div></div><span class="switch"><input type="checkbox" data-opt="auto_speak_chat" /><span class="slider"></span></span></div>
+          <div class="opt-row"><div><div class="o-t">Auto hand-off to specialist bots</div><div class="o-s">Coding / research tasks go to ATLAS, ORACLE…</div></div><span class="switch"><input type="checkbox" data-opt="auto_handoff_bots" /><span class="slider"></span></span></div>
+          <label class="tiny muted-txt" for="opFocusAuto">Default focus session (minutes)</label>
+          <input id="opFocusAuto" type="number" min="5" max="180" step="5" class="inp" data-opt-num="focus_autostart_minutes" />
+        </div>
+
+        <div class="glass col">
+          <div class="sec-title">AI Brain</div>
+          <label class="tiny muted-txt" for="opProvider">Preferred provider</label>
+          <select id="opProvider" class="inp" data-opt="preferred_provider"><option value="smart">Auto cascade (fastest available)</option><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option><option value="nvidia_nim">NVIDIA NIM</option><option value="ollama">Local Ollama</option></select>
+          <div class="opt-row"><div><div class="o-t">Prefer local model</div><div class="o-s">Use Ollama first for privacy</div></div><span class="switch"><input type="checkbox" data-opt="ai_prefer_local" /><span class="slider"></span></span></div>
+          <label class="tiny muted-txt" for="opOllama">Ollama model</label>
+          <input id="opOllama" class="inp" data-opt="ollama_model" placeholder="qwen2.5:7b" />
+          <label class="tiny muted-txt" for="opOpenrouter">OpenRouter model</label>
+          <input id="opOpenrouter" class="inp" data-opt="openrouter_model" placeholder="deepseek/deepseek-chat" />
+          <button class="btn" onclick="switchTab('vault')">🔐 Manage API keys →</button>
+        </div>
+
+        <div class="glass col">
+          <div class="sec-title">Backup &amp; Shortcuts</div>
+          <div class="row">
+            <button class="btn grow" onclick="ccExportSettings()">⬇ Export settings</button>
+            <label class="btn grow" style="cursor:pointer;">⬆ Import settings<input type="file" accept="application/json" class="hidden" onchange="ccImportSettings(this)" /></label>
+          </div>
+          <button class="btn" onclick="ccResetOptions()">↺ Restore recommended defaults</button>
+          <div class="divider"></div>
+          <div class="col tiny muted-txt" style="gap:5px;">
+            <div class="row"><kbd>Ctrl K</kbd><span>Command palette</span></div>
+            <div class="row"><kbd>F9</kbd><span>Push-to-Talk</span></div>
+            <div class="row"><kbd>F8</kbd><span>Hands-Free conversation</span></div>
+            <div class="row"><kbd>Esc</kbd><span>Stop Jarvis speaking / close dialogs</span></div>
+            <div class="row"><kbd>Alt J</kbd><span>Open this Control Center</span></div>
+            <div class="row"><kbd>Ctrl Alt M</kbd><span>Move HUD to next display</span></div>
+            <div class="row"><kbd>Ctrl 1…9</kbd><span>Jump between workspaces</span></div>
+          </div>
+          <div class="row"><span class="grow"></span><button class="btn btn-primary" onclick="ccSaveOptionsForm()">Save preferences</button></div>
+        </div>
+      </div>
+
 
       <!-- TAB 1: 6 SHORT-NAMED MASTER BOTS & LIVE STREAMING CHAT -->
-      <div id="view_bots" class="tab-pane" style="display:grid;grid-template-columns:335px 1fr;gap:14px;height:calc(100vh - 82px);">
+      <div id="view_bots" class="tab-pane hidden" style="display:grid;grid-template-columns:335px 1fr;gap:14px;height:calc(100vh - 120px);">
         <div class="card" style="display:flex;flex-direction:column;gap:8px;overflow-y:auto;">
           <div class="mono" style="font-size:11px;font-weight:800;color:var(--accent-hex);">6 SPECIALIST BOTS (CLICK TO LINK)</div>
           <div id="botSelectorList" style="display:flex;flex-direction:column;gap:8px;"></div>
@@ -16719,7 +19677,7 @@ connectVoiceServerWS();
       </div>
 
       <!-- TAB 2: UPGRADED FOCUS SHIELD & POMODORO STUDY STUDIO -->
-      <div id="view_focus" class="tab-pane hidden" style="display:grid;grid-template-columns:430px 1fr;gap:14px;height:calc(100vh - 82px);">
+      <div id="view_focus" class="tab-pane hidden" style="display:grid;grid-template-columns:430px 1fr;gap:14px;height:calc(100vh - 120px);">
         <div class="card" style="display:flex;flex-direction:column;gap:11px;overflow-y:auto;">
           <div class="mono" style="font-size:12px;font-weight:800;color:#10B981;">FOCUS SHIELD // 400ms ALL-WINDOW BLOCKER</div>
           <p style="font-size:11px;color:#94A3B8;line-height:1.45;">
@@ -16865,7 +19823,7 @@ connectVoiceServerWS();
       </div>
 
       <!-- TAB 5: TRUE SPLIT-PANE TELEGRAM MESSENGER (ALL CHATS + FULL HISTORY + DIRECT SEND) -->
-      <div id="view_apps" class="tab-pane hidden" style="display:flex;flex-direction:column;gap:12px;height:calc(100vh - 82px);">
+      <div id="view_apps" class="tab-pane hidden" style="display:flex;flex-direction:column;gap:12px;height:calc(100vh - 120px);">
         <div class="card" style="padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
           <div style="display:flex;align-items:center;gap:10px;">
             <span id="tgAuthDot" style="width:10px;height:10px;border-radius:50%;background:#10B981;box-shadow:0 0 10px #10B981;"></span>
@@ -16887,6 +19845,12 @@ connectVoiceServerWS();
           <!-- Left: All Personal & Group Chats -->
           <div class="card" style="padding:12px;display:flex;flex-direction:column;gap:8px;overflow:hidden;">
             <img id="appTgQrImg" class="hidden" alt="Telegram QR" style="width:150px;height:150px;border-radius:12px;background:#FFF;align-self:center;" />
+            <div class="seg tg-filter" id="tgFilterSeg" role="tablist" aria-label="Filter chats">
+              <button data-f="all" class="active" onclick="ccTgFilter('all')">All<span class="cnt" id="tgCnt_all"></span></button>
+              <button data-f="unread" onclick="ccTgFilter('unread')">Unread<span class="cnt" id="tgCnt_unread"></span></button>
+              <button data-f="important" onclick="ccTgFilter('important')">Important<span class="cnt" id="tgCnt_important"></span></button>
+              <button data-f="muted" onclick="ccTgFilter('muted')">Muted<span class="cnt" id="tgCnt_muted"></span></button>
+            </div>
             <input id="appTgSearch" aria-label="Search all chats" class="inp" placeholder="Search all chats (Enter = search Telegram)..." oninput="renderAppTelegramUI()" onkeydown="if(event.key==='Enter'){event.preventDefault();tgServerSearch();}" />
             <div id="appTgChatList" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:4px;"></div>
             <div id="appTgEmptyState" class="mono" style="font-size:10.5px;color:#64748B;line-height:1.5;">No chats yet. Use QR Login (fastest) or Send Code, then every DM and group appears here.</div>
@@ -16899,7 +19863,10 @@ connectVoiceServerWS();
                 <div id="appTgActiveName" style="font-size:15px;font-weight:900;color:#FFF;">Shayan Gaga</div>
                 <div id="appTgActiveType" class="mono" style="font-size:10px;color:#38BDF8;">Personal DM &bull; Two-Way Messaging Active</div>
               </div>
-              <button class="btn btn-primary" onclick="jarvisAutoReplyApp()">Let Jarvis Read &amp; Reply</button>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <button id="tgActiveMuteBtn" class="btn bell" style="width:auto;padding:0 12px;height:34px;font-size:11.5px;" onclick="ccToggleActiveThreadMute()" title="Mute / unmute notifications from this chat">🔔 Alerts on</button>
+                <button class="btn btn-primary" onclick="jarvisAutoReplyApp()">Let Jarvis Read &amp; Reply</button>
+              </div>
             </div>
 
             <div style="display:flex;justify-content:center;padding-top:6px;">
@@ -16943,7 +19910,7 @@ connectVoiceServerWS();
       </div>
 
       <!-- TAB 7: 3D IRON MAN MEMORY GRAPH (WITH CRISP HTML LABELS & 3D NODE DRAGGING) -->
-      <div id="view_memory" class="tab-pane hidden" style="display:grid;grid-template-columns:310px 1fr;gap:14px;height:calc(100vh - 82px);">
+      <div id="view_memory" class="tab-pane hidden" style="display:grid;grid-template-columns:310px 1fr;gap:14px;height:calc(100vh - 120px);">
         <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
           <div>
             <div class="mono" style="font-size:12px;font-weight:800;color:var(--accent-hex);">3D HOLOGRAPHIC CORE MEMORY</div>
@@ -17027,6 +19994,18 @@ connectVoiceServerWS();
     <span id="opsStatusLbl" class="mono" style="font-size:10px;color:#64748B;"></span>
   </div>
   <div id="doctorPanelBody" class="mono" style="flex:1;overflow-y:auto;padding:14px 16px;font-size:11px;line-height:1.55;color:#CBD5E1;">Running checks...</div>
+</div>
+
+
+<!-- v19.7 overlays: aurora backdrop, toasts, command palette -->
+<div class="aurora" aria-hidden="true"></div>
+<div id="toastStack" class="toast-stack" role="status" aria-live="polite" aria-atomic="false"></div>
+<div id="paletteBackdrop" class="palette-backdrop hidden" role="dialog" aria-modal="true" aria-label="Command palette" onclick="if(event.target===this) closePalette()">
+  <div class="palette">
+    <input id="paletteInp" placeholder="Type a command, a workspace, or ask Jarvis anything…" aria-label="Command search" autocomplete="off" spellcheck="false" />
+    <div id="paletteList" class="p-list" role="listbox" aria-label="Commands"></div>
+    <div class="p-foot"><span><kbd>↑</kbd> <kbd>↓</kbd> navigate</span><span><kbd>Enter</kbd> run</span><span><kbd>Esc</kbd> close</span><span style="margin-left:auto;">No match? Enter sends it to Jarvis.</span></div>
+  </div>
 </div>
 
 <script>
@@ -17113,10 +20092,16 @@ let tgPollTimer = null;
 function winAct(a) { ipcRenderer.send('control-window-act', a); }
 
 function switchTab(tab) {
-  ['bots', 'focus', 'workflow', 'ui', 'apps', 'image', 'memory', 'vault'].forEach(t => {
-    document.getElementById('view_' + t).classList.toggle('hidden', t !== tab);
-    document.getElementById('nav_' + t).classList.toggle('active', t === tab);
+  const CC_ALL_TABS = ['dash', 'voice', 'notify', 'expr', 'notes', 'options', 'bots', 'focus', 'workflow', 'ui', 'apps', 'image', 'memory', 'vault'];
+  if (!CC_ALL_TABS.includes(tab)) tab = 'dash';
+  CC_ALL_TABS.forEach(t => {
+    const v = document.getElementById('view_' + t), n = document.getElementById('nav_' + t);
+    if (v) v.classList.toggle('hidden', t !== tab);
+    if (n) { n.classList.toggle('active', t === tab); n.setAttribute('aria-current', t === tab ? 'page' : 'false'); }
   });
+  const mainEl = document.getElementById('ccMain'); if (mainEl) mainEl.scrollTop = 0;
+  try { localStorage.setItem('jarvis-cc-tab', tab); } catch {}
+  if (typeof ccOnTabShown === 'function') ccOnTabShown(tab);
   if (tab === 'memory') initOrRefresh3DMemory();
   if (tab === 'apps') refreshTelegramInbox();
   if (tab === 'ui') buildSkinGallery();
@@ -17149,7 +20134,7 @@ function renderBotSelector() {
   });
 }
 
-function selectBot(tid) {
+function selectBot(tid, silent) {
   activeBotId = tid;
   const b = botsSpec[tid]; if (!b) return;
   const skinMap = { coding: 'dj', idea: 'crown', image: 'wizard', finance: 'tophat', research: 'detective', study: 'halo' };
@@ -17160,6 +20145,9 @@ function selectBot(tid) {
   document.getElementById('activeBotHeaderSvg').innerHTML = getSentinelSkinSVG(skinMap[tid] || 'stark_mk85', b.color, 50);
   renderBotChatHistory();
   updateBotProgressBar();
+  // Opening the Control Center must NOT silently hijack Jarvis's persona
+  // (that routed normal voice/chat to ATLAS). Only switch on explicit clicks.
+  if (silent) return;
   fetch('http://127.0.0.1:17780/api/switch_persona', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ persona: tid })
@@ -17167,7 +20155,7 @@ function selectBot(tid) {
 }
 
 renderBotSelector();
-selectBot('coding');
+selectBot('coding', true);
 
 async function initTeamBots() {
   try {
@@ -18246,6 +21234,10 @@ async function refreshTelegramInbox() {
 }
 
 function renderAppTelegramUI() {
+  try { renderAppTelegramUICore(); } finally { try { ccDecorateTelegramUI(); } catch {} }
+}
+
+function renderAppTelegramUICore() {
   const listEl = document.getElementById('appTgChatList');
   const msgBox = document.getElementById('appTgMessagesBox');
   if (!listEl || !msgBox) return;
@@ -18253,7 +21245,9 @@ function renderAppTelegramUI() {
   if (emptyEl) emptyEl.classList.toggle('hidden', Boolean(appTgThreads.length));
 
   const q = (document.getElementById('appTgSearch')?.value || '').toLowerCase();
+  const tgF = window.__ccTgFilter || 'all';
   const filtered = appTgThreads.filter(t => {
+    if (tgF !== 'all' && !ccThreadMatches(t, tgF)) return false;
     if (!q) return true;
     const msgs = t.messages || [];
     const last = msgs.length ? (msgs[msgs.length - 1].text || '') : (t.lastText || '');
@@ -18265,7 +21259,7 @@ function renderAppTelegramUI() {
     const initials = esc((t.name || 'T').slice(0, 1).toUpperCase());
     const msgs = t.messages || [];
     const preview = t.lastText || (msgs.length ? msgs[msgs.length - 1].text : '');
-    return `<div class="tg-row ${isSel ? 'active' : ''}" onclick="selectAppTgThread('${esc(String(t.id))}')">
+    return `<div class="tg-row ${isSel ? 'active' : ''}${t.muted ? ' is-muted' : ''}" onclick="selectAppTgThread('${esc(String(t.id))}')">
       <div style="width:38px;height:38px;border-radius:50%;background:${esc(t.avatarColor || '#38BDF8')};display:flex;align-items:center;justify-content:center;font-weight:900;color:#FFF;flex-shrink:0;">${initials}</div>
       <div style="flex:1;min-width:0;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
@@ -18274,9 +21268,10 @@ function renderAppTelegramUI() {
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:2px;gap:6px;">
           <span style="font-size:11px;color:#94A3B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" dir="auto">${esc(preview)}</span>
-          ${t.unread ? `<span class="mono" style="font-size:9.5px;background:#38BDF8;color:#020617;font-weight:900;padding:1px 6px;border-radius:99px;flex-shrink:0;">${t.unread}</span>` : ''}
+          ${t.unread ? `<span class="mono" style="font-size:9.5px;background:${t.muted ? '#475569' : '#38BDF8'};color:#020617;font-weight:900;padding:1px 6px;border-radius:99px;flex-shrink:0;">${t.unread}</span>` : ''}
         </div>
       </div>
+      <button class="bell ${t.muted ? 'muted' : ''}" title="${t.muted ? 'Unmute notifications' : 'Mute notifications'}" aria-label="${t.muted ? 'Unmute' : 'Mute'} ${esc(t.name)}" onclick="event.stopPropagation();ccSetMute('${esc(String(t.id))}', ${!t.muted})">${t.muted ? '🔕' : '🔔'}</button>
     </div>`;
   }).join('');
 
@@ -18525,9 +21520,10 @@ function connectControlWebSocket() {
           const curLen = (botHistories[activeBotId] || []).length;
           if (curLen !== lastHistLen) { lastHistLen = curLen; renderBotChatHistory(); }
         }
+        if (typeof ccOnState === 'function') ccOnState(st);
       } catch {}
     };
-    ws.onclose = () => setTimeout(connectControlWebSocket, 1500);
+    ws.onclose = () => { try { CC.wsLive = false; } catch {} setTimeout(connectControlWebSocket, 1500); };
   } catch {}
 }
 connectControlWebSocket();
@@ -18927,6 +21923,1244 @@ async function saveVaultConfig() {
   });
   alert('Saved Hybrid AI Vault!');
 }
+
+// =====================================================================
+// v19.7 MASTER CONTROL CENTER — live status, voice hub, mute manager,
+// expression studio, notes/reminders, options, command palette, toasts.
+// Pure browser code: no Node APIs (no Buffer / require) in the renderer.
+// =====================================================================
+const CC_API = 'http://127.0.0.1:17780';
+const CC = {
+  online: null, wsLive: false, lastWsAt: 0, serverSig: '', mmShown: [],
+  state: {}, telemetry: null, options: {}, voice: null, ui: {},
+  expressions: [], notes: [], reminders: [], notif: null,
+  chat: [], chatSig: '', pending: false,
+  mmFilter: 'all', remWhen: '15', noteColor: '#00F0FF',
+  mic: { stream: null, ctx: null, proc: null, ready: false, rms: 0 },
+  ptt: { rec: false, chunks: [], startedAt: 0, path: 'auto' },
+  test: { active: false, chunks: [] },
+  conversationMode: false, dnd: false
+};
+
+const CC_THEMES = {
+  stark_cyan:     { name: 'Stark Cyan',     accent: '#00F0FF', a2: '#A855F7' },
+  arc_gold:       { name: 'Arc Gold',       accent: '#FACC15', a2: '#F97316' },
+  crimson_mk:     { name: 'Crimson Mk',     accent: '#F43F5E', a2: '#FB923C' },
+  emerald_matrix: { name: 'Emerald Matrix', accent: '#10B981', a2: '#22D3EE' },
+  royal_nebula:   { name: 'Royal Nebula',   accent: '#A855F7', a2: '#EC4899' },
+  minimal_frost:  { name: 'Minimal Frost',  accent: '#E2E8F0', a2: '#94A3B8' },
+  ocean_deep:     { name: 'Ocean Deep',     accent: '#38BDF8', a2: '#6366F1' },
+  sunset_ember:   { name: 'Sunset Ember',   accent: '#FB923C', a2: '#F43F5E' },
+  sakura_neon:    { name: 'Sakura Neon',    accent: '#F472B6', a2: '#A78BFA' }
+};
+
+const CC_EXPRESSIONS_FALLBACK = [
+  { id: 'neutral', label: 'Calm Standby', icon: '◉', color: '#00F0FF', description: 'Attentive visor with smooth gaze tracking.' },
+  { id: 'happy', label: 'Cheerful', icon: '◠', color: '#38BDF8', description: 'Warm curved eyes with an upbeat smile.' },
+  { id: 'excited', label: 'Excited', icon: '✦', color: '#FACC15', description: 'Sparkling star eyes and a big grin.' },
+  { id: 'thinking', label: 'Thinking', icon: '◌', color: '#A855F7', description: 'Glancing up while thought dots orbit.' },
+  { id: 'listening', label: 'Listening', icon: '◎', color: '#10B981', description: 'Wide eyes with pulsing sound rings.' },
+  { id: 'speaking', label: 'Speaking', icon: '≋', color: '#00F0FF', description: 'Animated voice bars as Jarvis talks.' },
+  { id: 'focused', label: 'Focused', icon: '⌖', color: '#10B981', description: 'Narrow determined visor slits.' },
+  { id: 'love', label: 'Love', icon: '♥', color: '#EC4899', description: 'Glowing heart eyes.' },
+  { id: 'wink', label: 'Wink', icon: '😉', color: '#22D3EE', description: 'A playful one-eyed wink.' },
+  { id: 'surprised', label: 'Surprised', icon: '!', color: '#F59E0B', description: 'Big round eyes and an O mouth.' },
+  { id: 'sleepy', label: 'Sleepy', icon: '☾', color: '#818CF8', description: 'Drooping eyes with floating Zs.' },
+  { id: 'angry', label: 'Alert', icon: '⚡', color: '#EF4444', description: 'Sharp slanted eyes — red alert.' },
+  { id: 'sad', label: 'Sorry', icon: '◡', color: '#60A5FA', description: 'Apologetic eyes with a single tear.' },
+  { id: 'cool', label: 'Shades', icon: '🕶', color: '#06B6D4', description: 'Sunglasses on. Deal with it.' },
+  { id: 'confused', label: 'Puzzled', icon: '?', color: '#FBBF24', description: 'Mismatched eyes and a wavy mouth.' },
+  { id: 'celebrating', label: 'Victory', icon: '★', color: '#34D399', description: 'Joyful eyes with confetti.' },
+  { id: 'dizzy', label: 'Dizzy', icon: '🌀', color: '#C084FC', description: 'Spiral eyes after a poke.' }
+];
+
+// ------------------------------------------------------------- helpers
+function ccEsc(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function $id(id) { return document.getElementById(id); }
+async function ccApi(path, body, opts) {
+  const o = opts || {};
+  const init = { method: o.method || (body !== undefined ? 'POST' : 'GET'), headers: {} };
+  if (body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), o.timeout || 20000) : null;
+  if (ctrl) init.signal = ctrl.signal;
+  try {
+    const res = await fetch(CC_API + path, init);
+    let data = null;
+    try { data = await res.json(); } catch { data = null; }
+    if (!res.ok) {
+      const msg = (data && (data.message || data.error)) || ('HTTP ' + res.status);
+      const err = new Error(msg); err.status = res.status; err.data = data; throw err;
+    }
+    ccSetOnline(true);
+    return data || {};
+  } catch (e) {
+    if (e && (e.name === 'AbortError' || e instanceof TypeError)) ccSetOnline(false);
+    throw e;
+  } finally { if (timer) clearTimeout(timer); }
+}
+function hexToRgb(hex) {
+  const c = String(hex || '#00F0FF').replace('#', '');
+  const full = c.length === 3 ? c.split('').map(x => x + x).join('') : c.padEnd(6, '0');
+  return [parseInt(full.slice(0, 2), 16) || 0, parseInt(full.slice(2, 4), 16) || 0, parseInt(full.slice(4, 6), 16) || 0];
+}
+function hexA(hex, a) { const [r, g, b] = hexToRgb(hex); return `rgba(${r},${g},${b},${a})`; }
+function fmtAgo(ms) {
+  if (!ms) return '';
+  const d = Math.round((Date.now() - ms) / 1000);
+  if (d < 45) return 'just now';
+  if (d < 3600) return Math.round(d / 60) + 'm ago';
+  if (d < 86400) return Math.round(d / 3600) + 'h ago';
+  return Math.round(d / 86400) + 'd ago';
+}
+function fmtIn(ms) {
+  const d = Math.round((ms - Date.now()) / 1000);
+  if (d <= 0) return 'due now';
+  if (d < 60) return 'in ' + d + 's';
+  if (d < 3600) return 'in ' + Math.round(d / 60) + 'm';
+  if (d < 86400) return 'in ' + Math.floor(d / 3600) + 'h ' + Math.round((d % 3600) / 60) + 'm';
+  return 'in ' + Math.round(d / 86400) + 'd';
+}
+function fmtUptime(s) {
+  s = Number(s) || 0;
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+}
+function exprMeta(id) {
+  const list = CC.expressions.length ? CC.expressions : CC_EXPRESSIONS_FALLBACK;
+  return list.find(e => e.id === id) || CC_EXPRESSIONS_FALLBACK.find(e => e.id === id) || CC_EXPRESSIONS_FALLBACK[0];
+}
+function reduceMotion() {
+  return document.body.classList.contains('reduce-motion') ||
+    (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+// ------------------------------------------------------------- toasts
+function toast(msg, kind, ms) {
+  const stack = $id('toastStack'); if (!stack) return;
+  const k = kind || 'info';
+  const icons = { info: 'ℹ️', ok: '✅', err: '⚠️', warn: '🔕' };
+  const el = document.createElement('div');
+  el.className = 'toast ' + k;
+  el.innerHTML = `<span class="t-ico">${icons[k] || 'ℹ️'}</span><span class="t-body">${ccEsc(msg)}</span>`;
+  el.onclick = () => dismiss();
+  stack.appendChild(el);
+  while (stack.children.length > 4) stack.removeChild(stack.firstChild);
+  let gone = false;
+  function dismiss() { if (gone) return; gone = true; el.classList.add('out'); setTimeout(() => el.remove(), 230); }
+  setTimeout(dismiss, ms || (k === 'err' ? 5200 : 3200));
+}
+// Replace blocking alert() in legacy panels with a toast.
+window.alert = (m) => toast(String(m || ''), /fail|error|could not/i.test(String(m)) ? 'err' : 'ok');
+
+// ------------------------------------------------------------- theme
+function ccApplyTheme(presetId, customHex) {
+  const preset = CC_THEMES[presetId] || null;
+  const hex = customHex || (preset ? preset.accent : '#00F0FF');
+  const [r, g, b] = hexToRgb(hex);
+  const root = document.documentElement;
+  root.style.setProperty('--accent-hex', hex);
+  root.style.setProperty('--accent', hex);
+  root.style.setProperty('--accent-rgb', `${r}, ${g}, ${b}`);
+  root.style.setProperty('--glass-border', `rgba(${r}, ${g}, ${b}, 0.28)`);
+  if (preset) root.style.setProperty('--accent2', preset.a2);
+  document.querySelectorAll('.theme-tile').forEach(t => t.classList.toggle('active', t.dataset.theme === presetId));
+  const picker = $id('opAccent'); if (picker) picker.value = hex;
+}
+function ccSetTheme(presetId, hex) {
+  const accent = hex || (CC_THEMES[presetId] || CC_THEMES.stark_cyan).accent;
+  ccApplyTheme(presetId, accent);
+  ccSaveUi({ themePreset: presetId, customAccentHex: accent, eyeColor: accent }, true);
+  toast('Theme applied: ' + ((CC_THEMES[presetId] || {}).name || 'Custom ' + accent), 'ok', 1800);
+}
+function buildThemeGrid() {
+  const grid = $id('themeGrid'); if (!grid) return;
+  grid.innerHTML = Object.entries(CC_THEMES).map(([id, t]) =>
+    `<button class="theme-tile" data-theme="${id}" onclick="ccSetTheme('${id}')"><span class="tt-sw" style="background:linear-gradient(135deg,${t.accent},${t.a2});"></span><span class="ellipsis">${ccEsc(t.name)}</span></button>`
+  ).join('');
+}
+function ccApplyScale(v) {
+  const n = Math.max(0.85, Math.min(1.25, Number(v) || 1));
+  document.documentElement.style.setProperty('--font-scale', String(n));
+  document.body.style.zoom = String(n);
+  const lbl = $id('opScaleLbl'); if (lbl) lbl.textContent = Math.round(n * 100) + '%';
+}
+function ccApplyUiSettings(s) {
+  if (!s) return;
+  CC.ui = { ...CC.ui, ...s };
+  ccApplyTheme(CC.ui.themePreset || 'stark_cyan', CC.ui.customAccentHex);
+  ccApplyScale(CC.ui.fontScale || 1);
+  document.body.classList.toggle('reduce-motion', Boolean(CC.ui.reducedMotion));
+  document.body.classList.toggle('high-contrast', Boolean(CC.ui.highContrast));
+  const set = (id, v) => { const el = $id(id); if (el) el.checked = Boolean(v); };
+  set('opMotion', CC.ui.reducedMotion); set('opContrast', CC.ui.highContrast);
+  set('opNotes', CC.ui.floatingNotes !== false); set('exEyes', CC.ui.eyeTracking !== false);
+  const sc = $id('opScale'); if (sc) sc.value = CC.ui.fontScale || 1;
+  const sk = $id('miniReactorSkin'); if (sk) sk.textContent = 'skin: ' + (CC.ui.avatarSkin || 'stark_mk85');
+  if (typeof CC.ui.dndMode === 'boolean' && !CC.state.notificationsDnd) ccRenderDnd(CC.ui.dndMode || CC.dnd);
+}
+async function ccSaveUi(patch, silent) {
+  ccApplyUiSettings(patch);
+  try {
+    const next = await ipcRenderer.invoke('save-ui-settings', patch);
+    if (next && typeof next === 'object') CC.ui = { ...CC.ui, ...next };
+    if (!silent) toast('Saved', 'ok', 1200);
+  } catch { if (!silent) toast('Could not save UI settings', 'err'); }
+}
+
+// ------------------------------------------------------------- online / status
+function ccSetOnline(on) {
+  if (CC.online === on) return;
+  CC.online = on;
+  const dot = $id('sbCoreDot'), txt = $id('sbCoreTxt');
+  if (dot) dot.className = 'sb-dot ' + (on ? 'ok' : 'err');
+  if (txt) txt.textContent = on ? 'CORE ONLINE' : 'CORE OFFLINE';
+  if (!on) toast('Jarvis core is unreachable — retrying automatically.', 'err', 4000);
+}
+function ccOnState(st, fromPoll) {
+  if (!st || typeof st !== 'object') return;
+  if (!fromPoll) { CC.wsLive = true; CC.lastWsAt = Date.now(); }
+  ccSetOnline(true);
+  CC.state = { ...CC.state, ...st };
+  if (typeof st.conversationMode === 'boolean') CC.conversationMode = st.conversationMode;
+  if (typeof st.notificationsDnd === 'boolean') CC.dnd = st.notificationsDnd;
+  ccRenderLive();
+  if (Array.isArray(st.chatHistory)) ccAdoptServerHistory(st.chatHistory);
+  if (st.telegramThreads) ccRenderTgBadges();
+}
+function ccRenderLive() {
+  const st = CC.state;
+  const mode = String(st.mode || 'idle');
+  const modeDot = $id('sbModeDot'), modeTxt = $id('sbModeTxt');
+  if (modeTxt) modeTxt.textContent = mode.toUpperCase();
+  if (modeDot) modeDot.className = 'sb-dot ' + (mode === 'idle' ? 'ok' : 'busy');
+  const ex = exprMeta(st.expression || 'neutral');
+  const ei = $id('sbExprIco'), et = $id('sbExprTxt');
+  if (ei) ei.textContent = ex.icon || '◉';
+  if (et) et.textContent = ex.id;
+  const mr = $id('miniReactorExpr'); if (mr) mr.textContent = `${ex.label} · ${mode}`;
+  ccRenderDnd(Boolean(CC.dnd || (st.focus && st.focus.active && st.focus.blockNotifications)));
+  ccRenderHands();
+  const last = $id('dashLastReply'); if (last && st.reply) last.textContent = st.reply;
+  document.querySelectorAll('.expr-card').forEach(c => c.classList.toggle('active', c.dataset.id === (st.expression || 'neutral')));
+}
+function ccRenderDnd(on) {
+  const b = $id('sbDnd'); if (!b) return;
+  b.classList.toggle('warn', on);
+  $id('sbDndIco').textContent = on ? '🔕' : '🔔';
+  $id('sbDndTxt').textContent = on ? 'Silenced' : 'Alerts on';
+  const qa = $id('qaDnd'); if (qa) qa.classList.toggle('on', on);
+  const ns = $id('nsDnd'); if (ns && document.activeElement !== ns) ns.checked = Boolean(CC.dnd);
+}
+function ccRenderHands() {
+  const on = Boolean(CC.conversationMode);
+  const b = $id('sbHands'); if (b) b.classList.toggle('on', on);
+  const t = $id('sbHandsTxt'); if (t) t.textContent = on ? 'Hands-Free ON' : 'Hands-Free';
+  const qa = $id('qaHands'); if (qa) qa.classList.toggle('on', on);
+  const vb = $id('vHandsBtn'); if (vb) { vb.classList.toggle('active', on); vb.textContent = on ? '🗣 Hands-Free ON' : '🗣 Hands-Free'; }
+}
+function ccRenderTgBadges() {
+  const threads = Array.isArray(appTgThreads) ? appTgThreads : [];
+  const unread = threads.filter(t => !t.muted).reduce((a, t) => a + (Number(t.unread) || 0), 0);
+  const nb = $id('navTgBadge'); if (nb) nb.textContent = unread ? String(Math.min(999, unread)) : '';
+  const mutedCount = threads.filter(t => t.muted).length;
+  const mb = $id('navMuteBadge'); if (mb) mb.textContent = mutedCount ? String(mutedCount) : '';
+  if ($id('view_notify') && !$id('view_notify').classList.contains('hidden')) renderMuteManager();
+}
+
+async function ccPollStatus() {
+  if (CC.wsLive && Date.now() - CC.lastWsAt < 6000) return;
+  CC.wsLive = false;
+  try {
+    const d = await ccApi('/api/status', undefined, { timeout: 5000 });
+    if (d && d.state) ccOnState({ ...d.state, focus: d.focus }, true);
+  } catch {}
+}
+
+async function ccPollTelemetry() {
+  try {
+    const t = await ccApi('/api/system/telemetry', undefined, { timeout: 6000 });
+    CC.telemetry = t;
+    const cpu = Number(t.cpuPct) || 0, ram = Number((t.ram || {}).pct) || 0, disk = Number((t.disk || {}).pct) || 0;
+    const setBar = (id, pct) => { const el = $id(id); if (el) { el.style.width = Math.max(0, Math.min(100, pct)) + '%'; el.parentElement.classList.toggle('hot', pct > 85); } };
+    setBar('sbCpuBar', cpu); setBar('sbRamBar', ram); setBar('sbDiskBar', disk);
+    setBar('kCpuBar', cpu); setBar('kRamBar', ram); setBar('kDiskBar', disk);
+    const txt = (id, v) => { const el = $id(id); if (el) el.textContent = v; };
+    txt('sbCpuTxt', Math.round(cpu) + '%'); txt('sbRamTxt', Math.round(ram) + '%'); txt('sbDiskTxt', Math.round(disk) + '%');
+    txt('kCpu', cpu.toFixed(0) + '%'); txt('kProc', (t.processCount || 0) + ' processes');
+    txt('kRam', ram.toFixed(0) + '%'); txt('kRamSub', `${(t.ram || {}).usedGb || 0} / ${(t.ram || {}).totalGb || 0} GB`);
+    txt('kDisk', disk.toFixed(0) + '%'); txt('kDiskSub', `${(t.disk || {}).freeGb || 0} GB free on ${(t.disk || {}).path || '/'}`);
+    txt('kUp', fmtUptime(t.uptimeSec)); txt('kPlat', `${t.platform || ''} · Py ${t.python || ''}${t.battery ? ' · 🔋' + t.battery.percent + '%' : ''}`);
+    const tg = t.telegram || {};
+    txt('kTgUnread', String(tg.unmutedUnread || 0)); txt('kTgMuted', `${tg.mutedUnread || 0} unread in muted chats (silent)`);
+    txt('kSuppressed', String(tg.mutedSuppressed || 0)); txt('nsSuppressed', String(tg.mutedSuppressed || 0));
+  } catch {}
+}
+
+// ------------------------------------------------------------- face renderer
+function ccRoundRect(ctx, x, y, w, h, r) {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y); ctx.arcTo(x + w, y, x + w, y + h, rr); ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr); ctx.arcTo(x, y, x + w, y, rr); ctx.closePath();
+}
+function drawJarvisFace(ctx, S, expr, color, t) {
+  const still = reduceMotion();
+  const tt = still ? 1.3 : t;
+  ctx.clearRect(0, 0, S, S);
+  const cx = S / 2, cy = S / 2, R = S * 0.47;
+  ctx.save();
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  // ambient glow
+  const g = ctx.createRadialGradient(cx, cy, R * 0.25, cx, cy, R);
+  g.addColorStop(0, hexA(color, 0.22)); g.addColorStop(0.7, hexA(color, 0.06)); g.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+  // rotating reactor ring
+  ctx.lineWidth = S * 0.02; ctx.strokeStyle = hexA(color, 0.9); ctx.shadowColor = color; ctx.shadowBlur = S * 0.05;
+  const spin = expr === 'thinking' ? 2.2 : expr === 'excited' || expr === 'celebrating' ? 1.6 : 0.5;
+  for (let i = 0; i < 6; i++) {
+    const a0 = tt * spin + i * Math.PI / 3;
+    ctx.beginPath(); ctx.arc(cx, cy, R * 0.9, a0, a0 + Math.PI / 4.4); ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+  // head
+  const bob = expr === 'excited' || expr === 'celebrating' ? Math.sin(tt * 8) * S * 0.012 : Math.sin(tt * 1.6) * S * 0.004;
+  const hy = cy + bob, hr = R * 0.72;
+  const hg = ctx.createRadialGradient(cx - hr * 0.35, hy - hr * 0.4, hr * 0.1, cx, hy, hr);
+  hg.addColorStop(0, '#273449'); hg.addColorStop(1, '#030712');
+  ctx.fillStyle = hg; ctx.beginPath(); ctx.arc(cx, hy, hr, 0, Math.PI * 2); ctx.fill();
+  ctx.lineWidth = S * 0.012; ctx.strokeStyle = hexA(color, 0.65); ctx.stroke();
+  // visor
+  const vw = hr * 1.5, vh = hr * 0.98, vx = cx - vw / 2, vy = hy - vh / 2;
+  ccRoundRect(ctx, vx, vy, vw, vh, vh * 0.44);
+  ctx.fillStyle = '#01030A'; ctx.fill(); ctx.lineWidth = S * 0.008; ctx.strokeStyle = hexA(color, 0.5); ctx.stroke();
+  ctx.save(); ccRoundRect(ctx, vx, vy, vw, vh, vh * 0.44); ctx.clip();
+
+  const lw = Math.max(1.5, S * 0.03);
+  const exOff = vw * 0.22, eyY = hy - vh * 0.08, ew = vw * 0.15, eh = vh * 0.36;
+  const L = { x: cx - exOff, y: eyY }, Rt = { x: cx + exOff, y: eyY };
+  const gaze = expr === 'thinking' ? { x: ew * 0.25, y: -eh * 0.18 } : { x: Math.sin(tt * 0.7) * ew * 0.12, y: 0 };
+  const blinking = !still && ['neutral', 'happy', 'listening', 'speaking', 'focused'].includes(expr) && (tt % 4.4) < 0.13;
+  const mY = hy + vh * 0.27, mW = vw * 0.2;
+  ctx.fillStyle = color; ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.shadowColor = color; ctx.shadowBlur = S * 0.045;
+
+  const pillEye = (p, w, h) => {
+    const hh = blinking ? Math.max(lw * 0.6, h * 0.12) : h;
+    ccRoundRect(ctx, p.x - w / 2 + gaze.x, p.y - hh / 2 + gaze.y, w, hh, w / 2); ctx.fill();
+  };
+  const arcEye = (p, up, w) => { ctx.beginPath(); if (up) ctx.arc(p.x, p.y + w * 0.35, w * 0.55, Math.PI * 1.15, Math.PI * 1.85); else ctx.arc(p.x, p.y - w * 0.35, w * 0.55, Math.PI * 0.15, Math.PI * 0.85); ctx.stroke(); };
+  const smile = (w, d) => { ctx.beginPath(); ctx.moveTo(cx - w, mY); ctx.quadraticCurveTo(cx, mY + d, cx + w, mY); ctx.stroke(); };
+  const heart = (p, s) => {
+    ctx.beginPath(); ctx.moveTo(p.x, p.y + s * 0.55);
+    ctx.bezierCurveTo(p.x - s * 1.1, p.y - s * 0.1, p.x - s * 0.55, p.y - s * 0.95, p.x, p.y - s * 0.35);
+    ctx.bezierCurveTo(p.x + s * 0.55, p.y - s * 0.95, p.x + s * 1.1, p.y - s * 0.1, p.x, p.y + s * 0.55); ctx.fill();
+  };
+  const star = (p, r, rot) => {
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) { const rad = i % 2 ? r * 0.42 : r; const a = rot + i * Math.PI / 5 - Math.PI / 2; ctx.lineTo(p.x + Math.cos(a) * rad, p.y + Math.sin(a) * rad); }
+    ctx.closePath(); ctx.fill();
+  };
+  const spiral = (p, r, ph) => {
+    ctx.beginPath(); ctx.lineWidth = lw * 0.6;
+    for (let a = 0; a < Math.PI * 5; a += 0.2) { const rr = r * a / (Math.PI * 5); ctx.lineTo(p.x + Math.cos(a + ph) * rr, p.y + Math.sin(a + ph) * rr); }
+    ctx.stroke(); ctx.lineWidth = lw;
+  };
+
+  switch (expr) {
+    case 'happy':
+      arcEye(L, true, ew * 1.3); arcEye(Rt, true, ew * 1.3); smile(mW, vh * 0.14); break;
+    case 'excited': {
+      const s = 1 + Math.sin(tt * 9) * 0.12;
+      star(L, ew * 0.8 * s, tt); star(Rt, ew * 0.8 * s, -tt);
+      ctx.beginPath(); ctx.moveTo(cx - mW, mY - vh * 0.03); ctx.quadraticCurveTo(cx, mY + vh * 0.22, cx + mW, mY - vh * 0.03); ctx.closePath(); ctx.fill(); break;
+    }
+    case 'thinking':
+      pillEye(L, ew, eh * 0.9); pillEye(Rt, ew, eh * 0.55);
+      ctx.beginPath(); ctx.moveTo(cx - mW * 0.6, mY + vh * 0.02); ctx.lineTo(cx + mW * 0.5, mY - vh * 0.02); ctx.stroke();
+      for (let i = 0; i < 3; i++) { const a = tt * 3 + i * 2.1; ctx.globalAlpha = 0.5 + 0.5 * Math.sin(a); ctx.beginPath(); ctx.arc(cx + vw * 0.36 + i * S * 0.03, vy + vh * 0.2 - i * S * 0.02, S * 0.012, 0, Math.PI * 2); ctx.fill(); }
+      ctx.globalAlpha = 1; break;
+    case 'listening': {
+      pillEye(L, ew * 1.05, eh * 1.05); pillEye(Rt, ew * 1.05, eh * 1.05);
+      ctx.beginPath(); ctx.arc(cx, mY, mW * 0.28, 0, Math.PI * 2); ctx.stroke();
+      ctx.lineWidth = lw * 0.5;
+      for (let i = 0; i < 2; i++) { const ph = ((tt * 0.9 + i * 0.5) % 1); ctx.globalAlpha = 1 - ph; ctx.beginPath(); ctx.arc(cx, mY, mW * (0.4 + ph * 0.9), 0, Math.PI * 2); ctx.stroke(); }
+      ctx.globalAlpha = 1; ctx.lineWidth = lw; break;
+    }
+    case 'speaking': {
+      pillEye(L, ew, eh); pillEye(Rt, ew, eh);
+      const bars = 7, bw = mW * 2 / (bars * 1.6);
+      for (let i = 0; i < bars; i++) {
+        const h = vh * (0.04 + 0.11 * Math.abs(Math.sin(tt * 11 + i * 1.3)));
+        ccRoundRect(ctx, cx - mW + i * bw * 1.6, mY - h / 2, bw, h, bw / 2); ctx.fill();
+      }
+      break;
+    }
+    case 'focused':
+      pillEye(L, ew * 1.25, eh * 0.32); pillEye(Rt, ew * 1.25, eh * 0.32);
+      ctx.beginPath(); ctx.moveTo(cx - mW * 0.7, mY); ctx.lineTo(cx + mW * 0.7, mY); ctx.stroke(); break;
+    case 'love': {
+      const p = 1 + Math.sin(tt * 6) * 0.1;
+      ctx.fillStyle = '#F472B6'; ctx.shadowColor = '#F472B6';
+      heart(L, ew * 0.75 * p); heart(Rt, ew * 0.75 * p);
+      ctx.fillStyle = color; ctx.shadowColor = color; smile(mW * 0.9, vh * 0.12); break;
+    }
+    case 'wink':
+      pillEye(L, ew, eh); arcEye(Rt, true, ew * 1.3);
+      ctx.beginPath(); ctx.moveTo(cx - mW * 0.8, mY); ctx.quadraticCurveTo(cx + mW * 0.2, mY + vh * 0.1, cx + mW, mY - vh * 0.04); ctx.stroke(); break;
+    case 'surprised':
+      ctx.beginPath(); ctx.arc(L.x, L.y, ew * 0.62, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(Rt.x, Rt.y, ew * 0.62, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(cx, mY + vh * 0.02, mW * 0.3, vh * 0.08, 0, 0, Math.PI * 2); ctx.stroke(); break;
+    case 'sleepy': {
+      ctx.beginPath(); ctx.moveTo(L.x - ew * 0.6, L.y + eh * 0.1); ctx.quadraticCurveTo(L.x, L.y + eh * 0.3, L.x + ew * 0.6, L.y + eh * 0.1); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(Rt.x - ew * 0.6, Rt.y + eh * 0.1); ctx.quadraticCurveTo(Rt.x, Rt.y + eh * 0.3, Rt.x + ew * 0.6, Rt.y + eh * 0.1); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(cx, mY, mW * 0.22, vh * 0.04, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore(); // draw Zs outside visor clip
+      const z = (tt * 0.6) % 1;
+      ctx.save(); ctx.fillStyle = color; ctx.globalAlpha = 1 - z; ctx.font = `900 ${Math.round(S * 0.11)}px Inter, sans-serif`;
+      ctx.fillText('z', cx + vw * 0.42, vy - z * S * 0.12 + S * 0.04); ctx.restore();
+      ctx.save(); ccRoundRect(ctx, vx, vy, vw, vh, vh * 0.44); ctx.clip();
+      break;
+    }
+    case 'angry':
+      ctx.beginPath(); ctx.moveTo(L.x - ew * 0.7, L.y - eh * 0.4); ctx.lineTo(L.x + ew * 0.7, L.y - eh * 0.05); ctx.lineTo(L.x + ew * 0.6, L.y + eh * 0.4); ctx.lineTo(L.x - ew * 0.6, L.y + eh * 0.3); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(Rt.x + ew * 0.7, Rt.y - eh * 0.4); ctx.lineTo(Rt.x - ew * 0.7, Rt.y - eh * 0.05); ctx.lineTo(Rt.x - ew * 0.6, Rt.y + eh * 0.4); ctx.lineTo(Rt.x + ew * 0.6, Rt.y + eh * 0.3); ctx.closePath(); ctx.fill();
+      smile(mW * 0.8, -vh * 0.1); break;
+    case 'sad': {
+      ctx.beginPath(); ctx.moveTo(L.x - ew * 0.6, L.y - eh * 0.05); ctx.lineTo(L.x + ew * 0.6, L.y - eh * 0.4); ctx.lineTo(L.x + ew * 0.55, L.y + eh * 0.35); ctx.lineTo(L.x - ew * 0.55, L.y + eh * 0.35); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(Rt.x + ew * 0.6, Rt.y - eh * 0.05); ctx.lineTo(Rt.x - ew * 0.6, Rt.y - eh * 0.4); ctx.lineTo(Rt.x - ew * 0.55, Rt.y + eh * 0.35); ctx.lineTo(Rt.x + ew * 0.55, Rt.y + eh * 0.35); ctx.closePath(); ctx.fill();
+      smile(mW * 0.7, -vh * 0.09);
+      const ty = (tt * 0.5) % 1;
+      ctx.fillStyle = '#7DD3FC'; ctx.globalAlpha = 1 - ty;
+      ctx.beginPath(); ctx.arc(L.x + ew * 0.3, L.y + eh * 0.5 + ty * vh * 0.3, S * 0.014, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1; ctx.fillStyle = color; break;
+    }
+    case 'cool': {
+      ctx.fillStyle = '#0B1220'; ctx.shadowBlur = 0;
+      ccRoundRect(ctx, vx + vw * 0.08, eyY - eh * 0.45, vw * 0.84, eh * 0.9, eh * 0.3); ctx.fill();
+      ctx.strokeStyle = color; ctx.lineWidth = lw * 0.5; ctx.stroke();
+      const shine = ((tt * 0.4) % 1.6) - 0.3;
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)'; ctx.lineWidth = lw * 0.45;
+      ctx.beginPath(); ctx.moveTo(vx + vw * (0.1 + shine * 0.8), eyY + eh * 0.4); ctx.lineTo(vx + vw * (0.22 + shine * 0.8), eyY - eh * 0.4); ctx.stroke();
+      ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.shadowBlur = S * 0.045; ctx.fillStyle = color;
+      ctx.beginPath(); ctx.moveTo(cx - mW * 0.5, mY + vh * 0.02); ctx.quadraticCurveTo(cx + mW * 0.3, mY + vh * 0.08, cx + mW * 0.8, mY - vh * 0.04); ctx.stroke(); break;
+    }
+    case 'confused':
+      pillEye(L, ew * 0.8, eh * 0.65); pillEye(Rt, ew * 1.1, eh * 1.05);
+      ctx.beginPath(); for (let i = 0; i <= 20; i++) { const x = cx - mW + (i / 20) * mW * 2; ctx.lineTo(x, mY + Math.sin(i / 20 * Math.PI * 3 + tt * 3) * vh * 0.03); } ctx.stroke();
+      ctx.font = `900 ${Math.round(S * 0.1)}px Inter, sans-serif`; ctx.fillText('?', vx + vw * 0.82, vy + vh * 0.3); break;
+    case 'celebrating': {
+      arcEye(L, true, ew * 1.3); arcEye(Rt, true, ew * 1.3);
+      ctx.beginPath(); ctx.moveTo(cx - mW, mY - vh * 0.03); ctx.quadraticCurveTo(cx, mY + vh * 0.24, cx + mW, mY - vh * 0.03); ctx.closePath(); ctx.fill();
+      break;
+    }
+    case 'dizzy':
+      spiral(L, ew * 0.7, tt * 6); spiral(Rt, ew * 0.7, -tt * 6);
+      ctx.beginPath(); for (let i = 0; i <= 20; i++) { const x = cx - mW * 0.8 + (i / 20) * mW * 1.6; ctx.lineTo(x, mY + Math.sin(i / 20 * Math.PI * 4 + tt * 8) * vh * 0.035); } ctx.stroke(); break;
+    default:
+      pillEye(L, ew, eh); pillEye(Rt, ew, eh); smile(mW * 0.6, vh * 0.05);
+  }
+  ctx.restore(); // visor clip
+  if (expr === 'celebrating' && !still) {
+    const cols = ['#FACC15', '#F472B6', '#34D399', '#38BDF8', '#A78BFA'];
+    for (let i = 0; i < 14; i++) {
+      const ph = (tt * 0.35 + i / 14) % 1;
+      const x = cx + Math.sin(i * 7.3) * R * 0.95, y = cy - R + ph * R * 2;
+      ctx.fillStyle = cols[i % cols.length]; ctx.globalAlpha = 1 - ph;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(tt * 4 + i); ctx.fillRect(-S * 0.012, -S * 0.006, S * 0.024, S * 0.012); ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+}
+
+const CC_FACES = [];
+function ccRegisterFace(canvas, getExpr, getColor) { if (canvas) CC_FACES.push({ canvas, ctx: canvas.getContext('2d'), getExpr, getColor }); }
+let ccFaceLast = 0;
+function ccFaceLoop(ts) {
+  const interval = reduceMotion() ? 1000 : 33;
+  if (ts - ccFaceLast >= interval) {
+    ccFaceLast = ts;
+    const t = ts / 1000;
+    for (const f of CC_FACES) {
+      if (!f.canvas.isConnected || f.canvas.offsetParent === null) continue; // hidden tab → skip
+      const ex = f.getExpr();
+      drawJarvisFace(f.ctx, f.canvas.width, ex, f.getColor(ex), t);
+    }
+  }
+  requestAnimationFrame(ccFaceLoop);
+}
+function ccLiveExpr() {
+  const mode = CC.state.mode;
+  if (CC.ptt.rec || CC.test.active) return 'listening';
+  if (mode === 'speaking') return 'speaking';
+  return CC.state.expression || 'neutral';
+}
+function ccFaceColor(ex) {
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent-hex').trim() || '#00F0FF';
+  return ex === 'neutral' ? accent : (exprMeta(ex).color || accent);
+}
+
+// ------------------------------------------------------------- expression studio
+let ccExprPreview = 'neutral';
+function buildExpressionGrid() {
+  const grid = $id('exprGrid'); if (!grid) return;
+  const list = CC.expressions.length ? CC.expressions : CC_EXPRESSIONS_FALLBACK;
+  grid.innerHTML = list.map(e => `<button class="expr-card" data-id="${ccEsc(e.id)}" style="--ec:${ccEsc(e.color || '#00F0FF')};" onmouseenter="ccPreviewExpr('${ccEsc(e.id)}')" onfocus="ccPreviewExpr('${ccEsc(e.id)}')" onclick="ccPokeExpression('${ccEsc(e.id)}')" title="${ccEsc(e.description || '')}">
+      <canvas width="168" height="168" data-expr="${ccEsc(e.id)}" aria-hidden="true"></canvas>
+      <span class="e-l">${ccEsc(e.icon || '')} ${ccEsc(e.label || e.id)}</span>
+      <span class="e-d">${ccEsc(e.description || '')}</span></button>`).join('');
+  grid.querySelectorAll('canvas[data-expr]').forEach(cv => {
+    const id = cv.dataset.expr;
+    ccRegisterFace(cv, () => id, () => exprMeta(id).color || '#00F0FF');
+  });
+  const sel = $id('exDefault');
+  if (sel) {
+    sel.innerHTML = list.filter(e => e.id !== 'dizzy').map(e => `<option value="${ccEsc(e.id)}">${ccEsc(e.label || e.id)}</option>`).join('');
+    sel.value = CC.options.default_expression || 'neutral';
+  }
+  ccRenderLive();
+}
+function ccPreviewExpr(id) {
+  ccExprPreview = id;
+  const m = exprMeta(id);
+  $id('exprPreviewLbl').textContent = `${m.icon || ''} ${m.label || id}`;
+  $id('exprPreviewDesc').textContent = m.description || '';
+}
+async function ccLoadExpressions() {
+  try {
+    const d = await ccApi('/api/expressions');
+    if (Array.isArray(d.expressions) && d.expressions.length) CC.expressions = d.expressions;
+    if (d.current) CC.state.expression = d.current;
+  } catch {}
+  buildExpressionGrid();
+}
+async function ccPokeExpression(id, durationSec) {
+  const dur = durationSec !== undefined ? durationSec : Number(($id('exprDuration') || {}).value || 25);
+  CC.state.expression = id; ccRenderLive(); ccPreviewExpr(id);
+  try {
+    const d = await ccApi('/api/expression', { expression: id, durationSec: dur });
+    CC.state.expression = d.expression || id; ccRenderLive();
+    toast(`Expression: ${exprMeta(CC.state.expression).label}`, 'ok', 1500);
+  } catch (e) { toast('Expression change failed: ' + e.message, 'err'); }
+}
+async function ccSaveExprOpts() {
+  const auto = $id('exAuto').checked, def = $id('exDefault').value, eyes = $id('exEyes').checked;
+  ccSaveUi({ autoExpressions: auto, defaultExpression: def, eyeTracking: eyes }, true);
+  try {
+    const d = await ccApi('/api/options', { auto_expressions: auto, default_expression: def });
+    CC.options = d.options || CC.options; toast('Expression behaviour saved', 'ok', 1400);
+  } catch (e) { toast('Could not save: ' + e.message, 'err'); }
+}
+
+// ------------------------------------------------------------- chat
+function ccHistorySig(h) { const l = h[h.length - 1] || {}; return h.length + '|' + (l.role || '') + '|' + String(l.text || '').slice(0, 60); }
+function ccAdoptServerHistory(hist) {
+  if (CC.pending || !Array.isArray(hist)) return;
+  const sig = ccHistorySig(hist);
+  if (sig === CC.serverSig) return;
+  CC.serverSig = sig;
+  if (!hist.length && CC.chat.length) return;
+  CC.chat = hist.map(m => ({ role: m.role === 'user' ? 'user' : 'jarvis', text: String(m.text || ''), ts: m.ts || 0 }));
+  ccRenderChat();
+}
+function ccRenderChat(typing) {
+  const feed = $id('ccChatFeed');
+  const items = CC.chat.slice(-60);
+  if (feed) {
+    if (!items.length && !typing) {
+      feed.innerHTML = `<div class="empty"><span class="e-ico">💬</span>Say hello — type below, press <kbd>F9</kbd> to talk, or <kbd>F8</kbd> for a hands-free conversation.</div>`;
+    } else {
+      feed.innerHTML = items.map((m, i) => {
+        const isUser = m.role === 'user';
+        return `<div class="msg ${isUser ? 'user' : 'jarvis'}"><div class="av">${isUser ? 'YOU' : 'J'}</div><div style="min-width:0;">
+          <div class="bub" dir="auto">${ccEsc(m.text)}</div>
+          <div class="meta">${m.ts ? new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}${m.via ? ' · ' + ccEsc(m.via) : ''}${!isUser ? ` <button class="speak-btn" onclick="ccSpeakIdx(${CC.chat.length - items.length + i})" title="Speak this reply">🔊 replay</button>` : ''}</div>
+        </div></div>`;
+      }).join('') + (typing ? `<div class="msg jarvis"><div class="av">J</div><div class="bub"><span class="typing"><i></i><i></i><i></i></span></div></div>` : '');
+    }
+    feed.scrollTop = feed.scrollHeight;
+  }
+  const prev = $id('dashChatPreview');
+  if (prev) {
+    const last = CC.chat.slice(-5);
+    prev.innerHTML = last.length ? last.map(m => `<div class="row" style="align-items:flex-start;"><span class="pill ${m.role === 'user' ? 'imp' : 'unread'}" style="margin-top:2px;">${m.role === 'user' ? 'YOU' : 'J'}</span><span class="tiny ellipsis grow" style="font-size:11.5px;color:#CBD5E1;" dir="auto">${ccEsc(m.text)}</span></div>`).join('')
+      : `<div class="empty"><span class="e-ico">💬</span>No conversation yet.</div>`;
+  }
+}
+function ccSpeakIdx(i) { const m = CC.chat[i]; if (m) ccApi('/api/voice/speak', { text: m.text }).catch(e => toast('Speak failed: ' + e.message, 'err')); }
+async function ccSendChat(text) {
+  const cmd = String(text || '').trim();
+  if (!cmd) return;
+  if (CC.pending) { toast('Jarvis is still answering…', 'info', 1400); return; }
+  CC.pending = true;
+  CC.chat.push({ role: 'user', text: cmd, ts: Date.now() });
+  ccRenderChat(true);
+  const speak = Boolean(($id('chatSpeakChk') || {}).checked);
+  try {
+    const d = await ccApi('/api/chat_sync', { command: cmd, sessionId: 'main', speak }, { timeout: 90000 });
+    const reply = d.reply || '(no reply)';
+    CC.chat.push({ role: 'jarvis', text: reply, ts: Date.now(), via: d.agent ? 'agent' : '' });
+    if (d.expression) CC.state.expression = d.expression;
+    if (Array.isArray(d.needsConfirmation) && d.needsConfirmation.length) toast('Some agent steps need your confirmation in Ops → Agent.', 'warn', 5000);
+    const last = $id('dashLastReply'); if (last) last.textContent = reply;
+  } catch (e) {
+    CC.chat.push({ role: 'jarvis', text: e.status === 429 ? 'Slow down a moment, sir — rate limit reached.' : 'I could not reach the core (' + e.message + '). Is jarvis-core running?', ts: Date.now(), via: 'error' });
+  } finally {
+    CC.pending = false;
+    CC.serverSig = '';
+    ccRenderChat(); ccRenderLive();
+  }
+}
+function ccSendFromComposer() { const i = $id('ccChatInp'); const v = i.value; i.value = ''; i.style.height = ''; ccSendChat(v); }
+async function ccClearChat() {
+  try { await ccApi('/api/sessions/clear', { sessionId: 'main' }); } catch {}
+  CC.chat = []; CC.serverSig = ''; ccRenderChat(); toast('Conversation cleared', 'ok', 1200);
+}
+
+// ------------------------------------------------------------- voice capture (pure browser)
+function ccFloat32ToBase64(arr) {
+  const bytes = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + 0x8000, bytes.length)));
+  return window.btoa(bin);
+}
+function ccMerge(chunks) {
+  let n = 0; for (const c of chunks) n += c.length;
+  const out = new Float32Array(n); let o = 0;
+  for (const c of chunks) { out.set(c, o); o += c.length; }
+  return out;
+}
+function ccDownsample(buf, rate) {
+  if (rate === 16000) return new Float32Array(buf);
+  const ratio = rate / 16000, len = Math.floor(buf.length / ratio), out = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    const s = Math.floor(i * ratio), e = Math.min(buf.length, Math.floor((i + 1) * ratio));
+    let sum = 0; for (let j = s; j < e; j++) sum += buf[j];
+    out[i] = sum / Math.max(1, e - s);
+  }
+  return out;
+}
+async function ccEnsureMic() {
+  const m = CC.mic;
+  if (m.ready && m.ctx) { if (m.ctx.state === 'suspended') { try { await m.ctx.resume(); } catch {} } return true; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
+  try {
+    m.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    m.ctx = new Ctx();
+    if (m.ctx.state === 'suspended') { try { await m.ctx.resume(); } catch {} }
+    const src = m.ctx.createMediaStreamSource(m.stream);
+    m.proc = m.ctx.createScriptProcessor(4096, 1, 1);
+    const sink = m.ctx.createGain(); sink.gain.value = 0;
+    src.connect(m.proc); m.proc.connect(sink); sink.connect(m.ctx.destination);
+    m.proc.onaudioprocess = (ev) => {
+      const raw = ev.inputBuffer.getChannelData(0);
+      const gain = Number(CC.options.mic_gain || CC.ui.micGain || 1.25);
+      const scaled = new Float32Array(raw.length);
+      let sum = 0;
+      for (let i = 0; i < raw.length; i++) { const v = Math.max(-1, Math.min(1, raw[i] * gain)); scaled[i] = v; sum += v * v; }
+      m.rms = Math.sqrt(sum / raw.length);
+      ccUpdateLevel(m.rms);
+      if (CC.ptt.rec || CC.test.active) {
+        const pcm = ccDownsample(scaled, m.ctx.sampleRate);
+        if (CC.ptt.rec) { CC.ptt.chunks.push(pcm); if (CC.ptt.chunks.length > 120) ccFinishPtt(); }
+        if (CC.test.active) CC.test.chunks.push(pcm);
+      }
+    };
+    m.ready = true;
+    return true;
+  } catch (e) {
+    toast('Microphone blocked (' + (e.name || e.message) + ') — falling back to browser / host speech engines.', 'warn', 5000);
+    return false;
+  }
+}
+function ccUpdateLevel(rms) {
+  const pct = Math.min(100, rms * 900);
+  const lv = $id('vMicLevel'); if (lv) lv.style.width = pct + '%';
+  const db = $id('vMicDb'); if (db) db.textContent = rms > 0 ? (20 * Math.log10(rms)).toFixed(0) + ' dB' : '–';
+}
+function ccSetPttUi(on) {
+  const sb = $id('sbPtt'); if (sb) sb.classList.toggle('rec', on);
+  const t = $id('sbPttTxt'); if (t) t.textContent = on ? 'Recording… click to send' : 'Push-to-Talk';
+  ['chatMicBtn', 'dashMicBtn'].forEach(id => { const b = $id(id); if (b) b.classList.toggle('rec', on); });
+  const v = $id('vPttBtn'); if (v) v.textContent = on ? '⏺ Recording — click to send' : '🎤 Push-to-Talk';
+  const hint = $id('voiceHint'); if (hint) hint.textContent = on ? 'Listening… speak now, then press F9 / click again to send.' : 'Tip: press F9 to talk, F8 for hands-free conversation, Esc to interrupt Jarvis.';
+}
+async function ccTogglePtt() {
+  if (CC.ptt.rec) { await ccFinishPtt(); return; }
+  ccApi('/api/stop_speaking', {}).catch(() => {});
+  if (await ccEnsureMic()) {
+    CC.ptt.chunks = []; CC.ptt.rec = true; CC.ptt.startedAt = Date.now(); CC.ptt.path = 'webaudio';
+    $id('vCapturePath') && ($id('vCapturePath').textContent = 'WebAudio → core STT');
+    ccSetPttUi(true);
+    return;
+  }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SR) { ccWebSpeech(SR); return; }
+  ccHostListen();
+}
+async function ccFinishPtt() {
+  if (!CC.ptt.rec) return;
+  CC.ptt.rec = false; ccSetPttUi(false);
+  const pcm = ccMerge(CC.ptt.chunks); CC.ptt.chunks = [];
+  if (pcm.length < 16000 * 0.35) { toast('That was too short — hold the mic a little longer.', 'info'); return; }
+  await ccShipPcm(pcm);
+}
+async function ccShipPcm(pcm) {
+  CC.pending = true;
+  CC.chat.push({ role: 'user', text: '🎙 …transcribing', ts: Date.now(), via: 'voice' });
+  ccRenderChat(true);
+  try {
+    const d = await ccApi('/api/audio_phrase', { pcm_b64: ccFloat32ToBase64(pcm), force_execute: true, wait: true }, { timeout: 90000 });
+    CC.chat.pop();
+    if (d && d.heard && d.text) {
+      CC.chat.push({ role: 'user', text: d.text, ts: Date.now(), via: 'voice · ' + (d.engine || 'stt') });
+      if (d.reply) CC.chat.push({ role: 'jarvis', text: d.reply, ts: Date.now() });
+      if (d.expression) CC.state.expression = d.expression;
+    } else {
+      toast(d && d.engine === 'none' ? 'No speech-to-text engine is available — add a Groq/OpenAI key or install faster-whisper.' : 'I didn\'t catch that — try speaking closer to the mic.', 'warn', 5000);
+    }
+  } catch (e) {
+    CC.chat.pop();
+    toast('Voice upload failed: ' + e.message, 'err');
+  } finally { CC.pending = false; CC.serverSig = ''; ccRenderChat(); }
+}
+function ccWebSpeech(SR) {
+  try {
+    const rec = new SR();
+    rec.lang = navigator.language || 'en-US'; rec.interimResults = false; rec.maxAlternatives = 1;
+    CC.ptt.rec = false; ccSetPttUi(true);
+    $id('vCapturePath') && ($id('vCapturePath').textContent = 'Browser Web Speech');
+    rec.onresult = async (e) => {
+      ccSetPttUi(false);
+      const text = (e.results[0] && e.results[0][0] && e.results[0][0].transcript) || '';
+      if (!text) return;
+      CC.pending = true; CC.chat.push({ role: 'user', text, ts: Date.now(), via: 'web speech' }); ccRenderChat(true);
+      try {
+        const d = await ccApi('/api/voice/transcribe_text', { text, sessionId: 'main', speak: true }, { timeout: 60000 });
+        if (d.reply) CC.chat.push({ role: 'jarvis', text: d.reply, ts: Date.now() });
+      } catch (err) { toast('Jarvis could not answer: ' + err.message, 'err'); }
+      finally { CC.pending = false; CC.serverSig = ''; ccRenderChat(); }
+    };
+    rec.onerror = () => { ccSetPttUi(false); ccHostListen(); };
+    rec.onend = () => ccSetPttUi(false);
+    rec.start();
+  } catch { ccSetPttUi(false); ccHostListen(); }
+}
+async function ccHostListen() {
+  $id('vCapturePath') && ($id('vCapturePath').textContent = 'Host microphone (server)');
+  toast('Listening on the PC microphone for ~5 seconds…', 'info', 4500);
+  CC.test.active = true; ccSetPttUi(true);
+  try {
+    const d = await ccApi('/api/voice/listen_once', { duration: 5 }, { timeout: 60000 });
+    if (d && d.heard && d.text) {
+      CC.chat.push({ role: 'user', text: d.text, ts: Date.now(), via: 'host mic · ' + (d.engine || '') });
+      if (d.reply) CC.chat.push({ role: 'jarvis', text: d.reply, ts: Date.now() });
+      CC.serverSig = ''; ccRenderChat();
+    } else toast('Nothing recognised from the host microphone.', 'warn');
+  } catch (e) { toast('Host microphone unavailable: ' + e.message, 'err', 5000); }
+  finally { CC.test.active = false; ccSetPttUi(false); }
+}
+async function ccToggleHandsFree() {
+  try {
+    const d = await ccApi('/api/conversation_mode', { enable: !CC.conversationMode });
+    CC.conversationMode = Boolean(d.conversationMode);
+    ccRenderHands();
+    toast(CC.conversationMode ? 'Hands-Free ON — just talk, no wake word needed.' : 'Hands-Free OFF — say "Jarvis" to wake.', 'ok');
+  } catch (e) { toast('Could not toggle Hands-Free: ' + e.message, 'err'); }
+}
+async function ccTestMic() {
+  if (!(await ccEnsureMic())) { toast('No browser microphone — try "Host Mic".', 'warn'); return; }
+  CC.test.chunks = []; CC.test.active = true;
+  toast('Testing microphone — say something for 3 seconds…', 'info', 3000);
+  setTimeout(() => {
+    CC.test.active = false;
+    const pcm = ccMerge(CC.test.chunks); CC.test.chunks = [];
+    let peak = 0, sum = 0;
+    for (let i = 0; i < pcm.length; i++) { const a = Math.abs(pcm[i]); if (a > peak) peak = a; sum += a * a; }
+    const rms = Math.sqrt(sum / Math.max(1, pcm.length));
+    const vad = Number(CC.options.vad_threshold || 0.005);
+    if (peak < 0.01) toast('Mic test: silence detected. Check the input device or raise mic gain.', 'err', 5500);
+    else if (rms < vad) toast(`Mic test: quiet (rms ${rms.toFixed(4)} < threshold ${vad}). Raise gain or lower the VAD threshold.`, 'warn', 6000);
+    else toast(`Mic test passed — level rms ${rms.toFixed(4)}, peak ${peak.toFixed(2)}.`, 'ok', 4000);
+  }, 3000);
+}
+async function ccTestVoice() {
+  const addr = CC.options.persona_address || 'sir';
+  try { await ccApi('/api/voice/speak', { text: `Voice systems online. This is how I sound at the current speed, ${addr}.`, voice: ($id('optVoice') || {}).value || undefined }); toast('Playing voice sample…', 'ok', 1600); }
+  catch (e) { toast('Voice test failed: ' + e.message, 'err'); }
+}
+async function ccStopSpeech() { try { await ccApi('/api/stop_speaking', {}); toast('Speech stopped', 'ok', 1000); } catch {} }
+
+async function ccLoadVoiceStatus() {
+  try {
+    const v = await ccApi('/api/voice/status');
+    CC.voice = v;
+    const sel = $id('optVoice');
+    if (sel && Array.isArray(v.voices)) {
+      sel.innerHTML = v.voices.map(x => `<option value="${ccEsc(x.id)}">${ccEsc(x.label || x.id)}</option>`).join('');
+      sel.value = v.ttsVoice || sel.value;
+    }
+    const eng = (list) => (list || []).map(e => `<div class="eng"><span class="sb-dot ${e.available ? 'ok' : ''}"></span><span class="ellipsis">${ccEsc(e.label)}</span><span class="tag ${e.available ? 'ok' : 'no'}">${e.available ? 'READY' : 'N/A'}</span></div>`).join('');
+    $id('vSttList').innerHTML = eng(v.sttEngines); $id('vTtsList').innerHTML = eng(v.ttsEngines);
+    $id('vMicList').textContent = (v.micDevices || []).map(d => d.name).join(' · ') || 'none detected by the core (browser mic may still work)';
+    const ls = v.lastStatus || {};
+    $id('vLastStatus').textContent = ls.lastEngine ? `last: ${ls.lastEngine} — “${(ls.lastHeard || '').slice(0, 60)}”${ls.lastError ? ' · error: ' + ls.lastError : ''}` : '';
+    const readySTT = (v.sttEngines || []).find(e => e.available);
+    $id('sbVoiceTxt').textContent = readySTT ? readySTT.label.replace(/^(Local|Cloud|Offline)\s+/, '') : 'no STT engine';
+    $id('sbVoice').classList.toggle('warn', !readySTT);
+    CC.conversationMode = Boolean(v.conversationMode); ccRenderHands();
+    const set = (id, val) => { const el = $id(id); if (el && document.activeElement !== el) { if (el.type === 'checkbox') el.checked = Boolean(val); else el.value = val; } };
+    set('optSpeed', Number(v.voiceSpeedPct) || 0); set('optGain', v.micGain); set('optVad', v.vadThreshold);
+    set('optWake', v.wakeEnabled); set('optWakePhrase', v.wakePhrase); set('optBarge', v.bargeInEnabled);
+    set('chatSpeakChk', v.autoSpeakChat);
+    ccVoiceSliderLabels();
+  } catch {}
+}
+function ccVoiceSliderLabels() {
+  const s = Number(($id('optSpeed') || {}).value || 0);
+  $id('optSpeedLbl').textContent = (s >= 0 ? '+' : '') + s + '%';
+  $id('optGainLbl').textContent = Number(($id('optGain') || {}).value || 1).toFixed(2) + '×';
+  $id('optVadLbl').textContent = Number(($id('optVad') || {}).value || 0.005).toFixed(3);
+}
+async function ccSaveVoiceOpts() {
+  const patch = {
+    tts_voice: $id('optVoice').value,
+    voice_speed_pct: String(Number($id('optSpeed').value)),
+    mic_gain: Number($id('optGain').value),
+    vad_threshold: Number($id('optVad').value),
+    whisper_model_size: $id('optWhisper').value,
+    wake_enabled: $id('optWake').checked,
+    wake_phrase: ($id('optWakePhrase').value || 'jarvis').trim(),
+    barge_in_enabled: $id('optBarge').checked,
+    voice_offline: $id('optOffline').checked
+  };
+  ccSaveUi({ voiceSpeedPct: Number(patch.voice_speed_pct), micGain: patch.mic_gain }, true);
+  try { const d = await ccApi('/api/options', patch); CC.options = d.options || CC.options; toast('Voice settings saved', 'ok', 1300); }
+  catch (e) { toast('Could not save voice settings: ' + e.message, 'err'); }
+}
+
+// ------------------------------------------------------------- DND / focus quick actions
+async function ccToggleDnd() {
+  const next = !CC.dnd;
+  CC.dnd = next; ccRenderDnd(next);
+  try {
+    await ccApi('/api/notifications/settings', { notifications_dnd: next });
+    ccSaveUi({ dndMode: next }, true);
+    toast(next ? 'Do Not Disturb ON — all notifications silenced.' : 'Notifications resumed (muted chats stay silent).', next ? 'warn' : 'ok');
+    ccLoadNotifSettings();
+  } catch (e) { CC.dnd = !next; ccRenderDnd(!next); toast('Could not change DND: ' + e.message, 'err'); }
+}
+async function ccQuickFocus(min) {
+  try {
+    await ccApi('/api/focus', { action: 'start', minutes: min, mode: 'pomodoro', label: 'Deep Work', goal: 'Deep Work', blockNotifications: true, blockDistractions: true });
+    toast(`Focus session started — ${min} minutes. Notifications silenced.`, 'ok');
+  } catch (e) { toast('Focus failed: ' + e.message, 'err'); }
+}
+
+// ------------------------------------------------------------- notifications & mute manager
+async function ccLoadNotifSettings() {
+  try {
+    const d = await ccApi('/api/notifications/settings');
+    CC.notif = d;
+    const s = d.settings || {};
+    document.querySelectorAll('[data-ns]').forEach(el => { if (document.activeElement !== el) el.checked = Boolean(s[el.dataset.ns]); });
+    const hrs = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${String(h).padStart(2, '0')}:00</option>`).join('');
+    ['nsQhStart', 'nsQhEnd'].forEach(id => { const el = $id(id); if (el && !el.options.length) el.innerHTML = hrs; });
+    $id('nsQhStart').value = String(s.quiet_hours_start ?? 23); $id('nsQhEnd').value = String(s.quiet_hours_end ?? 7);
+    CC.dnd = Boolean(s.notifications_dnd); ccRenderDnd(CC.dnd);
+    $id('nsSuppressed').textContent = String(d.mutedSuppressedCount || 0);
+    const rec = $id('nsRecent');
+    const items = (d.notifications || []).slice().reverse();
+    rec.innerHTML = items.length ? items.slice(0, 12).map(n => `<div class="mm-row" style="padding:7px 9px;"><span>${n.kind === 'reminder' ? '⏰' : n.kind === 'telegram' ? '✈️' : '🔔'}</span><div class="grow"><div class="ellipsis" style="font-size:11.5px;font-weight:700;">${ccEsc(n.title || n.from || 'Notification')}</div><div class="ellipsis tiny muted-txt">${ccEsc(n.text || n.body || '')}</div></div><span class="tiny mono muted-txt">${ccEsc(n.ts ? fmtAgo(n.ts) : (n.time || ''))}</span></div>`).join('')
+      : `<div class="empty"><span class="e-ico">🔔</span>No recent alerts.</div>`;
+    ccRenderMutedIds(d.mutedIds || []);
+  } catch {}
+}
+function ccRenderMutedIds(ids) {
+  const box = $id('mmMutedIds'); if (!box) return;
+  box.innerHTML = ids.length ? ids.map(id => `<span class="pill mute" style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;">${ccEsc(id)}<button class="icon-btn" style="width:16px;height:16px;font-size:10px;" title="Unmute" onclick="ccSetMute('${ccEsc(String(id))}', false)">✕</button></span>`).join('')
+    : '<span class="tiny muted-txt">Nobody is muted by name yet.</span>';
+}
+async function ccSaveNotifSetting(key, value) {
+  try {
+    await ccApi('/api/notifications/settings', { [key]: value });
+    if (key === 'notifications_dnd') { CC.dnd = Boolean(value); ccRenderDnd(CC.dnd); ccSaveUi({ dndMode: CC.dnd }, true); }
+    if (key === 'hide_muted_chats') ccSaveUi({ hideMutedChats: Boolean(value) }, true);
+    toast('Notification rule saved', 'ok', 1200);
+    refreshTelegramInbox();
+    ccLoadNotifSettings();
+  } catch (e) { toast('Could not save rule: ' + e.message, 'err'); }
+}
+function ccThreadMatches(t, f) {
+  if (f === 'unread') return Number(t.unread) > 0;
+  if (f === 'muted') return Boolean(t.muted);
+  if (f === 'important') return Boolean(t.important || t.isImportant || t.priority === 'high' || t.pinned);
+  return true;
+}
+function renderMuteManager() {
+  const list = $id('mmList'); if (!list) return;
+  const threads = Array.isArray(appTgThreads) ? appTgThreads : [];
+  const q = (($id('mmSearch') || {}).value || '').toLowerCase();
+  const counts = { all: threads.length, unread: 0, important: 0, muted: 0 };
+  threads.forEach(t => { if (ccThreadMatches(t, 'unread')) counts.unread++; if (ccThreadMatches(t, 'important')) counts.important++; if (t.muted) counts.muted++; });
+  $id('mmCntAll').textContent = counts.all; $id('mmCntUnread').textContent = counts.unread; $id('mmCntImp').textContent = counts.important; $id('mmCntMuted').textContent = counts.muted;
+  const shown = threads.filter(t => ccThreadMatches(t, CC.mmFilter) && (!q || String(t.name || '').toLowerCase().includes(q)));
+  CC.mmShown = shown;
+  list.innerHTML = shown.length ? shown.map(t => {
+    const id = ccEsc(String(t.id));
+    return `<div class="mm-row ${t.muted ? 'is-muted' : ''}">
+      <div class="mm-av" style="background:${ccEsc(t.avatarColor || '#38BDF8')};">${ccEsc(String(t.name || '?').slice(0, 1).toUpperCase())}</div>
+      <div class="grow"><div class="row"><span class="ellipsis" style="font-size:12px;font-weight:800;">${ccEsc(t.name || t.id)}</span>${t.unread ? `<span class="pill unread">${t.unread}</span>` : ''}${ccThreadMatches(t, 'important') ? '<span class="pill imp">★</span>' : ''}${t.muted ? '<span class="pill mute">MUTED</span>' : ''}</div>
+      <div class="tiny muted-txt ellipsis">${ccEsc(t.type || 'Chat')} · ${ccEsc(t.lastText || '')}</div></div>
+      <button class="bell ${t.muted ? 'muted' : ''}" title="${t.muted ? 'Unmute notifications' : 'Mute notifications'}" aria-label="${t.muted ? 'Unmute' : 'Mute'} ${ccEsc(t.name || '')}" onclick="ccSetMute('${id}', ${!t.muted})">${t.muted ? '🔕' : '🔔'}</button>
+    </div>`;
+  }).join('') : `<div class="empty"><span class="e-ico">📭</span>${threads.length ? 'No chats match this filter.' : 'No Telegram chats synced yet — link your account in the Telegram workspace.'}</div>`;
+}
+async function ccSetMute(threadId, muted) {
+  const th = (appTgThreads || []).find(t => String(t.id) === String(threadId));
+  try {
+    const d = await ccApi('/api/telegram/mute', { threadId, muted, name: th ? th.name : '' });
+    if (Array.isArray(d.threads) && d.threads.length) appTgThreads = d.threads;
+    else if (th) th.muted = Boolean(d.muted);
+    renderAppTelegramUI(); renderMuteManager(); ccRenderTgBadges(); ccLoadNotifSettings();
+    toast(d.muted ? `🔕 ${th ? th.name : threadId} muted — no more alerts.` : `🔔 ${th ? th.name : threadId} unmuted.`, d.muted ? 'warn' : 'ok', 2200);
+  } catch (e) { toast('Mute failed: ' + e.message, 'err'); }
+}
+async function ccBulkMute(muted) {
+  const shown = (CC.mmShown || []).filter(t => Boolean(t.muted) !== muted);
+  if (!shown.length) { toast('Nothing to change in this filter.', 'info', 1500); return; }
+  if (shown.length > 8 && !confirm(`${muted ? 'Mute' : 'Unmute'} ${shown.length} chats?`)) return;
+  let ok = 0;
+  for (const t of shown) { try { await ccApi('/api/telegram/mute', { threadId: String(t.id), muted, name: t.name }); t.muted = muted; ok++; } catch {} }
+  renderAppTelegramUI(); renderMuteManager(); ccRenderTgBadges(); ccLoadNotifSettings();
+  toast(`${muted ? 'Muted' : 'Unmuted'} ${ok} chat${ok === 1 ? '' : 's'}.`, 'ok');
+}
+async function ccClearNotifications() { try { await ccApi('/api/notifications/clear', {}); toast('Alerts cleared', 'ok', 1200); ccLoadNotifSettings(); } catch {} }
+
+// Telegram workspace: All | Unread | Important | Muted filter + per-chat mute
+CC.tgFilter = 'all';
+function ccTgFilter(f) {
+  CC.tgFilter = f; window.__ccTgFilter = f;
+  document.querySelectorAll('#tgFilterSeg button').forEach(b => b.classList.toggle('active', b.dataset.f === f));
+  renderAppTelegramUI();
+}
+function ccToggleActiveThreadMute() {
+  const th = (appTgThreads || []).find(t => String(t.id) === String(appSelectedThreadId));
+  if (th) ccSetMute(String(th.id), !th.muted);
+}
+function ccDecorateTelegramUI() {
+  const listEl = $id('appTgChatList'); if (!listEl) return;
+  const threads = appTgThreads || [];
+  const counts = { all: threads.length, unread: 0, important: 0, muted: 0 };
+  threads.forEach(t => { if (ccThreadMatches(t, 'unread')) counts.unread++; if (ccThreadMatches(t, 'important')) counts.important++; if (t.muted) counts.muted++; });
+  Object.entries(counts).forEach(([k, v]) => { const el = $id('tgCnt_' + k); if (el) el.textContent = v ? String(v) : ''; });
+  const th = threads.find(t => String(t.id) === String(appSelectedThreadId));
+  const btn = $id('tgActiveMuteBtn');
+  if (btn) { btn.textContent = th && th.muted ? '🔕 Muted' : '🔔 Alerts on'; btn.classList.toggle('muted', Boolean(th && th.muted)); btn.disabled = !th; }
+  ccRenderTgBadges();
+}
+
+// ------------------------------------------------------------- notes & reminders
+const CC_NOTE_COLORS = ['#00F0FF', '#A855F7', '#FACC15', '#10B981', '#F43F5E', '#38BDF8'];
+function buildNoteSwatches() {
+  const box = $id('noteSwatches'); if (!box) return;
+  box.innerHTML = CC_NOTE_COLORS.map(c => `<button class="swatch ${c === CC.noteColor ? 'active' : ''}" style="background:${c};" title="${c}" aria-label="Colour ${c}" onclick="CC.noteColor='${c}';buildNoteSwatches();"></button>`).join('');
+}
+let ccNotesTimer = null;
+function ccDebouncedNotes() { clearTimeout(ccNotesTimer); ccNotesTimer = setTimeout(ccLoadNotes, 220); }
+async function ccLoadNotes() {
+  const raw = (($id('noteSearch') || {}).value || '').trim();
+  const tag = raw.startsWith('#') ? raw.slice(1) : '';
+  const q = tag ? '' : raw;
+  try {
+    const d = await ccApi('/api/notes?q=' + encodeURIComponent(q) + '&tag=' + encodeURIComponent(tag));
+    CC.notes = d.notes || [];
+  } catch {}
+  ccRenderNotes();
+}
+function ccRenderNotes() {
+  const grid = $id('notesGrid');
+  const notes = CC.notes.slice().sort((a, b) => (b.pinned - a.pinned) || (b.updatedAt - a.updatedAt));
+  if ($id('notesCount')) $id('notesCount').textContent = notes.length ? notes.length + ' notes' : '';
+  if (grid) grid.innerHTML = notes.length ? notes.map(n => `<div class="note" style="--nc:${ccEsc(n.color || '#00F0FF')};">
+      <div class="n-act"><button class="icon-btn" title="${n.pinned ? 'Unpin' : 'Pin'}" onclick="ccPinNote('${ccEsc(n.id)}', ${!n.pinned})">${n.pinned ? '📌' : '📍'}</button><button class="icon-btn" title="Read aloud" onclick="ccApi('/api/voice/speak',{text:${ccEsc(JSON.stringify((n.title || '') + '. ' + (n.content || '')))}}).catch(()=>{})">🔊</button><button class="icon-btn" title="Delete" onclick="ccDeleteNote('${ccEsc(n.id)}')">🗑</button></div>
+      <div class="n-t">${ccEsc(n.title || 'Untitled')}</div>
+      ${n.content && n.content !== n.title ? `<div class="n-c" dir="auto">${ccEsc(n.content)}</div>` : ''}
+      <div class="row"><div class="n-tags grow">${(n.tags || []).map(t => `<span>#${ccEsc(t)}</span>`).join('')}</div><span class="tiny mono muted-txt">${fmtAgo(n.updatedAt || n.createdAt)}</span></div>
+    </div>`).join('') : `<div class="empty" style="grid-column:1/-1;"><span class="e-ico">🗒</span>No notes yet. Write one above, or say “Jarvis, take a note…”.</div>`;
+  const dn = $id('dashNotes');
+  if (dn) {
+    const top = notes.filter(n => n.pinned).concat(notes.filter(n => !n.pinned)).slice(0, 4);
+    dn.innerHTML = top.length ? top.map(n => `<div class="rem" style="--rc:${ccEsc(n.color || '#00F0FF')};"><span>${n.pinned ? '📌' : '🗒'}</span><span class="ellipsis grow" style="font-size:11.5px;">${ccEsc(n.title || n.content)}</span></div>`).join('') : `<div class="empty"><span class="e-ico">🗒</span>No notes yet.</div>`;
+  }
+}
+async function ccAddNote() {
+  const title = $id('noteTitleInp').value.trim(), content = $id('noteBodyInp').value.trim();
+  if (!title && !content) { toast('Write something first.', 'info', 1400); return; }
+  try {
+    await ccApi('/api/notes', { action: 'add', title, content, tags: $id('noteTagsInp').value, pinned: $id('notePinChk').checked, color: CC.noteColor });
+    $id('noteTitleInp').value = ''; $id('noteBodyInp').value = ''; $id('noteTagsInp').value = ''; $id('notePinChk').checked = false;
+    toast('Note saved', 'ok', 1200); ccLoadNotes();
+  } catch (e) { toast('Could not save note: ' + e.message, 'err'); }
+}
+async function ccPinNote(id, pinned) { try { await ccApi('/api/notes', { action: 'pin', id, pinned }); ccLoadNotes(); } catch (e) { toast(e.message, 'err'); } }
+async function ccDeleteNote(id) {
+  const n = CC.notes.find(x => x.id === id);
+  try { await ccApi('/api/notes', { action: 'delete', id }); ccLoadNotes(); toast('Note deleted', 'ok', 1200); }
+  catch (e) { toast(e.message, 'err'); }
+  return n;
+}
+async function ccLoadReminders() {
+  try { const d = await ccApi('/api/reminders?includeDone=' + (($id('remShowDone') || {}).checked ? 'true' : 'false')); CC.reminders = d.reminders || []; } catch {}
+  ccRenderReminders();
+}
+function ccRenderReminders() {
+  const now = Date.now();
+  const items = CC.reminders.slice().sort((a, b) => (a.done - b.done) || (a.dueAt - b.dueAt));
+  const prioCol = { high: '#F43F5E', normal: 'var(--accent-hex)', low: '#64748B' };
+  const row = (r, compact) => `<div class="rem ${r.done ? 'done' : ''} ${!r.done && r.dueAt <= now ? 'overdue' : ''}" style="--rc:${prioCol[r.priority] || prioCol.normal};">
+      ${compact ? '<span>⏰</span>' : `<button class="icon-btn" title="Mark done" onclick="ccRemAction('complete','${ccEsc(r.id)}')">${r.done ? '☑' : '☐'}</button>`}
+      <span class="grow ellipsis" style="font-size:12px;" dir="auto">${ccEsc(r.text)}</span>
+      <span class="r-when">${ccEsc(r.dueLabel || '')}<br>${r.done ? 'done' : fmtIn(r.dueAt)}</span>
+      ${compact ? '' : `<button class="icon-btn" title="Delete" onclick="ccRemAction('delete','${ccEsc(r.id)}')">🗑</button>`}
+    </div>`;
+  const list = $id('remList');
+  if (list) list.innerHTML = items.length ? items.map(r => row(r, false)).join('') : `<div class="empty"><span class="e-ico">⏰</span>No reminders. Try “Jarvis, remind me at 18:30 to call mom”.</div>`;
+  const pending = items.filter(r => !r.done);
+  if ($id('remCount')) $id('remCount').textContent = pending.length ? pending.length + ' upcoming' : '';
+  const badge = $id('navRemBadge'); if (badge) badge.textContent = pending.filter(r => r.dueAt - now < 3600000).length || '';
+  const dash = $id('dashReminders');
+  if (dash) dash.innerHTML = pending.length ? pending.slice(0, 4).map(r => row(r, true)).join('') : `<div class="empty"><span class="e-ico">⏰</span>Nothing scheduled.</div>`;
+}
+async function ccAddReminder() {
+  const text = $id('remTextInp').value.trim();
+  if (!text) { toast('What should I remind you about?', 'info', 1500); $id('remTextInp').focus(); return; }
+  const body = { action: 'add', text, priority: $id('remPriority').value };
+  if (CC.remWhen === 'at') {
+    const tv = $id('remTimeInp').value;
+    if (!tv) { toast('Pick a time first.', 'info', 1500); return; }
+    body.time = tv;
+  } else body.inMinutes = Number(CC.remWhen);
+  try {
+    const d = await ccApi('/api/reminders', body);
+    $id('remTextInp').value = '';
+    toast(`Reminder set for ${(d.reminder || {}).dueLabel || 'later'}`, 'ok');
+    ccLoadReminders();
+  } catch (e) { toast('Could not add reminder: ' + e.message, 'err'); }
+}
+async function ccRemAction(action, id) { try { await ccApi('/api/reminders', { action, id }); ccLoadReminders(); } catch (e) { toast(e.message, 'err'); } }
+
+// ------------------------------------------------------------- options
+async function ccLoadOptions() {
+  try {
+    const d = await ccApi('/api/options');
+    CC.options = d.options || {};
+    const o = CC.options;
+    document.querySelectorAll('[data-opt]').forEach(el => {
+      if (document.activeElement === el) return;
+      const v = o[el.dataset.opt];
+      if (el.type === 'checkbox') el.checked = Boolean(v); else if (v !== undefined && v !== null) el.value = v;
+    });
+    document.querySelectorAll('[data-opt-num]').forEach(el => { const v = o[el.dataset.optNum]; if (v !== undefined && v !== null) el.value = v; });
+    document.querySelectorAll('[data-opt-seg]').forEach(seg => seg.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.v === String(o[seg.dataset.optSeg] || 'balanced'))));
+    const setv = (id, v) => { const el = $id(id); if (el && v !== undefined && v !== null && document.activeElement !== el) { if (el.type === 'checkbox') el.checked = Boolean(v); else el.value = v; } };
+    setv('optWhisper', o.whisper_model_size || 'small'); setv('optOffline', o.voice_offline);
+    setv('exAuto', o.auto_expressions !== false); setv('exDefault', o.default_expression || 'neutral');
+  } catch {}
+}
+function ccCollectOptionsForm() {
+  const patch = {};
+  document.querySelectorAll('#view_options [data-opt]').forEach(el => { patch[el.dataset.opt] = el.type === 'checkbox' ? el.checked : el.value; });
+  document.querySelectorAll('#view_options [data-opt-num]').forEach(el => { patch[el.dataset.optNum] = Number(el.value) || 0; });
+  document.querySelectorAll('#view_options [data-opt-seg]').forEach(seg => { const a = seg.querySelector('button.active'); if (a) patch[seg.dataset.optSeg] = a.dataset.v; });
+  return patch;
+}
+async function ccSaveOptionsForm() {
+  const patch = ccCollectOptionsForm();
+  ccSaveUi({ autoSpeakChat: Boolean(patch.auto_speak_chat) }, true);
+  try { const d = await ccApi('/api/options', patch); CC.options = d.options || CC.options; toast('Preferences saved', 'ok'); }
+  catch (e) { toast('Could not save preferences: ' + e.message, 'err'); }
+}
+async function ccExportSettings() {
+  try {
+    const ui = await ipcRenderer.invoke('get-ui-settings');
+    const blob = new Blob([JSON.stringify({ app: 'jarvis', version: '19.7', exportedAt: new Date().toISOString(), options: CC.options, ui: ui || CC.ui }, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'jarvis-settings-' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    toast('Settings exported (API keys are never included).', 'ok');
+  } catch (e) { toast('Export failed: ' + e.message, 'err'); }
+}
+async function ccImportSettings(input) {
+  const f = input.files && input.files[0]; if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    if (data.options && typeof data.options === 'object') { const d = await ccApi('/api/options', data.options); CC.options = d.options || CC.options; }
+    if (data.ui && typeof data.ui === 'object') { const ui = { ...data.ui }; delete ui.hudVisible; await ccSaveUi(ui, true); }
+    ccLoadOptions(); ccLoadVoiceStatus(); toast('Settings imported', 'ok');
+  } catch (e) { toast('Import failed: ' + e.message, 'err'); }
+  input.value = '';
+}
+async function ccResetOptions() {
+  if (!confirm('Restore recommended voice, notification and personality defaults?')) return;
+  const defaults = {
+    voice_speed_pct: '8', mic_gain: 1.25, vad_threshold: 0.005, whisper_model_size: 'small', barge_in_enabled: true,
+    auto_speak_chat: false, persona_address: 'sir', response_verbosity: 'balanced', auto_expressions: true, default_expression: 'neutral',
+    tg_respect_muted: true, tg_mute_channels: true, tg_mute_silent: true, preferred_provider: 'smart'
+  };
+  try { const d = await ccApi('/api/options', defaults); CC.options = d.options || CC.options; ccLoadOptions(); ccLoadVoiceStatus(); ccLoadNotifSettings(); toast('Defaults restored', 'ok'); }
+  catch (e) { toast('Reset failed: ' + e.message, 'err'); }
+}
+
+// ------------------------------------------------------------- command palette
+const CC_TABS = [
+  ['dash', 'Dashboard & Telemetry', '▦'], ['voice', 'Voice & Live Chat', '🎙'], ['bots', 'Specialist Bots', '🤖'], ['workflow', 'Workflow Schema', '⛓'],
+  ['apps', 'Telegram Messenger', '✈️'], ['notify', 'Notifications & Mute', '🔕'], ['notes', 'Notes & Reminders', '🗒'], ['focus', 'Focus Studio', '⏱'],
+  ['memory', '3D Memory Graph', '🧠'], ['image', 'PRISM Picture Lab', '🖼'], ['expr', 'Expression Studio', '😀'], ['ui', 'Skins & HUD Studio', '🎭'],
+  ['options', 'Options & Preferences', '⚙️'], ['vault', 'AI Key Vault', '🔐']
+];
+function ccPaletteCommands() {
+  const cmds = CC_TABS.map(([id, label, ico]) => ({ label: 'Go to ' + label, ico, grp: 'navigate', run: () => switchTab(id) }));
+  cmds.push(
+    { label: 'Push-to-Talk', ico: '🎤', grp: 'voice', run: ccTogglePtt },
+    { label: CC.conversationMode ? 'Turn Hands-Free off' : 'Turn Hands-Free on', ico: '🗣', grp: 'voice', run: ccToggleHandsFree },
+    { label: 'Stop Jarvis speaking', ico: '⏹', grp: 'voice', run: ccStopSpeech },
+    { label: 'Test microphone', ico: '🎚', grp: 'voice', run: () => { switchTab('voice'); ccTestMic(); } },
+    { label: 'Test voice', ico: '🔊', grp: 'voice', run: ccTestVoice },
+    { label: CC.dnd ? 'Turn Do Not Disturb off' : 'Turn Do Not Disturb on', ico: '🔕', grp: 'alerts', run: ccToggleDnd },
+    { label: 'Clear notifications', ico: '🧹', grp: 'alerts', run: ccClearNotifications },
+    { label: 'Show muted chats', ico: '🔕', grp: 'alerts', run: () => { switchTab('notify'); ccSetMmFilter('muted'); } },
+    { label: 'Start 25-minute focus', ico: '⏱', grp: 'focus', run: () => ccQuickFocus(25) },
+    { label: 'Start 50-minute focus', ico: '⏱', grp: 'focus', run: () => ccQuickFocus(50) },
+    { label: 'New note', ico: '🗒', grp: 'notes', run: () => { switchTab('notes'); setTimeout(() => $id('noteBodyInp').focus(), 60); } },
+    { label: 'New reminder', ico: '⏰', grp: 'notes', run: () => { switchTab('notes'); setTimeout(() => $id('remTextInp').focus(), 60); } },
+    { label: 'Open diagnostics (Dr. Jarvis)', ico: '🩺', grp: 'system', run: toggleDoctorPanel },
+    { label: 'Show / hide HUD', ico: '🪟', grp: 'system', run: toggleHudVisibility },
+    { label: 'Export settings', ico: '⬇', grp: 'system', run: ccExportSettings },
+    { label: 'Clear conversation', ico: '🧽', grp: 'voice', run: ccClearChat }
+  );
+  (CC.expressions.length ? CC.expressions : CC_EXPRESSIONS_FALLBACK).forEach(e => cmds.push({ label: 'Expression: ' + (e.label || e.id), ico: e.icon || '◉', grp: 'face', run: () => ccPokeExpression(e.id) }));
+  Object.entries(CC_THEMES).forEach(([id, t]) => cmds.push({ label: 'Theme: ' + t.name, ico: '🎨', grp: 'theme', run: () => ccSetTheme(id) }));
+  return cmds;
+}
+let ccPal = { items: [], sel: 0 };
+function ccFuzzy(label, q) {
+  const l = label.toLowerCase(); if (!q) return 1;
+  if (l.includes(q)) return 100 - l.indexOf(q);
+  let i = 0; for (const ch of q) { i = l.indexOf(ch, i); if (i < 0) return 0; i++; }
+  return 10;
+}
+function renderPalette() {
+  const q = $id('paletteInp').value.trim().toLowerCase();
+  const scored = ccPaletteCommands().map(c => ({ c, s: ccFuzzy(c.label, q) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 40).map(x => x.c);
+  if (q) scored.push({ label: `Ask Jarvis: “${$id('paletteInp').value.trim()}”`, ico: '💬', grp: 'chat', run: () => { switchTab('voice'); ccSendChat($id('paletteInp').value.trim()); } });
+  ccPal.items = scored; ccPal.sel = Math.min(ccPal.sel, Math.max(0, scored.length - 1));
+  $id('paletteList').innerHTML = scored.map((c, i) => `<div class="p-item ${i === ccPal.sel ? 'sel' : ''}" role="option" aria-selected="${i === ccPal.sel}" data-i="${i}"><span class="p-ico">${ccEsc(c.ico)}</span><span class="ellipsis">${ccEsc(c.label)}</span><span class="p-grp">${ccEsc(c.grp)}</span></div>`).join('');
+  $id('paletteList').querySelectorAll('.p-item').forEach(el => { el.onclick = () => runPalette(Number(el.dataset.i)); el.onmousemove = () => { if (ccPal.sel !== Number(el.dataset.i)) { ccPal.sel = Number(el.dataset.i); renderPalette(); } }; });
+  const selEl = $id('paletteList').querySelector('.p-item.sel'); if (selEl) selEl.scrollIntoView({ block: 'nearest' });
+}
+function openPalette() {
+  $id('paletteBackdrop').classList.remove('hidden');
+  const inp = $id('paletteInp'); inp.value = ''; ccPal.sel = 0; renderPalette();
+  setTimeout(() => inp.focus(), 10);
+}
+function closePalette() { $id('paletteBackdrop').classList.add('hidden'); }
+function runPalette(i) { const c = ccPal.items[i]; closePalette(); if (c) { try { c.run(); } catch (e) { toast(e.message, 'err'); } } }
+
+// ------------------------------------------------------------- wiring
+function ccSetMmFilter(f) {
+  CC.mmFilter = f;
+  document.querySelectorAll('#mmFilter button').forEach(b => b.classList.toggle('active', b.dataset.f === f));
+  renderMuteManager();
+}
+function ccOnTabShown(tab) {
+  if (tab === 'voice') { ccLoadVoiceStatus(); ccRenderChat(); setTimeout(() => $id('ccChatInp') && $id('ccChatInp').focus(), 40); }
+  if (tab === 'notify') { ccLoadNotifSettings(); renderMuteManager(); if (!(appTgThreads || []).length) refreshTelegramInbox(); }
+  if (tab === 'expr') ccLoadExpressions();
+  if (tab === 'notes') { ccLoadNotes(); ccLoadReminders(); }
+  if (tab === 'options') { ccLoadOptions(); buildThemeGrid(); ccApplyTheme(CC.ui.themePreset || 'stark_cyan', CC.ui.customAccentHex); }
+  if (tab === 'dash') { ccPollTelemetry(); ccLoadReminders(); ccLoadNotes(); }
+}
+function ccUpdateClock() {
+  const now = new Date(), h = now.getHours();
+  const addr = CC.options.persona_address || 'sir';
+  const greet = h < 5 ? 'Working late' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+  const g = $id('dashGreeting'); if (g) g.textContent = `${greet}, ${addr}.`;
+  const c = $id('dashClock'); if (c) c.textContent = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }) + ' · ' + now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+(function initControlCenterV197() {
+  ccRegisterFace($id('miniReactor'), ccLiveExpr, ccFaceColor);
+  ccRegisterFace($id('dashReactor'), ccLiveExpr, ccFaceColor);
+  ccRegisterFace($id('exprPreview'), () => ccExprPreview, (ex) => exprMeta(ex).color || '#00F0FF');
+  requestAnimationFrame(ccFaceLoop);
+  buildThemeGrid(); buildNoteSwatches(); buildExpressionGrid(); ccRenderChat();
+
+  document.querySelectorAll('[data-ns]').forEach(el => el.addEventListener('change', () => ccSaveNotifSetting(el.dataset.ns, el.checked)));
+  document.querySelectorAll('[data-ns-num]').forEach(el => el.addEventListener('change', () => ccSaveNotifSetting(el.dataset.nsNum, Number(el.value))));
+  document.querySelectorAll('#mmFilter button').forEach(b => b.addEventListener('click', () => ccSetMmFilter(b.dataset.f)));
+  document.querySelectorAll('#remWhenSeg button').forEach(b => b.addEventListener('click', () => {
+    CC.remWhen = b.dataset.m;
+    document.querySelectorAll('#remWhenSeg button').forEach(x => x.classList.toggle('active', x === b));
+    $id('remTimeInp').classList.toggle('hidden', CC.remWhen !== 'at');
+  }));
+  document.querySelectorAll('[data-opt-seg]').forEach(seg => seg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    seg.querySelectorAll('button').forEach(x => x.classList.toggle('active', x === b));
+  })));
+  const ci = $id('ccChatInp');
+  if (ci) {
+    ci.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ccSendFromComposer(); } });
+    ci.addEventListener('input', () => { ci.style.height = 'auto'; ci.style.height = Math.min(120, ci.scrollHeight) + 'px'; });
+  }
+  const pi = $id('paletteInp');
+  pi.addEventListener('input', () => { ccPal.sel = 0; renderPalette(); });
+  pi.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); ccPal.sel = Math.min(ccPal.items.length - 1, ccPal.sel + 1); renderPalette(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); ccPal.sel = Math.max(0, ccPal.sel - 1); renderPalette(); }
+    else if (e.key === 'Enter') { e.preventDefault(); runPalette(ccPal.sel); }
+    else if (e.key === 'Escape') { e.preventDefault(); closePalette(); }
+  });
+
+  document.addEventListener('keydown', (ev) => {
+    const tag = (document.activeElement || {}).tagName || '';
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(tag);
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') { ev.preventDefault(); if ($id('paletteBackdrop').classList.contains('hidden')) openPalette(); else closePalette(); return; }
+    if ((ev.ctrlKey || ev.metaKey) && /^[1-9]$/.test(ev.key)) { const t = CC_TABS[Number(ev.key) - 1]; if (t) { ev.preventDefault(); switchTab(t[0]); } return; }
+    if (ev.key === 'Escape') {
+      if (!$id('paletteBackdrop').classList.contains('hidden')) { closePalette(); return; }
+      const panel = $id('doctorPanel');
+      if (panel && !panel.classList.contains('hidden')) return; // legacy handler closes it
+      if (CC.ptt.rec) { CC.ptt.rec = false; CC.ptt.chunks = []; ccSetPttUi(false); toast('Recording cancelled', 'info', 1200); return; }
+      if (!typing) ccStopSpeech();
+    }
+  });
+
+  ipcRenderer.on('ptt-pressed', () => ccTogglePtt());
+  ipcRenderer.on('f8-pressed', () => ccToggleHandsFree());
+  ipcRenderer.on('switch-control-tab', (_e, tab) => { if (tab) switchTab(String(tab)); });
+  ipcRenderer.on('ui-settings-update', (_e, s) => ccApplyUiSettings(s));
+  ipcRenderer.invoke('get-ui-settings').then(s => ccApplyUiSettings(s || {})).catch(() => {});
+
+  let ccStartTab = 'dash';
+  try { ccStartTab = localStorage.getItem('jarvis-cc-tab') || 'dash'; } catch {}
+  switchTab(ccStartTab);
+  ccUpdateClock(); setInterval(ccUpdateClock, 30000);
+  ccLoadOptions().then(() => { ccUpdateClock(); });
+  ccLoadVoiceStatus(); ccLoadExpressions(); ccLoadNotifSettings(); ccLoadNotes(); ccLoadReminders();
+  ccPollTelemetry(); ccPollStatus();
+  setInterval(ccPollTelemetry, 4000);
+  setInterval(ccPollStatus, 3000);
+  setInterval(ccRenderReminders, 30000);
+  setInterval(ccLoadReminders, 60000);
+  setInterval(() => { if (!$id('view_notify').classList.contains('hidden')) ccLoadNotifSettings(); }, 10000);
+})();
+
 </script>
 </body>
 </html>
@@ -19063,7 +23297,14 @@ jobs:
       - name: Lint (ruff)
         run: ruff check --config ruff.toml core doctor.py tests
       - name: Run the test suite
-        run: python -m pytest tests -q
+        shell: bash
+        run: |
+          set -o pipefail
+          status=0
+          python -m pytest tests -q -rfE 2>&1 | tee pytest.log || status=$?
+          # Surface failing tests as PR annotations so they are visible without opening the raw log.
+          grep -E "^(FAILED|ERROR) " pytest.log | head -20 | sed 's/^/::error title=pytest::/' || true
+          exit $status
 
   hud:
     name: HUD (syntax + static contracts)
@@ -19233,16 +23474,19 @@ def clean_focus(server):
 
 @pytest.fixture(autouse=True)
 def _isolate_runtime_state(tmp_path, monkeypatch):
-    """Keep remembered plans out of the developer's real storage folder.
-
-    Without this, a live server run makes the agent tests take the plan-memory
-    fast path instead of exercising the reasoner.
-    """
-    from core import plan_memory
+    """Keep remembered plans, notes, reminders and person entries out of real storage."""
+    from core import plan_memory, notes_reminders, persons
     monkeypatch.setattr(plan_memory, "PLAN_FILE", str(tmp_path / "plan_memory.json"))
+    monkeypatch.setattr(notes_reminders, "NOTES_FILE", str(tmp_path / "notes.json"))
+    monkeypatch.setattr(notes_reminders, "REMINDERS_FILE", str(tmp_path / "reminders.json"))
+    monkeypatch.setattr(persons, "PERSONS_FILE", str(tmp_path / "persons.json"))
     plan_memory.reset_cache()
+    notes_reminders.reset_cache()
+    persons.reset_cache()
     yield
     plan_memory.reset_cache()
+    notes_reminders.reset_cache()
+    persons.reset_cache()
 ```
 
 ### FILE: C:\Jarvis\tests\test_agent.py
@@ -20093,8 +24337,13 @@ def test_harness_detects_wrong_sequence(tmp_path, monkeypatch):
     assert res2["passed"] is False
 
 def test_eval_last_stored(tmp_path, monkeypatch):
-    import subprocess, sys, json
-    proc = subprocess.run([sys.executable, "tools/eval_suite.py", "--mode", "rules", "--json"], capture_output=True, text=True, cwd="/home/user/Jarvis", timeout=30)
+    import json
+    import os
+    import subprocess
+    import sys
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    proc = subprocess.run([sys.executable, "tools/eval_suite.py", "--mode", "rules", "--json"],
+                          capture_output=True, text=True, cwd=repo_root, timeout=30)
     assert proc.returncode in (0,1)
     out = proc.stdout
     data = json.loads(out)
@@ -21550,6 +25799,260 @@ def test_island_text_is_clamped():
     assert re.search(r"min-width: 0", html) is not None
 ```
 
+### FILE: C:\Jarvis\tests\test_v197_features.py
+
+```python
+"""v19.7: voice/chat routing, mute-proof notifications, expressions, notes/reminders,
+options, telemetry, and the Control Center / HUD UI contracts."""
+
+import base64
+import os
+import re
+
+import pytest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+HUD = os.path.join(ROOT, "hud_app")
+
+
+def read(name):
+    with open(os.path.join(HUD, name), encoding="utf-8") as fh:
+        return fh.read()
+
+
+@pytest.fixture()
+def restore_cfg(server):
+    """Snapshot ai_config keys touched by a test and restore them afterwards."""
+    keys = (
+        "notifications_dnd", "quiet_hours_enabled", "tg_respect_muted", "tg_mute_channels",
+        "tg_mute_groups", "telegram_notify_only_important", "persona_address",
+        "response_verbosity", "default_expression", "auto_expressions", "friends",
+    )
+    before = server.load_ai_config()
+    snap = {k: before.get(k) for k in keys if k in before}
+    missing = [k for k in keys if k not in before]
+    yield
+    patch = dict(snap)
+    for k in missing:
+        patch[k] = server.DEFAULT_AI_CONFIG.get(k)
+    server.save_ai_config(patch)
+
+
+@pytest.fixture()
+def quiet_voice(server, monkeypatch):
+    spoken = []
+    monkeypatch.setattr(server, "speak_async", lambda text, *a, **k: spoken.append(text))
+    return spoken
+
+
+# ----------------------------------------------------------------- expressions
+def test_expression_catalog_has_17_unique_entries():
+    from core import expressions
+    items = expressions.list_expressions()
+    ids = [e["id"] for e in items]
+    assert len(ids) == 17 and len(set(ids)) == 17
+    assert ids[-1] == "dizzy"
+    for e in items:
+        assert e["label"] and e["color"].startswith("#") and e["description"]
+
+
+def test_expression_commands_and_inference():
+    from core import expressions
+    assert expressions.parse_expression_command("wink at me")[0] == "wink"
+    assert expressions.parse_expression_command("put on your sunglasses")[0] == "cool"
+    assert expressions.parse_expression_command("what's the weather")[0] is None
+    assert expressions.infer_expression("anything", mode="listening") == "listening"
+    assert expressions.resolve_expression("happy") == "happy"
+
+
+def test_expression_endpoints(client, auth):
+    r = client.get("/api/expressions", headers=auth).json()
+    assert r["ok"] and len(r["expressions"]) == 17
+    r = client.post("/api/expression", json={"expression": "celebrating", "durationSec": 2}, headers=auth).json()
+    assert r["ok"] and r["expression"] == "celebrating"
+
+
+# ----------------------------------------------------------------- notes & reminders
+def test_notes_crud_roundtrip(client, auth):
+    r = client.post("/api/notes", json={"action": "add", "title": "Groceries", "content": "milk", "tags": "home, food"},
+                    headers=auth).json()
+    assert r["ok"]
+    nid = r["note"]["id"]
+    assert r["note"]["tags"] == ["home", "food"]
+    assert client.post("/api/notes", json={"action": "pin", "id": nid, "pinned": True}, headers=auth).json()["ok"]
+    notes = client.get("/api/notes?tag=home", headers=auth).json()["notes"]
+    assert notes and notes[0]["pinned"] is True
+    assert client.post("/api/notes", json={"action": "delete", "id": nid}, headers=auth).json()["removed"] is True
+    assert client.post("/api/notes", json={"action": "add"}, headers=auth).status_code == 400
+
+
+def test_reminders_add_complete_and_pop(client, auth):
+    from core import notes_reminders
+    r = client.post("/api/reminders", json={"action": "add", "text": "Stretch", "inMinutes": 5, "priority": "high"},
+                    headers=auth).json()
+    assert r["ok"] and r["reminder"]["priority"] == "high"
+    rid = r["reminder"]["id"]
+    assert client.get("/api/reminders", headers=auth).json()["reminders"][0]["id"] == rid
+    due = notes_reminders.pop_due_reminders(now_ms=r["reminder"]["dueAt"] + 1)
+    assert [x["id"] for x in due] == [rid]
+    assert notes_reminders.pop_due_reminders(now_ms=r["reminder"]["dueAt"] + 10) == []
+    r2 = client.post("/api/reminders", json={"action": "add", "text": "Call mom", "time": "23:59"}, headers=auth).json()
+    assert client.post("/api/reminders", json={"action": "complete", "id": r2["reminder"]["id"]},
+                       headers=auth).json()["ok"]
+
+
+def test_voice_note_and_reminder_parser():
+    from core import notes_reminders
+    assert "Quick Notes" in notes_reminders.parse_voice_note_or_reminder("take a note: buy batteries")
+    assert "Reminder armed" in notes_reminders.parse_voice_note_or_reminder("remind me in 10 minutes to stretch")
+    assert notes_reminders.parse_voice_note_or_reminder("tell me a joke") is None
+
+
+# ----------------------------------------------------------------- mute-proof notifications
+def test_muted_chat_never_notifies(restore_cfg, server):
+    from core import persons
+    server.save_ai_config({"notifications_dnd": False, "quiet_hours_enabled": False})
+    assert persons.should_notify("555", "Dave", "Dave") is True
+    persons.set_notify("555", False, chat_title="Dave")
+    assert persons.is_muted(chat_id="555", sender="Dave", chat_title="Dave") is True
+    assert persons.should_notify("555", "Dave", "Dave") is False
+    persons.set_notify("555", True, chat_title="Dave")
+    assert persons.should_notify("555", "Dave", "Dave") is True
+
+
+def test_telegram_muted_and_dnd_are_respected(restore_cfg, server):
+    from core import persons
+    server.save_ai_config({"notifications_dnd": False, "quiet_hours_enabled": False, "tg_respect_muted": True,
+                           "tg_mute_channels": True})
+    assert persons.should_notify("777", "Eve", "Eve", tg_muted=True) is False
+    assert persons.should_notify("778", "News", "News", is_channel=True) is False
+    server.save_ai_config({"notifications_dnd": True})
+    assert persons.should_notify("779", "Frank", "Frank") is False
+
+
+def test_annotate_importance_ignores_notify_flag(server, restore_cfg):
+    from core import persons
+    server.save_ai_config({"friends": []})
+    persons.add_person("Carol", "", "family", "high", True, "333")
+    persons.set_notify("444", True, chat_title="Random Group")
+    threads = [{"id": "333", "name": "Carol"}, {"id": "444", "name": "Random Group"},
+               {"id": "555", "name": "Pinned", "pinned": True}]
+    persons.annotate_importance(threads)
+    assert [t["important"] for t in threads] == [True, False, True]
+
+
+def test_mute_endpoint_toggles_thread_and_hides_banner(client, auth, server, monkeypatch):
+    thread = {"id": "9001", "chat_id": "9001", "name": "Noisy Group", "type": "Group Chat", "unread": 3,
+              "muted": False, "messages": []}
+    monkeypatch.setattr(server, "TELEGRAM_THREADS", [thread])
+    monkeypatch.setattr(server, "save_tg_threads", lambda threads: None)
+    server.STATE["tgNotification"] = {"chat_id": "9001", "text": "ping"}
+    r = client.post("/api/telegram/mute", json={"threadId": "9001"}, headers=auth).json()
+    assert r["ok"] and r["muted"] is True
+    assert server.STATE["tgNotification"] == {}
+    assert r["threads"][0]["muted"] is True and "important" in r["threads"][0]
+    r = client.post("/api/telegram/mute", json={"threadId": "9001", "muted": False}, headers=auth).json()
+    assert r["muted"] is False
+    assert client.post("/api/telegram/mute", json={}, headers=auth).status_code == 400
+
+
+def test_notification_settings_roundtrip(client, auth, restore_cfg):
+    r = client.post("/api/notifications/settings", json={"tg_mute_groups": True, "not_a_key": 1}, headers=auth).json()
+    assert r["ok"] and r["settings"]["tg_mute_groups"] is True
+    assert "not_a_key" not in r["settings"]
+    assert isinstance(r["mutedIds"], list)
+    assert client.post("/api/notifications/clear", headers=auth).json()["ok"]
+
+
+# ----------------------------------------------------------------- voice & chat
+def test_voice_status_lists_engines_in_fallback_order(client, auth):
+    r = client.get("/api/voice/status", headers=auth).json()
+    assert [e["id"] for e in r["sttEngines"]] == ["faster_whisper", "groq_whisper", "openai_whisper", "windows_sapi"]
+    assert r["voices"] and "conversationMode" in r
+
+
+def test_voice_speak_and_transcribe_text(client, auth, quiet_voice):
+    assert client.post("/api/voice/speak", json={"text": ""}, headers=auth).status_code == 400
+    assert client.post("/api/voice/speak", json={"text": "Hello"}, headers=auth).json()["ok"]
+    assert quiet_voice[-1] == "Hello"
+    r = client.post("/api/voice/transcribe_text", json={"text": "Jarvis, take a note: test the mic", "speak": False},
+                    headers=auth).json()
+    assert r["ok"] and r["command"].lower().startswith("take a note")
+    assert "Quick Notes" in r["reply"]
+
+
+def test_audio_phrase_rejects_garbage_when_waiting(client, auth):
+    r = client.post("/api/audio_phrase", json={"pcm_b64": "%%%not-base64%%%", "wait": True}, headers=auth)
+    assert r.status_code in (200, 400)
+    silent = base64.b64encode(b"\x00" * 4 * 1600).decode()
+    r = client.post("/api/audio_phrase", json={"pcm_b64": silent, "wait": True, "force_execute": True}, headers=auth)
+    assert r.status_code == 200 and r.json()["ok"] is True
+
+
+def test_chat_sync_routes_expression_command(client, auth, quiet_voice):
+    r = client.post("/api/chat_sync", json={"command": "wink at me", "speak": False}, headers=auth).json()
+    assert r["ok"] and r["expression"] == "wink"
+    assert r["sessionTurns"] >= 2
+
+
+# ----------------------------------------------------------------- options & telemetry
+def test_options_whitelist(client, auth, restore_cfg):
+    r = client.post("/api/options", json={"options": {"persona_address": "boss", "groq_api_key": "leak"}},
+                    headers=auth).json()
+    assert r["options"]["persona_address"] == "boss"
+    assert "groq_api_key" not in r["options"]
+
+
+def test_telemetry_shape(client, auth):
+    t = client.get("/api/system/telemetry", headers=auth).json()
+    for key in ("cpuPct", "ram", "disk", "uptimeSec", "telegram"):
+        assert key in t
+    assert set(t["telegram"]) >= {"unmutedUnread", "mutedUnread", "mutedSuppressed"}
+
+
+def test_new_endpoints_require_token(client):
+    for path in ("/api/options", "/api/system/telemetry", "/api/notes", "/api/voice/status"):
+        assert client.get(path).status_code == 401
+
+
+# ----------------------------------------------------------------- UI contracts
+def _last_script(page):
+    return re.findall(r"<script>(.*?)</script>", read(page), re.S)[-1]
+
+
+def test_control_center_workspaces_and_tools():
+    html = read("control.html")
+    for view in ("dash", "voice", "notify", "expr", "notes", "options", "bots", "apps", "focus", "ui", "vault"):
+        assert f'id="view_{view}"' in html and f'id="nav_{view}"' in html
+    for marker in ("paletteBackdrop", "toastStack", "miniReactor", "mmFilter", "tgFilterSeg", "sbDnd", "sbPtt"):
+        assert f'id="{marker}"' in html
+    js = _last_script("control.html")
+    for api in ("/api/telegram/mute", "/api/notifications/settings", "/api/audio_phrase", "/api/voice/transcribe_text",
+                "/api/voice/listen_once", "/api/expression", "/api/notes", "/api/reminders", "/api/options",
+                "/api/system/telemetry", "/api/conversation_mode"):
+        assert api in js
+
+
+def test_renderers_never_use_node_buffer():
+    for page in ("index.html", "control.html"):
+        js = _last_script(page)
+        assert re.search(r"(?<![A-Za-z])Buffer\.(from|alloc)", js) is None
+        assert "require(" not in js
+        assert "btoa(" in js
+
+
+def test_control_center_does_not_hijack_persona_on_load():
+    js = _last_script("control.html")
+    assert "selectBot('coding', true);" in js
+
+
+def test_voice_hotkeys_target_a_single_window():
+    main = read("main.js")
+    assert "voiceHotkeyTarget" in main
+    block = main[main.index("globalShortcut.register('F8'"):main.index("globalShortcut.register('Control+Alt+M'")]
+    assert "controlWindow.webContents.send" not in block and "mainWindow.webContents.send" not in block
+```
+
 ### FILE: C:\Jarvis\tests\test_vision.py
 
 ```python
@@ -21819,7 +26322,7 @@ def test_wake_endpoints(client, auth):
 {
   "name": "jarvis-hud",
   "productName": "J.A.R.V.I.S.",
-  "version": "19.6.0",
+  "version": "19.7.0",
   "description": "J.A.R.V.I.S. - a PC-native agent with a HUD, tools, vision, browser control and a local brain.",
   "main": "hud_app/main.js",
   "author": "Not-MTN",
@@ -21920,7 +26423,8 @@ HIDDEN = [
     "core.daemons", "core.plan_memory", "core.tool_forge", "core.backup",
     "core.logging_utils", "core.memory_index", "core.focus_schedule",
     "core.diagnostics", "core.hybrid_mind", "core.brain", "core.voice",
-    "core.planner_engine",
+    "core.planner_engine", "core.persons", "core.expressions", "core.notes_reminders",
+    "core.paths", "core.metrics", "core.model_router", "core.tool_policy",
     "tools.os_tools", "tools.screen_tools",
 ]
 
@@ -21989,8 +26493,8 @@ coll = COLLECT(
 # package.json and the FastAPI app version in core/server.py.
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(19, 6, 0, 0),
-    prodvers=(19, 6, 0, 0),
+    filevers=(19, 7, 0, 0),
+    prodvers=(19, 7, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -22003,11 +26507,11 @@ VSVersionInfo(
       StringTable('040904B0', [
         StringStruct('CompanyName', 'Not-MTN'),
         StringStruct('FileDescription', 'J.A.R.V.I.S. Core'),
-        StringStruct('FileVersion', '19.6.0'),
+        StringStruct('FileVersion', '19.7.0'),
         StringStruct('InternalName', 'jarvis-core'),
         StringStruct('OriginalFilename', 'jarvis-core.exe'),
         StringStruct('ProductName', 'J.A.R.V.I.S.'),
-        StringStruct('ProductVersion', '19.6.0')
+        StringStruct('ProductVersion', '19.7.0')
       ])
     ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
@@ -22471,6 +26975,7 @@ FILES = [
     ("core/brain.py", "python"),
     ("core/daemons.py", "python"),
     ("core/diagnostics.py", "python"),
+    ("core/expressions.py", "python"),
     ("core/focus_schedule.py", "python"),
     ("core/hybrid_mind.py", "python"),
     ("core/logging_utils.py", "python"),
@@ -22478,6 +26983,7 @@ FILES = [
     ("core/memory_index.py", "python"),
     ("core/metrics.py", "python"),
     ("core/model_router.py", "python"),
+    ("core/notes_reminders.py", "python"),
     ("core/paths.py", "python"),
     ("core/persons.py", "python"),
     ("core/plan_memory.py", "python"),
@@ -22532,6 +27038,7 @@ FILES = [
     ("tests/test_security.py", "python"),
     ("tests/test_telegram.py", "python"),
     ("tests/test_ui_contract.py", "python"),
+    ("tests/test_v197_features.py", "python"),
     ("tests/test_vision.py", "python"),
     ("tests/test_wake_word.py", "python"),
     ("package.json", "json"),
@@ -22546,13 +27053,23 @@ FILES = [
     ("README.md", "markdown"),
 ]
 
-INTRO = """# J.A.R.V.I.S. v19.6 — Intelligence · Operations · Personal · Security · Reliability · Focus · Telegram · Intelligence · Operations
+INTRO = """# J.A.R.V.I.S. v19.7 — Voice · Mute-Proof Notifications · Expressions · Control Center · Intelligence · Operations · Personal · Security
 
 Complete drop-in bundle: every file below is the **whole** file. Copy each block over the
 same path under `C:\\Jarvis` (or let the sync script apply the `### FILE:` headers). Nothing
 in `storage\\` is replaced, so your keys, Telegram session and memory graph survive.
 
 ---
+
+## Wave 6 (v19.7) — talk to Jarvis, silence that stays silent, a new face & a new Control Center
+
+- **Voice that actually works end-to-end** — `core/server.py` 4-tier STT cascade (`faster_whisper` → `groq_whisper` → `openai_whisper` → `windows_sapi`), fixed negative TTS rate strings, `POST /api/audio_phrase {wait:true}` returns `{heard,text,reply,engine,expression}`, plus `GET /api/voice/status`, `POST /api/voice/{speak,transcribe_text,listen_once}`. `core/wake_word.py` ignores Jarvis's own TTS (`should_ignore`) and honours Hands-Free (`is_conversation_mode`). Chat keeps 8 turns of memory.
+- **Renderer capture without Node** — HUD + Control Center encode PCM with `btoa` (no `Buffer` crash), resume suspended `AudioContext`, apply mic gain, and fall back WebAudio → Web Speech → host microphone. `F9` Push-to-Talk / `F8` Hands-Free now reach exactly one window (focused Control Center, else HUD) so F8 no longer toggles twice.
+- **Mute-proof notifications** — `core/persons.py` `muted_ids/is_muted/should_notify` (DND → quiet hours → local mute → silent → Telegram mute → channels/groups → important-only) and `annotate_importance()`; muted chats are excluded from unread counters, banners, briefings and spoken alerts. `POST /api/telegram/mute`, `GET/POST /api/notifications/settings`, `POST /api/notifications/clear`.
+- **17 expressions** — `core/expressions.py` catalog + voice commands ("wink at me", "put on your sunglasses") + reply-sentiment inference; `GET /api/expressions`, `POST /api/expression`.
+- **Quick Notes & Smart Reminders** — `core/notes_reminders.py` + `reminders_worker()`; natural language ("remind me in 10 minutes to…", "take a note…"); `GET/POST /api/notes`, `GET/POST /api/reminders`.
+- **Options & telemetry** — whitelisted `GET/POST /api/options` (never exposes keys), `GET /api/system/telemetry` (CPU/RAM/disk/uptime/muted-vs-unmuted unread).
+- **Master Control Center v19.7** (`hud_app/control.html`) — live status bar (core link, mode, expression, voice engine, Push-to-Talk, Hands-Free, DND, CPU/RAM/disk), sidebar live avatar, `Ctrl+K` command palette, toasts, 9 themes, and new workspaces: Dashboard, Voice & Live Chat, Notifications & Mute Manager (All/Unread/Important/Muted + per-chat 🔔/🔕 + bulk), Expression Studio, Notes & Reminders, Options & Preferences (export/import). Telegram gets the same filters + per-chat mute. Opening the Control Center no longer silently switches Jarvis to the ATLAS persona.
 
 ## Wave 5 (v19.6) — intelligence, operations & personal
 
@@ -22724,7 +27241,7 @@ tail = ["---\n\n## File manifest (verify after applying)\n\n",
         "| File | Lines | Bytes | SHA-256 (first 16) |\n|---|---|---|---|\n"]
 for rel, lines, size, sha in digest_lines:
     tail.append(f"| `{rel}` | {lines} | {size} | `{sha[:16]}` |\n")
-tail.append("\nGenerated for J.A.R.V.I.S. v19.6 — Windows 11, Python 3.11+.\n")
+tail.append("\nGenerated for J.A.R.V.I.S. v19.7 — Windows 11, Python 3.11+.\n")
 
 open(OUT, "w", encoding="utf-8").write("".join(parts) + "".join(tail))
 print("wrote", OUT, os.path.getsize(OUT), "bytes,", len(FILES), "files")
@@ -23208,8 +27725,9 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 | `core/agent_reach.py` | 112 | 5077 | `5522b06e9e39c85d` |
 | `core/backup.py` | 139 | 5104 | `ada20751c5579fe0` |
 | `core/brain.py` | 585 | 26270 | `688fd81b3339afcd` |
-| `core/daemons.py` | 506 | 18524 | `f0ce22fe7c3b1a49` |
+| `core/daemons.py` | 493 | 18021 | `259069a6f9ad4aa8` |
 | `core/diagnostics.py` | 368 | 13050 | `abb6c0007010bce8` |
+| `core/expressions.py` | 273 | 9291 | `b5e0311a1a5c7d3c` |
 | `core/focus_schedule.py` | 197 | 6554 | `f76a9c62b070a4af` |
 | `core/hybrid_mind.py` | 209 | 9266 | `c6203fcc6bc74cdb` |
 | `core/logging_utils.py` | 149 | 4565 | `32bf19766a601320` |
@@ -23217,32 +27735,33 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 | `core/memory_index.py` | 174 | 5709 | `371dabf67d004bc8` |
 | `core/metrics.py` | 196 | 6259 | `3a8727c9b9c948aa` |
 | `core/model_router.py` | 154 | 5344 | `73f859d6a67015f8` |
+| `core/notes_reminders.py` | 348 | 13174 | `1ebb64d2f9bd419d` |
 | `core/paths.py` | 85 | 2916 | `5f50874d87bb5699` |
-| `core/persons.py` | 244 | 9123 | `7c137fcfebe39ad7` |
+| `core/persons.py` | 543 | 19383 | `4cc6f011fca735dd` |
 | `core/plan_memory.py` | 236 | 10508 | `cb0c59b1a58c62d8` |
 | `core/planner_engine.py` | 309 | 12774 | `5b97c61a5da18ceb` |
-| `core/server.py` | 5795 | 256590 | `89c8d159c1f97fc7` |
+| `core/server.py` | 6695 | 293772 | `5e944d88206f14d9` |
 | `core/tool_forge.py` | 577 | 24189 | `11cbec64f93d92cf` |
 | `core/tool_policy.py` | 273 | 10671 | `35f8c1b6a5f20aa9` |
 | `core/tool_registry.py` | 291 | 10461 | `6b124183d9b933eb` |
 | `core/tools_browser.py` | 636 | 25201 | `446f7fc0c7ce69e2` |
-| `core/tools_pc.py` | 434 | 19466 | `7c5c93367cc85e5b` |
+| `core/tools_pc.py` | 484 | 21524 | `19cf4b74c3c82cc6` |
 | `core/tools_web.py` | 246 | 10830 | `152afa1b6c1aa68c` |
 | `core/vision.py` | 305 | 11424 | `e16b7b789ea7aeff` |
 | `core/voice.py` | 282 | 10766 | `4fd1de5784fd575b` |
-| `core/wake_word.py` | 338 | 12212 | `e30d25a766c2daeb` |
+| `core/wake_word.py` | 361 | 13377 | `89e48f6259df14cc` |
 | `doctor.py` | 223 | 9410 | `9edc53241547e3d3` |
-| `hud_app/main.js` | 564 | 19207 | `a991ed6251a1a11c` |
-| `hud_app/preload.js` | 47 | 1409 | `0a850fcfd19fc045` |
-| `hud_app/index.html` | 1777 | 93747 | `4f911f4e365cc457` |
-| `hud_app/control.html` | 2538 | 154282 | `38bf4534fd8f834a` |
+| `hud_app/main.js` | 695 | 24089 | `df55e410d73645a3` |
+| `hud_app/preload.js` | 47 | 1429 | `a5740f11fc33ecf7` |
+| `hud_app/index.html` | 2119 | 81358 | `5fb51fe45766464c` |
+| `hud_app/control.html` | 4399 | 291842 | `9117f180e27ee9a3` |
 | `Start_Jarvis.bat` | 36 | 1608 | `1d080d64f3af48b3` |
 | `requirements.txt` | 30 | 832 | `e2da870bd18b8319` |
 | `requirements-dev.txt` | 4 | 113 | `d72c67964a4ad318` |
 | `ruff.toml` | 13 | 440 | `58e469abc56f373e` |
-| `.github/workflows/ci.yml` | 64 | 2325 | `dfe294acc2290253` |
+| `.github/workflows/ci.yml` | 71 | 2669 | `682d29c049fb46db` |
 | `.github/workflows/release.yml` | 78 | 2095 | `7b4293b26fd50a7a` |
-| `tests/conftest.py` | 53 | 1429 | `b93c5eeb7f97b04b` |
+| `tests/conftest.py` | 56 | 1713 | `d292ed7e7a087e7e` |
 | `tests/test_agent.py` | 211 | 8859 | `eaee493595be9616` |
 | `tests/test_browser.py` | 187 | 6571 | `ea509ea3f62da3bc` |
 | `tests/test_browser_identity.py` | 55 | 2751 | `be320df21b5f519c` |
@@ -23252,7 +27771,7 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 | `tests/test_daemons.py` | 127 | 5268 | `cd1985e6eedb0d45` |
 | `tests/test_doctor.py` | 42 | 1574 | `cf8dc47f5a15c89b` |
 | `tests/test_doctor_heal.py` | 33 | 1470 | `77bf7798ffc3a911` |
-| `tests/test_eval.py` | 22 | 909 | `142868654138ea40` |
+| `tests/test_eval.py` | 27 | 1038 | `932be19ddbc3e70a` |
 | `tests/test_focus.py` | 108 | 5306 | `26bfe54bf12e74e6` |
 | `tests/test_forge.py` | 163 | 6079 | `c613c85d4913cc9a` |
 | `tests/test_forge_v2.py` | 78 | 3273 | `c8d6d7a120327ec9` |
@@ -23271,17 +27790,18 @@ over `main.js`, `preload.js` and both inline renderer scripts on every push.
 | `tests/test_security.py` | 69 | 2331 | `a51362c4d46a77ce` |
 | `tests/test_telegram.py` | 82 | 3517 | `430c7f72c538aa52` |
 | `tests/test_ui_contract.py` | 52 | 1710 | `c5004562a6544dc0` |
+| `tests/test_v197_features.py` | 249 | 11960 | `f67f1abd76c8bbf2` |
 | `tests/test_vision.py` | 130 | 5277 | `47b9930a53d6c562` |
 | `tests/test_wake_word.py` | 123 | 4924 | `e3c5a32fae682668` |
-| `package.json` | 65 | 1654 | `a954f2973282afce` |
-| `packaging/jarvis.spec` | 93 | 2886 | `60393b57e54eb2c4` |
-| `packaging/version_info.txt` | 29 | 862 | `0f96170f7456d14c` |
+| `package.json` | 65 | 1654 | `bee31f2fba29c597` |
+| `packaging/jarvis.spec` | 94 | 3021 | `77fdeb510fae4a76` |
+| `packaging/version_info.txt` | 29 | 862 | `36649660339ab8d2` |
 | `packaging/build_windows.ps1` | 142 | 6242 | `c34b3843845edfe7` |
 | `packaging/README.md` | 88 | 4251 | `da73e28578b812be` |
 | `evals/goals.json` | 27 | 2361 | `8dcd395a4dee9449` |
 | `tools/eval_suite.py` | 151 | 5215 | `b9455db13d956b9e` |
-| `tools/gen_patch_doc.py` | 282 | 16848 | `1dfb7746f36490c1` |
+| `tools/gen_patch_doc.py` | 295 | 19483 | `6ab0fd8f5cd7cc47` |
 | `tools/verify_patch_doc.py` | 35 | 1433 | `c86b834c1ebcd43c` |
 | `README.md` | 423 | 22903 | `b05ddde3f21a81e3` |
 
-Generated for J.A.R.V.I.S. v19.6 — Windows 11, Python 3.11+.
+Generated for J.A.R.V.I.S. v19.7 — Windows 11, Python 3.11+.

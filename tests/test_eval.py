@@ -8,8 +8,13 @@ def test_harness_detects_wrong_sequence(tmp_path, monkeypatch):
     assert res2["passed"] is False
 
 def test_eval_last_stored(tmp_path, monkeypatch):
-    import subprocess, sys, json
-    proc = subprocess.run([sys.executable, "tools/eval_suite.py", "--mode", "rules", "--json"], capture_output=True, text=True, cwd="/home/user/Jarvis", timeout=30)
+    import json
+    import os
+    import subprocess
+    import sys
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    proc = subprocess.run([sys.executable, "tools/eval_suite.py", "--mode", "rules", "--json"],
+                          capture_output=True, text=True, cwd=repo_root, timeout=30)
     assert proc.returncode in (0,1)
     out = proc.stdout
     data = json.loads(out)

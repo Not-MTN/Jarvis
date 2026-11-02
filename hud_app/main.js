@@ -7,20 +7,51 @@ const http = require('node:http');
 process.on('uncaughtException', () => {});
 process.on('unhandledRejection', () => {});
 
-// ---------- local API token (created by core/server.py on first boot) ----------
-const API_TOKEN_FILE = 'C:\\Jarvis\\storage\\api_token.txt';
+// Allow WebAudio microphone capture & Focus ambient soundscapes without gesture deadlock.
+try {
+  app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+} catch {}
+
+// ---------- portable JARVIS_HOME resolution (matches core/paths.py) ----------
+function resolveJarvisHome() {
+  const envHome = (process.env.JARVIS_HOME || '').trim();
+  if (envHome) return path.resolve(envHome);
+  if (process.platform === 'win32' && fs.existsSync('C:\\Jarvis\\core\\server.py')) {
+    return 'C:\\Jarvis';
+  }
+  return path.resolve(__dirname, '..');
+}
+
+const JARVIS_HOME = resolveJarvisHome();
+const STORAGE_DIR = path.join(JARVIS_HOME, 'storage');
+const API_TOKEN_FILE = path.join(STORAGE_DIR, 'api_token.txt');
+const UI_SETTINGS_FILE = path.join(STORAGE_DIR, 'ui_settings.json');
+const SPOTIFY_STATUS_FILE = path.join(STORAGE_DIR, 'spotify_status.json');
+const SPOTIFY_ACTION_FILE = path.join(STORAGE_DIR, 'spotify_action.json');
+
 let API_TOKEN = '';
-function refreshApiToken() {
-  try { API_TOKEN = fs.readFileSync(API_TOKEN_FILE, 'utf8').trim(); } catch { API_TOKEN = ''; }
+let API_TOKEN_MTIME = 0;
+
+function refreshApiToken(force = false) {
+  try {
+    const st = fs.statSync(API_TOKEN_FILE);
+    if (force || !API_TOKEN || st.mtimeMs !== API_TOKEN_MTIME) {
+      API_TOKEN = fs.readFileSync(API_TOKEN_FILE, 'utf8').trim();
+      API_TOKEN_MTIME = st.mtimeMs;
+    }
+  } catch {
+    if (force) API_TOKEN = '';
+  }
   return API_TOKEN;
 }
+
 function apiHeaders(extra) {
-  if (!API_TOKEN) refreshApiToken();
+  refreshApiToken(false);
   const headers = Object.assign({}, extra || {});
   if (API_TOKEN) headers['X-Jarvis-Token'] = API_TOKEN;
   return headers;
 }
-refreshApiToken();
+refreshApiToken(true);
 
 function hardenWindow(win) {
   if (!win || !win.webContents) return;
@@ -41,11 +72,36 @@ function hardenWindow(win) {
 }
 
 function installApiTokenInjector() {
-  // Every renderer request to the local API gets the token, without exposing it to page JS.
+  // Every renderer HTTP + WebSocket request to the local API receives X-Jarvis-Token automatically.
   try {
-    const filter = { urls: ['http://127.0.0.1:17780/*', 'http://localhost:17780/*', 'ws://127.0.0.1:17780/*'] };
+    const filter = {
+      urls: [
+        'http://127.0.0.1:17780/*',
+        'http://localhost:17780/*',
+        'ws://127.0.0.1:17780/*',
+        'ws://localhost:17780/*'
+      ]
+    };
     session.defaultSession.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
       callback({ requestHeaders: apiHeaders(details.requestHeaders) });
+    });
+  } catch {}
+}
+
+function installMediaPermissions() {
+  // Ensure microphone / WebAudio capture works seamlessly inside both Electron windows.
+  try {
+    const allowed = new Set([
+      'media',
+      'audioCapture',
+      'microphone',
+      'notifications',
+      'clipboard-read',
+      'clipboard-sanitized-write'
+    ]);
+    session.defaultSession.setPermissionCheckHandler((_wc, permission) => allowed.has(permission));
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+      callback(allowed.has(permission));
     });
   } catch {}
 }
@@ -67,11 +123,10 @@ app.on('second-instance', (_event, commandLine) => {
   }
 });
 
-const UI_SETTINGS_FILE = 'C:\\Jarvis\\storage\\ui_settings.json';
 let uiSettings = {
   hudOpacity: 0.95,
-  glowIntensity: 0.35,
-  pillHeight: 52,
+  glowIntensity: 0.38,
+  pillHeight: 54,
   lyricFontSize: 13.5,
   borderWidth: 1.5,
   vinylSpeed: 6.5,
@@ -79,10 +134,20 @@ let uiSettings = {
   hudPosition: 'top-center',
   hudDisplay: 0,
   voiceSpeedPct: 8,
+  micGain: 1.25,
   highContrast: false,
-  chameleonSync: true,
+  reducedMotion: false,
+  chameleonSync: false,
+  themePreset: 'stark_cyan',
   customAccentHex: '#00F0FF',
   avatarSkin: 'stark_mk85',
+  defaultExpression: 'neutral',
+  autoExpressions: true,
+  eyeTracking: true,
+  dndMode: false,
+  hideMutedChats: false,
+  autoSpeakChat: false,
+  fontScale: 1.0,
   floatingNotes: true,
   hudVisible: true
 };
@@ -90,14 +155,24 @@ let uiSettings = {
 function sanitizeSettings(raw) {
   const s = { ...uiSettings, ...(raw || {}) };
   s.hudOpacity = Math.max(0.65, Math.min(1.0, Number(s.hudOpacity) || 0.95));
-  s.glowIntensity = Math.max(0.1, Math.min(0.85, Number(s.glowIntensity) || 0.35));
-  s.pillHeight = Math.max(44, Math.min(64, Number(s.pillHeight) || 52));
-  s.lyricFontSize = Math.max(11, Math.min(17, Number(s.lyricFontSize) || 13.5));
+  s.glowIntensity = Math.max(0.08, Math.min(0.9, Number(s.glowIntensity) || 0.38));
+  s.pillHeight = Math.max(44, Math.min(68, Number(s.pillHeight) || 54));
+  s.lyricFontSize = Math.max(11, Math.min(18, Number(s.lyricFontSize) || 13.5));
   s.borderWidth = Math.max(1, Math.min(3.5, Number(s.borderWidth) || 1.5));
   s.vinylSpeed = Math.max(2, Math.min(14, Number(s.vinylSpeed) || 6.5));
   s.pillRadius = Number(s.pillRadius) || 999;
-  s.voiceSpeedPct = Math.max(-20, Math.min(40, Number(s.voiceSpeedPct) ?? 8));
+  s.voiceSpeedPct = Math.max(-25, Math.min(50, Number(s.voiceSpeedPct) ?? 8));
+  s.micGain = Math.max(0.25, Math.min(4.0, Number(s.micGain) || 1.25));
+  s.fontScale = Math.max(0.85, Math.min(1.25, Number(s.fontScale) || 1.0));
   s.hudDisplay = Math.max(0, Math.floor(Number(s.hudDisplay) || 0));
+  s.highContrast = Boolean(s.highContrast);
+  s.reducedMotion = Boolean(s.reducedMotion);
+  s.chameleonSync = Boolean(s.chameleonSync);
+  s.autoExpressions = s.autoExpressions !== false;
+  s.eyeTracking = s.eyeTracking !== false;
+  s.dndMode = Boolean(s.dndMode);
+  s.hideMutedChats = Boolean(s.hideMutedChats);
+  s.autoSpeakChat = Boolean(s.autoSpeakChat);
   return s;
 }
 
@@ -148,15 +223,24 @@ function moveHudToNextDisplay() {
 function saveUiSettings(patch) {
   uiSettings = sanitizeSettings({ ...uiSettings, ...patch });
   try {
-    fs.mkdirSync('C:\\Jarvis\\storage', { recursive: true });
+    fs.mkdirSync(STORAGE_DIR, { recursive: true });
     fs.writeFileSync(UI_SETTINGS_FILE, JSON.stringify(uiSettings, null, 2), 'utf-8');
   } catch {}
   if (patch && patch.hudPosition) {
     applyHudPosition(uiSettings.hudPosition);
   }
-  if (patch && patch.voiceSpeedPct !== undefined) {
-    safePostRequest('/api/ai_config', { voice_speed_pct: uiSettings.voiceSpeedPct });
+  const cfgSync = {};
+  if (patch && patch.voiceSpeedPct !== undefined) cfgSync.voice_speed_pct = uiSettings.voiceSpeedPct;
+  if (patch && patch.micGain !== undefined) cfgSync.mic_gain = uiSettings.micGain;
+  if (patch && patch.dndMode !== undefined) cfgSync.notifications_dnd = uiSettings.dndMode;
+  if (patch && patch.hideMutedChats !== undefined) cfgSync.hide_muted_chats = uiSettings.hideMutedChats;
+  if (patch && patch.autoSpeakChat !== undefined) cfgSync.auto_speak_chat = uiSettings.autoSpeakChat;
+  if (patch && patch.autoExpressions !== undefined) cfgSync.auto_expressions = uiSettings.autoExpressions;
+  if (patch && patch.defaultExpression !== undefined) cfgSync.default_expression = uiSettings.defaultExpression;
+  if (Object.keys(cfgSync).length > 0) {
+    safePostRequest('/api/options', cfgSync);
   }
+  updateEffectiveThemeAccent();
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('ui-settings-update', uiSettings);
     if (patch && patch.hudVisible !== undefined) {
@@ -176,11 +260,18 @@ let lastSpotifySpawnTs = 0;
 let cachedAccent = { r: 0, g: 240, b: 255, hex: '#00f0ff' };
 
 function getPythonwPath() {
-  const venvPyw = 'C:\\Jarvis\\venv\\Scripts\\pythonw.exe';
-  const venvPy = 'C:\\Jarvis\\venv\\Scripts\\python.exe';
-  if (fs.existsSync(venvPyw)) return venvPyw;
-  if (fs.existsSync(venvPy)) return venvPy;
-  return 'pythonw';
+  const candidates = [
+    path.join(JARVIS_HOME, 'venv', 'Scripts', 'pythonw.exe'),
+    path.join(JARVIS_HOME, 'venv', 'Scripts', 'python.exe'),
+    path.join(JARVIS_HOME, '.venv', 'Scripts', 'pythonw.exe'),
+    path.join(JARVIS_HOME, '.venv', 'Scripts', 'python.exe'),
+    path.join(JARVIS_HOME, 'venv', 'bin', 'python'),
+    path.join(JARVIS_HOME, '.venv', 'bin', 'python')
+  ];
+  for (const p of candidates) {
+    try { if (fs.existsSync(p)) return p; } catch {}
+  }
+  return process.platform === 'win32' ? 'pythonw' : 'python3';
 }
 
 function getCoreLaunch() {
@@ -190,24 +281,28 @@ function getCoreLaunch() {
     path.join(process.resourcesPath || '', 'jarvis-core', 'jarvis-core')
   ];
   for (const exe of candidates) {
-    try { if (exe && fs.existsSync(exe)) return { cmd: exe, args: [] }; } catch { }
+    try { if (exe && fs.existsSync(exe)) return { cmd: exe, args: [] }; } catch {}
   }
-  return { cmd: getPythonwPath(), args: ['C:\\Jarvis\\core\\server.py'] };
+  const serverScript = path.join(JARVIS_HOME, 'core', 'server.py');
+  const resolved = fs.existsSync(serverScript) ? serverScript : 'C:\\Jarvis\\core\\server.py';
+  return { cmd: getPythonwPath(), args: [resolved] };
 }
 
 function spawnSpotifyDaemonNow() {
   if (isQuittingApp) return;
   lastSpotifySpawnTs = Date.now();
   try {
-    spawn(getPythonwPath(), ['C:\\Jarvis\\services\\spotify\\spotify_daemon.py'], { detached: true, stdio: 'ignore', windowsHide: true });
+    const spDaemon = path.join(JARVIS_HOME, 'services', 'spotify', 'spotify_daemon.py');
+    if (fs.existsSync(spDaemon)) {
+      spawn(getPythonwPath(), [spDaemon], { detached: true, stdio: 'ignore', windowsHide: true });
+    }
   } catch {}
 }
 
 async function pollSpotifyFileAsync() {
   if (isQuittingApp) return;
   try {
-    const spFile = 'C:\\Jarvis\\storage\\spotify_status.json';
-    const raw = await fs.promises.readFile(spFile, 'utf-8');
+    const raw = await fs.promises.readFile(SPOTIFY_STATUS_FILE, 'utf-8');
     if (raw && raw.trim().startsWith('{')) {
       const parsed = JSON.parse(raw);
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -223,10 +318,9 @@ async function pollSpotifyFileAsync() {
 function ensureBackendDaemons() {
   if (isQuittingApp) return;
   try {
-    const spFile = 'C:\\Jarvis\\storage\\spotify_status.json';
-    let needsSpotifyRestart = !fs.existsSync(spFile);
+    let needsSpotifyRestart = !fs.existsSync(SPOTIFY_STATUS_FILE);
     if (!needsSpotifyRestart) {
-      const stat = fs.statSync(spFile);
+      const stat = fs.statSync(SPOTIFY_STATUS_FILE);
       if (Date.now() - stat.mtimeMs > 5000) needsSpotifyRestart = true;
     }
     if (needsSpotifyRestart && Date.now() - lastSpotifySpawnTs > 6000) {
@@ -258,33 +352,35 @@ function updateEffectiveThemeAccent() {
     return;
   }
   try {
-    const rawHex = systemPreferences.getAccentColor() || '00f0ffff';
-    let r = parseInt(rawHex.slice(0, 2), 16);
-    let g = parseInt(rawHex.slice(2, 4), 16);
-    let b = parseInt(rawHex.slice(4, 6), 16);
-    const maxC = Math.max(r, g, b, 1);
-    if (maxC < 145) {
-      const scale = 215 / maxC;
-      r = Math.min(255, Math.round(r * scale));
-      g = Math.min(255, Math.round(g * scale));
-      b = Math.min(255, Math.round(b * scale));
+    if (typeof systemPreferences.getAccentColor === 'function') {
+      const rawHex = systemPreferences.getAccentColor() || '00f0ffff';
+      let r = parseInt(rawHex.slice(0, 2), 16);
+      let g = parseInt(rawHex.slice(2, 4), 16);
+      let b = parseInt(rawHex.slice(4, 6), 16);
+      const maxC = Math.max(r, g, b, 1);
+      if (maxC < 145) {
+        const scale = 215 / maxC;
+        r = Math.min(255, Math.round(r * scale));
+        g = Math.min(255, Math.round(g * scale));
+        b = Math.min(255, Math.round(b * scale));
+      }
+      const hex = '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
+      cachedAccent = { r, g, b, hex };
+      return;
     }
-    const hex = '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
-    cachedAccent = { r, g, b, hex };
   } catch {}
+  cachedAccent = hexToRgbObj(uiSettings.customAccentHex || '#00F0FF');
 }
 
 let mainWindow = null;
 let controlWindow = null;
 let tray = null;
 const WIN_W = 1440;
-const WIN_H = 580;
+const WIN_H = 620;
 
-// GRACEFUL SHUTDOWN - Preserves Telegram session + prevents corruption
 function fullShutdownAndQuit() {
   isQuittingApp = true;
   try {
-    // Graceful: ask core to disconnect Telegram + flush session to disk
     safePostRequest('/api/shutdown', { confirm: 'SHUTDOWN' });
   } catch {}
   try {
@@ -293,43 +389,43 @@ function fullShutdownAndQuit() {
       tray = null;
     }
   } catch {}
-  // Give core 2.5s to gracefully disconnect Telethon and save session
   setTimeout(() => {
     try {
-      // Only force-kill if still running after graceful window
-      execSync('taskkill /F /T /IM pythonw.exe /IM python.exe >nul 2>&1');
+      if (process.platform === 'win32') {
+        execSync('taskkill /F /T /IM pythonw.exe /IM python.exe >nul 2>&1');
+      }
     } catch {}
     try {
       if (controlWindow && !controlWindow.isDestroyed()) controlWindow.destroy();
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
     } catch {}
     app.quit();
-    // process.exit only after windows closed
     setTimeout(() => { try { process.exit(0); } catch {} }, 300);
   }, 2500);
 }
 
 app.on('before-quit', () => {
   isQuittingApp = true;
-  // Don't force-kill here - let fullShutdownAndQuit handle graceful sequence
-  // This prevents session corruption from abrupt SIGKILL during normal window close
 });
 
-function openControlCenterApp() {
+function openControlCenterApp(initialTab) {
   if (controlWindow && !controlWindow.isDestroyed()) {
     if (controlWindow.isMinimized()) controlWindow.restore();
     controlWindow.show();
     controlWindow.focus();
+    if (initialTab) {
+      controlWindow.webContents.send('switch-control-tab', initialTab);
+    }
     return;
   }
 
-  const icoPath = 'C:\\Jarvis\\jarvis.ico';
+  const icoPath = path.join(JARVIS_HOME, 'jarvis.ico');
   controlWindow = new BrowserWindow({
-    width: 1260,
-    height: 780,
-    y: 78,
-    minWidth: 1020,
-    minHeight: 650,
+    width: 1340,
+    height: 830,
+    y: 56,
+    minWidth: 1040,
+    minHeight: 660,
     frame: false,
     transparent: false,
     backgroundColor: '#03060E',
@@ -347,6 +443,14 @@ function openControlCenterApp() {
 
   hardenWindow(controlWindow);
   controlWindow.loadFile(path.join(__dirname, 'control.html'));
+  controlWindow.webContents.once('did-finish-load', () => {
+    if (controlWindow && !controlWindow.isDestroyed()) {
+      controlWindow.webContents.send('ui-settings-update', uiSettings);
+      if (initialTab) {
+        controlWindow.webContents.send('switch-control-tab', initialTab);
+      }
+    }
+  });
   controlWindow.on('closed', () => {
     controlWindow = null;
   });
@@ -356,7 +460,7 @@ function createHudWindow() {
   const primaryDisplay = screen.getPrimaryDisplay();
   const { width: screenW } = primaryDisplay.workAreaSize;
   const winX = Math.round((screenW - WIN_W) / 2);
-  const icoPath = 'C:\\Jarvis\\jarvis.ico';
+  const icoPath = path.join(JARVIS_HOME, 'jarvis.ico');
 
   mainWindow = new BrowserWindow({
     x: winX,
@@ -400,7 +504,10 @@ function createHudWindow() {
       tray.on('click', () => openControlCenterApp());
       tray.setContextMenu(Menu.buildFromTemplate([
         { label: 'Open J.A.R.V.I.S. Control Center (Alt+J)', click: () => openControlCenterApp() },
+        { label: 'Toggle Hands-Free Talk Mode (F8)', click: () => { if (mainWindow) mainWindow.webContents.send('f8-pressed'); } },
+        { label: 'Push-to-Talk Utterance (F9)', click: () => { if (mainWindow) mainWindow.webContents.send('ptt-pressed'); } },
         { label: 'Stop Speaking Immediately (Esc)', click: () => safePostRequest('/api/stop_speaking', {}) },
+        { label: 'Toggle Do Not Disturb', click: () => saveUiSettings({ dndMode: !uiSettings.dndMode }) },
         { label: 'Show Dynamic Island HUD', click: () => saveUiSettings({ hudVisible: true }) },
         { label: 'Relink Spotify Daemon', click: () => spawnSpotifyDaemonNow() },
         { type: 'separator' },
@@ -412,6 +519,7 @@ function createHudWindow() {
   let lastCx = 0, lastCy = 0;
   setInterval(() => {
     if (isQuittingApp || !mainWindow || mainWindow.isDestroyed()) return;
+    if (uiSettings.eyeTracking === false) return;
     const cursor = screen.getCursorScreenPoint();
     if (Math.abs(cursor.x - lastCx) < 2 && Math.abs(cursor.y - lastCy) < 2) return;
     lastCx = cursor.x; lastCy = cursor.y;
@@ -420,7 +528,11 @@ function createHudWindow() {
     const centerY = bounds.y + 38;
     const lookX = Math.max(-1, Math.min(1, (cursor.x - centerX) / 450));
     const lookY = Math.max(-1, Math.min(1, (cursor.y - centerY) / 350));
-    mainWindow.webContents.send('fast-tick', { lookX, lookY, cursorX: cursor.x, cursorY: cursor.y, winX: bounds.x, winY: bounds.y, accent: cachedAccent });
+    const tickPayload = { lookX, lookY, cursorX: cursor.x, cursorY: cursor.y, winX: bounds.x, winY: bounds.y, accent: cachedAccent };
+    mainWindow.webContents.send('fast-tick', tickPayload);
+    if (controlWindow && !controlWindow.isDestroyed()) {
+      controlWindow.webContents.send('fast-tick', tickPayload);
+    }
   }, 33);
 
   setInterval(() => {
@@ -439,7 +551,7 @@ ipcMain.on('set-ignore-mouse', (_event, ignore) => {
   }
 });
 
-ipcMain.on('open-control-app', () => openControlCenterApp());
+ipcMain.on('open-control-app', (_event, initialTab) => openControlCenterApp(initialTab));
 ipcMain.on('control-window-act', (_event, act) => {
   if (!controlWindow || controlWindow.isDestroyed()) return;
   if (act === 'min') controlWindow.minimize();
@@ -454,7 +566,7 @@ ipcMain.handle('save-ui-settings', async (_event, patch) => saveUiSettings(patch
 
 ipcMain.handle('relink-spotify', async () => {
   spawnSpotifyDaemonNow();
-  try { exec('start spotify:'); } catch {}
+  try { if (process.platform === 'win32') exec('start spotify:'); } catch {}
   return { ok: true, message: 'Spotify Daemon restarted and linked!' };
 });
 
@@ -470,7 +582,7 @@ function safePostRequest(pathStr, payload, callback) {
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(dataToSend)
       }),
-      timeout: 5000
+      timeout: 25000
     }, (res) => {
       let body = '';
       res.on('data', chunk => { body += chunk; });
@@ -492,55 +604,55 @@ function safePostRequest(pathStr, payload, callback) {
 
 ipcMain.handle('jarvis-chat', async (_event, userPrompt) => {
   const clean = (userPrompt || '').trim();
+  if (!clean) return { ok: false, reply: '' };
   return new Promise((resolve) => {
-    safePostRequest('/api/command', { command: clean }, (res) => {
-      resolve({ ok: true, reply: (res && res.reply) ? res.reply : 'Processing command, sir...' });
+    safePostRequest('/api/chat_sync', { command: clean, sessionId: 'main' }, (res) => {
+      resolve({
+        ok: Boolean(res && res.ok !== false),
+        reply: (res && res.reply) ? res.reply : 'Command processed, sir.',
+        expression: res && res.expression ? res.expression : 'neutral'
+      });
     });
   });
 });
 
 ipcMain.on('media-control', (_event, payload) => {
-  const act = payload.action;
+  const act = payload && payload.action;
   if (act === 'volume' || act === 'seek' || act === 'shuffle' || act === 'repeat' || act === 'like') {
     try {
-      fs.writeFileSync('C:\\Jarvis\\storage\\spotify_action.json', JSON.stringify({
+      fs.mkdirSync(STORAGE_DIR, { recursive: true });
+      fs.writeFileSync(SPOTIFY_ACTION_FILE, JSON.stringify({
         type: act,
         value: payload.value ?? 75,
-        position: payload.position ?? 0
+        position: payload.position ?? 0,
+        ts: Date.now() / 1000
       }), 'utf-8');
     } catch {}
-  } else if (act === 'next') {
-    exec(`powershell -Command "(New-Object -ComObject WScript.Shell).SendKeys([char]176)"`);
-  } else if (act === 'prev') {
-    exec(`powershell -Command "$w = New-Object -ComObject WScript.Shell; $w.SendKeys([char]177); Start-Sleep -Milliseconds 60; $w.SendKeys([char]177)"`);
-  } else if (act === 'toggle') {
-    exec(`powershell -Command "(New-Object -ComObject WScript.Shell).SendKeys([char]179)"`);
-  } else if (act === 'mute') {
-    exec(`powershell -Command "(New-Object -ComObject WScript.Shell).SendKeys([char]173)"`);
+  } else {
+    safePostRequest('/api/media', { action: act || 'toggle', extra: payload || {} });
   }
 });
 
 ipcMain.on('system-action', (_event, act) => {
   if (act === 'lock') {
-    exec('rundll32.exe user32.dll,LockWorkStation');
+    if (process.platform === 'win32') exec('rundll32.exe user32.dll,LockWorkStation');
   } else if (act === 'control-app') {
     openControlCenterApp();
   } else if (act === 'stop-speaking') {
     safePostRequest('/api/stop_speaking', {});
   } else if (act === 'relink-spotify') {
     spawnSpotifyDaemonNow();
-  } else if (act === 'biometrics') {
-    shell.openExternal('http://127.0.0.1:17782');
   } else if (act === 'studio') {
-    shell.openExternal('http://127.0.0.1:17779');
+    shell.openExternal('http://127.0.0.1:17780/studio');
   } else if (act === 'quit') {
     fullShutdownAndQuit();
   }
 });
 
 app.whenReady().then(async () => {
+  installMediaPermissions();
   installApiTokenInjector();
-  refreshApiToken();
+  refreshApiToken(true);
   createHudWindow();
   if (process.argv.includes('--control-center')) {
     setTimeout(() => openControlCenterApp(), 400);
@@ -548,11 +660,26 @@ app.whenReady().then(async () => {
   setTimeout(() => {
     ensureBackendDaemons();
     setInterval(ensureBackendDaemons, 5000);
-  }, 3000);
+  }, 2500);
 
   try {
+    // Route voice hotkeys to exactly ONE window: the focused Control Center wins,
+    // otherwise the HUD. Sending to both made F8 toggle Hands-Free twice (net: no
+    // change) and made F9 record the same utterance in two windows.
+    const voiceHotkeyTarget = () => {
+      if (controlWindow && !controlWindow.isDestroyed() && controlWindow.isVisible() && controlWindow.isFocused()) {
+        return controlWindow;
+      }
+      if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
+      return null;
+    };
     globalShortcut.register('F8', () => {
-      if (mainWindow) mainWindow.webContents.send('f8-pressed');
+      const target = voiceHotkeyTarget();
+      if (target) target.webContents.send('f8-pressed');
+    });
+    globalShortcut.register('F9', () => {
+      const target = voiceHotkeyTarget();
+      if (target) target.webContents.send('ptt-pressed');
     });
     globalShortcut.register('Control+Alt+M', () => {
       moveHudToNextDisplay();
@@ -561,4 +688,8 @@ app.whenReady().then(async () => {
       openControlCenterApp();
     });
   } catch {}
+});
+
+app.on('will-quit', () => {
+  try { globalShortcut.unregisterAll(); } catch {}
 });

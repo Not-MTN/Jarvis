@@ -363,6 +363,13 @@ def clipboard_write(text):
 def notify(title, message):
     title = str(title or "Jarvis")[:60]
     message = str(message or "")[:400]
+    try:
+        from core.persons import _load_runtime_cfg, _in_quiet_hours
+        cfg = _load_runtime_cfg()
+        if cfg.get("notifications_dnd") or _in_quiet_hours(cfg):
+            return {"ok": True, "suppressed": True, "reason": "dnd_or_quiet_hours", "title": title}
+    except Exception:
+        pass
     if not _is_windows():
         return {"ok": False, "error": "notifications are Windows-only here", "title": title}
     script = (
@@ -432,3 +439,46 @@ def disk_usage(path=""):
     return {"path": target, "totalGb": round(usage.total / 1e9, 1),
             "freeGb": round(usage.free / 1e9, 1),
             "usedPercent": round(100 * usage.used / max(1, usage.total), 1)}
+
+
+@tool(name="note_add", category="pc", permission="safe",
+      description="Save a quick note to the user's Jarvis scratchpad.",
+      parameters={"type": "object", "properties": {
+          "title": {"type": "string"},
+          "content": {"type": "string"},
+          "pinned": {"type": "boolean"}},
+          "required": ["content"]})
+def note_add(content, title="", pinned=False):
+    from core import notes_reminders
+    return notes_reminders.add_note(title=title, content=content, pinned=bool(pinned))
+
+
+@tool(name="note_list", category="pc", permission="safe",
+      description="List or search saved notes in the Jarvis scratchpad.",
+      parameters={"type": "object", "properties": {
+          "query": {"type": "string"}},
+          "required": []})
+def note_list(query=""):
+    from core import notes_reminders
+    return {"notes": notes_reminders.list_notes(query=query)[:25]}
+
+
+@tool(name="reminder_add", category="pc", permission="safe",
+      description="Set a timed reminder (in minutes or HH:MM) in Jarvis.",
+      parameters={"type": "object", "properties": {
+          "text": {"type": "string"},
+          "in_minutes": {"type": "number"},
+          "time_hhmm": {"type": "string"}},
+          "required": ["text"]})
+def reminder_add(text, in_minutes=15, time_hhmm=""):
+    from core import notes_reminders
+    return notes_reminders.add_reminder(text=text, in_minutes=in_minutes, time_hhmm=time_hhmm or None)
+
+
+@tool(name="reminder_list", category="pc", permission="safe",
+      description="List upcoming active reminders.",
+      parameters={"type": "object", "properties": {}, "required": []})
+def reminder_list():
+    from core import notes_reminders
+    return {"reminders": notes_reminders.list_reminders()[:25]}
+

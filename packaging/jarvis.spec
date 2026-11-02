@@ -32,7 +32,8 @@ HIDDEN = [
     "core.daemons", "core.plan_memory", "core.tool_forge", "core.backup",
     "core.logging_utils", "core.memory_index", "core.focus_schedule",
     "core.diagnostics", "core.hybrid_mind", "core.brain", "core.voice",
-    "core.planner_engine",
+    "core.planner_engine", "core.persons", "core.expressions", "core.notes_reminders",
+    "core.paths", "core.metrics", "core.model_router", "core.tool_policy",
     "tools.os_tools", "tools.screen_tools",
 ]
 

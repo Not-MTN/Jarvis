@@ -97,41 +97,28 @@ def load_config() -> dict:
             cfg["digestHour"] = DEFAULTS["digestHour"]
     return cfg
 
-def save_config(payload: dict = None):
-    # Extended to handle delivery/digestHour (v19.5)
-    payload = payload or {}
+def save_config(payload: dict = None) -> dict:
+    payload = payload if isinstance(payload, dict) else {}
     cfg = load_config()
-    for key in ("enabled", "intervalMin", "quietStart", "quietEnd", "cooldownHours", "digestHour"):
+    for key in ("enabled", "quietStart", "quietEnd", "cooldownHours", "digestHour"):
         if key in payload:
             cfg[key] = payload[key]
-    if "jobs" in payload and isinstance(payload["jobs"], dict):
-        cfg.setdefault("jobs", {})
-        cfg["jobs"].update(payload["jobs"])
-    if "delivery" in payload and isinstance(payload["delivery"], dict):
-        cfg.setdefault("delivery", {})
-        cfg["delivery"].update(payload["delivery"])
-    # Also handle direct telegram/delivery booleans
-    if "telegram" in payload:
-        cfg.setdefault("delivery", {})
-        cfg["delivery"]["telegram"] = bool(payload["telegram"])
-    _write_json(CONFIG_FILE, cfg)
-    return cfg
-
-
-
-def save_config(payload: dict) -> dict:
-    cfg = load_config()
-    for key in ("enabled", "quietStart", "quietEnd", "cooldownHours"):
-        if key in (payload or {}):
-            cfg[key] = payload[key]
-    if "intervalMin" in (payload or {}):
+    if "intervalMin" in payload:
         try:
             cfg["intervalMin"] = max(1, min(240, int(payload["intervalMin"])))
         except Exception:
             pass
-    jobs = payload.get("jobs") if isinstance(payload, dict) else None
+    jobs = payload.get("jobs")
     if isinstance(jobs, dict):
+        cfg.setdefault("jobs", {})
         cfg["jobs"].update({str(k): bool(v) for k, v in jobs.items()})
+    delivery = payload.get("delivery")
+    if isinstance(delivery, dict):
+        cfg.setdefault("delivery", {})
+        cfg["delivery"].update(delivery)
+    if "telegram" in payload:
+        cfg.setdefault("delivery", {})
+        cfg["delivery"]["telegram"] = bool(payload["telegram"])
     for key in ("quietStart", "quietEnd"):
         try:
             cfg[key] = max(0, min(23, int(cfg[key])))

@@ -347,6 +347,28 @@ DEFAULT_AI_CONFIG = {
     "wake_enabled": False,
     "wake_phrase": "jarvis",
     "wake_sensitivity": 0.5,
+    "tts_voice": "en-GB-RyanNeural",
+    "mic_gain": 1.25,
+    "vad_threshold": 0.005,
+    "whisper_model_size": "small",
+    "auto_speak_chat": False,
+    "barge_in_enabled": True,
+    "persona_address": "sir",
+    "response_verbosity": "balanced",
+    "auto_handoff_bots": True,
+    "auto_expressions": True,
+    "default_expression": "neutral",
+    "notifications_dnd": False,
+    "quiet_hours_enabled": False,
+    "quiet_hours_start": 23,
+    "quiet_hours_end": 7,
+    "tg_respect_muted": True,
+    "tg_mute_channels": True,
+    "tg_mute_groups": False,
+    "tg_mute_silent": True,
+    "telegram_notify_only_important": False,
+    "tg_speak_alerts": False,
+    "hide_muted_chats": False,
 }
 
 
@@ -412,6 +434,8 @@ def migrate_secret_storage():
 # ============================================================================
 STATE = {
     "mode": "idle",                    # idle | listening | thinking | speaking
+    "expression": "neutral",           # 16 animated Sentinel facial expressions
+    "expressionUntil": 0,
     "reply": "At your service, sir.",
     "aiProviderBadge": "HYBRID READY",
     "activePersona": "jarvis",         # jarvis | coding | idea | image | finance | research | study
@@ -419,6 +443,8 @@ STATE = {
     "botHandoff": {},
     "conversationMode": False,
     "continuousSession": False,
+    "notificationsDnd": False,
+    "mutedSuppressedCount": 0,
     "focus": {},
     "telegramThreads": [],
     "tgAuth": {},
@@ -426,9 +452,22 @@ STATE = {
     "agentComms": [],
     "botHistories": {},
     "botProgress": {},
+    "chatHistory": [],
+    "voiceStatus": {"lastEngine": "ready", "lastHeard": "", "lastAt": 0, "lastError": ""},
     "spotify": {},
     "updatedAt": 0,
 }
+
+TTS_VOICES = [
+    {"id": "en-GB-RyanNeural", "label": "Ryan — Classic British Jarvis", "accent": "British"},
+    {"id": "en-GB-ThomasNeural", "label": "Thomas — Refined Westminster Butler", "accent": "British"},
+    {"id": "en-GB-SoniaNeural", "label": "Sonia — British F.R.I.D.A.Y.", "accent": "British"},
+    {"id": "en-IE-ConnorNeural", "label": "Connor — Irish Tactical AI", "accent": "Irish"},
+    {"id": "en-US-ChristopherNeural", "label": "Christopher — Deep Studio Command", "accent": "US"},
+    {"id": "en-US-GuyNeural", "label": "Guy — American Tactical", "accent": "US"},
+    {"id": "en-US-AriaNeural", "label": "Aria — Crisp Neural Female", "accent": "US"},
+    {"id": "en-AU-WilliamNeural", "label": "William — Australian Commander", "accent": "AU"},
+]
 
 CONVERSATION_MODE_ACTIVE = False
 CONTINUOUS_SESSION_ACTIVE = False
@@ -547,7 +586,7 @@ def _speak_worker(text: str, voice: str, gen: int):
             except Exception:
                 speed_pct = 8
             speed_pct = max(-30, min(60, speed_pct))
-            asyncio.run(edge_tts.Communicate(text, voice, rate=f"+{speed_pct}%").save(mp3_path))
+            asyncio.run(edge_tts.Communicate(text, voice, rate=f"{speed_pct:+d}%").save(mp3_path))
         if gen != SPEECH_GEN:
             return
         if os.path.exists(mp3_path) and os.path.getsize(mp3_path) > 800:
@@ -692,60 +731,254 @@ def trigger_media(action: str, extra: dict = None):
         send_vk(VK_VOLUME_DOWN)
 
 
+WHISPER_MODEL_LOADED_SIZE = ""
+WHISPER_HALLUCINATION_PHRASES = {
+    "thank you", "thank you.", "thanks for watching", "thanks for watching!",
+    "subtitles by", "amara.org", "you", ".", "bye", "bye.",
+}
+
+
 def load_whisper_background():
     """Preload Faster-Whisper so HUD microphone utterances feel instant."""
-    global WHISPER_MODEL
-    if WHISPER_MODEL is not None:
+    global WHISPER_MODEL, WHISPER_MODEL_LOADED_SIZE
+    cfg = load_ai_config()
+    wanted_size = str(cfg.get("whisper_model_size") or "small").strip().lower()
+    if wanted_size not in ("tiny", "base", "small", "medium"):
+        wanted_size = "small"
+    if WHISPER_MODEL is not None and WHISPER_MODEL_LOADED_SIZE == wanted_size:
         return
     try:
         from faster_whisper import WhisperModel
         try:
-            WHISPER_MODEL = WhisperModel("small", device="cuda", compute_type="float16")
+            WHISPER_MODEL = WhisperModel(wanted_size, device="cuda", compute_type="float16")
         except Exception:
-            WHISPER_MODEL = WhisperModel("small", device="cpu", compute_type="int8")
-        log_msg("Whisper STT armed.")
+            WHISPER_MODEL = WhisperModel(wanted_size, device="cpu", compute_type="int8")
+        WHISPER_MODEL_LOADED_SIZE = wanted_size
+        log_msg(f"Whisper STT ({wanted_size}) armed.")
     except Exception as e:
         log_msg(f"Whisper unavailable: {e}")
 
 
-def handle_pcm_utterance(audio_16k, force_execute: bool = False):
-    """Transcribe a 16 kHz float32 HUD microphone phrase, then route it."""
-    text = ""
+def _pcm_to_wav_bytes(audio_16k) -> bytes:
+    """Encode 16 kHz mono float32 PCM samples into standard 16-bit WAV bytes."""
+    import io
+    import wave
+    arr = np.clip(np.asarray(audio_16k, dtype=np.float32), -1.0, 1.0)
+    pcm16 = (arr * 32767.0).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes(pcm16.tobytes())
+    return buf.getvalue()
+
+
+def transcribe_pcm_16k(audio_16k) -> tuple:
+    """4-tier speech-to-text cascade:
+    1) Local Faster-Whisper (with automatic vad_filter=False fallback if onnxruntime fails)
+    2) Cloud Groq Whisper (whisper-large-v3-turbo)
+    3) Cloud OpenAI Whisper (whisper-1)
+    4) Offline Windows SAPI SpeechRecognitionEngine
+    Returns (transcript_text, engine_name).
+    """
+    if np is None or audio_16k is None:
+        return "", "unavailable"
+    cfg = load_ai_config()
     try:
-        if np is None or audio_16k is None:
-            return
-        audio_16k = np.asarray(audio_16k, dtype=np.float32)
-        if audio_16k.size < 1600:
-            return
-        peak = float(np.max(np.abs(audio_16k)))
-        if peak < 0.008:
-            return
+        gain = max(0.25, min(4.0, float(cfg.get("mic_gain", 1.25) or 1.25)))
+    except Exception:
+        gain = 1.25
+    try:
+        vad_thresh = max(0.001, min(0.08, float(cfg.get("vad_threshold", 0.005) or 0.005)))
+    except Exception:
+        vad_thresh = 0.005
+
+    arr = np.asarray(audio_16k, dtype=np.float32) * gain
+    arr = np.clip(arr, -1.0, 1.0)
+    if arr.size < 1200:
+        return "", "too_short"
+    peak = float(np.max(np.abs(arr)))
+    rms = float(np.sqrt(np.mean(arr * arr)))
+    if peak < vad_thresh and rms < (vad_thresh * 0.5):
+        return "", "silence"
+
+    last_err = ""
+
+    # Tier 1: Local Faster-Whisper
+    try:
         with WHISPER_LOCK:
             if WHISPER_MODEL is None:
                 load_whisper_background()
             model = WHISPER_MODEL
-        if model is None:
-            return
-        segments, _info = model.transcribe(audio_16k, beam_size=1, vad_filter=True,
-                                           vad_parameters=dict(min_silence_duration_ms=350))
-        text = " ".join(s.text for s in segments).strip()
+        if model is not None:
+            try:
+                segments, _info = model.transcribe(
+                    arr, beam_size=1, vad_filter=True,
+                    vad_parameters=dict(min_silence_duration_ms=300),
+                )
+                txt = " ".join(s.text for s in segments).strip()
+            except Exception:
+                segments, _info = model.transcribe(arr, beam_size=1, vad_filter=False)
+                txt = " ".join(s.text for s in segments).strip()
+            if txt and txt.lower().strip(".!? ") not in WHISPER_HALLUCINATION_PHRASES:
+                STATE["voiceStatus"] = {
+                    "lastEngine": "faster_whisper", "lastHeard": txt[:200],
+                    "lastAt": int(time.time() * 1000), "lastError": "",
+                }
+                return txt, "faster_whisper"
     except Exception as e:
-        log_msg(f"STT error: {e}")
-        return
+        last_err = str(e)
+
+    # Tier 2: Groq Whisper API (ultra-fast cloud STT)
+    groq_key = clean_api_key(cfg.get("groq_api_key", ""))
+    if groq_key and requests is not None:
+        try:
+            wav_bytes = _pcm_to_wav_bytes(arr)
+            resp = requests.post(
+                "https://api.groq.com/openai/v1/audio/transcriptions",
+                headers={"Authorization": f"Bearer {groq_key}"},
+                files={"file": ("speech.wav", wav_bytes, "audio/wav")},
+                data={"model": "whisper-large-v3-turbo", "response_format": "json"},
+                timeout=14,
+            )
+            if resp.status_code == 200:
+                txt = str((resp.json() or {}).get("text") or "").strip()
+                if txt and txt.lower().strip(".!? ") not in WHISPER_HALLUCINATION_PHRASES:
+                    STATE["voiceStatus"] = {
+                        "lastEngine": "groq_whisper", "lastHeard": txt[:200],
+                        "lastAt": int(time.time() * 1000), "lastError": "",
+                    }
+                    return txt, "groq_whisper"
+        except Exception as e:
+            last_err = str(e)
+
+    # Tier 3: OpenAI Whisper API
+    oa_key = clean_api_key(cfg.get("openai_api_key", ""))
+    if oa_key and requests is not None:
+        try:
+            wav_bytes = _pcm_to_wav_bytes(arr)
+            resp = requests.post(
+                "https://api.openai.com/v1/audio/transcriptions",
+                headers={"Authorization": f"Bearer {oa_key}"},
+                files={"file": ("speech.wav", wav_bytes, "audio/wav")},
+                data={"model": "whisper-1", "response_format": "json"},
+                timeout=16,
+            )
+            if resp.status_code == 200:
+                txt = str((resp.json() or {}).get("text") or "").strip()
+                if txt and txt.lower().strip(".!? ") not in WHISPER_HALLUCINATION_PHRASES:
+                    STATE["voiceStatus"] = {
+                        "lastEngine": "openai_whisper", "lastHeard": txt[:200],
+                        "lastAt": int(time.time() * 1000), "lastError": "",
+                    }
+                    return txt, "openai_whisper"
+        except Exception as e:
+            last_err = str(e)
+
+    # Tier 4: Offline Windows SAPI SpeechRecognitionEngine
+    if HAS_WIN32:
+        tmp_wav = os.path.join(TTS_CACHE_DIR, f"stt_in_{int(time.time() * 1000) % 99999}.wav")
+        try:
+            with open(tmp_wav, "wb") as f:
+                f.write(_pcm_to_wav_bytes(arr))
+            safe_p = tmp_wav.replace("'", "''")
+            ps = (
+                "Add-Type -AssemblyName System.Speech; "
+                "$r = New-Object System.Speech.Recognition.SpeechRecognitionEngine; "
+                "$r.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar)); "
+                f"$r.SetInputToWaveFile('{safe_p}'); "
+                "$res = $r.Recognize(); "
+                "if ($res) { Write-Output $res.Text }"
+            )
+            out = run_powershell(ps, timeout=12)
+            txt = (out.stdout or "").strip() if out else ""
+            if txt:
+                STATE["voiceStatus"] = {
+                    "lastEngine": "windows_sapi", "lastHeard": txt[:200],
+                    "lastAt": int(time.time() * 1000), "lastError": "",
+                }
+                return txt, "windows_sapi"
+        except Exception as e:
+            last_err = str(e)
+        finally:
+            try:
+                if os.path.exists(tmp_wav):
+                    os.remove(tmp_wav)
+            except Exception:
+                pass
+
+    if last_err:
+        STATE["voiceStatus"]["lastError"] = last_err[:180]
+        log_msg(f"STT cascade note: {last_err}")
+    return "", "no_engine"
+
+
+def set_jarvis_expression(expr_name: str, duration_sec: float = 0):
+    """Update Jarvis's animated facial expression across all HUD surfaces."""
+    try:
+        from core.expressions import resolve_expression
+        resolved = resolve_expression(expr_name) or "neutral"
+    except Exception:
+        resolved = str(expr_name or "neutral")
+    STATE["expression"] = resolved
+    STATE["expressionUntil"] = int((time.time() + float(duration_sec)) * 1000) if duration_sec > 0 else 0
+    return resolved
+
+
+def handle_pcm_utterance(audio_16k, force_execute: bool = False) -> dict:
+    """Transcribe a 16 kHz float32 HUD microphone phrase, then route & speak it."""
+    text, engine = transcribe_pcm_16k(audio_16k)
     if not text:
-        return
+        return {"ok": True, "heard": False, "text": "", "reply": "", "engine": engine}
+
     STATE["lastHeard"] = text
+    cfg = load_ai_config()
+
+    # Instant voice barge-in ("stop", "quiet", "shut up", "cancel")
+    low_clean = re.sub(r"[^a-z\s]", "", text.lower()).strip()
+    if cfg.get("barge_in_enabled", True) and low_clean in ("stop", "jarvis stop", "be quiet", "quiet", "shut up", "silence"):
+        stop_speaking_immediately()
+        STATE["reply"] = f"Stopped, {cfg.get('persona_address') or 'sir'}."
+        set_jarvis_expression("neutral")
+        return {"ok": True, "heard": True, "text": text, "reply": STATE["reply"], "engine": engine}
+
+    wake_phrase = str(cfg.get("wake_phrase") or "jarvis").strip()
     if not force_execute and not CONVERSATION_MODE_ACTIVE:
-        if not re.search(r"\b(jarvis|جارویس)\b", text, re.I):
-            return
-    reply = route_jarvis_command(text, media_fn=trigger_media)
+        matched_wake = bool(re.search(r"\b(jarvis|جارویس)\b", text, re.I))
+        if not matched_wake and wake_phrase:
+            try:
+                from core.wake_word import match_transcript
+                matched_wake = bool(match_transcript(text, wake_phrase).get("matched"))
+            except Exception:
+                pass
+        if not matched_wake:
+            return {"ok": True, "heard": True, "text": text, "reply": "", "engine": engine, "ignoredWake": True}
+
+    clean_cmd = re.sub(r"^\s*(?:hey\s+|ok\s+|hi\s+)?(?:jarvis|جارویس)\s*[,.:!\-]?\s*", "", text, flags=re.I).strip() or text
+    reply = route_jarvis_command(clean_cmd, media_fn=trigger_media)
     STATE["reply"] = reply
+    try:
+        sess = remember_turn("main", clean_cmd, reply)
+        STATE["chatHistory"] = list(sess.get("history") or [])[-24:]
+    except Exception:
+        pass
     speak_async(reply, _voice_for_persona(STATE.get("activePersona", "jarvis")))
+    return {
+        "ok": True, "heard": True, "text": text, "command": clean_cmd,
+        "reply": reply, "engine": engine, "expression": STATE.get("expression", "neutral"),
+    }
 
 
 def _voice_for_persona(persona: str) -> str:
     if persona in TEAM_BOTS:
         return TEAM_BOTS[persona].get("voice", DEFAULT_VOICE)
+    try:
+        custom_voice = str(load_ai_config().get("tts_voice") or "").strip()
+        if custom_voice:
+            return custom_voice
+    except Exception:
+        pass
     return DEFAULT_VOICE
 
 
@@ -1460,13 +1693,47 @@ async def _ensure_tg_connected():
     return TG_CLIENT
 
 
+def _extract_dialog_muted(d) -> bool:
+    """Inspect Telethon's PeerNotifySettings to detect server-side muted chats/channels."""
+    try:
+        raw_dialog = getattr(d, "dialog", None)
+        ns = getattr(raw_dialog, "notify_settings", None)
+        if ns is None:
+            return False
+        if bool(getattr(ns, "silent", False)):
+            return True
+        mute_until = getattr(ns, "mute_until", None)
+        if mute_until is None:
+            return False
+        if isinstance(mute_until, (int, float)):
+            return float(mute_until) > time.time()
+        if hasattr(mute_until, "timestamp"):
+            return float(mute_until.timestamp()) > time.time()
+    except Exception:
+        pass
+    return False
+
+
+def _refresh_tg_unread_counters():
+    unmuted_unread = 0
+    muted_unread = 0
+    for t in TELEGRAM_THREADS:
+        cnt = int(t.get("unread", 0) or 0)
+        if t.get("muted"):
+            muted_unread += cnt
+        else:
+            unmuted_unread += cnt
+    STATE["tgUnread"] = unmuted_unread
+    STATE["tgMutedUnread"] = muted_unread
+
+
 async def _async_bind_tg_events(client):
-    """Register a live new-message handler exactly once."""
+    """Register the unified live Telegram message handler exactly once."""
     global TG_EVENTS_BOUND
     if TG_EVENTS_BOUND or not HAS_TELETHON or events is None:
         return
     try:
-        @client.on(events.NewMessage(incoming=True))
+        @client.on(events.NewMessage())
         async def _on_new_message(event):
             try:
                 await _async_handle_incoming(event)
@@ -1478,41 +1745,218 @@ async def _async_bind_tg_events(client):
         log_msg(f"Telegram listener bind failed: {e}")
 
 
+async def _tg_resolve_entity(name: str, *sources):
+    """Await ``source.<name>()`` on the first object that provides it (event or message)."""
+    for src in sources:
+        fn = getattr(src, name, None)
+        if callable(fn):
+            try:
+                return await fn()
+            except Exception:
+                continue
+    return None
+
+
 async def _async_handle_incoming(event):
-    """Mirror a live Telegram message into the cached chat list + inbox."""
+    """Unified, mute-aware, Focus-Shield-aware handler for live Telegram messages."""
     try:
+        client = TG_CLIENT
         msg = event.message
+        chat = await _tg_resolve_entity("get_chat", event, msg)
+        sender_ent = await _tg_resolve_entity("get_sender", event, msg)
         cid = str(getattr(event, "chat_id", "") or "")
-        th = None
-        for t in TELEGRAM_THREADS:
-            if str(t.get("chat_id") or t.get("id")) == cid:
-                th = t
-                break
-        text = msg.message or ("[" + (tg_media_kind(msg) or "media") + "]")
-        ts_str = msg.date.astimezone().strftime("%I:%M %p").lstrip("0") if msg.date else ""
-        sender = "Contact"
+        chat_title = (getattr(chat, "title", None) or getattr(chat, "first_name", None)
+                      or getattr(sender_ent, "first_name", None) or "Saved Messages")
+        sender_name = (getattr(sender_ent, "first_name", None) or getattr(sender_ent, "title", None)
+                       or getattr(sender_ent, "username", None) or chat_title)
+        txt = (getattr(event, "raw_text", None) or getattr(msg, "message", None)
+               or ("[" + (tg_media_kind(msg) or "Sticker / Media") + "]"))
+        if not txt:
+            return
+        is_out = bool(getattr(event, "out", False))
+        is_group = bool(getattr(event, "is_group", False))
+        is_channel = bool(getattr(event, "is_channel", False) and not is_group)
+        is_silent = bool(getattr(msg, "silent", False))
+        kind = "Group Chat" if is_group else ("Channel" if is_channel else "Personal DM")
+        ts_now = (msg.date.astimezone().strftime("%I:%M %p").lstrip("0")
+                  if getattr(msg, "date", None) else time.strftime("%I:%M %p").lstrip("0"))
+
+        target = next((t for t in TELEGRAM_THREADS if str(t.get("chat_id") or t.get("id")) == cid), None)
+        if not target:
+            target = {
+                "id": cid, "chat_id": cid, "name": chat_title,
+                "avatarColor": AVATAR_PALETTE[len(TELEGRAM_THREADS) % len(AVATAR_PALETTE)],
+                "type": kind, "time": ts_now, "unread": 0, "messages": [],
+                "tgMuted": is_channel or is_silent,
+                "muted": is_channel or is_silent,
+            }
+        elif target in TELEGRAM_THREADS:
+            TELEGRAM_THREADS.remove(target)
+        TELEGRAM_THREADS.insert(0, target)
+
+        target["time"] = ts_now
+        target["lastText"] = txt[:200]
+        if not is_out:
+            target["unread"] = int(target.get("unread", 0)) + 1
+
+        entry = {
+            "id": getattr(msg, "id", 0), "ts": ts_now,
+            "from": "You" if is_out else sender_name,
+            "text": txt[:500], "direction": "out" if is_out else "in",
+            "media": tg_media_kind(msg),
+        }
+        target.setdefault("messages", []).append(entry)
+        target["messages"] = target["messages"][-100:]
+
+        tg_muted_flag = bool(target.get("tgMuted", False))
         try:
-            s_ent = await msg.get_sender()
-            sender = (getattr(s_ent, "first_name", None) or getattr(s_ent, "title", None)
-                      or getattr(s_ent, "username", None) or "Contact")
+            from core import persons as _persons_mod
+            target["muted"] = _persons_mod.is_muted(
+                chat_id=cid, sender=sender_name, chat_title=chat_title, tg_muted=tg_muted_flag
+            ) or (is_channel and bool(load_ai_config().get("tg_mute_channels", True)))
         except Exception:
             pass
-        entry = {"id": msg.id, "ts": ts_str, "from": sender, "text": text[:500],
-                 "direction": "in", "media": tg_media_kind(msg)}
-        if th is not None:
-            th.setdefault("messages", []).append(entry)
-            th["messages"] = th["messages"][-100:]
-            th["lastText"] = text[:200]
-            th["time"] = ts_str
-            th["unread"] = int(th.get("unread", 0)) + 1
+
+        save_tg_threads(TELEGRAM_THREADS)
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+        _refresh_tg_unread_counters()
+
+        if not is_out:
+            TELEGRAM_MESSAGES.append({"threadId": cid, "name": chat_title, **entry})
+            del TELEGRAM_MESSAGES[:-120]
+
+            focus_silenced = bool(FOCUS_STATE.get("active") and FOCUS_STATE.get("blockNotifications", True))
+            notify_ok = not focus_silenced
             try:
-                save_tg_threads(TELEGRAM_THREADS)
+                from core import persons as _persons_mod
+                if notify_ok:
+                    notify_ok = _persons_mod.should_notify(
+                        cid, sender_name, chat_title,
+                        tg_muted=tg_muted_flag,
+                        is_channel=is_channel,
+                        is_group=is_group,
+                        silent=is_silent,
+                    )
+                try:
+                    _persons_mod.learn_from_chat(
+                        cid, chat_title,
+                        getattr(sender_ent, "username", "") or "",
+                        tg_muted=tg_muted_flag,
+                        kind_hint=kind,
+                    )
+                except Exception:
+                    pass
             except Exception:
                 pass
-        TELEGRAM_MESSAGES.append({"threadId": cid, "name": (th or {}).get("name", "Telegram"), **entry})
-        del TELEGRAM_MESSAGES[:-120]
-        STATE["telegramThreads"] = TELEGRAM_THREADS
-        STATE["tgUnread"] = sum(int(t.get("unread", 0) or 0) for t in TELEGRAM_THREADS)
+
+            if notify_ok:
+                STATE["tgNotification"] = {
+                    "id": int(time.time() * 1000) + int(getattr(msg, "id", 0) or 0),
+                    "ts": ts_now, "chat_title": chat_title, "from": sender_name,
+                    "chat_id": cid, "text": txt[:240], "direction": "in", "muted": False,
+                }
+                STATE["reply"] = f"Telegram [{chat_title}] {sender_name}: \"{txt[:70]}\""
+                if bool(load_ai_config().get("tg_speak_alerts", False)):
+                    speak_async(f"New message from {sender_name} in {chat_title}.")
+            else:
+                # Muted or Focus-shielded: never pop up toast or overwrite STATE['reply']!
+                STATE["mutedSuppressedCount"] = int(STATE.get("mutedSuppressedCount", 0)) + 1
+                if focus_silenced:
+                    return
+
+        # Remote agent bridge & direct /jarvis commands (only on incoming messages)
+        if not is_out and client is not None:
+            try:
+                cfg_br = load_ai_config()
+                if cfg_br.get("telegram_agent_enabled"):
+                    allowed_chats = str(cfg_br.get("telegram_agent_chats") or "").strip()
+                    allowed_tools_raw = str(cfg_br.get("telegram_agent_allow_tools") or "").strip()
+                    is_allowed_chat = False
+                    if not allowed_chats:
+                        is_allowed_chat = True
+                    else:
+                        lst = [x.strip().lower() for x in allowed_chats.split(",") if x.strip()]
+                        if cid.lower() in lst or chat_title.lower() in lst or sender_name.lower() in lst:
+                            is_allowed_chat = True
+                    if is_allowed_chat:
+                        yes_match = re.match(r"^yes\s+(\S+)", txt.strip(), re.I)
+                        if yes_match:
+                            run_id = yes_match.group(1).strip()
+                            pending_data = STATE.get("telegram_pending", {}).get(run_id)
+                            if pending_data:
+                                try:
+                                    original_goal = pending_data.get("goal", txt)
+                                    from core import agent_loop as _agent_loop2
+                                    result2 = _agent_loop2.run_agent(
+                                        original_goal, llm=_agent_llm_callable(), max_steps=8,
+                                        confirmed=[p.get("tool") for p in pending_data.get("steps", [])],
+                                        ctx={"audit": lambda a, t, r, d=None: audit(a, t, r, d), "source": "telegram", "chat_id": cid},
+                                        mode="auto",
+                                    )
+                                    ans2 = result2.get("answer") or "Approved and executed, sir."
+                                    summary2 = ", ".join(f"{s.get('tool')}" for s in result2.get("steps", [])[:4]) if result2.get("steps") else "done"
+                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans2}\n\n[confirmed steps: {summary2}]")
+                                    STATE["telegram_pending"].pop(run_id, None)
+                                    audit("agent.remote", original_goal[:200], "confirmed", {"runId": run_id})
+                                except Exception as e:
+                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: Confirm failed: {e}")
+                            else:
+                                await client.send_message(int(cid), "J.A.R.V.I.S.: No pending approval found for that ID. Send your command again.")
+                            return
+                        else:
+                            allow_tools = [x.strip() for x in allowed_tools_raw.split(",") if x.strip()] if allowed_tools_raw else []
+                            if not allow_tools:
+                                from core.tool_registry import _REGISTRY
+                                allow_tools = list(_REGISTRY.keys()) if "_REGISTRY" in dir(__import__("core.tool_registry", fromlist=["_REGISTRY"])) else [
+                                    "system_info", "disk_usage", "list_dir", "read_text_file", "search_files",
+                                    "web_search", "fetch_url", "browser_open", "browser_extract", "internet_status",
+                                    "list_processes", "launch_app", "write_text_file", "shell", "agent_run",
+                                ]
+                            is_wildcard = "*" in allow_tools
+                            from core import agent_loop as _agent_loop
+                            try:
+                                result = _agent_loop.run_agent(
+                                    txt, llm=_agent_llm_callable(), max_steps=8,
+                                    ctx={"audit": lambda a, t, r, d=None: audit(a, t, r, d), "source": "telegram", "chat_id": cid},
+                                    mode="auto",
+                                )
+                            except Exception as e:
+                                await client.send_message(int(cid), f"J.A.R.V.I.S.: Execution error: {e}")
+                                audit("agent.remote", txt[:200], "error", {"error": str(e), "chat": chat_title})
+                                return
+                            steps = result.get("steps") or []
+                            if result.get("needsConfirmation"):
+                                pending = result.get("needsConfirm") or result.get("pending") or []
+                                tool_names = ", ".join(p.get("tool", "unknown") for p in pending[:2]) if pending else "action"
+                                run_id = result.get("runId") or str(int(time.time()))
+                                try:
+                                    STATE.setdefault("telegram_pending", {})[run_id] = {"goal": txt, "steps": pending, "cid": cid, "ts": time.time()}
+                                except Exception:
+                                    pass
+                                await client.send_message(int(cid), f"J.A.R.V.I.S.: Needs approval for {tool_names}. Reply \"yes {run_id}\" to confirm, sir. Steps: {len(steps)} completed so far.")
+                                audit("agent.remote", txt[:200], "needs_confirm", {"tools": tool_names, "chat": chat_title})
+                                return
+                            if not is_wildcard and allow_tools:
+                                denied = [s for s in steps if s.get("tool") not in allow_tools]
+                                if denied:
+                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: Tool '{denied[0].get('tool')}' not allowed. Blocked: {denied[0].get('tool')}")
+                                    audit("agent.remote", txt[:200], "blocked", {"tool": denied[0].get("tool"), "chat": chat_title})
+                                    return
+                            ans = result.get("answer") or result.get("reply") or "Done, sir."
+                            summary = ", ".join(f"{s.get('tool')}" for s in steps[:4]) if steps else "direct reply"
+                            if len(ans) > 800:
+                                ans = ans[:797] + "..."
+                            await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans}\n\n[steps: {summary} | {len(steps)} actions]")
+                            audit("agent.remote", txt[:200], "ok", {"steps": len(steps), "chat": chat_title, "answer": ans[:100]})
+                            return
+            except Exception as _e:
+                log_msg(f"Telegram agent bridge error: {_e}")
+
+            if re.match(r"^\s*(/?jarvis|!jarvis)\b", txt, re.I):
+                cmd_q = re.sub(r"^\s*(/jarvis|!jarvis|jarvis)\s*", "", txt, flags=re.I).strip()
+                if cmd_q:
+                    ans = route_jarvis_command(cmd_q, media_fn=trigger_media)
+                    await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans}")
     except Exception as e:
         log_msg(f"Telegram incoming handler note: {e}")
 
@@ -1600,6 +2044,16 @@ async def _async_sync_dialogs(limit=200):
                     "direction": "out" if is_out else "in",
                 }]
 
+            tg_muted_flag = _extract_dialog_muted(d)
+            eff_muted = tg_muted_flag or (kind == "Channel" and bool(load_ai_config().get("tg_mute_channels", True)))
+            try:
+                from core import persons as _persons_mod
+                eff_muted = _persons_mod.is_muted(
+                    chat_id=cid, sender=name, chat_title=name, tg_muted=tg_muted_flag
+                ) or eff_muted
+            except Exception:
+                pass
+
             new_threads.append({
                 "id": cid,
                 "chat_id": cid,
@@ -1609,6 +2063,8 @@ async def _async_sync_dialogs(limit=200):
                 "time": last_ts,
                 "unread": int(d.unread_count or 0),
                 "pinned": bool(getattr(d, "pinned", False)),
+                "tgMuted": tg_muted_flag,
+                "muted": eff_muted,
                 "messages": cached,
                 "lastText": last_txt,
             })
@@ -1618,6 +2074,7 @@ async def _async_sync_dialogs(limit=200):
     TELEGRAM_THREADS = new_threads
     save_tg_threads(TELEGRAM_THREADS)
     STATE["telegramThreads"] = TELEGRAM_THREADS
+    _refresh_tg_unread_counters()
     _publish_tg_auth(f"Telegram online: {TG_AUTH_STATE['user_name']} - {len(TELEGRAM_THREADS)} chats synced")
     LAST_DIALOG_SYNC = time.time()
     log_msg(f"Telegram synced {len(TELEGRAM_THREADS)} dialogs.")
@@ -2032,9 +2489,10 @@ async def _async_logout():
 
 
 async def _telegram_init():
-    """One-time startup: connect, publish auth state, attach the live message listener."""
+    """One-time startup: connect, publish auth state, attach the unified live message listener."""
     try:
         client = await _ensure_tg_connected()
+        await _async_bind_tg_events(client)
         if await _tg_probe_authorized(client):
             await _async_sync_dialogs(limit=200)
             log_msg(f"Telethon personal account ONLINE: {TG_AUTH_STATE['user_name']}")
@@ -2044,178 +2502,6 @@ async def _telegram_init():
         _publish_tg_auth(f"Telegram idle: {e}")
         log_msg(f"Telethon init error: {e}")
         return
-
-    try:
-        @client.on(events.NewMessage())
-        async def _on_new_msg(event):
-            try:
-                chat = await event.get_chat()
-                sender = await event.get_sender()
-                cid = str(event.chat_id)
-                chat_title = (getattr(chat, "title", None) or getattr(chat, "first_name", None)
-                              or getattr(sender, "first_name", None) or "Saved Messages")
-                sender_name = (getattr(sender, "first_name", None) or getattr(sender, "title", None)
-                               or getattr(sender, "username", None) or chat_title)
-                txt = event.raw_text or ("[Sticker / Media]" if event.media else "")
-                if not txt:
-                    return
-                is_out = bool(event.out)
-                kind = "Group Chat" if event.is_group else ("Channel" if event.is_channel else "Personal DM")
-                ts_now = time.strftime("%I:%M %p").lstrip("0")
-
-                target = next((t for t in TELEGRAM_THREADS if str(t.get("chat_id")) == cid), None)
-                if not target:
-                    target = {
-                        "id": cid, "chat_id": cid, "name": chat_title,
-                        "avatarColor": AVATAR_PALETTE[len(TELEGRAM_THREADS) % len(AVATAR_PALETTE)],
-                        "type": kind, "time": ts_now, "unread": 0, "messages": [],
-                    }
-                elif target in TELEGRAM_THREADS:
-                    TELEGRAM_THREADS.remove(target)
-                TELEGRAM_THREADS.insert(0, target)
-
-                target["time"] = ts_now
-                target["lastText"] = txt
-                if not is_out:
-                    target["unread"] = int(target.get("unread", 0)) + 1
-                target.setdefault("messages", []).append({
-                    "id": event.id, "ts": ts_now, "from": "You" if is_out else sender_name,
-                    "text": txt, "direction": "out" if is_out else "in",
-                })
-                target["messages"] = target["messages"][-80:]
-                save_tg_threads(TELEGRAM_THREADS)
-                STATE["telegramThreads"] = TELEGRAM_THREADS
-
-                if not is_out:
-                    # Notification filtering (v19.6): only notify if chat/person is marked notify
-                    should_notify = True
-                    try:
-                        from core import persons as _persons_mod
-                        should_notify = _persons_mod.should_notify(cid, sender_name, chat_title)
-                        # Also learn from interaction
-                        try:
-                            _persons_mod.learn_from_chat(cid, chat_title, getattr(event, 'sender_username', '') or "")
-                        except Exception:
-                            pass
-                    except Exception:
-                        pass
-                    if should_notify:
-                        STATE["tgNotification"] = {
-                            "id": int(time.time() * 1000) + int(event.id or 0),
-                            "ts": ts_now, "chat_title": chat_title, "from": sender_name,
-                            "chat_id": cid, "text": txt, "direction": "in",
-                        }
-                        STATE["reply"] = f"Telegram [{chat_title}] {sender_name}: \"{txt[:70]}\""
-                    else:
-                        # Still update reply but don't push notification toast
-                        STATE["reply"] = f"Telegram [{chat_title}] {sender_name}: \"{txt[:70]}\" (muted)"
-                    if FOCUS_STATE.get("active"):
-                        # Respect the shield: acknowledge silently during focus sessions.
-                        return
-
-                # Reply to direct commands addressed to Jarvis.
-                # Remote agent bridge (v19.6): whitelisted chats can run agent goals
-                try:
-                    cfg_br = load_ai_config()
-                    if cfg_br.get("telegram_agent_enabled"):
-                        allowed_chats = str(cfg_br.get("telegram_agent_chats") or "").strip()
-                        allowed_tools_raw = str(cfg_br.get("telegram_agent_allow_tools") or "").strip()
-                        # Check if this chat is whitelisted (empty means all? we require explicit)
-                        is_allowed_chat = False
-                        if not allowed_chats:
-                            is_allowed_chat = True  # if enabled and no list, allow all (default read-only)
-                        else:
-                            # allowed_chats is comma separated ids or names
-                            lst = [x.strip().lower() for x in allowed_chats.split(",") if x.strip()]
-                            if cid.lower() in lst or chat_title.lower() in lst or sender_name.lower() in lst:
-                                is_allowed_chat = True
-                        if is_allowed_chat:
-                            # Check for confirm flow: "yes <runId>"
-                            yes_match = re.match(r"^yes\s+(\S+)", txt.strip(), re.I)
-                            if yes_match:
-                                run_id = yes_match.group(1).strip()
-                                pending_data = STATE.get("telegram_pending", {}).get(run_id)
-                                if pending_data:
-                                    # Re-run with confirmation
-                                    try:
-                                        original_goal = pending_data.get("goal", txt)
-                                        from core import agent_loop as _agent_loop2
-                                        result2 = _agent_loop2.run_agent(original_goal, llm=_agent_llm_callable(), max_steps=8, confirmed=[p.get("tool") for p in pending_data.get("steps",[])], ctx={"audit": lambda a,t,r,d=None: audit(a,t,r,d), "source": "telegram", "chat_id": cid}, mode="auto")
-                                        ans2 = result2.get("answer") or "Approved and executed, sir."
-                                        summary2 = ", ".join(f"{s.get('tool')}" for s in result2.get("steps",[])[:4]) if result2.get("steps") else "done"
-                                        await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans2}\n\n[confirmed steps: {summary2}]")
-                                        STATE["telegram_pending"].pop(run_id, None)
-                                        audit("agent.remote", original_goal[:200], "confirmed", {"runId": run_id})
-                                    except Exception as e:
-                                        await client.send_message(int(cid), f"J.A.R.V.I.S.: Confirm failed: {e}")
-                                else:
-                                    await client.send_message(int(cid), "J.A.R.V.I.S.: No pending approval found for that ID. Send your command again.")
-                                return
-                            else:
-                                # Run agent with whitelist filter
-                                allow_tools = [x.strip() for x in allowed_tools_raw.split(",") if x.strip()] if allowed_tools_raw else []
-                                # Default: when enabled without explicit list, allow powerful PC tools
-                                # User can restrict via Vault -> Telegram Agent Allow Tools
-                                if not allow_tools:
-                                    # Secure default: allow all safe+confirm tools, block only dangerous shell without explicit yes
-                                    # For full PC control, user sets telegram_agent_allow_tools = "*"
-                                    from core.tool_registry import _REGISTRY
-                                    allow_tools = list(_REGISTRY.keys()) if '_REGISTRY' in dir(__import__('core.tool_registry', fromlist=['_REGISTRY'])) else ["system_info","disk_usage","list_dir","read_text_file","search_files","web_search","fetch_url","browser_open","browser_extract","internet_status","list_processes","launch_app","write_text_file","shell","agent_run"]
-                                    # If allowlist contains "*", allow all
-                                is_wildcard = "*" in allow_tools
-                                from core import agent_loop as _agent_loop
-                                # Execute with full PC capability - run_agent will handle confirm gate
-                                # For Telegram, we auto-confirm safe tools, require yes for dangerous
-                                try:
-                                    result = _agent_loop.run_agent(txt, llm=_agent_llm_callable(), max_steps=8, ctx={"audit": lambda a,t,r,d=None: audit(a,t,r,d), "source": "telegram", "chat_id": cid}, mode="auto")
-                                except Exception as e:
-                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: Execution error: {e}")
-                                    audit("agent.remote", txt[:200], "error", {"error": str(e), "chat": chat_title})
-                                    return
-                                steps = result.get("steps") or []
-                                # Check confirmation needed
-                                if result.get("needsConfirmation"):
-                                    pending = result.get("needsConfirm") or result.get("pending") or []
-                                    tool_names = ", ".join(p.get("tool","unknown") for p in pending[:2]) if pending else "action"
-                                    run_id = result.get("runId") or str(int(time.time()))
-                                    # Store pending for yes flow (in-memory)
-                                    try:
-                                        STATE.setdefault("telegram_pending", {})[run_id] = {"goal": txt, "steps": pending, "cid": cid, "ts": time.time()}
-                                    except Exception:
-                                        pass
-                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: Needs approval for {tool_names}. Reply \"yes {run_id}\" to confirm, sir. Steps: {len(steps)} completed so far.")
-                                    audit("agent.remote", txt[:200], "needs_confirm", {"tools": tool_names, "chat": chat_title})
-                                    return
-                                # Filter if result used denied tool (only if not wildcard)
-                                if not is_wildcard and allow_tools:
-                                    denied = [s for s in steps if s.get("tool") not in allow_tools]
-                                    if denied:
-                                        await client.send_message(int(cid), f"J.A.R.V.I.S.: Tool '{denied[0].get('tool')}' not allowed. Update Vault -> Telegram Agent Allow Tools to \"*\" for full PC control. Blocked: {denied[0].get('tool')}")
-                                        audit("agent.remote", txt[:200], "blocked", {"tool": denied[0].get("tool"), "chat": chat_title})
-                                        return
-                                ans = result.get("answer") or result.get("reply") or "Done, sir."
-                                summary = ", ".join(f"{s.get('tool')}" for s in steps[:4]) if steps else "direct reply"
-                                # Truncate for Telegram
-                                if len(ans) > 800:
-                                    ans = ans[:797] + "..."
-                                await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans}\n\n[steps: {summary} | {len(steps)} actions]")
-                                audit("agent.remote", txt[:200], "ok", {"steps": len(steps), "chat": chat_title, "answer": ans[:100]})
-                                # Skip normal jarvis command handling
-                                return
-                except Exception as _e:
-                    try:
-                        log_msg(f"Telegram agent bridge error: {_e}")
-                    except Exception:
-                        pass
-                if re.match(r"^\s*(/?jarvis|!jarvis)\b", txt, re.I):
-                    cmd_q = re.sub(r"^\s*(/jarvis|!jarvis|jarvis)\s*", "", txt, flags=re.I).strip()
-                    if cmd_q:
-                        ans = route_jarvis_command(cmd_q, media_fn=trigger_media)
-                        await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans}")
-            except Exception as e:
-                log_msg(f"Telethon event error: {e}")
-    except Exception as e:
-        log_msg(f"Telethon listener error: {e}")
 
 
 def start_telethon_background_loop():
@@ -2931,25 +3217,25 @@ TEAM_BOTS = {
 STATE["botHistories"] = TEAM_CHAT_HISTORIES
 STATE["botProgress"] = BOT_PROGRESS
 
-# Auto-handoff intents: the first matching rule wins.
+# Auto-handoff intents: focused on genuine specialist missions so normal Jarvis chat isn't hijacked.
 HANDOFF_RULES = [
-    ("coding", [r"\b(build|code|coding|program|script|website|web ?app|landing page|game|three\.?js|shader|"
-                r"python|javascript|typescript|react|node|api|backend|frontend|html|css|bug|debug|refactor|"
-                r"app|dashboard|deploy|electron)\b"]),
-    ("image", [r"\b(image|art|artwork|draw|paint|paint me|logo|wallpaper|thumbnail|poster|illustration|"
-               r"render|diffusion|midjourney|design a cover|photo of|4k art|concept art)\b"]),
-    ("finance", [r"\b(stock|stocks|crypto|bitcoin|btc|eth|solana|market|markets|portfolio|invest|investing|"
-                 r"trade|trading|nasdaq|s&p|forex|options|valuation|hedge|earnings|interest rate)\b"]),
-    ("study", [r"\b(teach|tutor|explain|derive|prove|homework|exam|quiz|revise|learn|study|"
-               r"math|physics|chemistry|biology|calculus|algebra|geometry|algorithm|thesis)\b"]),
-    ("idea", [r"\b(startup|business|venture|pitch|monetiz|monetize|product strategy|saas|market fit|"
-              r"business model|mvp|investor|revenue|brand)\b"]),
-    ("research", [r"\b(research|paper|papers|find out|look up|who is|what is the latest|news about|"
-                  r"compare|sources|cite|investigate|deep dive|latest on)\b"]),
+    ("coding", [r"\b(build (?:me |a |an )?(?:3d|website|web ?app|landing page|game|dashboard|full[- ]stack)|"
+                r"three\.?js|webgl|write a (?:python|react|node|html) (?:app|game|site))\b"]),
+    ("image", [r"\b(generate (?:an? )?(?:image|art|artwork|wallpaper|logo|poster)|"
+               r"paint me|draw (?:me |a |an )|4k art|concept art|flux prompt|render an image)\b"]),
+    ("finance", [r"\b(portfolio (?:analysis|risk|sizing)|quant thesis|trade setup|macro thesis|"
+                 r"dcf valuation|kelly criterion)\b"]),
+    ("study", [r"\b(feynman (?:lesson|tutor)|teach me from first principles|exam prep guide|"
+               r"derive step by step)\b"]),
+    ("idea", [r"\b(startup pitch|venture memo|tam sam som|unit economics|go[- ]to[- ]market plan|"
+              r"monetization strategy)\b"]),
+    ("research", [r"\b(deep dive research|investigative brief|arxiv survey|forensic research|"
+                  r"cited research report)\b"]),
 ]
 
 HANDOFF_BLOCKERS = re.compile(
     r"^\s*(hi|hey|hello|yo|sup|thanks|thank you|ok|okay|stop|cancel|pause|resume|"
+    r"open|launch|close|play|volume|mute|unmute|remind|take a note|what time|how are you|"
     r"switch|come back|jarvis)\b", re.I)
 
 
@@ -2958,10 +3244,15 @@ def detect_specialist(text: str):
     low = (text or "").lower()
     if len(low.strip()) < 6 or HANDOFF_BLOCKERS.match(low):
         return None
-    # Explicit mention always wins.
+    # Explicit mention always wins regardless of auto_handoff_bots setting.
     for tid, bot in TEAM_BOTS.items():
         if re.search(rf"\b{bot['shortName'].lower()}\b", low):
             return tid, bot["shortName"]
+    try:
+        if not bool(load_ai_config().get("auto_handoff_bots", True)):
+            return None
+    except Exception:
+        pass
     for tid, patterns in HANDOFF_RULES:
         for pat in patterns:
             m = re.search(pat, low)
@@ -3378,10 +3669,33 @@ def _get_brain_router():
     return _BRAIN_ROUTER
 
 
-def _fast_llm_reply(prompt: str) -> str:
-    sys_p = ("You are J.A.R.V.I.S., Matin's calm British AI butler and operating system mind. "
-             "Answer directly, precisely and briefly (2-5 sentences). Address him as 'sir'.")
-    out, _label = query_smart_hybrid_llm(prompt, sys_p, [{"role": "user", "content": prompt}], max_tokens=700)
+def _fast_llm_reply(prompt: str, session_id: str = "main") -> str:
+    cfg = load_ai_config()
+    addr = str(cfg.get("persona_address") or "sir").strip() or "sir"
+    verb = str(cfg.get("response_verbosity") or "balanced").strip().lower()
+    len_hint = {
+        "concise": "Keep replies ultra-crisp (1-2 short sentences).",
+        "balanced": "Answer directly, precisely and naturally (2-4 sentences unless detail is requested).",
+        "detailed": "Answer thoroughly with structured clarity while remaining conversational.",
+    }.get(verb, "Answer directly, precisely and briefly (2-5 sentences).")
+
+    sys_p = (f"You are J.A.R.V.I.S., Matin's calm, witty, fiercely capable AI butler and operating system mind. "
+             f"{len_hint} Address the user as '{addr}'.")
+
+    # Include recent conversational turns so Jarvis remembers multi-turn spoken/typed context!
+    conv_msgs = []
+    try:
+        sess = get_session(session_id)
+        for turn in (sess.get("history") or [])[-8:]:
+            role = "assistant" if turn.get("role") == "jarvis" else "user"
+            txt = str(turn.get("text") or "").strip()
+            if txt:
+                conv_msgs.append({"role": role, "content": txt[:1200]})
+    except Exception:
+        pass
+    conv_msgs.append({"role": "user", "content": prompt})
+    max_tok = 380 if verb == "concise" else (1400 if verb == "detailed" else 750)
+    out, _label = query_smart_hybrid_llm(prompt, sys_p, conv_msgs, max_tokens=max_tok)
     return out
 
 
@@ -3458,38 +3772,101 @@ def _telegram_voice_send(raw: str, low: str):
 
 
 def route_jarvis_command(user_input: str, media_fn=None) -> str:
+    cfg = load_ai_config()
+    addr = str(cfg.get("persona_address") or "sir").strip() or "sir"
     raw = (user_input or "").strip()
     if not raw:
-        return "At your service, sir."
+        return f"At your service, {addr}."
     low = raw.lower()
     STATE["mode"] = "thinking"
     STATE["lastCommand"] = raw[:400]
+    if cfg.get("auto_expressions", True):
+        STATE["expression"] = "thinking"
+    reply_out = ""
+    explicit_expr = ""
     try:
+        # 0a) Direct expression command ("wink at me", "put on your sunglasses", "look happy")
+        try:
+            from core.expressions import parse_expression_command
+            exp_id, exp_reply = parse_expression_command(raw, address=addr)
+            if exp_id:
+                explicit_expr = set_jarvis_expression(exp_id, duration_sec=30)
+                reply_out = exp_reply
+                return reply_out
+        except Exception:
+            pass
+
+        # 0b) Quick Notes & Smart Reminders voice/chat commands
+        try:
+            from core.notes_reminders import parse_voice_note_or_reminder
+            nr_reply = parse_voice_note_or_reminder(raw, address=addr)
+            if nr_reply:
+                explicit_expr = set_jarvis_expression("happy", duration_sec=8)
+                reply_out = nr_reply
+                return reply_out
+        except Exception:
+            pass
+
+        # 0c) Notification DND & Mute voice commands
+        if re.search(r"\b(do not disturb|dnd)\s+(on|enable|activate|engage)\b", low) or \
+           re.search(r"\b(mute|silence|disable)\s+(all\s+)?notifications\b", low):
+            save_ai_config({"notifications_dnd": True})
+            STATE["notificationsDnd"] = True
+            explicit_expr = set_jarvis_expression("focused", duration_sec=10)
+            reply_out = f"Do Not Disturb engaged, {addr}. All notifications are silenced."
+            return reply_out
+        if re.search(r"\b(do not disturb|dnd)\s+(off|disable|deactivate)\b", low) or \
+           re.search(r"\b(unmute|enable|restore)\s+(all\s+)?notifications\b", low):
+            save_ai_config({"notifications_dnd": False})
+            STATE["notificationsDnd"] = False
+            explicit_expr = set_jarvis_expression("happy", duration_sec=8)
+            reply_out = f"Notifications restored, {addr}."
+            return reply_out
+        m_mute_chat = re.match(r"^(?:jarvis\s*,?\s*)?(mute|unmute)\s+(?:telegram\s+)?(?:chat|channel|group|contact)?\s*(.+)$", raw, re.I)
+        if m_mute_chat and m_mute_chat.group(2).strip().lower() not in ("volume", "audio", "music", "sound", "mic", "microphone", "notifications"):
+            verb_m = m_mute_chat.group(1).lower()
+            chat_target = m_mute_chat.group(2).strip(" .")
+            want_mute = (verb_m == "mute")
+            from core import persons as _p_mod
+            _p_mod.set_notify(chat_target, not want_mute, chat_title=chat_target)
+            th_match = _find_thread(chat_target)
+            if th_match:
+                th_match["muted"] = want_mute
+                save_tg_threads(TELEGRAM_THREADS)
+                _refresh_tg_unread_counters()
+            reply_out = f"{'Muted' if want_mute else 'Unmuted'} notifications for {chat_target}, {addr}."
+            return reply_out
+
         # 1) Persona switching / returning to Jarvis
         if re.search(r"\b(back to jarvis|switch (back )?to jarvis|jarvis come back|return to jarvis)\b", low):
-            return switch_persona("jarvis")
+            reply_out = switch_persona("jarvis")
+            return reply_out
         m_persona = re.search(r"\b(?:switch|talk|link|connect)\s+(?:me\s+)?(?:to|with)\s+(\w+)", low)
         if m_persona:
             name = m_persona.group(1).upper()
             for tid, bot in TEAM_BOTS.items():
                 if bot["shortName"] == name:
-                    return switch_persona(tid)
+                    reply_out = switch_persona(tid)
+                    return reply_out
 
         # 2) Bot progress questions (always fast, never block on a busy bot)
-        if any(k in low for k in ["how much is done", "how far", "progress", "bot status",
+        if any(k in low for k in ["how much is done", "how far", "bot progress", "bot status",
                                   "status report", "what step", "percentage", "percent done"]):
-            return report_bot_progress()
+            reply_out = report_bot_progress()
+            return reply_out
 
         # 3) Focus shield voice control
         focus_reply = _focus_voice_control(low)
         if focus_reply:
-            return focus_reply
+            reply_out = focus_reply
+            return reply_out
 
         # 3b) A bot has comms and is mid-mission -> live steering (Jarvis never blocks it)
         active_persona = STATE.get("activePersona", "jarvis")
         if active_persona in TEAM_BOTS and BOT_PROGRESS[active_persona].get("busy"):
             if not re.search(r"\b(focus|telegram|remember|memorize)\b", low):
-                return interact_with_active_bot(active_persona, raw)
+                reply_out = interact_with_active_bot(active_persona, raw)
+                return reply_out
 
         # 4) Explicit "ask <bot> to ..." handoff
         m_ask = re.search(r"\b(?:ask|tell|have|let|get)\s+(atlas|nova|prism|quant|oracle|sophia)\b\s*(?:to\s+)?(.+)$",
@@ -3499,53 +3876,70 @@ def route_jarvis_command(user_input: str, media_fn=None) -> str:
             task = (m_ask.group(2) or "").strip() or raw
             for tid, bot in TEAM_BOTS.items():
                 if bot["shortName"] == wanted:
-                    return dispatch_specialist(tid, task, f"explicit request to {wanted}")
+                    reply_out = dispatch_specialist(tid, task, f"explicit request to {wanted}")
+                    return reply_out
 
         # 5) Telegram send command
         tg_reply = _telegram_voice_send(raw, low)
         if tg_reply:
-            return tg_reply
+            reply_out = tg_reply
+            return reply_out
 
-        # 6) Telegram read-out
+        # 6) Telegram read-out (excludes muted chats!)
         if "telegram" in low and any(k in low for k in ["read", "inbox", "unread", "messages", "who texted"]):
             try:
-                unread = [t for t in TELEGRAM_THREADS if int(t.get("unread", 0)) > 0]
+                unread = [t for t in TELEGRAM_THREADS if int(t.get("unread", 0)) > 0 and not t.get("muted")]
             except Exception:
                 unread = []
             if not unread:
-                return "No unread Telegram chats, sir. All conversations are up to date."
+                reply_out = f"No unmuted unread Telegram chats, {addr}. All active conversations are caught up."
+                return reply_out
             top = unread[:4]
-            return "Unread Telegram: " + " | ".join(
+            reply_out = "Unread Telegram: " + " | ".join(
                 f"{t['name']} ({t.get('unread', 0)})" for t in top) + "."
+            return reply_out
 
         # 7) Memory capture
-        m_rem = re.match(r"^(?:remember|note|memorize)\s+(?:that\s+)?(.+)$", raw, re.I)
+        m_rem = re.match(r"^(?:remember|memorize)\s+(?:that\s+)?(.+)$", raw, re.I)
         if m_rem:
             fact = m_rem.group(1).strip()
             add_memory_node(fact[:34], "fact", fact, "matin,jarvis")
-            return f"Committed to the neural memory graph, sir: {fact[:110]}"
+            reply_out = f"Committed to the neural memory graph, {addr}: {fact[:110]}"
+            return reply_out
 
-        # 8) Auto handoff to the best specialist bot
-        detected = detect_specialist(raw)
-        if detected:
-            tid, reason = detected
-            return dispatch_specialist(tid, raw, f"matched '{reason}'")
-
-        # 9) Brain intent router (system control, planner, media, apps, tabs, vision)
+        # 8) Brain intent router FIRST (system control, apps, media, volume, battery, vision)
         router = _get_brain_router()
         if router is not None:
             try:
                 answer = router(raw, media_fn or trigger_media)
                 if answer:
-                    return answer
+                    reply_out = answer
+                    return reply_out
             except Exception as e:
                 log_msg(f"Brain route error: {e}")
 
-        # 10) Hybrid LLM fallback
-        return _fast_llm_reply(raw)
+        # 9) Auto handoff to specialist bot only for genuine specialist missions
+        detected = detect_specialist(raw)
+        if detected:
+            tid, reason = detected
+            reply_out = dispatch_specialist(tid, raw, f"matched '{reason}'")
+            return reply_out
+
+        # 10) Hybrid LLM conversational reply (with multi-turn memory)
+        reply_out = _fast_llm_reply(raw)
+        return reply_out
     finally:
         if STATE.get("mode") == "thinking":
             STATE["mode"] = "listening" if CONVERSATION_MODE_ACTIVE else "idle"
+        if not explicit_expr and cfg.get("auto_expressions", True):
+            try:
+                from core.expressions import infer_expression
+                if int(STATE.get("expressionUntil") or 0) <= int(time.time() * 1000):
+                    inferred = infer_expression(reply_out, mode=STATE.get("mode", "idle"),
+                                                focus_active=bool(FOCUS_STATE.get("active")))
+                    STATE["expression"] = inferred if inferred != "neutral" else str(cfg.get("default_expression") or "neutral")
+            except Exception:
+                pass
 
 
 def execute_command_async(cmd: str):
@@ -3647,7 +4041,7 @@ def jarvis_auto_reply_telegram(thread_id: str, instruction: str = "") -> dict:
 # ============================================================================
 # 9. FASTAPI ENDPOINTS
 # ============================================================================
-api = FastAPI(title="J.A.R.V.I.S. Core", version="19.6",
+api = FastAPI(title="J.A.R.V.I.S. Core", version="19.7",
               docs_url=None, redoc_url=None, openapi_url=None)
 
 PUBLIC_PATHS = {"/", "/studio", "/api/health"}
@@ -3739,7 +4133,7 @@ def get_health():
         "ok": True, "mode": STATE["mode"], "aiBadge": STATE["aiProviderBadge"],
         "telegram": {"installed": HAS_TELETHON, "authorized": TG_AUTH_STATE.get("authorized", False), "sessionPreserved": tg_session_ok, "sessionSize": tg_session_size, "sessionPath": TG_SESSION_PATH + ".session"},
         "focusActive": FOCUS_STATE.get("active", False),
-        "version": "19.6",
+        "version": "19.7",
         "apiAuth": bool(API_TOKEN),
         "doctor": STATE.get("doctor"),
         "secretsEncrypted": bool(HAS_WIN32),
@@ -4091,18 +4485,23 @@ STATE.setdefault("notifications", [])
 
 
 def _daemon_notify(payload: dict):
-    """Turn a daemon finding into a HUD toast, a log line and an audit row."""
+    """Turn a daemon finding into a HUD toast, a log line and an audit row (respecting DND & Focus Shield)."""
     try:
         item = dict(payload or {})
         item.setdefault("at", int(time.time() * 1000))
+        cfg = load_ai_config()
+        focus_silenced = bool(FOCUS_STATE.get("active") and FOCUS_STATE.get("blockNotifications", True))
+        dnd_active = bool(cfg.get("notifications_dnd", False))
+        log_msg("Daemon [%s] %s: %s" % (item.get("job", "?"), item.get("title", ""),
+                                        item.get("message", "")))
+        audit("daemon.notify", item.get("job", ""), "suppressed" if (focus_silenced or dnd_active) else "ok",
+              {"title": item.get("title", ""), "level": item.get("level", "")})
+        if focus_silenced or dnd_active:
+            STATE["mutedSuppressedCount"] = int(STATE.get("mutedSuppressedCount", 0)) + 1
+            return
         STATE.setdefault("notifications", [])
         STATE["notifications"].append(item)
         STATE["notifications"] = STATE["notifications"][-40:]
-        log_msg("Daemon [%s] %s: %s" % (item.get("job", "?"), item.get("title", ""),
-                                        item.get("message", "")))
-        audit("daemon.notify", item.get("job", ""), "ok",
-              {"title": item.get("title", ""), "level": item.get("level", "")})
-        cfg = load_ai_config()
         if str(cfg.get("daemons_speak", "")).lower() in ("1", "true", "yes") and item.get("message"):
             speak_async(item["message"], blocking=False)
     except Exception as e:
@@ -4147,36 +4546,29 @@ def post_daemons_flush():
 
 
 def _wake_transcribe(chunks):
-    """Faster-Whisper transcription for the ambient listener."""
+    """4-tier STT transcription for the ambient microphone listener."""
     try:
-        import numpy as _np
+        if np is None:
+            return ""
         flat = []
         for chunk in chunks:
             if isinstance(chunk, (list, tuple)):
                 flat.extend(float(x) for x in chunk)
             else:
                 flat.append(float(chunk))
-        audio = _np.asarray(flat, dtype=_np.float32)
-        if audio.size < 1600:
+        audio = np.asarray(flat, dtype=np.float32)
+        if audio.size < 1200:
             return ""
-        with WHISPER_LOCK:
-            if WHISPER_MODEL is None:
-                load_whisper_background()
-            model = WHISPER_MODEL
-        if model is None:
-            return ""
-        segments, _info = model.transcribe(audio, beam_size=1, vad_filter=True,
-                                          vad_parameters=dict(min_silence_duration_ms=300))
-        return " ".join(seg.text for seg in segments).strip()
+        txt, _eng = transcribe_pcm_16k(audio)
+        return txt
     except Exception as e:
         log_msg("Wake transcription failed: %s" % e)
         return ""
 
 
 def _on_wake(transcript, command):
-    """Wake phrase heard: acknowledge, then execute whatever followed it."""
+    """Wake phrase (or hands-free speech) heard: execute and respond."""
     try:
-        # Barge-in: "stop" cancels speech and agent
         low_trans = str(transcript or "").lower().strip()
         low_cmd = str(command or "").lower().strip()
         if low_trans == "stop" or low_cmd == "stop" or "stop" in low_trans.split() or low_cmd.startswith("stop"):
@@ -4185,7 +4577,7 @@ def _on_wake(transcript, command):
             except Exception:
                 pass
             try:
-                for rid, ev in list(_AGENT_CANCEL.items()):
+                for _rid, ev in list(_AGENT_CANCEL.items()):
                     ev.set()
             except Exception:
                 pass
@@ -4198,6 +4590,7 @@ def _on_wake(transcript, command):
             return
         STATE["wake"] = {"heard": transcript[:240], "command": command[:240],
                          "at": int(time.time() * 1000)}
+        STATE["lastHeard"] = transcript[:240]
         log_msg("Wake word: %s" % transcript[:120])
         audit("wake.detected", command[:120] or transcript[:120], "ok")
         if not command:
@@ -4205,6 +4598,11 @@ def _on_wake(transcript, command):
             return
         reply = route_jarvis_command(command, media_fn=trigger_media)
         STATE["reply"] = reply
+        try:
+            sess = remember_turn("main", command, reply)
+            STATE["chatHistory"] = list(sess.get("history") or [])[-24:]
+        except Exception:
+            pass
         speak_async(reply, _voice_for_persona(STATE.get("activePersona", "jarvis")))
     except Exception as e:
         log_msg("Wake handler failed: %s" % e)
@@ -4217,9 +4615,14 @@ def _wake_listener():
         sensitivity = float(cfg.get("wake_sensitivity", 0.5))
     except Exception:
         sensitivity = 0.5
-    return wake_word.configure(transcribe=_wake_transcribe, on_wake=_on_wake,
-                               phrase=str(cfg.get("wake_phrase") or "jarvis"),
-                               sensitivity=sensitivity)
+    return wake_word.configure(
+        transcribe=_wake_transcribe,
+        on_wake=_on_wake,
+        phrase=str(cfg.get("wake_phrase") or "jarvis"),
+        sensitivity=sensitivity,
+        should_ignore=lambda: STATE.get("mode") == "speaking",
+        is_conversation_mode=lambda: bool(CONVERSATION_MODE_ACTIVE),
+    )
 
 
 @api.get("/api/wake")
@@ -4612,11 +5015,17 @@ def post_router(payload: dict = None):
     audit("router.save", "config", "ok", {"keys": list(p.keys())})
     return JSONResponse({"ok": True, **res})
 
-# ---------------------------------------------------------------- persons (v19.6) - learn my persons and friends
+# ---------------------------------------------------------------- persons & mute filter (v19.7)
 @api.get("/api/persons")
 def get_persons():
     from core import persons as persons_mod
-    return JSONResponse({"ok": True, "persons": persons_mod.list_persons(), "stats": persons_mod.get_stats()})
+    return JSONResponse({
+        "ok": True,
+        "persons": persons_mod.list_persons(),
+        "mutedIds": persons_mod.list_muted_ids(),
+        "stats": persons_mod.get_stats(),
+    })
+
 
 @api.post("/api/persons")
 def post_persons(payload: dict = None):
@@ -4624,21 +5033,44 @@ def post_persons(payload: dict = None):
     p = payload or {}
     action = str(p.get("action") or "add").lower()
     if action == "add":
-        res = persons_mod.add_person(p.get("name") or p.get("person") or "", p.get("username") or "", p.get("kind") or "friend", p.get("priority") or "normal", p.get("notify", True), p.get("chat_id") or "")
+        res = persons_mod.add_person(
+            name=p.get("name") or p.get("person") or "",
+            username=p.get("username") or "",
+            kind=p.get("kind") or "friend",
+            priority=p.get("priority") or "normal",
+            notify=bool(p.get("notify", True)),
+            chat_id=p.get("chat_id") or "",
+            notes=p.get("notes") or "",
+            aliases=p.get("aliases"),
+        )
         audit("persons.add", res.get("person", {}).get("name", ""), "ok" if res.get("ok") else "error")
         return JSONResponse(res)
     elif action == "update":
-        res = persons_mod.update_person(p.get("name") or "", **{k: v for k, v in p.items() if k in ("kind","priority","notify","username")})
+        target = p.get("id") or p.get("chat_id") or p.get("name") or ""
+        res = persons_mod.update_person(
+            target,
+            **{k: v for k, v in p.items() if k in ("name", "kind", "notes", "notify", "username", "chat_id", "force_notify")},
+        )
         return JSONResponse(res)
     elif action == "remove":
-        res = persons_mod.remove_person(p.get("name") or "")
-        audit("persons.remove", p.get("name") or "", "ok")
+        target = p.get("id") or p.get("chat_id") or p.get("name") or ""
+        res = persons_mod.remove_person(target)
+        audit("persons.remove", target, "ok")
         return JSONResponse(res)
     elif action == "notify":
-        res = persons_mod.set_notify(p.get("chat_id") or p.get("name") or "", bool(p.get("enabled", True)))
+        target = str(p.get("chat_id") or p.get("id") or p.get("name") or "")
+        enabled = bool(p.get("enabled", True))
+        res = persons_mod.set_notify(target, enabled, chat_title=str(p.get("name") or ""))
+        th = _find_thread(target)
+        if th:
+            th["muted"] = not enabled
+            save_tg_threads(TELEGRAM_THREADS)
+            STATE["telegramThreads"] = TELEGRAM_THREADS
+            _refresh_tg_unread_counters()
         return JSONResponse(res)
     else:
         return JSONResponse({"ok": False, "error": "unknown_action"}, status_code=400)
+
 
 @api.post("/api/telegram/notify_prefs")
 def post_tg_notify_prefs(payload: dict = None):
@@ -4648,9 +5080,41 @@ def post_tg_notify_prefs(payload: dict = None):
     enabled = bool(p.get("enabled", True))
     if not chat_id:
         return JSONResponse({"ok": False, "error": "chat_id required"}, status_code=400)
-    res = persons_mod.set_notify(chat_id, enabled)
+    th = _find_thread(chat_id)
+    title = str(p.get("name") or (th.get("name") if th else "") or "")
+    persons_mod.set_notify(chat_id, enabled, chat_title=title)
+    if th:
+        th["muted"] = not enabled
+        save_tg_threads(TELEGRAM_THREADS)
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+        _refresh_tg_unread_counters()
     audit("telegram.notify_pref", chat_id, "ok", {"enabled": enabled})
-    return JSONResponse({"ok": True, "chat_id": chat_id, "enabled": enabled})
+    return JSONResponse({"ok": True, "chat_id": chat_id, "enabled": enabled, "muted": not enabled, "threads": TELEGRAM_THREADS})
+
+
+@api.post("/api/telegram/mute")
+def post_tg_mute(payload: dict = None):
+    """Toggle mute state on a Telegram thread (persisted locally and mirrored to HUD)."""
+    p = payload or {}
+    from core import persons as persons_mod
+    tid = str(p.get("threadId") or p.get("chat_id") or p.get("id") or "").strip()
+    if not tid:
+        return JSONResponse({"ok": False, "error": "threadId required"}, status_code=400)
+    th = _find_thread(tid)
+    cur_muted = bool(th.get("muted", False)) if th else False
+    want_muted = (not cur_muted) if "muted" not in p else bool(p.get("muted"))
+    title = str(p.get("name") or (th.get("name") if th else "") or tid)
+    persons_mod.set_notify(tid, not want_muted, chat_title=title)
+    if th:
+        th["muted"] = want_muted
+        save_tg_threads(TELEGRAM_THREADS)
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+        _refresh_tg_unread_counters()
+    if want_muted and str((STATE.get("tgNotification") or {}).get("chat_id") or "") == tid:
+        STATE["tgNotification"] = {}
+    audit("telegram.mute", tid, "ok", {"muted": want_muted})
+    _annotate_tg_importance()
+    return JSONResponse({"ok": True, "threadId": tid, "muted": want_muted, "threads": TELEGRAM_THREADS})
 
 # ---------------------------------------------------------------- forge rollback (v19.6)
 @api.post("/api/forge/rollback")
@@ -5249,6 +5713,15 @@ def post_tg_logout():
         return JSONResponse({"ok": False, "status": str(e)})
 
 
+def _annotate_tg_importance():
+    """Mark threads ``important`` so UIs can offer an Important filter."""
+    try:
+        from core import persons as _p_mod
+        _p_mod.annotate_importance(TELEGRAM_THREADS)
+    except Exception as e:
+        log_msg(f"Importance annotate note: {e}")
+
+
 @api.get("/api/telegram_inbox")
 def get_tg_inbox():
     try:
@@ -5256,6 +5729,7 @@ def get_tg_inbox():
             sync_dialogs_throttled(limit=200, min_interval=18.0, timeout=22)
     except Exception as e:
         log_msg(f"Inbox sync note: {e}")
+    _annotate_tg_importance()
     return JSONResponse({
         "ok": True, "auth": TG_AUTH_STATE, "authorized": TG_AUTH_STATE.get("authorized", False),
         "user": TG_AUTH_STATE.get("user", {}), "threads": TELEGRAM_THREADS,
@@ -5410,19 +5884,387 @@ def get_tg_media_file(fname: str):
     return FileResponse(path, headers={"Cache-Control": "private, max-age=3600"})
 
 
-# ---------------------------------------------------------------- audio / chat
+# ---------------------------------------------------------------- audio / voice / chat
 @api.post("/api/audio_phrase")
 def post_audio_phrase(payload: dict):
     payload = payload or {}
     b64 = payload.get("pcm_b64", "")
     force_ex = bool(payload.get("force_execute", False))
+    wait_sync = bool(payload.get("wait", False))
     if b64 and np is not None:
         try:
             audio_16k = np.frombuffer(base64.b64decode(b64), dtype=np.float32).copy()
+            if wait_sync:
+                res = handle_pcm_utterance(audio_16k, force_ex)
+                return JSONResponse(res)
             threading.Thread(target=handle_pcm_utterance, args=(audio_16k, force_ex), daemon=True).start()
         except Exception as e:
             log_msg(f"audio_phrase error: {e}")
+            if wait_sync:
+                return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
     return JSONResponse({"ok": True})
+
+
+@api.get("/api/voice/status")
+def get_voice_status():
+    cfg = load_ai_config()
+    stt_engines = []
+    try:
+        import faster_whisper  # noqa: F401
+        stt_engines.append({"id": "faster_whisper", "label": "Local Faster-Whisper", "available": True})
+    except Exception:
+        stt_engines.append({"id": "faster_whisper", "label": "Local Faster-Whisper", "available": False})
+    stt_engines.append({"id": "groq_whisper", "label": "Cloud Groq Whisper v3 Turbo", "available": bool(cfg.get("groq_api_key"))})
+    stt_engines.append({"id": "openai_whisper", "label": "Cloud OpenAI Whisper-1", "available": bool(cfg.get("openai_api_key"))})
+    stt_engines.append({"id": "windows_sapi", "label": "Offline Windows SAPI", "available": bool(HAS_WIN32)})
+
+    tts_engines = []
+    try:
+        import edge_tts  # noqa: F401
+        tts_engines.append({"id": "edge_tts", "label": "Microsoft Edge Neural TTS", "available": True})
+    except Exception:
+        tts_engines.append({"id": "edge_tts", "label": "Microsoft Edge Neural TTS", "available": False})
+    tts_engines.append({"id": "kokoro", "label": "Offline Kokoro ONNX", "available": bool(_kokoro_engine() is not None)})
+    tts_engines.append({"id": "windows_sapi", "label": "Offline Windows SAPI Voice", "available": bool(HAS_WIN32)})
+
+    mic_devices = []
+    try:
+        import sounddevice as sd
+        for idx, dev in enumerate(sd.query_devices()):
+            if int(dev.get("max_input_channels") or 0) > 0:
+                mic_devices.append({"index": idx, "name": str(dev.get("name", ""))[:80]})
+    except Exception:
+        pass
+
+    return JSONResponse({
+        "ok": True,
+        "mode": STATE.get("mode", "idle"),
+        "conversationMode": bool(CONVERSATION_MODE_ACTIVE),
+        "wakeEnabled": bool(cfg.get("wake_enabled", False)),
+        "wakePhrase": str(cfg.get("wake_phrase") or "jarvis"),
+        "ttsVoice": str(cfg.get("tts_voice") or DEFAULT_VOICE),
+        "voiceSpeedPct": cfg.get("voice_speed_pct", "8"),
+        "micGain": float(cfg.get("mic_gain", 1.25) or 1.25),
+        "vadThreshold": float(cfg.get("vad_threshold", 0.005) or 0.005),
+        "autoSpeakChat": bool(cfg.get("auto_speak_chat", False)),
+        "bargeInEnabled": bool(cfg.get("barge_in_enabled", True)),
+        "voices": TTS_VOICES,
+        "sttEngines": stt_engines,
+        "ttsEngines": tts_engines,
+        "micDevices": mic_devices,
+        "lastStatus": STATE.get("voiceStatus", {}),
+    })
+
+
+@api.post("/api/voice/speak")
+def post_voice_speak(payload: dict = None):
+    p = payload or {}
+    text = str(p.get("text") or "").strip()
+    if not text:
+        return JSONResponse({"ok": False, "error": "text required"}, status_code=400)
+    voice = str(p.get("voice") or _voice_for_persona(STATE.get("activePersona", "jarvis"))).strip()
+    speak_async(text, voice=voice)
+    return JSONResponse({"ok": True, "text": text, "voice": voice})
+
+
+@api.post("/api/voice/transcribe_text")
+def post_voice_transcribe_text(payload: dict = None):
+    """Route speech already transcribed by browser Web Speech API, remember turn, and speak reply."""
+    p = payload or {}
+    text = str(p.get("text") or "").strip()
+    if not text:
+        return JSONResponse({"ok": False, "error": "text required"}, status_code=400)
+    session_id = str(p.get("sessionId") or "main")
+    STATE["lastHeard"] = text[:240]
+    STATE["voiceStatus"] = {
+        "lastEngine": "browser_web_speech", "lastHeard": text[:200],
+        "lastAt": int(time.time() * 1000), "lastError": "",
+    }
+    clean_cmd = re.sub(r"^\s*(?:hey\s+|ok\s+|hi\s+)?(?:jarvis|جارویس)\s*[,.:!\-]?\s*", "", text, flags=re.I).strip() or text
+    reply = route_jarvis_command(clean_cmd, media_fn=trigger_media)
+    STATE["reply"] = reply
+    session = remember_turn(session_id, clean_cmd, reply)
+    STATE["chatHistory"] = list(session.get("history") or [])[-24:]
+    if p.get("speak", True):
+        speak_async(reply, _voice_for_persona(STATE.get("activePersona", "jarvis")))
+    return JSONResponse({
+        "ok": True, "text": text, "command": clean_cmd, "reply": reply,
+        "expression": STATE.get("expression", "neutral"),
+        "sessionId": session["id"],
+    })
+
+
+@api.post("/api/voice/listen_once")
+def post_voice_listen_once(payload: dict = None):
+    """Capture one utterance directly from host microphone (server-side fallback when WebAudio mic is blocked)."""
+    p = payload or {}
+    try:
+        dur = max(1.5, min(12.0, float(p.get("duration", 4.5) or 4.5)))
+    except Exception:
+        dur = 4.5
+    if np is None:
+        return JSONResponse({"ok": False, "error": "numpy_unavailable"}, status_code=400)
+    try:
+        import sounddevice as sd
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": "sounddevice_unavailable", "detail": str(e)}, status_code=400)
+    STATE["mode"] = "listening"
+    STATE["expression"] = "listening"
+    try:
+        frames = int(16000 * dur)
+        rec = sd.rec(frames, samplerate=16000, channels=1, dtype="float32")
+        sd.wait()
+        audio_16k = rec.reshape(-1)
+        res = handle_pcm_utterance(audio_16k, force_execute=True)
+        return JSONResponse(res)
+    except Exception as e:
+        STATE["mode"] = "listening" if CONVERSATION_MODE_ACTIVE else "idle"
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+# ---------------------------------------------------------------- expressions / notes / reminders / options / telemetry
+@api.get("/api/expressions")
+def get_expressions():
+    from core.expressions import list_expressions
+    return JSONResponse({
+        "ok": True,
+        "current": STATE.get("expression", "neutral"),
+        "expressions": list_expressions(),
+    })
+
+
+@api.post("/api/expression")
+def post_expression(payload: dict = None):
+    p = payload or {}
+    name = str(p.get("expression") or p.get("id") or "neutral").strip()
+    try:
+        dur = max(0.0, min(3600.0, float(p.get("durationSec", 25) or 25)))
+    except Exception:
+        dur = 25.0
+    resolved = set_jarvis_expression(name, duration_sec=dur)
+    return JSONResponse({"ok": True, "expression": resolved})
+
+
+@api.get("/api/notes")
+def get_notes(q: str = "", tag: str = ""):
+    from core import notes_reminders
+    return JSONResponse({"ok": True, "notes": notes_reminders.list_notes(query=q, tag=tag)})
+
+
+@api.post("/api/notes")
+def post_notes(payload: dict = None):
+    from core import notes_reminders
+    p = payload or {}
+    act = str(p.get("action") or "add").lower()
+    if act == "add":
+        res = notes_reminders.add_note(
+            title=p.get("title", ""), content=p.get("content", ""),
+            tags=p.get("tags"), pinned=bool(p.get("pinned", False)),
+            color=p.get("color", "#00F0FF"),
+        )
+        return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+    elif act in ("update", "pin"):
+        patch = {k: p[k] for k in ("title", "content", "tags", "pinned", "color") if k in p}
+        res = notes_reminders.update_note(p.get("id", ""), **patch)
+        return JSONResponse(res, status_code=200 if res.get("ok") else 404)
+    elif act in ("delete", "remove"):
+        return JSONResponse(notes_reminders.delete_note(p.get("id", "")))
+    return JSONResponse({"ok": False, "error": "unknown_action"}, status_code=400)
+
+
+@api.get("/api/reminders")
+def get_reminders(includeDone: bool = False):
+    from core import notes_reminders
+    return JSONResponse({"ok": True, "reminders": notes_reminders.list_reminders(include_done=bool(includeDone))})
+
+
+@api.post("/api/reminders")
+def post_reminders(payload: dict = None):
+    from core import notes_reminders
+    p = payload or {}
+    act = str(p.get("action") or "add").lower()
+    if act == "add":
+        res = notes_reminders.add_reminder(
+            text=p.get("text", ""),
+            due_at_ms=p.get("dueAt"),
+            in_minutes=p.get("inMinutes"),
+            time_hhmm=p.get("time"),
+            priority=p.get("priority", "normal"),
+        )
+        return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+    elif act in ("complete", "done"):
+        res = notes_reminders.complete_reminder(p.get("id", ""))
+        return JSONResponse(res, status_code=200 if res.get("ok") else 404)
+    elif act in ("delete", "remove"):
+        return JSONResponse(notes_reminders.delete_reminder(p.get("id", "")))
+    return JSONResponse({"ok": False, "error": "unknown_action"}, status_code=400)
+
+
+@api.get("/api/notifications/settings")
+def get_notification_settings():
+    cfg = load_ai_config()
+    from core import persons as persons_mod
+    return JSONResponse({
+        "ok": True,
+        "settings": {
+            "notifications_dnd": bool(cfg.get("notifications_dnd", False)),
+            "quiet_hours_enabled": bool(cfg.get("quiet_hours_enabled", False)),
+            "quiet_hours_start": int(cfg.get("quiet_hours_start", 23) or 23),
+            "quiet_hours_end": int(cfg.get("quiet_hours_end", 7) or 7),
+            "tg_respect_muted": bool(cfg.get("tg_respect_muted", True)),
+            "tg_mute_channels": bool(cfg.get("tg_mute_channels", True)),
+            "tg_mute_groups": bool(cfg.get("tg_mute_groups", False)),
+            "tg_mute_silent": bool(cfg.get("tg_mute_silent", True)),
+            "telegram_notify_only_important": bool(cfg.get("telegram_notify_only_important", False)),
+            "tg_speak_alerts": bool(cfg.get("tg_speak_alerts", False)),
+            "hide_muted_chats": bool(cfg.get("hide_muted_chats", False)),
+        },
+        "mutedSuppressedCount": int(STATE.get("mutedSuppressedCount", 0)),
+        "mutedIds": persons_mod.list_muted_ids(),
+        "notifications": STATE.get("notifications", [])[-25:],
+    })
+
+
+@api.post("/api/notifications/settings")
+def post_notification_settings(payload: dict = None):
+    p = payload or {}
+    allowed_keys = (
+        "notifications_dnd", "quiet_hours_enabled", "quiet_hours_start", "quiet_hours_end",
+        "tg_respect_muted", "tg_mute_channels", "tg_mute_groups", "tg_mute_silent",
+        "telegram_notify_only_important", "tg_speak_alerts", "hide_muted_chats",
+    )
+    patch = {k: p[k] for k in allowed_keys if k in p}
+    cfg = save_ai_config(patch)
+    STATE["notificationsDnd"] = bool(cfg.get("notifications_dnd", False))
+    if STATE["notificationsDnd"]:
+        STATE["tgNotification"] = {}
+    # Re-evaluate thread mute flags immediately when channel/group rules change
+    try:
+        from core import persons as _p_mod
+        for t in TELEGRAM_THREADS:
+            cid = str(t.get("chat_id") or t.get("id") or "")
+            is_chan = str(t.get("type") or "") == "Channel"
+            is_grp = str(t.get("type") or "") == "Group Chat"
+            t["muted"] = (
+                _p_mod.is_muted(chat_id=cid, sender=t.get("name", ""), chat_title=t.get("name", ""), tg_muted=bool(t.get("tgMuted")))
+                or (is_chan and bool(cfg.get("tg_mute_channels", True)))
+                or (is_grp and bool(cfg.get("tg_mute_groups", False)))
+            )
+        STATE["telegramThreads"] = TELEGRAM_THREADS
+        _refresh_tg_unread_counters()
+    except Exception:
+        pass
+    audit("notifications.settings", "update", "ok", {"keys": list(patch.keys())})
+    return get_notification_settings()
+
+
+@api.post("/api/notifications/clear")
+def post_notifications_clear():
+    STATE["notifications"] = []
+    STATE["tgNotification"] = {}
+    return JSONResponse({"ok": True})
+
+
+OPTION_KEYS = (
+    "tts_voice", "voice_speed_pct", "voice_offline", "mic_gain", "vad_threshold",
+    "whisper_model_size", "wake_enabled", "wake_phrase", "wake_sensitivity",
+    "auto_speak_chat", "barge_in_enabled", "persona_address", "response_verbosity",
+    "auto_handoff_bots", "auto_expressions", "default_expression",
+    "notifications_dnd", "quiet_hours_enabled", "quiet_hours_start", "quiet_hours_end",
+    "tg_respect_muted", "tg_mute_channels", "tg_mute_groups", "tg_mute_silent",
+    "telegram_notify_only_important", "tg_speak_alerts", "hide_muted_chats",
+    "preferred_provider", "ai_prefer_local", "openrouter_model", "ollama_model",
+    "focus_autostart_minutes",
+)
+
+
+@api.get("/api/options")
+def get_options():
+    cfg = load_ai_config()
+    opts = {k: cfg.get(k, DEFAULT_AI_CONFIG.get(k)) for k in OPTION_KEYS}
+    return JSONResponse({
+        "ok": True,
+        "options": opts,
+        "voices": TTS_VOICES,
+    })
+
+
+@api.post("/api/options")
+def post_options(payload: dict = None):
+    p = payload or {}
+    src = p.get("options") if isinstance(p.get("options"), dict) else p
+    patch = {k: src[k] for k in OPTION_KEYS if k in src}
+    cfg = save_ai_config(patch)
+    STATE["notificationsDnd"] = bool(cfg.get("notifications_dnd", False))
+    if "default_expression" in patch and STATE.get("mode") == "idle":
+        set_jarvis_expression(str(cfg.get("default_expression") or "neutral"))
+    if any(k in patch for k in ("wake_enabled", "wake_phrase", "wake_sensitivity")):
+        try:
+            lst = _wake_listener()
+            if "wake_enabled" in patch:
+                lst.start() if cfg.get("wake_enabled") else lst.stop()
+        except Exception:
+            pass
+    audit("options.save", "options", "ok", {"keys": list(patch.keys())})
+    return get_options()
+
+
+BOOT_TIME = time.time()
+
+
+@api.get("/api/system/telemetry")
+def get_system_telemetry():
+    import platform
+    import shutil
+    cpu_pct = 0.0
+    ram_used_gb = 0.0
+    ram_total_gb = 0.0
+    ram_pct = 0.0
+    battery = None
+    proc_count = 0
+    if psutil is not None:
+        try:
+            cpu_pct = round(float(psutil.cpu_percent(interval=None)), 1)
+            vm = psutil.virtual_memory()
+            ram_used_gb = round(vm.used / (1024 ** 3), 2)
+            ram_total_gb = round(vm.total / (1024 ** 3), 2)
+            ram_pct = round(float(vm.percent), 1)
+            proc_count = len(psutil.pids())
+            bat = psutil.sensors_battery()
+            if bat is not None:
+                battery = {"percent": round(float(bat.percent), 0), "plugged": bool(bat.power_plugged)}
+        except Exception:
+            pass
+    disk_target = "C:\\" if HAS_WIN32 else "/"
+    try:
+        du = shutil.disk_usage(disk_target)
+        disk = {
+            "path": disk_target,
+            "usedGb": round(du.used / (1024 ** 3), 1),
+            "freeGb": round(du.free / (1024 ** 3), 1),
+            "totalGb": round(du.total / (1024 ** 3), 1),
+            "pct": round(100.0 * du.used / max(1, du.total), 1),
+        }
+    except Exception:
+        disk = {"path": disk_target, "usedGb": 0, "freeGb": 0, "totalGb": 0, "pct": 0}
+    _refresh_tg_unread_counters()
+    return JSONResponse({
+        "ok": True,
+        "cpuPct": cpu_pct,
+        "ram": {"usedGb": ram_used_gb, "totalGb": ram_total_gb, "pct": ram_pct},
+        "disk": disk,
+        "battery": battery,
+        "processCount": proc_count,
+        "uptimeSec": int(time.time() - BOOT_TIME),
+        "platform": platform.system() + " " + platform.release(),
+        "python": platform.python_version(),
+        "telegram": {
+            "unmutedUnread": int(STATE.get("tgUnread", 0)),
+            "mutedUnread": int(STATE.get("tgMutedUnread", 0)),
+            "mutedSuppressed": int(STATE.get("mutedSuppressedCount", 0)),
+        },
+        "activeBots": [k for k in TEAM_IDS if BOT_PROGRESS.get(k, {}).get("busy")],
+    })
 
 
 SESSIONS = {}
@@ -5504,8 +6346,14 @@ def post_chat_sync(payload: dict):
     reply = route_jarvis_command(cmd, media_fn=trigger_media)
     STATE["reply"] = reply
     session = remember_turn(session_id, cmd, reply)
+    if session_id == "main":
+        STATE["chatHistory"] = list(session.get("history") or [])[-24:]
+    want_speak = (payload or {}).get("speak")
+    if want_speak is True or (want_speak is None and bool(load_ai_config().get("auto_speak_chat", False))):
+        speak_async(reply, _voice_for_persona(STATE.get("activePersona", "jarvis")))
     return JSONResponse({"ok": True, "reply": reply, "sessionId": session["id"],
                          "sessionTurns": len(session.get("history") or []),
+                         "expression": STATE.get("expression", "neutral"),
                          "activePersona": STATE.get("activePersona", "jarvis"),
                          "botProgress": BOT_PROGRESS})
 
@@ -5560,7 +6408,12 @@ def post_chat_stream(payload: dict = None):
 
         reply = result.get("reply") or STATE.get("reply") or "Done, sir."
         session_id = str((payload or {}).get("sessionId") or "main")
-        remember_turn(session_id, cmd, reply)
+        sess = remember_turn(session_id, cmd, reply)
+        if session_id == "main":
+            STATE["chatHistory"] = list(sess.get("history") or [])[-24:]
+        want_speak = (payload or {}).get("speak")
+        if want_speak is True or (want_speak is None and bool(load_ai_config().get("auto_speak_chat", False))):
+            speak_async(reply, _voice_for_persona(STATE.get("activePersona", "jarvis")))
         # Deliver in readable slices so the HUD can render progressively.
         for index in range(0, len(reply), 90):
             yield sse({"type": "delta", "text": reply[index:index + 90]})
@@ -5569,6 +6422,7 @@ def post_chat_stream(payload: dict = None):
                    "steps": result.get("steps") or [],
                    "elapsedMs": int((time.time() - started) * 1000),
                    "sessionId": str((payload or {}).get("sessionId") or "main"),
+                   "expression": STATE.get("expression", "neutral"),
                    "activePersona": STATE.get("activePersona", "jarvis"),
                    "botProgress": BOT_PROGRESS})
 
@@ -5610,7 +6464,7 @@ async def websocket_endpoint(ws: WebSocket):
 
             # Chat lists and transcripts are heavy - only stream them when they change.
             sig = "|".join(
-                f"{t.get('id')}:{t.get('time')}:{t.get('unread')}:{len(t.get('messages') or [])}"
+                f"{t.get('id')}:{t.get('time')}:{t.get('unread')}:{t.get('muted')}:{len(t.get('messages') or [])}"
                 for t in TELEGRAM_THREADS)
             if sig != last_sig:
                 payload["telegramThreads"] = TELEGRAM_THREADS
@@ -5659,10 +6513,11 @@ def save_briefing_state():
 
 
 def compose_briefing() -> str:
-    """Short, genuinely useful morning brief from local state only."""
+    """Short, genuinely useful morning brief from local state only (excludes muted chats)."""
     stats = load_focus_stats()
     today = stats.get(time.strftime("%Y-%m-%d")) or {}
-    unread = sum(int(t.get("unread", 0) or 0) for t in TELEGRAM_THREADS)
+    unmuted_threads = [t for t in TELEGRAM_THREADS if int(t.get("unread", 0) or 0) > 0 and not t.get("muted")]
+    unread = sum(int(t.get("unread", 0) or 0) for t in unmuted_threads)
     pending_bots = [k for k in TEAM_IDS if BOT_PROGRESS.get(k, {}).get("busy")]
     hour = time.localtime().tm_hour
     part = "morning" if hour < 12 else ("afternoon" if hour < 18 else "evening")
@@ -5674,8 +6529,15 @@ def compose_briefing() -> str:
     if focus_streak(stats):
         lines.append("Focus streak: %d day(s)." % focus_streak(stats))
     if unread:
-        lines.append("%d unread Telegram message(s) waiting in %d chat(s)." % (
-            unread, len([t for t in TELEGRAM_THREADS if int(t.get("unread", 0) or 0)])))
+        lines.append("%d unmuted unread Telegram message(s) waiting in %d chat(s)." % (
+            unread, len(unmuted_threads)))
+    try:
+        from core import notes_reminders
+        rems = notes_reminders.list_reminders()
+        if rems:
+            lines.append("%d upcoming reminder(s) scheduled." % len(rems))
+    except Exception:
+        pass
     if pending_bots:
         lines.append("Specialist bots still running: %s." % ", ".join(pending_bots))
     doctor = STATE.get("doctor") or {}
@@ -5683,6 +6545,37 @@ def compose_briefing() -> str:
         lines.append("Doctor reports %d required issue(s) - run python doctor.py." %
                      int(doctor.get("requiredFailed", 0)))
     return " ".join(lines)
+
+
+def reminders_worker():
+    """Poll due reminders every 5 seconds and deliver spoken/HUD alerts (unless DND)."""
+    from core import notes_reminders
+    while True:
+        try:
+            time.sleep(5)
+            due_items = notes_reminders.pop_due_reminders()
+            if not due_items:
+                continue
+            cfg = load_ai_config()
+            dnd = bool(cfg.get("notifications_dnd", False))
+            addr = str(cfg.get("persona_address") or "sir").strip() or "sir"
+            for r in due_items:
+                msg_txt = f"Reminder, {addr}: {r.get('text', '')}"
+                log_msg(msg_txt)
+                if not dnd:
+                    set_jarvis_expression("excited", duration_sec=15)
+                    STATE["reply"] = msg_txt
+                    STATE.setdefault("notifications", []).append({
+                        "job": "reminder",
+                        "level": "info",
+                        "title": "Smart Reminder",
+                        "message": r.get("text", ""),
+                        "at": int(time.time() * 1000),
+                    })
+                    STATE["notifications"] = STATE["notifications"][-40:]
+                    speak_async(msg_txt)
+        except Exception:
+            pass
 
 
 def briefing_worker():
@@ -5764,8 +6657,15 @@ def _start_background_services():
         log_msg("Daemons: proactive checks started.")
     except Exception as e:
         log_msg("Daemons failed to start: %s" % e)
+    try:
+        boot_cfg = load_ai_config()
+        STATE["notificationsDnd"] = bool(boot_cfg.get("notifications_dnd", False))
+        set_jarvis_expression(str(boot_cfg.get("default_expression") or "neutral"))
+    except Exception:
+        pass
     threading.Thread(target=_startup_doctor_probe, daemon=True).start()
     threading.Thread(target=briefing_worker, daemon=True).start()
+    threading.Thread(target=reminders_worker, daemon=True).start()
     threading.Thread(target=_auto_backup_worker, daemon=True).start()
     threading.Thread(target=focus_schedule_worker, daemon=True).start()
     threading.Thread(target=load_whisper_background, daemon=True).start()

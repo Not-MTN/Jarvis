@@ -41,13 +41,16 @@ def clean_focus(server):
 
 @pytest.fixture(autouse=True)
 def _isolate_runtime_state(tmp_path, monkeypatch):
-    """Keep remembered plans out of the developer's real storage folder.
-
-    Without this, a live server run makes the agent tests take the plan-memory
-    fast path instead of exercising the reasoner.
-    """
-    from core import plan_memory
+    """Keep remembered plans, notes, reminders and person entries out of real storage."""
+    from core import plan_memory, notes_reminders, persons
     monkeypatch.setattr(plan_memory, "PLAN_FILE", str(tmp_path / "plan_memory.json"))
+    monkeypatch.setattr(notes_reminders, "NOTES_FILE", str(tmp_path / "notes.json"))
+    monkeypatch.setattr(notes_reminders, "REMINDERS_FILE", str(tmp_path / "reminders.json"))
+    monkeypatch.setattr(persons, "PERSONS_FILE", str(tmp_path / "persons.json"))
     plan_memory.reset_cache()
+    notes_reminders.reset_cache()
+    persons.reset_cache()
     yield
     plan_memory.reset_cache()
+    notes_reminders.reset_cache()
+    persons.reset_cache()
