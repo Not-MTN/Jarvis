@@ -59,6 +59,19 @@
     align-items: center;
     padding-top: 8px;
     pointer-events: none;
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* Ambient holographic particle field behind the island */
+  .particle-canvas {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: -1;
+    pointer-events: none;
   }
 
   /* ==================== DYNAMIC ISLAND PILL ==================== */
@@ -710,6 +723,7 @@
 </head>
 <body>
 <div id="hudRoot">
+  <canvas id="particleCanvas" class="particle-canvas" width="1920" height="1080"></canvas>
   <div id="islandShell" role="region" aria-label="Jarvis Dynamic Island">
     <!-- Top Compact Island Bar -->
     <div id="islandBar">
@@ -988,7 +1002,8 @@
     wizard: '#C084FC', astronaut: '#38BDF8', demon: '#DC2626', halo: '#FDE047',
     pirate: '#EF4444', viking: '#F97316', detective: '#D97706', neko: '#EC4899',
     pharaoh: '#FACC15', tophat: '#38BDF8', santa: '#EF4444', chef: '#FFFFFF',
-    classic: '#00F0FF'
+    classic: '#00F0FF', nova: '#7C3AED', void: '#334155', chronos: '#D97706',
+    spectre: '#94A3B8', forge: '#DC2626', prism: '#0891B2'
   };
 
   let uiSettings = {
@@ -2170,6 +2185,94 @@
   }
   tickClock();
   setInterval(tickClock, 1000);
+
+  // ==================== AMBIENT PARTICLE FIELD ====================
+  (function () {
+    const canvas = document.getElementById('particleCanvas');
+    const ctx = canvas.getContext('2d');
+    let w, h, particles = [];
+    const accentR = 0, accentG = 240, accentB = 255;
+
+    function resize() {
+      w = canvas.width = window.innerWidth;
+      h = canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize, { passive: true });
+    resize();
+
+    const mouse = { x: -1000, y: -1000 };
+    window.addEventListener('mousemove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; }, { passive: true });
+
+    class Particle {
+      constructor() { this.reset(); }
+      reset() {
+        this.x = Math.random() * w;
+        this.y = Math.random() * h;
+        this.vx = (Math.random() - 0.5) * 0.35;
+        this.vy = (Math.random() - 0.5) * 0.35;
+        this.r = 1 + Math.random() * 1.6;
+        this.alpha = 0.15 + Math.random() * 0.35;
+      }
+      update() {
+        this.x += this.vx;
+        this.y += this.vy;
+        // gentle drift toward mouse
+        const dx = mouse.x - this.x, dy = mouse.y - this.y;
+        const d = Math.hypot(dx, dy);
+        if (d < 300 && d > 0) { this.vx += (dx / d) * 0.015; this.vy += (dy / d) * 0.015; }
+        const speed = Math.hypot(this.vx, this.vy);
+        if (speed > 0.5) { this.vx *= 0.5 / speed; this.vy *= 0.5 / speed; }
+        if (this.x < 0 || this.x > w) this.vx *= -1;
+        if (this.y < 0 || this.y > h) this.vy *= -1;
+        if (this.x < 0) this.x = 0; if (this.x > w) this.x = w;
+        if (this.y < 0) this.y = 0; if (this.y > h) this.y = h;
+      }
+      draw() {
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${accentR}, ${accentG}, ${accentB}, ${this.alpha})`;
+        ctx.fill();
+      }
+    }
+    for (let i = 0; i < 46; i++) particles.push(new Particle());
+
+    function drawParticles() {
+      ctx.clearRect(0, 0, w, h);
+      ctx.lineWidth = 0.5;
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        p.update(); p.draw();
+        for (let j = i + 1; j < particles.length; j++) {
+          const q = particles[j];
+          const dx = p.x - q.x, dy = p.y - q.y;
+          const d = Math.hypot(dx, dy);
+          if (d < 120) {
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(q.x, q.y);
+            ctx.strokeStyle = `rgba(${accentR}, ${accentG}, ${accentB}, ${0.08 * (1 - d / 120)})`;
+            ctx.stroke();
+          }
+        }
+      }
+      requestAnimationFrame(drawParticles);
+    }
+    drawParticles();
+  })();
+
+  // ==================== TIME-OF-DAY GREETING ====================
+  function bootGreeting() {
+    const hour = new Date().getHours();
+    let g;
+    if (hour < 12) g = 'Good morning, sir.';
+    else if (hour < 17) g = 'Good afternoon, sir.';
+    else if (hour < 22) g = 'Good evening, sir.';
+    else g = 'Late night, sir. Still working?';
+    const el = document.getElementById('lyricOrTitle');
+    if (el && !spData.is_playing) el.textContent = g;
+    return g;
+  }
+  bootGreeting();
 
   // ==================== UI SETTINGS & LIVE WEBSOCKET ====================
   function applyUiSettings(s) {

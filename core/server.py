@@ -3907,6 +3907,45 @@ def route_jarvis_command(user_input: str, media_fn=None) -> str:
             reply_out = f"Committed to the neural memory graph, {addr}: {fact[:110]}"
             return reply_out
 
+        # 7b) Hand-gesture desktop control (camera + MediaPipe) - on by user request only
+        m_gest = re.search(r"\b(hand control|gesture control|gestures)\b", low)
+        if m_gest:
+            from core.vision_gesture import gesture_start, gesture_stop, gesture_status
+            if any(k in low for k in ["on", "enable", "start", "activate", "turn on"]):
+                gesture_start()
+                explicit_expr = set_jarvis_expression("focused", duration_sec=10)
+                reply_out = "Hand-gesture control engaged. Index finger moves the cursor, pinch to click, hold a fist to disable, sir."
+                return reply_out
+            if any(k in low for k in ["off", "disable", "stop", "deactivate", "turn off"]):
+                gesture_stop()
+                explicit_expr = set_jarvis_expression("happy", duration_sec=8)
+                reply_out = "Hand-gesture control disengaged, sir."
+                return reply_out
+            # status query
+            st = gesture_status()
+            reply_out = f"Gesture control is {'active' if st.get('enabled') else 'off'}, sir. {st.get('hint','')}"
+            return reply_out
+
+        # 7c) Read my screen - capture and describe what is visible
+        if re.search(r"\b(read my screen|what.?s? on my screen|scan my screen|look at my screen|read the screen)\b", low):
+            try:
+                import core.vision_gesture as _vg
+            except Exception:
+                _vg = None
+            try:
+                from core.tools_pc import screenshot_text as _screenshot_text
+                res = _screenshot_text()
+                text = res.get("findings") or res.get("text") or ""
+            except Exception:
+                text = ""
+            if text and text.strip() and "NO_ERROR_FOUND" not in text.upper():
+                explicit_expr = set_jarvis_expression("focused", duration_sec=10)
+                reply_out = f"On your screen I can see: {text[:300]}, sir."
+                return reply_out
+            explicit_expr = set_jarvis_expression("thinking", duration_sec=10)
+            reply_out = "I can capture your screen and describe it, but I need a vision provider key (OpenAI, Gemini, OpenRouter, NVIDIA NIM or xAI) or Ollama with minicpm-v running. Shall I try anyway?"
+            return reply_out
+
         # 8) Brain intent router FIRST (system control, apps, media, volume, battery, vision)
         router = _get_brain_router()
         if router is not None:
@@ -6265,6 +6304,208 @@ def get_system_telemetry():
         },
         "activeBots": [k for k in TEAM_IDS if BOT_PROGRESS.get(k, {}).get("busy")],
     })
+
+
+# ----------------------------------------------------------------- system control
+# Cross-platform volume / brightness helpers. Windows uses pycaw / WMI when
+# available; Linux falls back to pactl / brightnessctl / sysfs. All failures
+# degrade gracefully so the core never crashes on a missing backend.
+def _sys_volume_get():
+    try:
+        from ctypes import cast, POINTER
+        from comtypes import CLSCTX_ALL
+        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+        devices = AudioUtilities.GetSpeakers()
+        iface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+        vol = cast(iface, POINTER(IAudioEndpointVolume))
+        return round(vol.GetMasterVolumeLevelScalar() * 100)
+    except Exception:
+        pass
+    try:
+        out = subprocess.run(["pactl", "get-sink-volume", "@DEFAULT_SINK@"],
+                             capture_output=True, text=True, timeout=4).stdout
+        m = re.search(r"(\d+)%", out)
+        if m:
+            return int(m.group(1))
+    except Exception:
+        pass
+    return None
+
+
+def _sys_volume_set(pct, mute=None):
+    pct = max(0, min(100, int(pct or 0)))
+    try:
+        from ctypes import cast, POINTER
+        from comtypes import CLSCTX_ALL
+        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+        devices = AudioUtilities.GetSpeakers()
+        iface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+        vol = cast(iface, POINTER(IAudioEndpointVolume))
+        vol.SetMasterVolumeLevelScalar(pct / 100.0, None)
+        if mute is not None:
+            vol.SetMute(1 if mute else 0, None)
+        return pct
+    except Exception:
+        pass
+    try:
+        if mute is not None:
+            subprocess.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1" if mute else "0"],
+                           capture_output=True, timeout=4)
+        subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{pct}%"],
+                       capture_output=True, timeout=4)
+        return pct
+    except Exception:
+        pass
+    return None
+
+
+def _sys_brightness_get():
+    try:
+        out = subprocess.run(["brightnessctl", "g"], capture_output=True, text=True, timeout=4).stdout
+        m = re.search(r"\((\d+)%\)", out)
+        if m:
+            return int(m.group(1))
+    except Exception:
+        pass
+    try:
+        import glob
+        paths = glob.glob("/sys/class/backlight/*/brightness")
+        if not paths:
+            paths = glob.glob("/sys/class/backlight/*/actual_brightness")
+        if paths:
+            cur = int(open(paths[0]).read().strip())
+            mx_path = paths[0].replace("brightness", "max_brightness").replace("actual_brightness", "max_brightness")
+            mx = int(open(mx_path).read().strip())
+            return round(100 * cur / max(1, mx))
+    except Exception:
+        pass
+    return None
+
+
+def _sys_brightness_set(pct):
+    pct = max(0, min(100, int(pct or 0)))
+    try:
+        subprocess.run(["brightnessctl", "s", f"{pct}%"], capture_output=True, timeout=4)
+        return pct
+    except Exception:
+        pass
+    try:
+        import glob
+        paths = glob.glob("/sys/class/backlight/*/brightness")
+        if paths:
+            mx_path = paths[0].replace("brightness", "max_brightness")
+            mx = int(open(mx_path).read().strip())
+            val = max(1, round(mx * pct / 100))
+            open(paths[0], "w").write(str(val))
+            return pct
+    except Exception:
+        pass
+    return None
+
+
+@api.post("/api/system/volume")
+def post_system_volume(payload: dict = None):
+    payload = payload or {}
+    action = str(payload.get("action", "get")).lower()
+    value = payload.get("value")
+    if action == "get":
+        v = _sys_volume_get()
+        return JSONResponse({"ok": v is not None, "volume": v})
+    if action in ("set", "up", "down"):
+        cur = _sys_volume_get() or 0
+        if action == "up":
+            value = min(100, cur + 10)
+        elif action == "down":
+            value = max(0, cur - 10)
+        newv = _sys_volume_set(value)
+        return JSONResponse({"ok": newv is not None, "volume": newv})
+    if action in ("mute", "unmute"):
+        cur = _sys_volume_get() or 0
+        _sys_volume_set(cur, mute=(action == "mute"))
+        return JSONResponse({"ok": True, "volume": cur, "muted": action == "mute"})
+    return JSONResponse({"ok": False, "error": "unknown_action"}, status_code=400)
+
+
+@api.post("/api/system/brightness")
+def post_system_brightness(payload: dict = None):
+    payload = payload or {}
+    action = str(payload.get("action", "get")).lower()
+    value = payload.get("value")
+    if action == "get":
+        v = _sys_brightness_get()
+        return JSONResponse({"ok": v is not None, "brightness": v})
+    if action in ("set", "up", "down"):
+        cur = _sys_brightness_get() or 0
+        if action == "up":
+            value = min(100, cur + 10)
+        elif action == "down":
+            value = max(0, cur - 10)
+        newv = _sys_brightness_set(value)
+        return JSONResponse({"ok": newv is not None, "brightness": newv})
+    return JSONResponse({"ok": False, "error": "unknown_action"}, status_code=400)
+
+
+@api.post("/api/system/gesture")
+def post_system_gesture(payload: dict = None):
+    """Start / stop / toggle hand-gesture desktop control (camera + MediaPipe)."""
+    payload = payload or {}
+    action = str(payload.get("action", "toggle")).lower()
+    from core.vision_gesture import gesture_start, gesture_stop, gesture_toggle, gesture_status
+
+    if action == "start":
+        return gesture_start()
+    if action == "stop":
+        return gesture_stop()
+    if action == "toggle":
+        return gesture_toggle()
+    return gesture_status()
+
+
+@api.post("/api/system/screen-read")
+def post_system_screen_read(payload: dict = None):
+    """Capture the screen and report what's on it (OCR/vision description)."""
+    try:
+        from core.tools_pc import screenshot_text as _screenshot_text
+        result = _screenshot_text()
+        text = result.get("findings") or result.get("text") or ""
+        if text and text.strip() and "NO_ERROR_FOUND" not in text.upper():
+            return {"ok": True, "text": text, "source": "ocr"}
+    except Exception:
+        pass
+    # Fall back to a vision-model description of the screen.
+    try:
+        from core import vision as _vision
+        cap = _vision.capture_screen()
+        if not cap.get("ok"):
+            return {"ok": False, "error": cap.get("error", "screen capture failed"),
+                    "hint": "pip install mss pillow"}
+        enc = _vision.encode_image(cap["path"])
+        if not enc.get("ok"):
+            return {"ok": False, "error": enc.get("error", "could not encode screen")}
+        providers = _vision.available()
+        if not providers:
+            return {"ok": False, "error": "no_vision_key",
+                    "hint": "Add an OpenAI / Gemini / OpenRouter / NVIDIA NIM / xAI key to describe the screen, or run Ollama with minicpm-v."}
+        import base64, json
+        cfg = _vision.get_config()
+        provider = providers[0]
+        p = next(x for x in _vision.PROVIDERS if x["id"] == provider)
+        key = _vision._key(cfg.get(p["key"]))
+        body = {
+            "model": p["model"],
+            "messages": [{"role": "user", "content": [
+                {"type": "text", "text": "Describe exactly what is visible on this screen. Mention any windows, errors, text, and what the user is doing. Keep it under 120 words."},
+                {"type": "image_url", "image_url": {"url": f"data:{enc['mime']};base64,{enc['b64']}"}},
+            ]}],
+        }
+        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+        status, bodytxt = _vision._post_json(p["url"], body, headers=headers, timeout=60)
+        if status == 200:
+            desc = _vision._extract_text(p["style"], json.loads(bodytxt))
+            return {"ok": True, "text": desc or "(no description returned)", "source": f"vision:{provider}"}
+        return {"ok": False, "error": f"vision provider returned {status}: {bodytxt[:200]}"}
+    except Exception as e:
+        return {"ok": False, "error": f"screen read failed: {e}"}
 
 
 SESSIONS = {}
