@@ -63,17 +63,6 @@
     overflow: hidden;
   }
 
-  /* Ambient holographic particle field behind the island */
-  .particle-canvas {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100vw;
-    height: 100vh;
-    z-index: -1;
-    pointer-events: none;
-  }
-
   /* ==================== DYNAMIC ISLAND PILL ==================== */
   #islandShell {
     pointer-events: auto;
@@ -171,7 +160,19 @@
     transition: transform 0.18s ease, border-color 0.2s ease;
   }
   .avatar-wrap:hover { transform: scale(1.07); border-color: var(--accent); }
-  #avatarCanvas { width: 38px; height: 38px; border-radius: 50%; display: block; }
+  .avatar-svg-host {
+    width: 38px; height: 38px; border-radius: 50%; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .avatar-svg-host svg { width: 100%; height: 100%; display: block; }
+  .skin-svg-bot[data-expression="listening"] { animation: avatarListen 1.25s ease-in-out infinite; }
+  .skin-svg-bot[data-expression="speaking"] { animation: avatarSpeak 0.62s ease-in-out infinite; }
+  .skin-svg-bot[data-expression="dizzy"] { animation: avatarDizzy 1.4s linear infinite; }
+  .skin-svg-bot[data-expression="love"] { filter: drop-shadow(0 0 8px rgba(236,72,153,0.85)); }
+  .skin-svg-bot[data-expression="angry"] { filter: drop-shadow(0 0 8px rgba(239,68,68,0.85)); }
+  @keyframes avatarListen { 0%,100% { transform: scale(1); } 50% { transform: scale(1.055); filter: drop-shadow(0 0 9px rgba(var(--accent-rgb),0.7)); } }
+  @keyframes avatarSpeak { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
+  @keyframes avatarDizzy { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
 
   .expr-dot {
     position: absolute;
@@ -438,9 +439,35 @@
     gap: 10px;
     max-height: 495px;
   }
-  #islandShell.expanded #deckDrawer { display: flex; }
+  #islandShell.expanded #deckDrawer {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  /* The equipped gallery avatar grows to cover the left side of the open HUD. */
+  #deckAvatarPanel {
+    grid-column: 1; grid-row: 1 / span 2;
+    min-width: 0; min-height: 0; overflow: hidden;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 8px;
+    border-radius: 18px;
+    border: 1px solid rgba(var(--accent-rgb), 0.28);
+    background:
+      radial-gradient(circle at 50% 38%, rgba(var(--accent-rgb), 0.18), transparent 62%),
+      rgba(3, 7, 18, 0.62);
+    box-shadow: inset 0 0 32px rgba(var(--accent-rgb), 0.12);
+  }
+  #islandShell.expanded #deckAvatarPanel { animation: avatarGrow 0.34s cubic-bezier(0.16, 1, 0.3, 1); }
+  @keyframes avatarGrow { from { transform: scale(0.72); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  #deckAvatarArt { width: min(190px, 92%); height: min(190px, 82%); display: flex; align-items: center; justify-content: center; }
+  #deckAvatarArt svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 0 16px rgba(var(--accent-rgb), 0.45)); }
+  #deckAvatarName { font-size: 11px; font-weight: 800; color: #FFF; letter-spacing: 0.06em; text-align: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 92%; }
+  #deckAvatarHint { font-size: 9.5px; color: var(--text-muted); text-align: center; }
 
   .deck-nav {
+    grid-column: 2; grid-row: 1;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -473,6 +500,7 @@
 
   .deck-pane {
     display: none; flex-direction: column; gap: 10px;
+    grid-column: 2; grid-row: 2;
     min-height: 290px; max-height: 410px;
     min-width: 0; overflow: hidden;
     animation: deckIn 0.26s cubic-bezier(0.16, 1, 0.3, 1);
@@ -801,12 +829,11 @@
 </head>
 <body>
 <div id="hudRoot">
-  <canvas id="particleCanvas" class="particle-canvas" width="1920" height="1080"></canvas>
   <div id="islandShell" role="region" aria-label="Jarvis Dynamic Island">
     <!-- Top Compact Island Bar -->
     <div id="islandBar">
       <div class="avatar-wrap" id="avatarOrbBtn" title="Poke Jarvis or click to cycle expression">
-        <canvas id="avatarCanvas" width="76" height="76"></canvas>
+        <div id="avatarArt" class="avatar-svg-host" aria-hidden="true"></div>
         <div class="expr-dot" id="exprBadgeDot">◉</div>
       </div>
 
@@ -854,6 +881,11 @@
 
     <!-- Expanded 5-Tab Command Deck -->
     <div id="deckDrawer">
+      <div id="deckAvatarPanel" aria-label="Equipped Jarvis avatar">
+        <div id="deckAvatarArt" aria-hidden="true"></div>
+        <div id="deckAvatarName">Sentinel Prime</div>
+        <div id="deckAvatarHint">Equipped avatar · Settings → Skins &amp; HUD Studio</div>
+      </div>
       <div class="deck-nav">
         <div class="deck-tabs" role="tablist">
           <button class="deck-tab active" data-pane="comms">💬 Comms &amp; Voice</button>
@@ -1461,6 +1493,7 @@
     btn.classList.toggle('talk-active', Boolean(wsState.conversationMode));
     lbl.textContent = wsState.conversationMode ? 'Live' : 'Talk';
     islandShell.classList.toggle('listening-glow', Boolean(wsState.conversationMode || pttRecording));
+    renderAvatar(false);
   }
 
   async function syncVoiceMode(force) {
@@ -1532,8 +1565,10 @@
   }
 
   // ==================== 16-EXPRESSION SENTINEL AVATAR ENGINE ====================
-  const avatarCanvas = document.getElementById('avatarCanvas');
-  const ctx = avatarCanvas.getContext('2d');
+  const avatarArt = document.getElementById('avatarArt');
+  const deckAvatarArt = document.getElementById('deckAvatarArt');
+  const deckAvatarName = document.getElementById('deckAvatarName');
+  let lastAvatarSig = '';
 
   function getActiveExpression() {
     if (Date.now() < dizzyUntil) return 'dizzy';
@@ -1544,23 +1579,23 @@
     return wsState.expression || uiSettings.defaultExpression || 'neutral';
   }
 
-  function drawAvatar(ts) {
-    lookCurr.x += (lookTarget.x - lookCurr.x) * 0.16;
-    lookCurr.y += (lookTarget.y - lookCurr.y) * 0.16;
+  function renderAvatar(force) {
+    if (!SHARED || !avatarArt) return;
+    const skin = SHARED.SKIN_BY_ID[uiSettings.avatarSkin] ? uiSettings.avatarSkin : 'classic';
     const expr = getActiveExpression();
     const exprMeta = EXPRESSION_LIST.find(e => e.id === expr);
-    const skin = SHARED.SKIN_BY_ID[uiSettings.avatarSkin] ? uiSettings.avatarSkin : 'classic';
-    SHARED.drawAvatar(ctx, {
-      width: avatarCanvas.width, height: avatarCanvas.height,
-      skin, color: SKIN_COLORS[skin] || uiSettings.customAccentHex || '#00F0FF',
-      expr, t: ts, gaze: lookCurr, level: liveMicRms,
-      reducedMotion: Boolean(uiSettings.reducedMotion)
-    });
+    const sig = `${skin}|${expr}|${uiSettings.customAccentHex || ''}|${Boolean(uiSettings.reducedMotion)}`;
+    if (!force && sig === lastAvatarSig) return;
+    lastAvatarSig = sig;
+    const color = SHARED.skinColor(skin);
+    avatarArt.innerHTML = SHARED.avatarSvg(skin, color, 76, { expr, uid: 'island' });
+    if (deckAvatarArt) deckAvatarArt.innerHTML = SHARED.avatarSvg(skin, color, 190, { expr, uid: 'deck' });
+    if (deckAvatarName) deckAvatarName.textContent = SHARED.SKIN_BY_ID[skin].name;
     const dot = document.getElementById('exprBadgeDot');
     if (dot && exprMeta) dot.textContent = exprMeta.icon;
-    requestAnimationFrame(drawAvatar);
   }
-  requestAnimationFrame(drawAvatar);
+  renderAvatar(true);
+  setInterval(() => renderAvatar(false), 500);
 
   // ==================== EXPRESSION GRID & POKE ====================
   function renderExpressionGrid() {
@@ -1583,6 +1618,7 @@
         }).catch(() => {});
       };
     });
+    renderAvatar(false);
   }
   renderExpressionGrid();
 
@@ -2253,80 +2289,6 @@
   tickClock();
   setInterval(tickClock, 1000);
 
-  // ==================== AMBIENT PARTICLE FIELD ====================
-  (function () {
-    const canvas = document.getElementById('particleCanvas');
-    const ctx = canvas.getContext('2d');
-    let w, h, particles = [];
-    const accentR = 0, accentG = 240, accentB = 255;
-
-    function resize() {
-      w = canvas.width = window.innerWidth;
-      h = canvas.height = window.innerHeight;
-    }
-    window.addEventListener('resize', resize, { passive: true });
-    resize();
-
-    const mouse = { x: -1000, y: -1000 };
-    window.addEventListener('mousemove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; }, { passive: true });
-
-    class Particle {
-      constructor() { this.reset(); }
-      reset() {
-        this.x = Math.random() * w;
-        this.y = Math.random() * h;
-        this.vx = (Math.random() - 0.5) * 0.35;
-        this.vy = (Math.random() - 0.5) * 0.35;
-        this.r = 1 + Math.random() * 1.6;
-        this.alpha = 0.15 + Math.random() * 0.35;
-      }
-      update() {
-        this.x += this.vx;
-        this.y += this.vy;
-        // gentle drift toward mouse
-        const dx = mouse.x - this.x, dy = mouse.y - this.y;
-        const d = Math.hypot(dx, dy);
-        if (d < 300 && d > 0) { this.vx += (dx / d) * 0.015; this.vy += (dy / d) * 0.015; }
-        const speed = Math.hypot(this.vx, this.vy);
-        if (speed > 0.5) { this.vx *= 0.5 / speed; this.vy *= 0.5 / speed; }
-        if (this.x < 0 || this.x > w) this.vx *= -1;
-        if (this.y < 0 || this.y > h) this.vy *= -1;
-        if (this.x < 0) this.x = 0; if (this.x > w) this.x = w;
-        if (this.y < 0) this.y = 0; if (this.y > h) this.y = h;
-      }
-      draw() {
-        ctx.beginPath();
-        ctx.arc(this.x, this.y, this.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${accentR}, ${accentG}, ${accentB}, ${this.alpha})`;
-        ctx.fill();
-      }
-    }
-    for (let i = 0; i < 46; i++) particles.push(new Particle());
-
-    function drawParticles() {
-      ctx.clearRect(0, 0, w, h);
-      ctx.lineWidth = 0.5;
-      for (let i = 0; i < particles.length; i++) {
-        const p = particles[i];
-        p.update(); p.draw();
-        for (let j = i + 1; j < particles.length; j++) {
-          const q = particles[j];
-          const dx = p.x - q.x, dy = p.y - q.y;
-          const d = Math.hypot(dx, dy);
-          if (d < 120) {
-            ctx.beginPath();
-            ctx.moveTo(p.x, p.y);
-            ctx.lineTo(q.x, q.y);
-            ctx.strokeStyle = `rgba(${accentR}, ${accentG}, ${accentB}, ${0.08 * (1 - d / 120)})`;
-            ctx.stroke();
-          }
-        }
-      }
-      requestAnimationFrame(drawParticles);
-    }
-    drawParticles();
-  })();
-
   // ==================== TIME-OF-DAY GREETING ====================
   function bootGreeting() {
     const hour = new Date().getHours();
@@ -2363,6 +2325,7 @@
     document.getElementById('hudAutoSpeakChk').checked = Boolean(uiSettings.autoSpeakChat);
     syncEmptyFillChips();
     syncDndButton();
+    renderAvatar(true);
     if (!spData.is_playing) setIslandLine(emptyFillText(), false);
   }
 
@@ -2402,6 +2365,7 @@
         islandShell.classList.toggle('speaking-glow', wsState.mode === 'speaking');
         syncTalkButtons();
         syncDndButton();
+        renderAvatar(false);
 
         const pMap = {
           jarvis: 'JARVIS', coding: 'ATLAS', idea: 'NOVA',

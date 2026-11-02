@@ -55,9 +55,11 @@ The old path had several independent blockers:
 ## 2. Avatar, Spotify, lyrics, and the Dynamic Island
 
 - Both renderers now load `hud_app/jarvis-shared.js` — one catalog of 24 skins,
-  17 expressions, 6 empty-song fillers, one canvas avatar renderer, and one
-  canonical Spotify normalizer. `classic` is the default and has a
-  **Restore classic avatar** button in HUD Studio.
+  17 expressions, 6 empty-song fillers, one **exact SVG avatar renderer**, and
+  one canonical Spotify normalizer. `classic` / Sentinel Prime is the default
+  when the HUD opens and has a **Restore classic avatar** button in HUD Studio.
+  The Dynamic Island, the large open-HUD avatar, and every Control Center avatar
+  use the same `SHARED.avatarSvg()` markup as the 24-skin settings gallery.
 - The Spotify daemon now writes one canonical status with legacy **and** HUD
   keys (`track/title`, `playing/is_playing`, `current_lyric/currentLyric`,
   cover, position, lyrics, freshness, reason, platform). It uses
@@ -74,22 +76,34 @@ The old path had several independent blockers:
   reduced-motion support, full-width filler chips, and removed the duplicated
   18-skin catalog from the Control Center. Granular settings now sync back into
   their controls instead of showing defaults.
+- Opening the HUD now grows the equipped avatar into a dedicated 220 px left
+  column of the command deck. The same equipped skin drives the small Dynamic
+  Island orb, that large left-side avatar, and the Control Center previews.
+- Removed the cursor-following particle/bubble canvas and its mouse listener
+  from the HUD. The offline preview now shares saved avatar settings between
+  HUD and Control Center tabs, so choosing a gallery skin in one tab updates
+  the other.
 
 **Avatar caveat:** the local Git history is a single shallow commit, so the
-exact prior avatar cannot be recovered from history. `classic` is restored as
-the shared default, but I cannot honestly claim it is visually identical to
-your old avatar. Use the 24-skin gallery / Restore button to confirm; the live
-preview renders the current `classic` avatar.
+exact prior avatar cannot be recovered from history. You rejected the earlier
+preview avatar and then explicitly chose the 24-skin settings gallery as the
+only catalog and `classic` / Sentinel Prime as the default. Those choices are
+implemented, but I cannot honestly claim the result is visually accepted until
+you confirm it in the live preview. The separate, unserved `ui/island.html`
+legacy renderer is not part of the active Electron HUD or preview and was left
+untouched.
 
 ## 3. What was actually verified in this sandbox
 
-- `256 passed` Python tests (`pytest -q`), including new Spotify/voice/API,
+- `257 passed` Python tests (`pytest -q`), including new Spotify/voice/API,
   portable-diagnostics, and launcher tests.
-- `130 checks passed` in `npm run test:frontend`: real jsdom execution of both
+- `150 checks passed` in `npm run test:frontend`: real jsdom execution of both
   renderer scripts, **62 HUD + 153 Control Center static buttons clicked with
-  zero runtime errors**, lyrics/cover/link rendering, filler choices, voice
-  diagnostics, skin equip/restore, settings sync, CSS containment, IPC
-  whitelists, and all static UI `/api` paths resolving to registered routes.
+  zero runtime errors**, exact gallery-SVG avatars, 24-skin gallery order,
+  `classic` default, large expanded-HUD avatar, particle removal, lyrics/cover/
+  link rendering, filler choices, voice diagnostics, skin equip/restore,
+  settings sync, CSS containment, IPC whitelists, and all static UI `/api`
+  paths resolving to registered routes.
 - `node --check` on all JS modules and both inline scripts; `py_compile` on
   the modified Python files; `git diff --check`.
 - Linux Spotify daemon mock produced a canonical playing payload with
@@ -104,13 +118,15 @@ preview renders the current `classic` avatar.
 - Real Windows SMTC / `winsdk` capture from the desktop Spotify app.
 - Real microphone capture, wake-word recognition, Web Speech behavior, or
   Windows microphone privacy settings.
-- Electron runtime, GPU compositing, 120 FPS canvas rendering, and pixel-perfect
-  layout at your desktop resolution.
+- Electron runtime, GPU compositing, and pixel-perfect layout at your desktop
+  resolution; the browser preview is not an Electron runtime proof.
 - That `classic` is the exact avatar you had before, for the Git-history reason
-  above.
-- `ui/island.html` is still a separate legacy renderer; the core now serves the
-  fields it needs and `/api/island/resize`, but the active Electron HUD is
-  `hud_app/index.html`. It was not turned into a third live window.
+  above, or that the new visual layout is accepted. Your visual confirmation is
+  still needed.
+- `ui/island.html` is still a separate, unserved legacy renderer; the core now
+  serves the fields it needs and `/api/island/resize`, but the active Electron
+  HUD and preview are `hud_app/index.html` and `hud_app/control.html`. It was
+  not turned into a third live window.
 
 If the diagnostic report on your PC shows a specific blocker, send me its text
 and I will fix that exact path rather than guessing.

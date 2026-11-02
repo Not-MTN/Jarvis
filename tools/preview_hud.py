@@ -26,7 +26,8 @@ MOCK_SCRIPT = r"""
 <script>
 /* Offline preview bridge. In the real app this is provided by preload.js. */
 (function () {
-  const settings = {
+  const STORAGE_KEY = 'jarvis-preview-settings';
+  const defaultSettings = {
     avatarSkin: 'classic', skinSchemaVersion: 2, emptySongFill: 'status',
     reducedMotion: false, hudPosition: 'top-center', hudOpacity: 0.95,
     glowIntensity: 0.38, pillHeight: 54, lyricFontSize: 13.5,
@@ -34,6 +35,10 @@ MOCK_SCRIPT = r"""
     chameleonSync: true, customAccentHex: '#00F0FF', fontScale: 1,
     themePreset: 'stark_cyan', eyeTracking: true
   };
+  let settings = { ...defaultSettings };
+  try {
+    settings = { ...settings, ...JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') };
+  } catch (_) {}
   const lyrics = [
     { t: 0,  text: 'Needless to say, I keep her in check' },
     { t: 8,  text: 'She was all bad news to me' },
@@ -58,11 +63,27 @@ MOCK_SCRIPT = r"""
     };
   }
   const listeners = {};
+  function publishSettings() {
+    (listeners['ui-settings-update'] || []).forEach(cb => cb({ sender: {} }, { ...settings }));
+  }
+  function applySettingsPatch(patch) {
+    settings = { ...settings, ...(patch || {}) };
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); } catch (_) {}
+    publishSettings();
+    return { ...settings };
+  }
+  window.addEventListener('storage', (ev) => {
+    if (ev.key !== STORAGE_KEY || !ev.newValue) return;
+    try {
+      settings = { ...defaultSettings, ...JSON.parse(ev.newValue) };
+      publishSettings();
+    } catch (_) {}
+  });
   window.jarvisIpc = {
     invoke: async (channel, payload) => {
       if (channel === 'get-ui-settings') return { ...settings };
       if (channel === 'get-spotify-status') return spotify();
-      if (channel === 'save-ui-settings') return { ...settings, ...(payload || {}) };
+      if (channel === 'save-ui-settings') return applySettingsPatch(payload);
       if (channel === 'relink-spotify') return { ok: true, message: 'Preview: Spotify link refreshed.', spotify: spotify() };
       if (channel === 'jarvis-chat') return { ok: true, reply: 'At your service, sir. (preview mode)' };
       return null;

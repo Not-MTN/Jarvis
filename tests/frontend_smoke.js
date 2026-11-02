@@ -43,6 +43,9 @@ function testPureModules() {
   check(Boolean(Shared.SKIN_BY_ID.classic), 'Classic avatar is available');
   check(Shared.skinColor('classic') === '#00F0FF', 'Classic avatar keeps its cyan visor');
   includes(Shared.skinSvg('classic', '#00F0FF', 66), '<svg', 'Shared renders classic avatar SVG');
+  const exactAvatar = Shared.avatarSvg('classic', '#00F0FF', 76, { expr: 'listening', uid: 'test' });
+  includes(exactAvatar, 'data-skin="classic"', 'Shared avatar SVG identifies the equipped skin');
+  includes(exactAvatar, 'data-expression="listening"', 'Shared avatar SVG carries the live expression');
 
   const now = Date.now();
   const sp = Shared.normalizeSpotify({
@@ -279,14 +282,14 @@ function prepare(window, state) {
   window.dispatchIpc = (channel, payload) => (listeners[channel] || []).forEach((cb) => cb({ sender: {} }, payload));
 
   // External modules assign to window.JarvisShared / window.JarvisVoice. Intercept
-  // those assignments so we can count avatar draws and neutralize real mic capture.
+  // those assignments so we can count exact gallery-avatar SVGs and neutralize mic capture.
   Object.defineProperty(window, 'JarvisShared', {
     configurable: true,
     get() { return this.__JarvisShared; },
     set(value) {
-      const original = value.drawAvatar;
-      value.drawAvatar = function countedDrawAvatar(...args) {
-        state.sharedDraws += 1;
+      const original = value.avatarSvg;
+      value.avatarSvg = function countedAvatarSvg(...args) {
+        state.sharedSvgs += 1;
         return original.apply(this, args);
       };
       this.__JarvisShared = value;
@@ -326,7 +329,7 @@ function prepare(window, state) {
 async function loadPage(relativePath) {
   const state = {
     errors: [], jsdomErrors: [], fetches: [], ipcCalls: [], wsSends: [], sockets: [],
-    sharedDraws: 0, voiceStarts: [], voiceStops: 0, permissionRequests: 0
+    sharedSvgs: 0, voiceStarts: [], voiceStops: 0, permissionRequests: 0
   };
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', (err) => {
@@ -425,13 +428,32 @@ async function testHud() {
   check(Boolean(window.JarvisShared), 'HUD loads the Shared avatar/Spotify module');
   check(Boolean(window.JarvisVoice), 'HUD loads the voice engine');
   check(state.errors.length === 0 && state.jsdomErrors.length === 0, `HUD scripts load without runtime errors (${state.errors.concat(state.jsdomErrors).slice(0, 3).join(' | ')})`);
-  check(state.sharedDraws > 0, 'HUD draws the Shared avatar on canvas');
+  check(state.sharedSvgs > 0, 'HUD renders the exact Shared gallery avatar SVG');
   includes(text('personaTag'), 'JARVIS', 'HUD persona tag renders');
 
   const inlineScript = [...document.querySelectorAll('script:not([src])')].map((s) => s.textContent).join('\n');
   const unwired = buttonCoverage(document, inlineScript);
   check(unwired.length === 0, `Every HUD button has a handler (${unwired.slice(0, 5).join(', ')})`);
   cssContainmentChecks(window, document, 'index.html');
+
+  check(!$('particleCanvas'), 'Cursor-following particle canvas is removed from the HUD');
+  check(!/particleCanvas|AMBIENT PARTICLE FIELD/.test(inlineScript), 'Cursor-following particle script is removed from the HUD');
+  check(Boolean($('avatarArt').querySelector('svg')), 'Dynamic Island renders the exact gallery avatar SVG');
+  check(Boolean($('deckAvatarArt').querySelector('svg')), 'Open HUD left panel renders the exact gallery avatar SVG');
+  check($('avatarArt').querySelector('svg').getAttribute('data-skin') === 'classic', 'HUD opens with Sentinel Prime as the default avatar');
+  includes(text('deckAvatarName'), 'Sentinel Prime', 'Open HUD names the equipped classic avatar');
+  $('drawerToggleBtn').click();
+  await sleep(20);
+  check($('islandShell').classList.contains('expanded'), 'HUD can open its command deck');
+  check(window.getComputedStyle($('deckDrawer')).display === 'grid', 'Open HUD uses the two-column avatar/deck layout');
+  includes(window.getComputedStyle($('deckDrawer')).gridTemplateColumns, '220px', 'Large avatar covers a dedicated left column');
+  check(Boolean($('deckAvatarArt').querySelector('svg')), 'Large left-side avatar is present when the HUD opens');
+  window.dispatchIpc('ui-settings-update', { avatarSkin: 'stark_mk85' });
+  await sleep(20);
+  check($('avatarArt').querySelector('svg').getAttribute('data-skin') === 'stark_mk85', 'Equipped gallery skin updates the Dynamic Island');
+  check($('deckAvatarArt').querySelector('svg').getAttribute('data-skin') === 'stark_mk85', 'Equipped gallery skin updates the large HUD avatar');
+  window.dispatchIpc('ui-settings-update', { avatarSkin: 'classic' });
+  await sleep(20);
 
   // Spotify: connected track with synced lyrics renders across island + deck.
   window.dispatchIpc('spotify-tick', {
@@ -538,7 +560,11 @@ async function testControlCenter() {
   check(Boolean(window.JarvisShared), 'Control Center loads the Shared avatar/Spotify module');
   check(Boolean(window.JarvisVoice), 'Control Center loads the voice engine');
   check(state.errors.length === 0 && state.jsdomErrors.length === 0, `Control Center scripts load without runtime errors (${state.errors.concat(state.jsdomErrors).slice(0, 3).join(' | ')})`);
-  check(state.sharedDraws > 0, 'Control Center renders the equipped Shared avatar');
+  check(state.sharedSvgs > 0, 'Control Center renders the exact Shared gallery avatar SVG');
+  check(Boolean($('miniReactor').querySelector('svg')), 'Sidebar avatar uses the exact gallery SVG');
+  check(Boolean($('dashReactor').querySelector('svg')), 'Dashboard avatar uses the exact gallery SVG');
+  check(Boolean($('exprPreview').querySelector('svg')), 'Expression Studio avatar uses the exact gallery SVG');
+  check($('miniReactor').querySelector('svg').getAttribute('data-skin') === 'classic', 'Control Center opens with Sentinel Prime');
 
   const inlineScript = [...document.querySelectorAll('script:not([src])')].map((s) => s.textContent).join('\n');
   const unwired = buttonCoverage(document, inlineScript);
@@ -550,6 +576,8 @@ async function testControlCenter() {
   await sleep(30);
   const cards = document.querySelectorAll('#skinGalleryGrid .skin-card');
   check(cards.length === 24, 'HUD Studio lists all 24 Shared skins');
+  check(document.querySelectorAll('#skinGalleryGrid .skin-card svg').length === 24, 'Every settings avatar is the exact gallery SVG');
+  check([...cards].map((c) => c.dataset.skin).join(',') === window.JarvisShared.SKINS.map((s) => s.id).join(','), 'Settings gallery order matches the single Shared catalog');
   check(document.querySelector('#skinGalleryGrid .skin-card.active'), 'Equipped avatar is highlighted');
   check(cards[0].dataset.skin === 'classic', 'Classic avatar is first and available to restore');
   includes(text('equippedSkinLbl'), 'classic', 'HUD Studio shows the equipped classic avatar');

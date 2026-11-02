@@ -40,7 +40,7 @@ def test_both_pages_load_shared_and_voice_modules():
         assert '<script src="jarvis-shared.js"></script>' in html
         assert '<script src="voice-engine.js"></script>' in html
         assert "window.JarvisShared" in html
-        assert "SHARED.drawAvatar" in html
+        assert "SHARED.avatarSvg" in html
         assert "new window.JarvisVoice.Engine" in html
 
 
@@ -59,7 +59,35 @@ def test_classic_avatar_is_the_restorable_default_everywhere():
     assert "Restore classic avatar" in control
     # The old separate 18-skin catalog is gone from the renderer.
     assert "const SENTINEL_SKINS = SHARED" in control
+    assert control.count("const SENTINEL_SKINS =") == 1
     assert "18 RECOGNIZABLE" not in control
+
+
+def test_exact_gallery_avatars_and_no_mouse_particles():
+    shared = read_hud("jarvis-shared.js")
+    assert "function avatarSvg(" in shared
+    assert "avatarSvg," in shared
+    for page in PAGES:
+        html = read_hud(page)
+        assert "SHARED.avatarSvg" in html
+        assert "avatar-svg-host" in html
+    control = read_hud("control.html")
+    assert "SHARED.avatarSvg(skinId" in control
+    assert "SHARED.avatarSvg(skin, color, size" in control
+    assert "<canvas id=\"miniReactor\"" not in control
+    index = read_hud("index.html")
+    assert "particleCanvas" not in index
+    assert "AMBIENT PARTICLE FIELD" not in index
+    assert "id=\"avatarArt\"" in index
+    assert "id=\"deckAvatarPanel\"" in index
+    assert "grid-template-columns: 220px minmax(0, 1fr)" in index
+    assert "@keyframes avatarGrow" in index
+    assert "renderAvatar(true)" in index
+    assert "SHARED.avatarSvg(skin, color, 190" in index
+    preview = read_root("tools/preview_hud.py")
+    assert "STORAGE_KEY" in preview
+    assert "applySettingsPatch" in preview
+    assert "avatarSkin: 'classic'" in preview
 
 
 def test_preload_whitelists_spotify_status():

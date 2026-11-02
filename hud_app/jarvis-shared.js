@@ -117,6 +117,21 @@
     </svg>`;
   }
 
+  /**
+   * Exact gallery avatar markup for the Dynamic Island, HUD and Control Center.
+   * The settings gallery and every live avatar use this same SVG, so the
+   * equipped skin can never silently drift into a different-looking renderer.
+   */
+  function avatarSvg(skinId, color, size, opts) {
+    const o = opts || {};
+    const sid = SKIN_BY_ID[skinId] ? skinId : 'classic';
+    const expr = String(o.expr || 'neutral').replace(/[^a-zA-Z0-9_-]/g, '');
+    const uid = String(o.uid || `avatar_${sid}`).replace(/[^a-zA-Z0-9_-]/g, '_');
+    let svg = skinSvg(sid, color, size, { uid, face: true });
+    svg = svg.replace('<svg ', `<svg data-skin="${sid}" data-expression="${expr}" `);
+    return svg;
+  }
+
   // ---------------------------------------------------------------- canvas avatar
   const _baseImages = new Map();
   function baseImage(skinId, color, size) {
@@ -345,7 +360,7 @@
 
   const SHARED = {
     SKINS, SKIN_COLORS, SKIN_BY_ID, EXPRESSIONS, EMPTY_FILLS,
-    skinColor, skinSvg, drawAvatar, normalizeSpotify, spotifyLabel
+    skinColor, skinSvg, avatarSvg, drawAvatar, normalizeSpotify, spotifyLabel
   };
   root.JarvisShared = SHARED;
   if (typeof module !== 'undefined' && module.exports) module.exports = SHARED;

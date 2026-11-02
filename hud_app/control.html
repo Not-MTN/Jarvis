@@ -271,7 +271,17 @@
   .sidebar-btn .nav-badge { margin-left: auto; font-size: 9.5px; font-weight: 900; padding: 1px 6px; border-radius: 99px; background: var(--accent-hex); color: #020617; flex-shrink: 0; }
   .sidebar-btn .nav-badge:empty { display: none; }
   .mini-reactor { display: flex; align-items: center; gap: 10px; padding: 9px; border-radius: 14px; background: var(--surface-1); border: 1px solid rgba(var(--accent-rgb), 0.25); cursor: pointer; }
-  .mini-reactor canvas { width: 54px; height: 54px; flex-shrink: 0; }
+  .mini-reactor .avatar-svg-host { width: 54px; height: 54px; flex-shrink: 0; }
+  .avatar-svg-host { display: flex; align-items: center; justify-content: center; overflow: hidden; min-width: 0; }
+  .avatar-svg-host svg { width: 100%; height: 100%; display: block; }
+  .skin-svg-bot[data-expression="listening"] { animation: avatarListen 1.25s ease-in-out infinite; }
+  .skin-svg-bot[data-expression="speaking"] { animation: avatarSpeak 0.62s ease-in-out infinite; }
+  .skin-svg-bot[data-expression="dizzy"] { animation: avatarDizzy 1.4s linear infinite; }
+  .skin-svg-bot[data-expression="love"] { filter: drop-shadow(0 0 8px rgba(236,72,153,0.85)); }
+  .skin-svg-bot[data-expression="angry"] { filter: drop-shadow(0 0 8px rgba(239,68,68,0.85)); }
+  @keyframes avatarListen { 0%,100% { transform: scale(1); } 50% { transform: scale(1.055); filter: drop-shadow(0 0 9px rgba(var(--accent-rgb),0.7)); } }
+  @keyframes avatarSpeak { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
+  @keyframes avatarDizzy { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
 
   /* Cards & tiles */
   .glass { background: linear-gradient(180deg, var(--surface-2), rgba(5, 9, 20, 0.86)); border: 1px solid rgba(var(--accent-rgb), 0.2); border-radius: var(--radius-lg); padding: 14px; box-shadow: 0 10px 30px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.06); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); min-width: 0; }
@@ -362,7 +372,7 @@
   .expr-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 8px; border-radius: 15px; background: var(--surface-1); border: 1.5px solid var(--hairline); cursor: pointer; transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1); min-width: 0; color: #E2E8F0; }
   .expr-card:hover { transform: translateY(-3px); border-color: var(--ec, var(--accent-hex)); box-shadow: 0 10px 22px rgba(0,0,0,0.4), 0 0 16px color-mix(in srgb, var(--ec, #00F0FF) 30%, transparent); }
   .expr-card.active { border-color: var(--ec, var(--accent-hex)); background: color-mix(in srgb, var(--ec, #00F0FF) 14%, rgba(10,17,34,0.8)); }
-  .expr-card canvas { width: 84px; height: 84px; }
+  .expr-card .avatar-svg-host { width: 84px; height: 84px; }
   .expr-card .e-l { font-size: 11.5px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   .expr-card .e-d { font-size: 9.5px; color: var(--text-muted); text-align: center; line-height: 1.35; height: 26px; overflow: hidden; }
 
@@ -461,7 +471,7 @@
     <!-- SIDEBAR -->
     <aside style="background:rgba(2,5,12,0.9);border-right:1px solid rgba(var(--accent-rgb),0.2);padding:12px;display:flex;flex-direction:column;gap:10px;min-height:0;" aria-label="Control Center navigation">
       <div class="mini-reactor" onclick="switchTab('expr')" title="Live Jarvis avatar — click to change expression">
-        <canvas id="miniReactor" width="108" height="108" aria-hidden="true"></canvas>
+        <div id="miniReactor" class="avatar-svg-host" data-size="108" aria-hidden="true"></div>
         <div style="min-width:0;flex:1;">
           <div style="font-size:12.5px;font-weight:900;color:#FFF;letter-spacing:0.06em;">J.A.R.V.I.S.</div>
           <div id="miniReactorExpr" class="mono ellipsis" style="font-size:10px;color:var(--accent-hex);">neutral · idle</div>
@@ -549,7 +559,7 @@
       <div id="view_dash" class="tab-pane" style="display:flex;flex-direction:column;gap:14px;">
         <div class="ws-grid dash-top" style="grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);">
           <div class="glass" style="display:flex;gap:18px;align-items:center;min-height:190px;">
-            <canvas id="dashReactor" width="340" height="340" style="width:170px;height:170px;flex-shrink:0;" aria-hidden="true"></canvas>
+            <div id="dashReactor" class="avatar-svg-host" data-size="340" style="width:170px;height:170px;flex-shrink:0;" aria-hidden="true"></div>
             <div class="col grow" style="gap:6px;">
               <div id="dashGreeting" style="font-size:22px;font-weight:900;color:#FFF;">Good evening, sir.</div>
               <div id="dashClock" class="mono" style="font-size:12px;color:var(--text-secondary);">--:--</div>
@@ -743,7 +753,7 @@
         </div>
         <div class="col" style="gap:12px;">
           <div class="glass col" style="align-items:center;">
-            <canvas id="exprPreview" width="440" height="440" style="width:220px;height:220px;" aria-hidden="true"></canvas>
+            <div id="exprPreview" class="avatar-svg-host" data-size="440" style="width:220px;height:220px;" aria-hidden="true"></div>
             <div id="exprPreviewLbl" style="font-size:15px;font-weight:900;color:#FFF;">Calm Standby</div>
             <div id="exprPreviewDesc" class="tiny muted-txt" style="text-align:center;line-height:1.5;">Attentive visor with smooth gaze tracking.</div>
             <div class="row"><button class="btn" onclick="ccPokeExpression('dizzy')">🌀 Poke</button><button class="btn" onclick="ccPokeExpression(CC.options.default_expression||'neutral', 1)">Reset</button></div>
@@ -1276,7 +1286,7 @@ const ipcRenderer = window.jarvisIpc || {
 const SHARED = window.JarvisShared;
 const SENTINEL_SKINS = SHARED ? SHARED.SKINS : [];
 function getSentinelSkinSVG(skinId, color, size, opts) {
-  return SHARED ? SHARED.skinSvg(skinId, color, size, opts) : '';
+  return SHARED ? SHARED.avatarSvg(skinId, color, size, opts) : '';
 }
 function ccSkinColor(id) { return SHARED ? SHARED.skinColor(id) : '#00F0FF'; }
 
@@ -2801,6 +2811,7 @@ function ccSyncSkinGallery() {
   if (label) label.textContent = active;
   const mini = $id('miniReactorSkin');
   if (mini) mini.textContent = 'skin: ' + active;
+  ccRenderFaces(true);
 }
 
 function buildSkinGallery() {
@@ -3392,6 +3403,7 @@ function ccApplyUiSettings(s) {
   const sc = $id('opScale'); if (sc) sc.value = CC.ui.fontScale || 1;
   ccSyncGranularUi();
   ccSyncSkinGallery();
+  ccRenderFaces(true);
   if (typeof CC.ui.dndMode === 'boolean' && !CC.state.notificationsDnd) ccRenderDnd(CC.ui.dndMode || CC.dnd);
 }
 async function ccSaveUi(patch, silent) {
@@ -3672,32 +3684,31 @@ function drawJarvisFace(ctx, S, expr, color, t) {
 }
 
 const CC_FACES = [];
-function ccRegisterFace(canvas, getExpr, getColor) { if (canvas) CC_FACES.push({ canvas, ctx: canvas.getContext('2d'), getExpr, getColor }); }
-let ccFaceLast = 0;
-function ccFaceLoop(ts) {
-  const interval = reduceMotion() ? 1000 : 33;
-  if (ts - ccFaceLast >= interval) {
-    ccFaceLast = ts;
-    const t = ts / 1000;
-    for (const f of CC_FACES) {
-      if (!f.canvas.isConnected || f.canvas.offsetParent === null) continue; // hidden tab → skip
-      const ex = f.getExpr();
-      if (SHARED) {
-        const skin = SHARED.SKIN_BY_ID[CC.ui.avatarSkin] ? CC.ui.avatarSkin : 'classic';
-        SHARED.drawAvatar(f.ctx, {
-          width: f.canvas.width, height: f.canvas.height,
-          skin, color: ccSkinColor(skin), expr: ex, t: ts,
-          gaze: { x: Math.sin(t * 0.7) * 0.12, y: 0 },
-          level: Number(CC.mic && CC.mic.rms) || 0,
-          reducedMotion: reduceMotion()
-        });
-      } else {
-        drawJarvisFace(f.ctx, f.canvas.width, ex, f.getColor(ex), t);
-      }
-    }
-  }
-  requestAnimationFrame(ccFaceLoop);
+function ccRegisterFace(host, getExpr) {
+  if (host) CC_FACES.push({ host, getExpr });
 }
+function ccRenderFaces(force) {
+  if (!SHARED) return;
+  const skin = SHARED.SKIN_BY_ID[CC.ui.avatarSkin] ? CC.ui.avatarSkin : 'classic';
+  const color = ccSkinColor(skin);
+  for (const f of CC_FACES) {
+    if (!f.host || !f.host.isConnected) continue;
+    const ex = f.getExpr ? f.getExpr() : 'neutral';
+    const sig = `${skin}|${ex}|${f.host.dataset.size || 108}|${Boolean(CC.ui.reducedMotion)}`;
+    if (!force && f.host.dataset.avatarSig === sig) continue;
+    f.host.dataset.avatarSig = sig;
+    const size = Number(f.host.dataset.size || 108);
+    f.host.innerHTML = SHARED.avatarSvg(skin, color, size, {
+      expr: ex,
+      uid: `cc_${f.host.id || f.host.dataset.expr || 'face'}`
+    });
+  }
+}
+function ccFaceColor(ex) {
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent-hex').trim() || '#00F0FF';
+  return ex === 'neutral' ? accent : (exprMeta(ex).color || accent);
+}
+
 function ccLiveExpr() {
   const mode = CC.state.mode;
   if (CC.ptt.rec || CC.test.active) return 'listening';
@@ -3715,12 +3726,16 @@ function buildExpressionGrid() {
   const grid = $id('exprGrid'); if (!grid) return;
   const list = CC.expressions.length ? CC.expressions : CC_EXPRESSIONS_FALLBACK;
   grid.innerHTML = list.map(e => `<button class="expr-card" data-id="${ccEsc(e.id)}" style="--ec:${ccEsc(e.color || '#00F0FF')};" onmouseenter="ccPreviewExpr('${ccEsc(e.id)}')" onfocus="ccPreviewExpr('${ccEsc(e.id)}')" onclick="ccPokeExpression('${ccEsc(e.id)}')" title="${ccEsc(e.description || '')}">
-      <canvas width="168" height="168" data-expr="${ccEsc(e.id)}" aria-hidden="true"></canvas>
+      <div class="avatar-svg-host" data-size="168" data-expr="${ccEsc(e.id)}" aria-hidden="true"></div>
       <span class="e-l">${ccEsc(e.icon || '')} ${ccEsc(e.label || e.id)}</span>
       <span class="e-d">${ccEsc(e.description || '')}</span></button>`).join('');
-  grid.querySelectorAll('canvas[data-expr]').forEach(cv => {
-    const id = cv.dataset.expr;
-    ccRegisterFace(cv, () => id, () => exprMeta(id).color || '#00F0FF');
+  // Rebuild only the expression-card hosts; keep the sidebar/dashboard/preview faces.
+  for (let i = CC_FACES.length - 1; i >= 0; i--) {
+    if (CC_FACES[i].host && CC_FACES[i].host.dataset.expr) CC_FACES.splice(i, 1);
+  }
+  grid.querySelectorAll('.avatar-svg-host[data-expr]').forEach(host => {
+    const id = host.dataset.expr;
+    ccRegisterFace(host, () => id);
   });
   const sel = $id('exDefault');
   if (sel) {
@@ -3728,12 +3743,14 @@ function buildExpressionGrid() {
     sel.value = CC.options.default_expression || 'neutral';
   }
   ccRenderLive();
+  ccRenderFaces(true);
 }
 function ccPreviewExpr(id) {
   ccExprPreview = id;
   const m = exprMeta(id);
   $id('exprPreviewLbl').textContent = `${m.icon || ''} ${m.label || id}`;
   $id('exprPreviewDesc').textContent = m.description || '';
+  ccRenderFaces(true);
 }
 async function ccLoadExpressions() {
   try {
@@ -4530,11 +4547,12 @@ function ccUpdateClock() {
 }
 
 (function initControlCenterV197() {
-  ccRegisterFace($id('miniReactor'), ccLiveExpr, ccFaceColor);
-  ccRegisterFace($id('dashReactor'), ccLiveExpr, ccFaceColor);
-  ccRegisterFace($id('exprPreview'), () => ccExprPreview, (ex) => exprMeta(ex).color || '#00F0FF');
-  requestAnimationFrame(ccFaceLoop);
   buildThemeGrid(); buildNoteSwatches(); buildExpressionGrid(); buildSkinGallery(); ccRenderChat();
+  ccRegisterFace($id('miniReactor'), ccLiveExpr);
+  ccRegisterFace($id('dashReactor'), ccLiveExpr);
+  ccRegisterFace($id('exprPreview'), () => ccExprPreview);
+  ccRenderFaces(true);
+  setInterval(() => ccRenderFaces(false), 500);
 
   document.querySelectorAll('[data-ns]').forEach(el => el.addEventListener('change', () => ccSaveNotifSetting(el.dataset.ns, el.checked)));
   document.querySelectorAll('[data-ns-num]').forEach(el => el.addEventListener('change', () => ccSaveNotifSetting(el.dataset.nsNum, Number(el.value))));
