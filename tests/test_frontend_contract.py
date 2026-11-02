@@ -90,6 +90,47 @@ def test_exact_gallery_avatars_and_no_mouse_particles():
     assert "avatarSkin: 'classic'" in preview
 
 
+def test_compact_island_is_minimal_and_controls_move_to_deck():
+    index = read_hud("index.html")
+    bar = index.split('<div id="islandBar"', 1)[1].split('<!-- Expanded 5-Tab Command Deck -->', 1)[0]
+    assert "<button" not in bar
+    for moved in (
+        "personaTag", "statusToast", "micEqBars", "pttBtn", "talkModeBtn",
+        "wakeBtn", "dndBtn", "openStudioBtn", "drawerToggleBtn",
+        "tgBadgePill", "focusBadgePill"
+    ):
+        assert f'id="{moved}"' not in bar
+    for kept in ("avatarArt", "miniVinyl", "islandFlows", "lyricOrTitleText", "islandClock", "islandDate"):
+        assert f'id="{kept}"' in bar
+    assert "id=\"deckQuickActions\"" in index
+    assert "island-actions" not in index
+    assert "document.getElementById('islandBar').onclick" in index
+    assert "document.getElementById('islandExpandArea').onclick" not in index
+    for moved in (
+        "pttBtn", "talkModeBtn", "wakeBtn", "dndBtn", "openStudioBtn",
+        "drawerToggleBtn", "tgBadgePill", "focusBadgePill"
+    ):
+        assert f'id="{moved}"' in index
+
+
+def test_legacy_island_uses_shared_gallery_and_minimal_pill():
+    legacy = read_root("ui/island.html")
+    assert '<script src="../hud_app/jarvis-shared.js"></script>' in legacy
+    assert "const SKINS = SHARED.SKINS;" in legacy
+    assert "SHARED.avatarSvg(" in legacy
+    assert "18 UPGRADED SKINS" not in legacy
+    assert "Quantum Zero" not in legacy
+    assert "Skin (1/18)" not in legacy
+    assert '<div class="hud-row">' not in legacy
+    assert "<canvas" not in legacy
+    assert '<div id="avatar-canvas"' in legacy
+    assert 'id="legacy-clock"' in legacy and 'id="legacy-date"' in legacy
+    assert "updateLegacyClock" in legacy
+    assert "renderAmbientWidget()" not in legacy
+    assert "/api/command" in legacy
+    assert "/api/island/resize" in legacy
+
+
 def test_preload_whitelists_spotify_status():
     preload = read_hud("preload.js")
     assert "get-spotify-status" in preload

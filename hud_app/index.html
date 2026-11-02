@@ -134,10 +134,12 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 0 12px 0 10px;
+    padding: 0 10px;
     min-width: 0;
+    cursor: pointer;
     transition: height 0.28s cubic-bezier(0.16, 1, 0.3, 1);
   }
+  #islandBar:hover .island-center { background: rgba(255, 255, 255, 0.045); }
   body.reduce-motion *, body.reduce-motion *::before, body.reduce-motion *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
@@ -359,13 +361,25 @@
     transition: height 0.07s ease;
   }
 
-  /* Right Action Cluster */
-  .island-actions {
+  /* Compact pill has no controls; all of these live in the open HUD deck. */
+  .deck-quick-actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 5px;
-    flex-shrink: 0;
+    width: 100%;
+    min-width: 0;
   }
+  .deck-quick-actions .pill-btn { height: 27px; font-size: 11px; }
+  .deck-status-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+  }
+  .deck-status-row #statusToast { flex: 1; font-size: 10.5px; }
 
   .pill-btn {
     height: 31px;
@@ -437,7 +451,7 @@
     border-top: 1px solid rgba(255, 255, 255, 0.08);
     padding: 10px 14px 14px;
     gap: 10px;
-    max-height: 495px;
+    max-height: 560px;
   }
   #islandShell.expanded #deckDrawer {
     display: grid;
@@ -469,15 +483,18 @@
   .deck-nav {
     grid-column: 2; grid-row: 1;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
     gap: 8px;
+    min-width: 0;
   }
   .deck-tabs {
+    flex: 1;
     display: flex;
     align-items: center;
     gap: 5px;
     flex-wrap: wrap;
+    min-width: 0;
   }
   .deck-tab {
     padding: 5px 12px;
@@ -831,13 +848,13 @@
 <div id="hudRoot">
   <div id="islandShell" role="region" aria-label="Jarvis Dynamic Island">
     <!-- Top Compact Island Bar -->
-    <div id="islandBar">
+    <div id="islandBar" title="Click to toggle Command Deck">
       <div class="avatar-wrap" id="avatarOrbBtn" title="Poke Jarvis or click to cycle expression">
         <div id="avatarArt" class="avatar-svg-host" aria-hidden="true"></div>
         <div class="expr-dot" id="exprBadgeDot">◉</div>
       </div>
 
-      <div class="island-center" id="islandExpandArea" title="Click to toggle Command Deck">
+      <div class="island-center" id="islandExpandArea">
         <div class="mini-vinyl" id="miniVinyl"></div>
         <div class="island-flows" id="islandFlows">
           <span class="flow-bar" id="flow0"></span>
@@ -850,32 +867,11 @@
         </div>
         <div class="status-col">
           <div class="status-top-row">
-            <span class="persona-tag" id="personaTag">JARVIS</span>
             <div id="islandClock" class="island-clock">--:--</div>
             <div id="islandDate" class="island-date">--</div>
           </div>
           <div id="lyricOrTitle" class="island-line" aria-live="polite"><span id="lyricOrTitleText">All systems online and standing by, sir.</span></div>
-          <div id="statusToast" aria-live="polite">Click 🎤 or press F9 to speak • F8 Hands-Free • Alt+J Studio</div>
         </div>
-        <div class="mic-eq" id="micEqBars" title="Live Microphone Input">
-          <span id="eq0"></span><span id="eq1"></span><span id="eq2"></span><span id="eq3"></span><span id="eq4"></span>
-        </div>
-      </div>
-
-      <div class="island-actions">
-        <div class="badge-pill" id="tgBadgePill" title="Unmuted unread Telegram messages">💬 <span id="tgBadgeCount">0</span></div>
-        <div class="badge-pill" id="focusBadgePill" title="Active Focus Shield timer">🛡️ <span id="focusBadgeTime">25:00</span></div>
-
-        <button class="pill-btn" id="pttBtn" title="Push-to-Talk (F9) — Click and speak directly to Jarvis">
-          <span id="pttIcon">🎤</span><span id="pttLabel">Speak</span>
-        </button>
-        <button class="pill-btn" id="talkModeBtn" title="Toggle Hands-Free Continuous Talk Mode (F8)">
-          <span>◎</span><span id="talkModeLabel">Talk</span>
-        </button>
-        <button class="pill-btn icon-only" id="wakeBtn" title="Wake word / microphone diagnostics — click to fix voice">👂</button>
-        <button class="pill-btn icon-only" id="dndBtn" title="Toggle Do Not Disturb (Silence all notifications)">🔔</button>
-        <button class="pill-btn icon-only" id="openStudioBtn" title="Open Master Control Center (Alt+J)">⊞</button>
-        <button class="pill-btn icon-only" id="drawerToggleBtn" title="Expand / Collapse Command Deck">▾</button>
       </div>
     </div>
 
@@ -887,6 +883,13 @@
         <div id="deckAvatarHint">Equipped avatar · Settings → Skins &amp; HUD Studio</div>
       </div>
       <div class="deck-nav">
+        <div class="deck-status-row">
+          <span class="persona-tag" id="personaTag">JARVIS</span>
+          <div id="statusToast" aria-live="polite">Voice and app controls are in the open HUD.</div>
+          <div class="mic-eq" id="micEqBars" title="Live Microphone Input">
+            <span id="eq0"></span><span id="eq1"></span><span id="eq2"></span><span id="eq3"></span><span id="eq4"></span>
+          </div>
+        </div>
         <div class="deck-tabs" role="tablist">
           <button class="deck-tab active" data-pane="comms">💬 Comms &amp; Voice</button>
           <button class="deck-tab" data-pane="music">🎵 Music &amp; Lyrics</button>
@@ -897,6 +900,20 @@
         <div style="display:flex;align-items:center;gap:6px;">
           <button class="pill-btn" id="stopVoiceBtn" title="Stop Jarvis speech immediately" style="height:27px;font-size:11px;">⏹ Quiet</button>
           <button class="pill-btn" id="openFullAppBtn" style="height:27px;font-size:11px;">⚡ Full Control Center</button>
+        </div>
+        <div class="deck-quick-actions" id="deckQuickActions" aria-label="Island controls moved into the open HUD">
+          <div class="badge-pill" id="tgBadgePill" title="Unmuted unread Telegram messages">💬 <span id="tgBadgeCount">0</span></div>
+          <div class="badge-pill" id="focusBadgePill" title="Active Focus Shield timer">🛡️ <span id="focusBadgeTime">25:00</span></div>
+          <button class="pill-btn" id="pttBtn" title="Push-to-Talk (F9) — Click and speak directly to Jarvis">
+            <span id="pttIcon">🎤</span><span id="pttLabel">Speak</span>
+          </button>
+          <button class="pill-btn" id="talkModeBtn" title="Toggle Hands-Free Continuous Talk Mode (F8)">
+            <span>◎</span><span id="talkModeLabel">Talk</span>
+          </button>
+          <button class="pill-btn icon-only" id="wakeBtn" title="Wake word / microphone diagnostics — click to fix voice">👂</button>
+          <button class="pill-btn icon-only" id="dndBtn" title="Toggle Do Not Disturb (Silence all notifications)">🔔</button>
+          <button class="pill-btn icon-only" id="openStudioBtn" title="Open Master Control Center (Alt+J)">⊞</button>
+          <button class="pill-btn icon-only" id="drawerToggleBtn" title="Collapse Command Deck">▴</button>
         </div>
       </div>
 
@@ -1622,7 +1639,8 @@
   }
   renderExpressionGrid();
 
-  document.getElementById('avatarOrbBtn').onclick = () => {
+  document.getElementById('avatarOrbBtn').onclick = (event) => {
+    if (event && event.stopPropagation) event.stopPropagation();
     pokeCount++;
     if (pokeCount >= 4) {
       dizzyUntil = Date.now() + 4000;
@@ -1661,8 +1679,11 @@
     if (pane === 'expressions') fetchTelemetryMini();
   }
 
-  document.getElementById('islandExpandArea').onclick = () => setExpanded(!isExpanded);
-  document.getElementById('drawerToggleBtn').onclick = () => setExpanded(!isExpanded);
+  document.getElementById('islandBar').onclick = () => setExpanded(!isExpanded);
+  document.getElementById('drawerToggleBtn').onclick = (event) => {
+    if (event && event.stopPropagation) event.stopPropagation();
+    setExpanded(!isExpanded);
+  };
   document.querySelectorAll('.deck-tab').forEach(btn => {
     btn.onclick = () => switchDeckPane(btn.dataset.pane);
   });

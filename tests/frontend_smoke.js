@@ -442,6 +442,28 @@ async function testHud() {
   check(Boolean($('deckAvatarArt').querySelector('svg')), 'Open HUD left panel renders the exact gallery avatar SVG');
   check($('avatarArt').querySelector('svg').getAttribute('data-skin') === 'classic', 'HUD opens with Sentinel Prime as the default avatar');
   includes(text('deckAvatarName'), 'Sentinel Prime', 'Open HUD names the equipped classic avatar');
+
+  check(document.querySelectorAll('#islandBar button').length === 0, 'Compact Dynamic Island has no buttons');
+  for (const id of ['personaTag', 'statusToast', 'micEqBars', 'pttBtn', 'wakeBtn', 'drawerToggleBtn', 'tgBadgePill', 'focusBadgePill']) {
+    check(!$('islandBar').querySelector(`#${id}`), `Compact Dynamic Island omits ${id}`);
+  }
+  for (const id of ['avatarArt', 'miniVinyl', 'islandFlows', 'lyricOrTitleText', 'islandClock', 'islandDate']) {
+    check(Boolean($('islandBar').querySelector(`#${id}`)), `Compact Dynamic Island keeps ${id}`);
+  }
+  check(Boolean($('deckQuickActions')), 'Open HUD has a dedicated row for the moved controls');
+  for (const id of ['tgBadgePill', 'focusBadgePill', 'pttBtn', 'talkModeBtn', 'wakeBtn', 'dndBtn', 'openStudioBtn', 'drawerToggleBtn']) {
+    check(Boolean($('deckQuickActions').querySelector(`#${id}`)), `${id} moved into the open HUD`);
+  }
+  $('avatarOrbBtn').click();
+  await sleep(10);
+  check(!$('islandShell').classList.contains('expanded'), 'Poking the avatar does not open the HUD');
+  $('islandBar').click();
+  await sleep(10);
+  check($('islandShell').classList.contains('expanded'), 'Clicking the compact island opens the HUD');
+  $('islandBar').click();
+  await sleep(10);
+  check(!$('islandShell').classList.contains('expanded'), 'Clicking the compact island again collapses the HUD');
+
   $('drawerToggleBtn').click();
   await sleep(20);
   check($('islandShell').classList.contains('expanded'), 'HUD can open its command deck');

@@ -65,10 +65,15 @@ The old path had several independent blockers:
   cover, position, lyrics, freshness, reason, platform). It uses
   `JARVIS_HOME`, no longer hard-codes `C:\Jarvis`, clears stale cover art, and
   publishes an actionable reason instead of a blank “not connected”.
-- The Dynamic Island shows: avatar, spinning cover disk, flow bars, active
-  real-time lyric, and clock/date. It widens and grows taller in
-  `lyrics-active` mode. If no lyrics are available, it shows the song name.
-  If no song is playing, it shows the selected filler.
+- The compact Dynamic Island now contains **only** the avatar, spinning cover
+  disk, flow bars, lyric/song-name line, and clock/date. It widens and grows
+  taller in `lyrics-active` mode. If no lyrics are available, it shows the song
+  name. If no song is playing, it shows the selected filler. Clicking the pill
+  opens the HUD.
+- Speak, Talk, Ear, Reminder, App, Expand, Telegram, Focus, persona, status,
+  and mic-equalizer controls were **moved out of the pill** into the expanded
+  HUD deck. They remain wired and working; they are simply no longer cluttering
+  the compact island.
 - All six fillers are available from **Settings → Skins & HUD Studio → Empty
   Island Fill** and from the HUD chips: `status`, `quote`, `focus`, `agenda`,
   `clock`, `none`. You asked to keep them all selectable — they are.
@@ -83,6 +88,10 @@ The old path had several independent blockers:
   from the HUD. The offline preview now shares saved avatar settings between
   HUD and Control Center tabs, so choosing a gallery skin in one tab updates
   the other.
+- The separate legacy `ui/island.html` now loads the same 24-skin Shared
+  gallery, uses the exact same SVG avatars, has clock/date, and has the same
+  minimal pill with no Speak/Talk/Ear/etc. button row. It is still not a third
+  live window served by the active Electron app or offline preview.
 
 **Avatar caveat:** the local Git history is a single shallow commit, so the
 exact prior avatar cannot be recovered from history. You rejected the earlier
@@ -90,22 +99,23 @@ preview avatar and then explicitly chose the 24-skin settings gallery as the
 only catalog and `classic` / Sentinel Prime as the default. Those choices are
 implemented, but I cannot honestly claim the result is visually accepted until
 you confirm it in the live preview. The separate, unserved `ui/island.html`
-legacy renderer is not part of the active Electron HUD or preview and was left
-untouched.
+legacy renderer has now been converted too, but it is not part of the active
+Electron HUD or offline preview.
 
 ## 3. What was actually verified in this sandbox
 
-- `257 passed` Python tests (`pytest -q`), including new Spotify/voice/API,
+- `259 passed` Python tests (`pytest -q`), including new Spotify/voice/API,
   portable-diagnostics, and launcher tests.
-- `150 checks passed` in `npm run test:frontend`: real jsdom execution of both
-  renderer scripts, **62 HUD + 153 Control Center static buttons clicked with
-  zero runtime errors**, exact gallery-SVG avatars, 24-skin gallery order,
-  `classic` default, large expanded-HUD avatar, particle removal, lyrics/cover/
-  link rendering, filler choices, voice diagnostics, skin equip/restore,
-  settings sync, CSS containment, IPC whitelists, and all static UI `/api`
-  paths resolving to registered routes.
-- `node --check` on all JS modules and both inline scripts; `py_compile` on
-  the modified Python files; `git diff --check`.
+- `177 checks passed` in `npm run test:frontend`: real jsdom execution of both
+  live renderer scripts, **62 HUD + 153 Control Center static buttons clicked
+  with zero runtime errors**, exact gallery-SVG avatars, 24-skin gallery order,
+  `classic` default, large expanded-HUD avatar, particle removal, minimal
+  compact island with all controls moved into the deck, lyrics/cover/link
+  rendering, filler choices, voice diagnostics, skin equip/restore, settings
+  sync, CSS containment, IPC whitelists, and all static UI `/api` paths
+  resolving to registered routes.
+- `node --check` on all JS modules and all three inline renderer scripts;
+  `py_compile` on the modified Python files; `git diff --check`.
 - Linux Spotify daemon mock produced a canonical playing payload with
   Sunflower / Post Malone, position 12.4 s, duration 158 s, active lyric
   “Second line”, `hasLyrics: true`, and a cover URL.
@@ -123,10 +133,11 @@ untouched.
 - That `classic` is the exact avatar you had before, for the Git-history reason
   above, or that the new visual layout is accepted. Your visual confirmation is
   still needed.
-- `ui/island.html` is still a separate, unserved legacy renderer; the core now
-  serves the fields it needs and `/api/island/resize`, but the active Electron
-  HUD and preview are `hud_app/index.html` and `hud_app/control.html`. It was
-  not turned into a third live window.
+- `ui/island.html` is still a separate, unserved legacy renderer, although it
+  now uses the Shared 24-skin gallery and a minimal pill. The core supplies the
+  fields it needs and `/api/island/resize`, but the active Electron HUD and
+  preview are `hud_app/index.html` and `hud_app/control.html`. It was not turned
+  into a third live window, so its runtime appearance remains unverified here.
 
 If the diagnostic report on your PC shows a specific blocker, send me its text
 and I will fix that exact path rather than guessing.
