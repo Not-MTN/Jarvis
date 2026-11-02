@@ -28,6 +28,10 @@ try:  # browser tools are optional: Playwright may not be installed yet
     import core.tools_browser  # noqa: F401
 except Exception:  # pragma: no cover - degraded without the dependency
     pass
+try:  # vision tools register themselves on import
+    import core.vision  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
 from core.tools_web import has_internet
 
 MAX_OBSERVATION_CHARS = 1800
@@ -112,7 +116,10 @@ def _normalize_call(decision: dict):
 
 
 OFFLINE_RULES = (
-    (("screenshot", "screen capture", "read the screen", "what's on my screen", "whats on my screen"),
+    (("what's on my screen", "whats on my screen", "look at my screen", "look at the screen",
+      "what is on screen", "what is on my screen", "on my screen", "why is this failing", "what does the error say", "read the error on screen"),
+     "look_at_screen", lambda goal: {"question": goal}),
+    (("take a screenshot", "grab a screenshot", "capture the screen", "screenshot of"),
      "screenshot_text", lambda goal: {}),
     (("system info", "system status", "cpu", "memory", "ram", "specs", "spec of this pc", "how much ram"),
      "system_info", lambda goal: {}),

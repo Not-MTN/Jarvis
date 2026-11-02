@@ -3771,6 +3771,39 @@ def _agent_llm_callable():
     return call
 
 
+def _init_vision_bridge():
+    """Let core.vision decrypt API keys through the server's own config loader."""
+    try:
+        from core import vision
+        vision.set_config_loader(load_ai_config)
+    except Exception as e:
+        log_msg("Vision bridge init failed: %s" % e)
+
+
+@api.get("/api/vision/status")
+def get_vision_status():
+    from core import vision
+    _init_vision_bridge()
+    return JSONResponse({"ok": True, **vision.status()})
+
+
+@api.post("/api/vision/describe")
+def post_vision_describe(payload: dict = None):
+    """Look at a path or the live screen and answer a question about it."""
+    from core import vision
+    _init_vision_bridge()
+    p = payload or {}
+    question = str(p.get("question") or "").strip() or "Describe this screen and point out any problem."
+    path = str(p.get("path") or "").strip()
+    try:
+        result = vision.describe(question, image_path=path)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    audit("vision.describe", path or "screen", "ok" if result.get("ok") else "attention",
+          {"question": question[:160], "provider": result.get("provider")})
+    return JSONResponse(result)
+
+
 BROWSER_CONFIRM_ACTIONS = {"click", "type", "submit"}
 
 
@@ -4917,6 +4950,7 @@ def _startup_doctor_probe():
 
 
 def _start_background_services():
+    _init_vision_bridge()
     threading.Thread(target=_startup_doctor_probe, daemon=True).start()
     threading.Thread(target=briefing_worker, daemon=True).start()
     threading.Thread(target=_auto_backup_worker, daemon=True).start()

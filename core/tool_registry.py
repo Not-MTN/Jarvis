@@ -100,7 +100,8 @@ def ensure_builtin_tools() -> int:
     if _BUILTINS_LOADED:
         return len(_TOOLS)
     _BUILTINS_LOADED = True
-    for module in ("core.tools_pc", "core.tools_web", "core.tools_browser"):
+    for module in ("core.tools_pc", "core.tools_web", "core.tools_browser",
+                   "core.vision"):
         try:
             __import__(module)
         except Exception:
