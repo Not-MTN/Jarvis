@@ -18,7 +18,19 @@
     outline: 2px solid var(--accent-hex, #00F0FF);
     outline-offset: 2px;
   }
-  :root { --accent-rgb: 0, 240, 255; --accent-hex: #00F0FF; }
+  :root { 
+    --accent-rgb: 0, 240, 255; --accent-hex: #00F0FF; 
+    --accent2: #A855F7; --accent3: #EC4899;
+    --glass-bg: rgba(13, 22, 42, 0.94);
+    --glass-border: rgba(0, 240, 255, 0.28);
+    --success: #10B981; --warning: #F59E0B; --danger: #EF4444;
+    --text-primary: #F8FAFC; --text-secondary: #94A3B8; --text-muted: #64748B;
+  }
+  /* Beautiful scrollbar */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: rgba(255,255,255,0.03); border-radius: 6px; }
+  ::-webkit-scrollbar-thumb { background: linear-gradient(180deg, var(--accent-hex), var(--accent2)); border-radius: 6px; }
+  ::-webkit-scrollbar-thumb:hover { background: linear-gradient(180deg, var(--accent2), var(--accent3)); }
   * { user-select: none; box-sizing: border-box; margin: 0; padding: 0; }
   body {
     background: radial-gradient(circle at 15% 10%, #0B1938 0%, #040814 55%, #02040A 100%);
@@ -77,18 +89,55 @@
     background: linear-gradient(180deg, rgba(13, 22, 42, 0.94) 0%, rgba(5, 9, 20, 0.98) 100%);
     border: 1px solid rgba(var(--accent-rgb), 0.28); border-radius: 20px; padding: 16px;
     box-shadow: 0 14px 34px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
   }
+  .card:hover {
+    border-color: rgba(var(--accent-rgb), 0.5);
+    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.7), 0 0 20px rgba(var(--accent-rgb), 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+    transform: translateY(-1px);
+  }
+  /* Beautiful health indicators */
+  .health-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; animation: pulse 2s infinite; }
+  .health-dot.ok { background: var(--success); box-shadow: 0 0 8px var(--success); }
+  .health-dot.warn { background: var(--warning); box-shadow: 0 0 8px var(--warning); }
+  .health-dot.err { background: var(--danger); box-shadow: 0 0 8px var(--danger); }
+  @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.7; transform: scale(1.1); } }
+  @keyframes shimmer { 0% { background-position: -200% center; } 100% { background-position: 200% center; } }
+  .shimmer { background: linear-gradient(90deg, transparent, rgba(255,255,255,0.1), transparent); background-size: 200% 100%; animation: shimmer 2s infinite; }
+
 
   .btn {
     height: 34px; padding: 0 14px; border-radius: 11px;
     background: linear-gradient(180deg, rgba(24, 36, 64, 0.94) 0%, rgba(10, 16, 30, 0.98) 100%);
     border: 1px solid rgba(var(--accent-rgb), 0.4); color: #E2E8F0; font-size: 11.5px; font-weight: 700;
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    cursor: pointer; transition: all 0.15s ease;
+    cursor: pointer; transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    position: relative; overflow: hidden;
   }
-  .btn:hover, .btn.active { background: rgba(var(--accent-rgb), 0.28); border-color: var(--accent-hex); color: #FFF; transform: translateY(-1px); }
-  .btn-primary { background: linear-gradient(135deg, var(--accent-hex), #38BDF8); color: #020617 !important; font-weight: 800; border: none; }
-  .inp { width: 100%; background: #02050D; border: 1px solid rgba(var(--accent-rgb), 0.36); border-radius: 11px; padding: 8px 12px; font-size: 12px; color: #FFF; outline: none; }
+  .btn::before {
+    content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(255,255,255,0.1), transparent);
+    opacity: 0; transition: opacity 0.2s;
+  }
+  .btn:hover::before { opacity: 1; }
+  .btn:hover, .btn.active { background: rgba(var(--accent-rgb), 0.3); border-color: var(--accent-hex); color: #FFF; transform: translateY(-1px); box-shadow: 0 4px 12px rgba(var(--accent-rgb), 0.3); }
+  .btn:active { transform: translateY(0px) scale(0.98); }
+  .btn-primary { background: linear-gradient(135deg, var(--accent-hex), #38BDF8, var(--accent2)); color: #020617 !important; font-weight: 800; border: none; box-shadow: 0 4px 15px rgba(var(--accent-rgb), 0.4); }
+  .btn-primary:hover { box-shadow: 0 6px 20px rgba(var(--accent-rgb), 0.5); transform: translateY(-1px); }
+  .btn-danger { background: linear-gradient(135deg, #EF4444, #DC2626) !important; color: white !important; border: none !important; }
+  .btn-success { background: linear-gradient(135deg, #10B981, #059669) !important; color: white !important; border: none !important; }
+  .inp { 
+    width: 100%; background: linear-gradient(180deg, #02050D, #030711); 
+    border: 1px solid rgba(var(--accent-rgb), 0.36); border-radius: 11px; padding: 8px 12px; 
+    font-size: 12px; color: #FFF; outline: none; 
+    transition: all 0.2s ease;
+  }
+  .inp:focus { 
+    border-color: var(--accent-hex); 
+    box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.15), inset 0 1px 2px rgba(0,0,0,0.5);
+    background: #030711;
+  }
+  .inp::placeholder { color: var(--text-muted); }
 
   .bot-card {
     cursor: pointer; border-radius: 15px; padding: 10px 12px;
@@ -568,6 +617,11 @@
       <button class="btn" id="opsTabSchedule" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('schedule')">Schedule</button>
       <button class="btn" id="opsTabAgent" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('agent')">Agent</button>
       <button class="btn" id="opsTabDaemons" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('daemons')">Daemons</button>
+      <button class="btn" id="opsTabPolicy" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('policy')">Policy</button>
+      <button class="btn" id="opsTabBrowser" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('browser')">Browser</button>
+      <button class="btn" id="opsTabMetrics" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('metrics')">Metrics</button>
+      <button class="btn" id="opsTabPersons" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('persons')">Friends</button>
+      <button class="btn" id="opsTabCustom" style="height:26px;padding:0 10px;font-size:10px;" onclick="opsTab('custom')">Customize</button>
       <button class="btn" style="height:26px;padding:0 12px;border-color:#F43F5E;color:#FDA4AF;" onclick="toggleDoctorPanel()">Close</button>
     </div>
   </div>
@@ -914,6 +968,11 @@ function opsTab(tab, silent) {
   if (tab === 'schedule') return opsLoadSchedule();
   if (tab === 'agent') return opsLoadAgent();
   if (tab === 'daemons') return opsLoadDaemons();
+  if (tab === 'policy') return opsLoadPolicy();
+  if (tab === 'browser') return opsLoadBrowser();
+  if (tab === 'metrics') return opsLoadMetrics();
+  if (tab === 'persons') return opsLoadPersons();
+  if (tab === 'custom') return opsLoadCustom();
 }
 
 async function opsLoadDaemons() {
@@ -1382,6 +1441,215 @@ async function opsTogglePomodoro(enabled) {
   }).catch(() => {});
   opsLoadSchedule();
 }
+
+
+// ---- v19.5: Policy tab ----
+async function opsLoadPolicy() {
+  const body = document.getElementById('doctorPanelBody');
+  if (!body) return;
+  let pol = {};
+  try { pol = await (await fetch('http://127.0.0.1:17780/api/policy')).json(); } catch {}
+  const policy = pol.policy || {};
+  const tools = policy.tools || {};
+  const cats = policy.categories || {};
+  const rules = policy.rules || [];
+  body.innerHTML = `
+    <div class="mono" style="font-size:12px;font-weight:900;color:#00F0FF;margin-bottom:10px;">TOOL POLICY // ALWAYS ALLOW / ASK / NEVER</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+      <div style="background:rgba(255,255,255,0.04);border:1px solid rgba(0,240,255,0.2);border-radius:12px;padding:12px;">
+        <div style="font-size:11px;font-weight:800;color:#38BDF8;margin-bottom:6px;">Per-Tool Rules</div>
+        <div style="max-height:160px;overflow-y:auto;font-size:10.5px;">${Object.entries(tools).map(([k,v]) => `<div style="display:flex;justify-content:space-between;padding:3px 0;"><span>${esc(k)}</span><span style="color:${v==='deny'?'#F43F5E':v==='allow'?'#10B981':'#FACC15'}">${esc(v)}</span></div>`).join('') || '<span style="color:#64748B;">No overrides — defaults: safe=allow, confirm/dangerous=ask</span>'}</div>
+        <div style="display:flex;gap:6px;margin-top:8px;">
+          <input id="polTool" class="inp mono" placeholder="tool name (e.g. browser_click)" style="flex:1;height:26px;font-size:10.5px;" />
+          <select id="polVal" class="inp mono" style="height:26px;font-size:10.5px;"><option value="allow">allow</option><option value="ask">ask</option><option value="deny">deny</option></select>
+          <button class="btn btn-primary" style="height:26px;" onclick="opsSavePolicy()">Add</button>
+        </div>
+      </div>
+      <div style="background:rgba(255,255,255,0.04);border:1px solid rgba(168,85,247,0.2);border-radius:12px;padding:12px;">
+        <div style="font-size:11px;font-weight:800;color:#A855F7;margin-bottom:6px;">Deny Rules (path/domain)</div>
+        <div style="font-size:10.5px;color:#CBD5E1;">${rules.map(r => `<div style="padding:2px 0;">• ${esc(r)}</div>`).join('') || '<span style="color:#64748B;">e.g. path:*/storage/* , domain:*.bank.com</span>'}</div>
+        <input id="polRule" class="inp mono" placeholder="add rule e.g. domain:*.bank.com" style="width:100%;height:26px;font-size:10.5px;margin-top:8px;" onkeydown="if(event.key==='Enter') opsSavePolicy()" />
+      </div>
+    </div>
+    <div style="margin-top:10px;display:flex;gap:8px;">
+      <button class="btn" onclick="opsLoadPolicy()">Refresh</button>
+      <span class="mono" style="font-size:10px;color:#64748B;">Tip: browser_click on bank domain can be blocked forever while file reads never ask.</span>
+    </div>`;
+  opsStatus('policy loaded');
+}
+async function opsSavePolicy() {
+  const tool = document.getElementById('polTool')?.value.trim();
+  const val = document.getElementById('polVal')?.value;
+  const rule = document.getElementById('polRule')?.value.trim();
+  let pol = {};
+  try { pol = (await (await fetch('http://127.0.0.1:17780/api/policy')).json()).policy || {}; } catch {}
+  const tools = pol.tools || {};
+  const rules = pol.rules || [];
+  if (tool && val) tools[tool] = val;
+  if (rule) rules.push(rule);
+  const res = await fetch('http://127.0.0.1:17780/api/policy', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({tools, categories: pol.categories||{}, rules, confirm:'POLICY'})});
+  const d = await res.json();
+  opsStatus(d.ok ? 'policy saved' : 'error: '+ (d.error||''));
+  if (d.ok) opsLoadPolicy();
+}
+
+// ---- v19.5: Browser identity ----
+async function opsLoadBrowser() {
+  const body = document.getElementById('doctorPanelBody');
+  let st = {};
+  try { st = await (await fetch('http://127.0.0.1:17780/api/browser/status')).json(); } catch {}
+  body.innerHTML = `
+    <div class="mono" style="font-size:12px;font-weight:900;color:#38BDF8;">BROWSER IDENTITY // STAY LOGGED IN</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px;">
+      <div style="background:rgba(255,255,255,0.04);border-radius:12px;padding:12px;border:1px solid rgba(56,189,248,0.2);">
+        <div style="font-size:11px;font-weight:800;color:#E2E8F0;">Session</div>
+        <div style="font-size:10.5px;color:#94A3B8;margin:6px 0;">State: ${esc(st.state||'unknown')} • ${st.hasState?'🔒 encrypted saved':'no saved state'}</div>
+        <div style="font-size:10px;color:#CBD5E1;">Logged-in domains: ${(st.loggedInDomains||[]).join(', ')||'none'}</div>
+        <div style="display:flex;gap:6px;margin-top:8px;">
+          <button class="btn btn-primary" onclick="opsBrowserAct('save')">Save Login</button>
+          <button class="btn" onclick="opsBrowserAct('load')">Restore</button>
+          <button class="btn" style="border-color:#F43F5E;color:#FDA4AF;" onclick="opsBrowserAct('clear')">Clear</button>
+        </div>
+      </div>
+      <div style="background:rgba(255,255,255,0.04);border-radius:12px;padding:12px;border:1px solid rgba(168,85,247,0.2);">
+        <div style="font-size:11px;font-weight:800;color:#E2E8F0;">Domain Allowlist (hard block)</div>
+        <div style="font-size:10px;color:#94A3B8;">When set, only these domains can be opened. Empty = allow all.</div>
+        <div style="font-size:10.5px;color:#CBD5E1;margin:6px 0;">Current: ${(st.allowlist||[]).join(', ')||'— allow all —'}</div>
+        <input id="browserAllow" class="inp mono" placeholder="e.g. github.com, *.mybank.com" style="width:100%;height:26px;font-size:10.5px;" />
+        <button class="btn btn-primary" style="height:26px;margin-top:6px;" onclick="opsSaveAllowlist()">Save Allowlist</button>
+      </div>
+    </div>`;
+}
+async function opsBrowserAct(action) {
+  const r = await fetch('http://127.0.0.1:17780/api/browser/session', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action, confirm:'SESSION'})});
+  const d = await r.json();
+  opsStatus(action + ': ' + (d.ok ? 'ok' : d.error||'fail'));
+  opsLoadBrowser();
+}
+async function opsSaveAllowlist() {
+  const v = document.getElementById('browserAllow')?.value || '';
+  const list = v.split(',').map(s=>s.trim()).filter(Boolean);
+  await fetch('http://127.0.0.1:17780/api/browser/allowlist', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({domains:list})});
+  opsStatus('allowlist saved');
+  opsLoadBrowser();
+}
+
+// ---- v19.5: Metrics ----
+async function opsLoadMetrics() {
+  const body = document.getElementById('doctorPanelBody');
+  let m = {};
+  try { m = await (await fetch('http://127.0.0.1:17780/api/metrics?window=24h')).json(); } catch {}
+  const slowest = m.slowestTools || [];
+  const spark = m.sparkline || [];
+  const maxV = Math.max(...spark, 1);
+  body.innerHTML = `
+    <div class="mono" style="font-size:12px;font-weight:900;color:#10B981;">METRICS // LATENCY HEATMAP & PLAN HIT RATE</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin:10px 0;">
+      <div style="background:rgba(16,185,129,0.08);border:1px solid rgba(16,185,129,0.2);border-radius:12px;padding:10px;text-align:center;">
+        <div style="font-size:10px;color:#94A3B8;">Agent Runs (24h)</div><div style="font-size:20px;font-weight:900;color:#10B981;">${Number(m.agentRuns||0)}</div><div style="font-size:10px;color:#6EE7B7;">${Number(m.agentSuccess||0)} success</div>
+      </div>
+      <div style="background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.2);border-radius:12px;padding:10px;text-align:center;">
+        <div style="font-size:10px;color:#94A3B8;">Plan Hit Rate</div><div style="font-size:20px;font-weight:900;color:#38BDF8;">${Number(m.planHitRate||0)}%</div><div style="font-size:10px;color:#7DD3FC;">${Number(m.planEvents||0)} replay attempts</div>
+      </div>
+      <div style="background:rgba(244,114,182,0.08);border:1px solid rgba(244,114,182,0.2);border-radius:12px;padding:10px;text-align:center;">
+        <div style="font-size:10px;color:#94A3B8;">Cancellations</div><div style="font-size:20px;font-weight:900;color:#EC4899;">${Number(m.cancellations||0)}</div><div style="font-size:10px;color:#FDA4AF;">Daemon alerts: ${Number(m.daemonAlerts||0)}</div>
+      </div>
+    </div>
+    <div class="mono" style="font-size:11px;font-weight:800;color:#FACC15;margin-bottom:4px;">Top 10 Slowest Tools</div>
+    <table style="width:100%;font-size:10.5px;border-collapse:collapse;">
+      ${slowest.map(s => `<tr style="border-bottom:1px solid rgba(255,255,255,0.06);"><td style="padding:4px 6px;color:#E2E8F0;">${esc(s.tool)}</td><td style="padding:4px 6px;color:#FACC15;">${s.avgMs}ms avg</td><td style="padding:4px 6px;color:${s.successPct>=90?'#10B981':'#F43F5E'};">${s.successPct}%</td><td style="padding:4px 6px;color:#94A3B8;">${s.count} calls</td><td style="padding:4px 6px;"><div style="width:80px;height:6px;background:rgba(255,255,255,0.08);border-radius:3px;"><div style="width:${Math.min(100, s.avgMs/5)}%;height:100%;background:linear-gradient(90deg,#00F0FF,#A855F7);border-radius:3px;"></div></div></td></tr>`).join('') || '<tr><td colspan=5 style="color:#64748B;padding:8px;">No data yet — run some agent tasks</td></tr>'}
+    </table>
+    <div class="mono" style="font-size:10px;color:#7DD3FC;margin-top:10px;">24h Sparkline (events per hour)</div>
+    <div style="display:flex;align-items:end;gap:2px;height:36px;margin-top:6px;">${spark.map(v=>`<div style="flex:1;height:${Math.max(4, (v/maxV)*36)}px;background:linear-gradient(180deg,#00F0FF,#6366F1);border-radius:3px;"></div>`).join('')}</div>
+  `;
+}
+
+// ---- v19.5: Friends / Persons ----
+async function opsLoadPersons() {
+  const body = document.getElementById('doctorPanelBody');
+  let data = {};
+  try { data = await (await fetch('http://127.0.0.1:17780/api/persons')).json(); } catch {}
+  const persons = data.persons || [];
+  const stats = data.stats || {};
+  body.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <span class="mono" style="font-size:12px;font-weight:900;color:#EC4899;">FRIENDS & PERSONS // LEARNED FROM TELEGRAM</span>
+      <span class="mono" style="font-size:10px;color:#FDA4AF;">${stats.total||0} persons • ${stats.friends||0} friends</span>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 280px;gap:12px;margin-top:10px;">
+      <div style="background:rgba(236,72,153,0.06);border:1px solid rgba(236,72,153,0.2);border-radius:12px;padding:10px;max-height:340px;overflow-y:auto;">
+        ${persons.map(p=>`
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:rgba(255,255,255,0.03);border-radius:8px;margin-bottom:6px;">
+            <div>
+              <div style="font-size:11px;font-weight:800;color:#FCE7F3;">${esc(p.name)} <span style="font-size:9px;color:#F9A8D4;">@${esc(p.username||'')}</span></div>
+              <div style="font-size:9.5px;color:#FDA4AF;">${esc(p.kind)} • priority ${esc(p.priority)} • seen ${Number(p.seen||0)}x</div>
+            </div>
+            <div style="display:flex;gap:4px;">
+              <span style="font-size:9px;padding:2px 6px;border-radius:999px;background:${p.notify?'rgba(16,185,129,0.2)':'rgba(100,116,139,0.2)'};color:${p.notify?'#6EE7B7':'#94A3B8'};">${p.notify?'🔔 notify':'🔕 mute'}</span>
+              <button class="btn" style="height:22px;padding:0 6px;font-size:9px;" onclick="opsTogglePersonNotify('${esc(p.name)}', ${!p.notify})">${p.notify?'Mute':'Notify'}</button>
+            </div>
+          </div>
+        `).join('') || '<div style="color:#64748B;font-size:10.5px;">No persons yet — chat on Telegram and Jarvis will learn your frequent contacts automatically. Or add one →</div>'}
+      </div>
+      <div style="background:rgba(255,255,255,0.04);border:1px solid rgba(236,72,153,0.2);border-radius:12px;padding:12px;">
+        <div style="font-size:11px;font-weight:800;color:#FCE7F3;">Add Person</div>
+        <input id="personName" class="inp" placeholder="Name (e.g. Alice)" style="width:100%;height:26px;margin-top:6px;font-size:10.5px;" />
+        <input id="personUser" class="inp" placeholder="Username @alice (optional)" style="width:100%;height:26px;margin-top:4px;font-size:10.5px;" />
+        <select id="personKind" class="inp" style="width:100%;height:26px;margin-top:4px;font-size:10.5px;"><option value="friend">Friend</option><option value="family">Family</option><option value="work">Work</option><option value="close">Close</option></select>
+        <label style="display:flex;gap:6px;margin-top:6px;font-size:10.5px;"><input type="checkbox" id="personNotify" checked /> Notify for this person</label>
+        <button class="btn btn-primary" style="width:100%;margin-top:8px;" onclick="opsAddPerson()">Add / Update</button>
+        <div style="font-size:9.5px;color:#FDA4AF;margin-top:8px;">Tip: only persons with Notify ON will trigger Telegram popups. Use this to silence noisy groups.</div>
+      </div>
+    </div>`;
+}
+async function opsAddPerson() {
+  const name = document.getElementById('personName')?.value.trim();
+  if (!name) return opsStatus('name required');
+  const username = document.getElementById('personUser')?.value.trim() || '';
+  const kind = document.getElementById('personKind')?.value || 'friend';
+  const notify = document.getElementById('personNotify')?.checked;
+  const r = await fetch('http://127.0.0.1:17780/api/persons', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action:'add', name, username, kind, notify})});
+  const d = await r.json();
+  opsStatus(d.ok ? 'person saved' : d.error);
+  opsLoadPersons();
+}
+async function opsTogglePersonNotify(name, enabled) {
+  await fetch('http://127.0.0.1:17780/api/persons', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({action:'notify', chat_id: name, enabled})});
+  // Also try persons endpoint
+  opsLoadPersons();
+}
+
+// ---- v19.5: Customization ----
+async function opsLoadCustom() {
+  const body = document.getElementById('doctorPanelBody');
+  body.innerHTML = `
+    <div class="mono" style="font-size:12px;font-weight:900;color:#A855F7;">CUSTOMIZE // MAKE IT YOURS</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px;">
+      <div style="background:rgba(168,85,247,0.08);border:1px solid rgba(168,85,247,0.2);border-radius:12px;padding:12px;">
+        <div style="font-size:11px;font-weight:800;">Theme & Accent</div>
+        <div style="display:flex;gap:6px;margin-top:8px;">
+          ${['#00F0FF','#38BDF8','#A855F7','#EC4899','#10B981','#F59E0B'].map(c=>`<div onclick="opsSetAccent('${c}')" style="width:32px;height:32px;border-radius:50%;background:${c};cursor:pointer;border:2px solid rgba(255,255,255,0.3);box-shadow:0 0 10px ${c};"></div>`).join('')}
+        </div>
+        <div style="font-size:10px;color:#CBD5E1;margin-top:8px;">Accent color applies instantly across HUD, cards, and orb.</div>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-size:10.5px;"><input type="range" min="0.6" max="1" step="0.05" value="0.95" oninput="opsSetOpacity(this.value)" /> HUD Opacity</label>
+      </div>
+      <div style="background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.2);border-radius:12px;padding:12px;">
+        <div style="font-size:11px;font-weight:800;">Avatar & Layout</div>
+        <div style="font-size:10px;color:#94A3B8;">18 sentinel skins + dynamic island scaling. Tip: hover any skin to animate.</div>
+        <button class="btn" style="margin-top:8px;" onclick="document.getElementById('view_ui')?.scrollIntoView()">Open Avatar Gallery</button>
+        <div style="font-size:10px;color:#7DD3FC;margin-top:8px;">Pill size: <input type="range" min="42" max="72" value="52" oninput="document.documentElement.style.setProperty('--pill-height', this.value+'px')" /></div>
+      </div>
+    </div>
+    <div style="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:12px;margin-top:10px;">
+      <div style="font-size:11px;font-weight:800;">Telegram Notification Filter</div>
+      <div style="font-size:10px;color:#94A3B8;">Only your important friends trigger popups — others are silently queued.</div>
+      <label style="display:flex;gap:6px;margin-top:6px;font-size:10.5px;"><input type="checkbox" onchange="opsSetTgFilter(this.checked)" /> Only notify for Friends (high priority)</label>
+    </div>
+  `;
+}
+function opsSetAccent(c) { document.documentElement.style.setProperty('--accent', c); document.documentElement.style.setProperty('--accent-hex', c); try{localStorage.setItem('jarvis-accent', c);}catch{} opsStatus('accent '+c); }
+function opsSetOpacity(v) { try{localStorage.setItem('jarvis-opacity', v);}catch{} document.documentElement.style.setProperty('--hud-opacity', v); }
+async function opsSetTgFilter(v) { await fetch('http://127.0.0.1:17780/api/ai_config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({telegram_notify_only_important: v})}); opsStatus('filter '+(v?'on':'off')); }
 
 function toggleDoctorPanel() {
   const panel = document.getElementById('doctorPanel');

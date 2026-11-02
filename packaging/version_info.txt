@@ -3,8 +3,8 @@
 # package.json and the FastAPI app version in core/server.py.
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(19, 4, 0, 0),
-    prodvers=(19, 4, 0, 0),
+    filevers=(19, 6, 0, 0),
+    prodvers=(19, 6, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -17,11 +17,11 @@ VSVersionInfo(
       StringTable('040904B0', [
         StringStruct('CompanyName', 'Not-MTN'),
         StringStruct('FileDescription', 'J.A.R.V.I.S. Core'),
-        StringStruct('FileVersion', '19.4.0'),
+        StringStruct('FileVersion', '19.6.0'),
         StringStruct('InternalName', 'jarvis-core'),
         StringStruct('OriginalFilename', 'jarvis-core.exe'),
         StringStruct('ProductName', 'J.A.R.V.I.S.'),
-        StringStruct('ProductVersion', '19.4.0')
+        StringStruct('ProductVersion', '19.6.0')
       ])
     ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])

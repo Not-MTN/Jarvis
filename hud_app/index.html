@@ -20,6 +20,7 @@
   :root {
     --accent-rgb: 0, 240, 255;
     --accent-hex: #00F0FF;
+    --accent2: #A855F7; --glow: rgba(0,240,255,0.4);
     --hud-opacity: 0.96;
     --glow-alpha: 0.35;
     --vinyl-speed: 6.5s;
@@ -91,12 +92,16 @@
     pointer-events: none;
   }
 
+  /* Beautiful HUD enhancements */
+  @keyframes hudGlow { 0%, 100% { box-shadow: 0 0 20px rgba(var(--accent-rgb), 0.3); } 50% { box-shadow: 0 0 30px rgba(var(--accent-rgb), 0.5); } }
+  @keyframes subtleFloat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1px); } }
   #shell {
     max-width: calc(100vw - 6px);
     margin-top: 8px;
     width: 480px;
     height: var(--pill-height);
     border-radius: var(--pill-radius);
+    animation: subtleFloat 6s ease-in-out infinite;
     background:
       radial-gradient(120% 140% at 50% -30%, rgba(var(--accent-rgb), var(--glow-alpha)) 0%, rgba(10, 16, 30, var(--hud-opacity)) 55%, rgba(4, 7, 15, var(--hud-opacity)) 100%);
     border: var(--border-w) solid rgba(var(--accent-rgb), 0.82);

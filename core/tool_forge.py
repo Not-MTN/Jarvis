@@ -26,6 +26,7 @@ Lifecycle:  propose()  ->  test_tool()  ->  install()  [confirm: INSTALL]  ->  r
 """
 
 import ast
+import hashlib
 import json
 import os
 import re
@@ -244,8 +245,11 @@ def _runner_script(path: str, args: dict) -> str:
     ''' % (path, json.dumps(args or {})))
 
 
-def test_tool(code: str, sample_args: dict = None, timeout: int = TEST_TIMEOUT) -> dict:
-    """Run the candidate in a separate, isolated process before trusting it."""
+def _hash_code(code: str) -> str:
+    return hashlib.sha256((code or "").encode("utf-8")).hexdigest()
+
+def test_tool(code: str, sample_args: dict = None, timeout: int = TEST_TIMEOUT, cases: list = None) -> dict:
+    """Run the candidate in a separate, isolated process before trusting it. Supports multiple cases."""
     check = validate_code(code)
     if not check["ok"]:
         return {"ok": False, "stage": "validation", "errors": check["errors"]}
@@ -253,6 +257,30 @@ def test_tool(code: str, sample_args: dict = None, timeout: int = TEST_TIMEOUT) 
     path = os.path.join(FORGE_DIR, "%s.py" % (check["name"] or "candidate"))
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(code)
+    # If cases provided, all must pass
+    if cases:
+        if not isinstance(cases, list):
+            return {"ok": False, "stage": "cases", "error": "cases must be a list"}
+        for idx, case in enumerate(cases):
+            c_args = case.get("args") if isinstance(case, dict) else {}
+            c_expect = case.get("expect") if isinstance(case, dict) else None
+            res = test_tool(code, sample_args=c_args, timeout=timeout, cases=None)
+            if not res.get("ok"):
+                return {"ok": False, "stage": f"case_{idx}", "error": res.get("error"), "detail": res}
+            # If expect provided, verify result matches expect (simple subset check)
+            if c_expect is not None:
+                result = res.get("result")
+                mismatch = False
+                if isinstance(c_expect, dict) and isinstance(result, dict):
+                    for k, v in c_expect.items():
+                        if result.get(k) != v:
+                            mismatch = True
+                            break
+                elif c_expect != result:
+                    mismatch = True
+                if mismatch:
+                    return {"ok": False, "stage": f"case_{idx}", "error": f"expect mismatch: got {result} expected {c_expect}"}
+        return {"ok": True, "cases": len(cases), "name": check["name"]}
     started = time.time()
     try:
         proc = subprocess.run([sys.executable, "-I", "-c", _runner_script(path, sample_args or {})],
@@ -335,8 +363,8 @@ def _register_module(name: str, path: str, spec: dict) -> dict:
     return {"ok": True, "name": name}
 
 
-def install(code: str, confirm: str = "", use_llm_spec: bool = True) -> dict:
-    """Validate, test-run, then write + register. Requires confirm='INSTALL'."""
+def install(code: str, confirm: str = "", use_llm_spec: bool = True, cases: list = None) -> dict:
+    """Validate, test-run, then write + register. Requires confirm='INSTALL'. Supports multiple cases, versions, hash pinning."""
     if str(confirm or "").upper() != "INSTALL":
         return {"ok": False, "error": "confirm_required",
                 "hint": "send {\"confirm\": \"INSTALL\"} after reviewing the draft"}
@@ -346,14 +374,29 @@ def install(code: str, confirm: str = "", use_llm_spec: bool = True) -> dict:
     name = check["name"]
     if not NAME_RE.match(name or ""):
         return {"ok": False, "error": "invalid_name"}
-    dry = test_tool(code, sample_args={})
+    # Test with cases if provided
+    dry = test_tool(code, sample_args={}, cases=cases)
     if not dry.get("ok"):
         return {"ok": False, "stage": "test", "error": dry.get("error") or dry.get("errors"),
                 "detail": dry}
     os.makedirs(GENERATED_DIR, exist_ok=True)
-    target = os.path.join(GENERATED_DIR, "%s.py" % name)
+    # Versioning: increment version
+    registry = _read_registry()
+    existing = registry.get(name)
+    version = 1
+    if existing:
+        version = int(existing.get("version", 1)) + 1
+    target = os.path.join(GENERATED_DIR, f"{name}@{version}.py")
+    # Also keep latest as name.py for backward compat
+    latest_link = os.path.join(GENERATED_DIR, f"{name}.py")
     with open(target, "w", encoding="utf-8") as fh:
         fh.write(code if code.endswith("\n") else code + "\n")
+    # Update symlink/copy
+    try:
+        with open(latest_link, "w", encoding="utf-8") as fh:
+            fh.write(code if code.endswith("\n") else code + "\n")
+    except Exception:
+        pass
     spec = {}
     tree = ast.parse(code)
     for node in tree.body:
@@ -366,17 +409,25 @@ def install(code: str, confirm: str = "", use_llm_spec: bool = True) -> dict:
     registered = _register_module(name, target, spec)
     if not registered.get("ok"):
         return registered
-    registry = _read_registry()
+    h = _hash_code(code)
     registry[name] = {
         "description": spec.get("description", "")[:300],
         "permission": spec.get("permission", "confirm"),
         "parameters": spec.get("parameters") or {},
         "installedAt": int(time.time() * 1000),
         "path": os.path.relpath(target, ROOT_DIR),
+        "latestPath": os.path.relpath(latest_link, ROOT_DIR),
         "testMs": dry.get("ms"),
+        "version": version,
+        "hash": h,
+        "cases": cases or [],
+        "versions": (existing.get("versions", []) if existing else []) + [{"version": version, "hash": h, "at": int(time.time()*1000), "path": os.path.relpath(target, ROOT_DIR)}],
     }
+    # Keep versions list bounded
+    if len(registry[name]["versions"]) > 10:
+        registry[name]["versions"] = registry[name]["versions"][-10:]
     _write_registry(registry)
-    return {"ok": True, "name": name, "path": target, "test": dry.get("result"),
+    return {"ok": True, "name": name, "path": target, "version": version, "hash": h, "test": dry.get("result"),
             "permission": registry[name]["permission"]}
 
 
@@ -398,20 +449,129 @@ def remove(name: str, confirm: str = "") -> dict:
             os.remove(path)
     except Exception:
         pass
+    # Also remove latest symlink
+    latest = os.path.join(ROOT_DIR, registry[name].get("latestPath", ""))
+    try:
+        if latest and os.path.exists(latest):
+            os.remove(latest)
+    except Exception:
+        pass
+    # Also clean versioned files if needed
+    for ver in registry[name].get("versions", []):
+        vp = os.path.join(ROOT_DIR, ver.get("path",""))
+        # Keep last version files for rollback; only remove if explicitly removing all
+        pass
     registry.pop(name, None)
     _write_registry(registry)
     return {"ok": True, "name": name}
 
+def rollback(name: str, to: int = None, confirm: str = "") -> dict:
+    if str(confirm or "").upper() != "ROLLBACK":
+        return {"ok": False, "error": "confirm_required", "hint": "send confirm: 'ROLLBACK'"}
+    registry = _read_registry()
+    if name not in registry:
+        return {"ok": False, "error": "not_found", "name": name}
+    versions = registry[name].get("versions", [])
+    if not versions:
+        return {"ok": False, "error": "no_versions"}
+    target_ver = None
+    if to is not None:
+        for v in versions:
+            if int(v.get("version")) == int(to):
+                target_ver = v
+                break
+        if not target_ver:
+            return {"ok": False, "error": "version_not_found"}
+    else:
+        # rollback to previous
+        if len(versions) < 2:
+            return {"ok": False, "error": "no_previous_version"}
+        target_ver = versions[-2]
+    # Load code from that version file
+    path = os.path.join(ROOT_DIR, target_ver.get("path",""))
+    if not os.path.exists(path):
+        return {"ok": False, "error": "version_file_missing"}
+    with open(path, "r", encoding="utf-8") as fh:
+        code = fh.read()
+    # Re-install as new version with old code
+    # Use install logic but bypass test if already tested? We'll test again
+    check = validate_code(code)
+    if not check["ok"]:
+        return {"ok": False, "error": "validation_failed", "errors": check["errors"]}
+    h = _hash_code(code)
+    # Create new version entry pointing to target
+    new_version = int(registry[name].get("version",1)) + 1
+    new_path = os.path.join(GENERATED_DIR, f"{name}@{new_version}.py")
+    with open(new_path, "w", encoding="utf-8") as fh:
+        fh.write(code)
+    latest_link = os.path.join(GENERATED_DIR, f"{name}.py")
+    try:
+        with open(latest_link, "w", encoding="utf-8") as fh:
+            fh.write(code)
+    except Exception:
+        pass
+    # Update registry
+    spec = {}
+    tree = ast.parse(code)
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "TOOL_SPEC" for t in node.targets):
+            try:
+                spec = ast.literal_eval(node.value)
+            except Exception:
+                spec = {}
+    try:
+        from core import tool_registry
+        tool_registry.unregister(name)
+    except Exception:
+        pass
+    reg_res = _register_module(name, new_path, spec)
+    if not reg_res.get("ok"):
+        return reg_res
+    registry[name].update({
+        "description": spec.get("description","")[:300],
+        "permission": spec.get("permission","confirm"),
+        "parameters": spec.get("parameters") or {},
+        "installedAt": int(time.time()*1000),
+        "path": os.path.relpath(new_path, ROOT_DIR),
+        "version": new_version,
+        "hash": h,
+        "rollbackFrom": registry[name].get("version"),
+        "rollbackTo": target_ver.get("version"),
+    })
+    registry[name]["versions"].append({"version": new_version, "hash": h, "at": int(time.time()*1000), "path": os.path.relpath(new_path, ROOT_DIR), "rollback": True})
+    _write_registry(registry)
+    return {"ok": True, "name": name, "version": new_version, "from": target_ver.get("version"), "hash": h}
+
+
 
 def load_installed() -> dict:
-    """Re-register every forged tool at boot (called by the server)."""
+    """Re-register every forged tool at boot (called by the server). Hash-checked."""
     registry = _read_registry()
     loaded, failed = [], []
     for name, info in registry.items():
         path = os.path.join(ROOT_DIR, info.get("path", ""))
         if not os.path.exists(path):
-            failed.append(name)
-            continue
+            # Try latestPath fallback
+            path = os.path.join(ROOT_DIR, info.get("latestPath", ""))
+            if not os.path.exists(path):
+                failed.append(name)
+                continue
+        # Hash check
+        expected_hash = info.get("hash")
+        if expected_hash:
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    code = fh.read()
+                actual = _hash_code(code)
+                if actual != expected_hash:
+                    failed.append(name)
+                    try:
+                        print(f"Forge: hash mismatch for {name} - file edited, refusing to load")
+                    except Exception:
+                        pass
+                    continue
+            except Exception:
+                pass
         result = _register_module(name, path, info)
         (loaded if result.get("ok") else failed).append(name)
     return {"loaded": loaded, "failed": failed}

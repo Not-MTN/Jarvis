@@ -18,7 +18,9 @@
 #>
 param(
     [switch]$SkipCore,
-    [switch]$SkipInstaller
+    [switch]$SkipInstaller,
+    [switch]$Portable,
+    [string]$SignThumbprint = ""
 )
 
 $ErrorActionPreference = 'Stop'
@@ -56,6 +58,50 @@ if (-not $SkipCore) {
     Write-Host "core binary: $root\dist\jarvis-core\jarvis-core.exe"
 }
 
+if ($Portable) {
+    Step 'Portable package (--Portable)'
+    $portableDir = "$root\dist\portable"
+    if (Test-Path $portableDir) { Remove-Item $portableDir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
+    # Copy core binary
+    if (Test-Path "$root\dist\jarvis-core") {
+        Copy-Item "$root\dist\jarvis-core" "$portableDir\jarvis-core" -Recurse
+    }
+    # Copy HUD app
+    Copy-Item "$root\hud_app" "$portableDir\hud_app" -Recurse
+    Copy-Item "$root\package.json" "$portableDir\" -Force
+    Copy-Item "$root\jarvis.ico" "$portableDir\" -ErrorAction SilentlyContinue
+    # Create data dir for portable mode
+    New-Item -ItemType Directory -Force -Path "$portableDir\data\storage" | Out-Null
+    New-Item -ItemType Directory -Force -Path "$portableDir\data\creations" | Out-Null
+    @"
+@echo off
+set JARVIS_HOME=%~dp0data
+echo Starting Jarvis in portable mode (JARVIS_HOME=%JARVIS_HOME%)
+start "" "%~dp0jarvis-core\jarvis-core.exe"
+timeout /t 2
+npx electron . --portable
+"@ | Out-File "$portableDir\Start-Portable.bat" -Encoding ascii
+    # Zip portable
+    $zip = "$root\dist\installer\Jarvis-Portable-$version.zip"
+    if (Test-Path $zip) { Remove-Item $zip -Force }
+    Compress-Archive -Path "$portableDir\*" -DestinationPath $zip -Force
+    $phash = Get-FileHash $zip -Algorithm SHA256
+    Write-Host "`nPortable: $zip" -ForegroundColor Green
+    Write-Host "SHA-256: $($phash.Hash)"
+    $phash.Hash | Out-File "$root\dist\installer\SHA256SUMS.txt" -Encoding ascii -Append
+    # Sign if CSC_LINK is set
+    if ($env:CSC_LINK -and (Test-Path $env:CSC_LINK)) {
+        Step 'Signing portable binary (Authenticode)'
+        $cert = $env:CSC_LINK
+        $pwd = $env:CSC_KEY_PASSWORD
+        try {
+            & signtool sign /fd SHA256 /f $cert /p $pwd /tr http://timestamp.digicert.com /td SHA256 $zip
+            Write-Host "Signed: $zip"
+        } catch { Write-Host "Signtool not available, skipping" -ForegroundColor Yellow }
+    }
+}
+
 if (-not $SkipInstaller) {
     Step 'HUD dependencies'
     if (Test-Path "$root\package-lock.json") { & npm ci } else { & npm install }
@@ -74,6 +120,22 @@ if (-not $SkipInstaller) {
     Write-Host "Size:      $([math]::Round($installer.Length / 1MB, 1)) MB"
     Write-Host "SHA-256:   $($hash.Hash)"
     $hash.Hash | Out-File "$root\dist\installer\SHA256SUMS.txt" -Encoding ascii
+    # Authenticode signing if CSC_LINK is set
+    if ($env:CSC_LINK -and (Test-Path $env:CSC_LINK)) {
+        Step 'Authenticode signing'
+        $cert = $env:CSC_LINK
+        $pwd = $env:CSC_KEY_PASSWORD
+        try {
+            & signtool sign /fd SHA256 /f $cert /p $pwd /tr http://timestamp.digicert.com /td SHA256 $installer.FullName
+            Write-Host "Signed installer: $($installer.FullName)" -ForegroundColor Green
+            # Re-hash after signing
+            $hash2 = Get-FileHash $installer.FullName -Algorithm SHA256
+            $hash2.Hash | Out-File "$root\dist\installer\SHA256SUMS.txt" -Encoding ascii
+            Write-Host "New SHA-256 (signed): $($hash2.Hash)"
+        } catch { Write-Host "Signtool not available" -ForegroundColor Yellow }
+    }
+    # In-app updater verification hash
+    Write-Host "`nUpdater: verify SHA-256 in dist/installer/SHA256SUMS.txt before installing." -ForegroundColor Cyan
 }
 
 Step 'Done'

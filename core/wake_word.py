@@ -139,14 +139,34 @@ class Listener:
 
     # ------------------------------------------------------------------ status
     def status(self) -> dict:
+        import sys
         with self._lock:
             stats = dict(self._stats)
+        # Check dependencies
+        deps = {}
+        try:
+            import sounddevice
+            deps["sounddevice"] = True
+        except Exception as e:
+            deps["sounddevice"] = f"missing: {e}"
+        try:
+            import faster_whisper
+            deps["faster_whisper"] = True
+        except Exception as e:
+            deps["faster_whisper"] = f"missing: {e}"
+        try:
+            import soundfile
+            deps["soundfile"] = True
+        except Exception as e:
+            deps["soundfile"] = f"missing: {e}"
         stats.update({
             "phrase": self.phrase,
             "sensitivity": self.sensitivity,
             "threshold": round(energy_threshold(self.sensitivity), 4),
             "running": bool(self._thread and self._thread.is_alive()),
             "available": bool(self.transcribe),
+            "dependencies": deps,
+            "install_hint": "pip install faster-whisper sounddevice soundfile" if not all(v is True for v in deps.values()) else "",
         })
         return stats
 
@@ -288,6 +308,12 @@ def configure(transcribe=None, on_wake=None, phrase=None, sensitivity=None) -> L
             listener.phrase = phrase
         if sensitivity is not None:
             listener.sensitivity = sensitivity
+    # Auto-detect missing dependencies and set helpful error
+    if not callable(listener.transcribe):
+        try:
+            import faster_whisper, sounddevice, soundfile
+        except Exception as dep_err:
+            listener._set(state="unavailable", error=f"Missing dependency: {dep_err}. Run: pip install faster-whisper sounddevice soundfile")
     return listener
 
 

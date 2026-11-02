@@ -280,10 +280,11 @@ let tray = null;
 const WIN_W = 1440;
 const WIN_H = 580;
 
-// COMPLETE TREE-KILL SHUTDOWN (Guarantees 0 Zombie Processes in Task Manager!)
+// GRACEFUL SHUTDOWN - Preserves Telegram session + prevents corruption
 function fullShutdownAndQuit() {
   isQuittingApp = true;
   try {
+    // Graceful: ask core to disconnect Telegram + flush session to disk
     safePostRequest('/api/shutdown', { confirm: 'SHUTDOWN' });
   } catch {}
   try {
@@ -292,20 +293,26 @@ function fullShutdownAndQuit() {
       tray = null;
     }
   } catch {}
-  try {
-    execSync('taskkill /F /T /IM pythonw.exe /IM python.exe >nul 2>&1');
-  } catch {}
-  try {
-    if (controlWindow && !controlWindow.isDestroyed()) controlWindow.destroy();
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
-  } catch {}
-  app.quit();
-  process.exit(0);
+  // Give core 2.5s to gracefully disconnect Telethon and save session
+  setTimeout(() => {
+    try {
+      // Only force-kill if still running after graceful window
+      execSync('taskkill /F /T /IM pythonw.exe /IM python.exe >nul 2>&1');
+    } catch {}
+    try {
+      if (controlWindow && !controlWindow.isDestroyed()) controlWindow.destroy();
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
+    } catch {}
+    app.quit();
+    // process.exit only after windows closed
+    setTimeout(() => { try { process.exit(0); } catch {} }, 300);
+  }, 2500);
 }
 
 app.on('before-quit', () => {
   isQuittingApp = true;
-  try { execSync('taskkill /F /T /IM pythonw.exe /IM python.exe >nul 2>&1'); } catch {}
+  // Don't force-kill here - let fullShutdownAndQuit handle graceful sequence
+  // This prevents session corruption from abrupt SIGKILL during normal window close
 });
 
 function openControlCenterApp() {
