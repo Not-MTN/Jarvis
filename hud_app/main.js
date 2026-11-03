@@ -127,8 +127,8 @@ app.on('second-instance', (_event, commandLine) => {
 let uiSettings = {
   hudOpacity: 0.95,
   glowIntensity: 0.38,
-  pillHeight: 54,
-  lyricFontSize: 13.5,
+  pillHeight: 76,
+  lyricFontSize: 15,
   borderWidth: 1.5,
   vinylSpeed: 6.5,
   pillRadius: 999,
@@ -152,15 +152,40 @@ let uiSettings = {
   autoSpeakChat: false,
   fontScale: 1.0,
   floatingNotes: true,
-  hudVisible: true
+  hudVisible: true,
+  islandLyricsEnabled: true,
+  islandMaxWidth: 1190,
+  islandMinWidth: 520,
+  expandedWidth: 1080,
+  avatarSize: 60,
+  deckAvatarSize: 210,
+  coverSize: 44,
+  flowHeight: 34,
+  flowCount: 7,
+  showIslandAvatar: true,
+  showIslandCover: true,
+  showIslandFlows: true,
+  showIslandClock: true,
+  showIslandDate: true,
+  showDeckAvatar: true,
+  islandBlur: 24,
+  islandGap: 10,
+  islandPadding: 10,
+  lyricAlign: 'left',
+  clock24Hour: false,
+  dateFormat: 'short',
+  rhythmSync: true,
+  rhythmBpm: 0,
+  flowSensitivity: 1,
+  dizzyPokes: 5
 };
 
 function sanitizeSettings(raw) {
   const s = { ...uiSettings, ...(raw || {}) };
   s.hudOpacity = Math.max(0.65, Math.min(1.0, Number(s.hudOpacity) || 0.95));
   s.glowIntensity = Math.max(0.08, Math.min(0.9, Number(s.glowIntensity) || 0.38));
-  s.pillHeight = Math.max(44, Math.min(68, Number(s.pillHeight) || 54));
-  s.lyricFontSize = Math.max(11, Math.min(18, Number(s.lyricFontSize) || 13.5));
+  s.pillHeight = Math.max(44, Math.min(90, Number(s.pillHeight) || 76));
+  s.lyricFontSize = Math.max(11, Math.min(18, Number(s.lyricFontSize) || 15));
   s.borderWidth = Math.max(1, Math.min(3.5, Number(s.borderWidth) || 1.5));
   s.vinylSpeed = Math.max(2, Math.min(14, Number(s.vinylSpeed) || 6.5));
   s.pillRadius = Number(s.pillRadius) || 999;
@@ -179,6 +204,35 @@ function sanitizeSettings(raw) {
   s.dndMode = Boolean(s.dndMode);
   s.hideMutedChats = Boolean(s.hideMutedChats);
   s.autoSpeakChat = Boolean(s.autoSpeakChat);
+  const clamp = (v, lo, hi, fallback) => {
+    const n = Number(v);
+    return Math.max(lo, Math.min(hi, Number.isFinite(n) ? n : fallback));
+  };
+  s.islandLyricsEnabled = s.islandLyricsEnabled !== false;
+  s.islandMaxWidth = clamp(s.islandMaxWidth, 560, 1400, 1190);
+  s.islandMinWidth = clamp(s.islandMinWidth, 320, 900, 520);
+  s.expandedWidth = clamp(s.expandedWidth, 820, 1400, 1080);
+  s.avatarSize = clamp(s.avatarSize, 36, 96, 60);
+  s.deckAvatarSize = clamp(s.deckAvatarSize, 120, 320, 210);
+  s.coverSize = clamp(s.coverSize, 24, 84, 44);
+  s.flowHeight = clamp(s.flowHeight, 18, 64, 34);
+  s.flowCount = Math.round(clamp(s.flowCount, 3, 9, 7));
+  s.islandBlur = clamp(s.islandBlur, 0, 48, 24);
+  s.islandGap = clamp(s.islandGap, 2, 24, 10);
+  s.islandPadding = clamp(s.islandPadding, 2, 28, 10);
+  s.flowSensitivity = clamp(s.flowSensitivity, 0.2, 2, 1);
+  s.rhythmBpm = clamp(s.rhythmBpm, 0, 200, 0);
+  s.dizzyPokes = Math.round(clamp(s.dizzyPokes, 2, 12, 5));
+  s.showIslandAvatar = s.showIslandAvatar !== false;
+  s.showIslandCover = s.showIslandCover !== false;
+  s.showIslandFlows = s.showIslandFlows !== false;
+  s.showIslandClock = s.showIslandClock !== false;
+  s.showIslandDate = s.showIslandDate !== false;
+  s.showDeckAvatar = s.showDeckAvatar !== false;
+  s.rhythmSync = s.rhythmSync !== false;
+  s.clock24Hour = Boolean(s.clock24Hour);
+  s.lyricAlign = ['left', 'center', 'right'].includes(s.lyricAlign) ? s.lyricAlign : 'left';
+  s.dateFormat = ['short', 'numeric', 'weekday', 'none'].includes(s.dateFormat) ? s.dateFormat : 'short';
   return s;
 }
 
@@ -237,6 +291,7 @@ function moveHudToNextDisplay() {
 }
 
 function saveUiSettings(patch) {
+  const previousHudVisible = uiSettings.hudVisible;
   uiSettings = sanitizeSettings({ ...uiSettings, ...patch });
   try {
     fs.mkdirSync(STORAGE_DIR, { recursive: true });
@@ -259,7 +314,7 @@ function saveUiSettings(patch) {
   updateEffectiveThemeAccent();
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('ui-settings-update', uiSettings);
-    if (patch && patch.hudVisible !== undefined) {
+    if (patch && patch.hudVisible !== undefined && Boolean(patch.hudVisible) !== Boolean(previousHudVisible)) {
       if (uiSettings.hudVisible) mainWindow.showInactive();
       else mainWindow.hide();
     }

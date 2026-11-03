@@ -98,6 +98,9 @@ cached_lyrics_key = ""
 fallback_pos = 0.0
 last_tick_ts = time.time()
 spotify_vol_pct = 75
+shuffle_enabled = False
+repeat_mode = "off"
+liked_track = False
 fetching_key = ""
 daemon_started_ms = int(time.time() * 1000)
 
@@ -120,7 +123,7 @@ def _num(v, default=0):
 def canonical_status(*, state="waiting", title="", artist="", playing=False,
                      active=False, cover="", position=0, duration=0, lyrics=None,
                      current_lyric="", lyric_index=-1, reason="", source="spotify-daemon",
-                     connected=True):
+                     connected=True, shuffle=None, repeat=None, liked=None, bpm=0):
     """One payload understood by the core API, the HUD, and the Control Center."""
     lyrics = lyrics or []
     title = str(title or "").strip()
@@ -133,6 +136,10 @@ def canonical_status(*, state="waiting", title="", artist="", playing=False,
         "position": round(_num(position), 2), "position_sec": round(_num(position), 2),
         "duration": int(_num(duration)), "duration_sec": int(_num(duration)),
         "volume": int(_num(spotify_vol_pct, 75)),
+        "shuffle": bool(shuffle_enabled if shuffle is None else shuffle),
+        "repeat": str(repeat_mode if repeat is None else repeat).lower(),
+        "liked": bool(liked_track if liked is None else liked),
+        "bpm": int(_num(bpm, 0)),
         "lyrics": lyrics, "currentLyric": str(current_lyric or ""),
         "current_lyric": str(current_lyric or ""),
         "currentLyricIndex": int(lyric_index), "current_lyric_index": int(lyric_index),
@@ -280,11 +287,12 @@ def compute_current_lyric(pos_sec):
 
 def track_changed(artist, track, duration):
     global cached_track_key, cached_cover_data_url, cached_lyrics, cached_plain_lyrics
-    global cached_lyrics_key, fallback_pos, fetching_key
+    global cached_lyrics_key, fallback_pos, fetching_key, liked_track
     key = f"{artist}::{track}"
     if key == cached_track_key:
         return False
     cached_track_key = key
+    liked_track = False
     cached_cover_data_url = ""
     cached_lyrics = []
     cached_plain_lyrics = ""
@@ -410,29 +418,41 @@ def set_spotify_internal_volume(target_pct):
 
 
 async def execute_action(act):
-    global fallback_pos
+    global fallback_pos, shuffle_enabled, repeat_mode, liked_track
     atype = str((act or {}).get("type") or "").lower()
     if atype == "seek":
         fallback_pos = max(0.0, _num(act.get("position", act.get("value", 0))))
     elif atype == "volume":
         set_spotify_internal_volume(act.get("value", 75))
-    elif atype in ("shuffle", "repeat", "like") and pyautogui and IS_WINDOWS:
-        hwnd = get_spotify_hwnd()
-        if hwnd and user32:
-            try:
-                prev = user32.GetForegroundWindow()
-                user32.SetForegroundWindow(hwnd)
-                time.sleep(0.025)
-                if atype == "shuffle":
-                    pyautogui.hotkey("ctrl", "s")
-                elif atype == "repeat":
-                    pyautogui.hotkey("ctrl", "r")
-                elif atype == "like":
-                    pyautogui.hotkey("alt", "shift", "b")
-                if prev and prev != hwnd:
-                    user32.SetForegroundWindow(prev)
-            except Exception:
-                pass
+    elif atype in ("shuffle", "repeat", "like"):
+        requested = act.get("value")
+        if atype == "shuffle":
+            shuffle_enabled = bool(requested) if requested is not None else not shuffle_enabled
+        elif atype == "repeat":
+            modes = ["off", "context", "track"]
+            if requested in modes:
+                repeat_mode = requested
+            else:
+                repeat_mode = modes[(modes.index(repeat_mode) + 1) % len(modes)]
+        else:
+            liked_track = bool(requested) if requested is not None else not liked_track
+        if pyautogui and IS_WINDOWS:
+            hwnd = get_spotify_hwnd()
+            if hwnd and user32:
+                try:
+                    prev = user32.GetForegroundWindow()
+                    user32.SetForegroundWindow(hwnd)
+                    time.sleep(0.025)
+                    if atype == "shuffle":
+                        pyautogui.hotkey("ctrl", "s")
+                    elif atype == "repeat":
+                        pyautogui.hotkey("ctrl", "r")
+                    elif atype == "like":
+                        pyautogui.hotkey("alt", "shift", "b")
+                    if prev and prev != hwnd:
+                        user32.SetForegroundWindow(prev)
+                except Exception:
+                    pass
     elif atype in ("toggle", "play", "pause", "resume", "next", "prev", "previous", "skip", "back"):
         s = await get_spotify_session()
         if not s:
@@ -483,7 +503,11 @@ def mock_status():
         cover=raw.get("cover_url") or "", position=pos,
         duration=raw.get("duration", 0), lyrics=parsed,
         current_lyric=cur, lyric_index=idx,
-        reason="" if title else "waiting_for_spotify", source="mock")
+        reason="" if title else "waiting_for_spotify", source="mock",
+        shuffle=bool(raw.get("shuffle", shuffle_enabled)),
+        repeat=str(raw.get("repeat", repeat_mode)).lower(),
+        liked=bool(raw.get("liked", liked_track)),
+        bpm=int(_num(raw.get("bpm", raw.get("tempo")), 0)))
 
 
 async def poll_media():

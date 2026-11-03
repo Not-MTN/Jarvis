@@ -46,6 +46,12 @@ function testPureModules() {
   const exactAvatar = Shared.avatarSvg('classic', '#00F0FF', 76, { expr: 'listening', uid: 'test' });
   includes(exactAvatar, 'data-skin="classic"', 'Shared avatar SVG identifies the equipped skin');
   includes(exactAvatar, 'data-expression="listening"', 'Shared avatar SVG carries the live expression');
+  includes(exactAvatar, 'data-expression="listening"', 'Shared avatar SVG carries the live expression');
+  includes(exactAvatar, 'xmlns="http://www.w3.org/2000/svg"', 'Shared avatar SVG is valid as a standalone data URI');
+  includes(Shared.skinSvg('classic', '#00F0FF', 66), 'class="skin-eye"', 'Shared avatar eyes are individually addressable');
+  const canonicalRepeat = Shared.normalizeSpotify({ repeat: 'all', active: true, updatedAtMs: Date.now() });
+  check(canonicalRepeat.repeat === 'context', 'normalizeSpotify canonicalizes repeat-all state');
+  check(Shared.normalizeSpotify({ repeat: 'one', active: true, updatedAtMs: Date.now() }).repeat === 'track', 'normalizeSpotify canonicalizes repeat-one state');
 
   const now = Date.now();
   const sp = Shared.normalizeSpotify({
@@ -227,10 +233,16 @@ function prepare(window, state) {
   const uiSettings = {
     avatarSkin: 'classic', skinSchemaVersion: 2, emptySongFill: 'status',
     reducedMotion: false, hudPosition: 'top-center', hudOpacity: 0.95,
-    glowIntensity: 0.38, pillHeight: 54, lyricFontSize: 13.5,
-    borderWidth: 1.5, vinylSpeed: 6.5, floatingNotes: true,
-    chameleonSync: true, customAccentHex: '#00F0FF', fontScale: 1,
-    themePreset: 'stark_cyan', eyeTracking: true
+    glowIntensity: 0.38, pillHeight: 76, lyricFontSize: 15,
+    borderWidth: 1.5, vinylSpeed: 6.5, customAccentHex: '#00F0FF', fontScale: 1,
+    themePreset: 'stark_cyan', eyeTracking: true, islandLyricsEnabled: true,
+    islandMaxWidth: 1190, islandMinWidth: 520, expandedWidth: 1080,
+    avatarSize: 60, deckAvatarSize: 210, coverSize: 44, flowHeight: 34,
+    flowCount: 7, showIslandAvatar: true, showIslandCover: true,
+    showIslandFlows: true, showIslandClock: true, showIslandDate: true,
+    showDeckAvatar: true, islandBlur: 24, islandGap: 10, islandPadding: 10,
+    lyricAlign: 'left', clock24Hour: false, dateFormat: 'short',
+    rhythmSync: true, rhythmBpm: 0, flowSensitivity: 1, dizzyPokes: 2
   };
   const playingSpotify = () => ({
     connected: true, state: 'playing', active: true, playing: true, is_playing: true,
@@ -238,7 +250,8 @@ function prepare(window, state) {
     cover_url: 'data:image/jpeg;base64,AAA', position: 12.4, position_sec: 12.4,
     duration: 158, duration_sec: 158,
     lyrics: [{ t: 0, text: 'First line' }, { t: 8, text: 'Second line' }],
-    current_lyric: 'Second line', hasLyrics: true,
+    current_lyric: 'Second line', hasLyrics: true, volume: 75,
+    shuffle: false, repeat: 'off', liked: false, bpm: 118,
     updatedAtMs: Date.now(), source: 'test'
   });
 
@@ -438,11 +451,11 @@ async function testHud() {
 
   check(!$('particleCanvas'), 'Cursor-following particle canvas is removed from the HUD');
   check(!/particleCanvas|AMBIENT PARTICLE FIELD/.test(inlineScript), 'Cursor-following particle script is removed from the HUD');
-  check(Boolean($('avatarArt').querySelector('img')), 'Dynamic Island renders the exact gallery avatar image');
-  check($('avatarArtImg').getAttribute('src').startsWith('data:image/svg+xml'), 'Dynamic Island upgrades the static avatar to the exact gallery SVG');
-  check($('deckAvatarImg').getAttribute('src').startsWith('data:image/svg+xml'), 'Open HUD upgrades the static avatar to the exact gallery SVG');
-  check(Boolean($('deckAvatarArt').querySelector('img')), 'Open HUD left panel renders the exact gallery avatar image');
-  check($('avatarArtImg').dataset.skin === 'classic', 'HUD opens with Sentinel Prime as the default avatar');
+  check(Boolean($('avatarArt').querySelector('img')), 'Dynamic Island keeps a static classic avatar fallback');
+  includes($('avatarArtImg').getAttribute('src'), 'avatar-classic.svg', 'Static avatar fallback points at the local SVG');
+  check(Boolean($('avatarLive').querySelector('svg')), 'Dynamic Island upgrades the static fallback to an inline gallery SVG');
+  check(Boolean($('deckAvatarLive').querySelector('svg')), 'Open HUD upgrades the static fallback to an inline gallery SVG');
+  check($('avatarLive').querySelector('svg').getAttribute('data-skin') === 'classic', 'HUD opens with Sentinel Prime as the default avatar');
   includes(text('deckAvatarName'), 'Sentinel Prime', 'Open HUD names the equipped classic avatar');
 
   check(document.querySelectorAll('#islandBar button').length === 0, 'Compact Dynamic Island has no buttons');
@@ -474,8 +487,8 @@ async function testHud() {
   check(Boolean($('deckAvatarArt').querySelector('img')), 'Large left-side avatar is present when the HUD opens');
   window.dispatchIpc('ui-settings-update', { avatarSkin: 'stark_mk85' });
   await sleep(20);
-  check($('avatarArtImg').dataset.skin === 'stark_mk85', 'Equipped gallery skin updates the Dynamic Island');
-  check($('deckAvatarImg').dataset.skin === 'stark_mk85', 'Equipped gallery skin updates the large HUD avatar');
+  check($('avatarLive').querySelector('svg').getAttribute('data-skin') === 'stark_mk85', 'Equipped gallery skin updates the Dynamic Island');
+  check($('deckAvatarLive').querySelector('svg').getAttribute('data-skin') === 'stark_mk85', 'Equipped gallery skin updates the large HUD avatar');
   window.dispatchIpc('ui-settings-update', { avatarSkin: 'classic' });
   await sleep(20);
 
@@ -499,7 +512,7 @@ async function testHud() {
   includes($('deckArt').style.backgroundImage, 'data:image', 'Deck art uses the live cover art');
 
   const pillHeight = window.getComputedStyle($('islandShell')).getPropertyValue('--pill-h').trim();
-  includes(document.documentElement.innerHTML, 'max-width: min(820px', 'Dynamic Island uses a compact lyrics-active max width');
+  includes(document.documentElement.innerHTML, '--island-max-w: 1190px', 'Dynamic Island defaults to the user-requested 1190px lyrics-fit ceiling');
   check(pillHeight === '76px', 'Dynamic Island uses a taller readable pill');
 
   const musicTab = document.querySelector('.deck-tab[data-pane="music"]');
@@ -551,6 +564,87 @@ async function testHud() {
   await sleep(30);
   check(state.ipcCalls.some((c) => c.channel === 'relink-spotify'), 'Relink button calls the Spotify daemon');
   includes(text('spLinkState'), 'Spotify connected', 'Relink refreshes the visible Spotify status');
+
+  // New player, customization, eye-tracking and dizzy behavior — exercise real DOM events.
+  window.dispatchIpc('ui-settings-update', { reducedMotion: false, dizzyPokes: 2, islandLyricsEnabled: true, rhythmSync: true });
+  window.dispatchIpc('spotify-tick', {
+    connected: true, state: 'playing', active: true, playing: true, is_playing: true,
+    title: 'Sunflower', track: 'Sunflower', artist: 'Post Malone',
+    cover_url: 'data:image/jpeg;base64,AAA', position: 12.4, position_sec: 12.4,
+    duration: 158, duration_sec: 158,
+    lyrics: [{ t: 0, text: 'First line' }, { t: 8, text: 'Second line' }],
+    current_lyric: 'Second line', hasLyrics: true, volume: 75,
+    shuffle: false, repeat: 'off', liked: false, bpm: 118,
+    updatedAtMs: Date.now(), source: 'test'
+  });
+  await sleep(30);
+  check(Boolean($('islandShell').style.getPropertyValue('--island-fit-w')), 'Fit-to-lyrics computes an island width');
+  includes(text('lyricOrTitleText'), 'Second line', 'Lyrics toggle ON shows the active lyric on the island');
+  const lyricsBtn = $('islandLyricsToggle');
+  check(Boolean(lyricsBtn), 'Expanded HUD exposes a lyrics toggle');
+  const beforeLyricsOff = state.ipcCalls.length;
+  lyricsBtn.click();
+  await sleep(20);
+  check(state.ipcCalls.slice(beforeLyricsOff).some((c) => c.channel === 'save-ui-settings' && c.payload && c.payload.islandLyricsEnabled === false), 'Lyrics toggle persists its setting');
+  includes(text('lyricOrTitleText'), 'Sunflower', 'Lyrics toggle OFF falls back to the song name');
+  check(!$('islandShell').classList.contains('lyrics-active'), 'Lyrics toggle OFF leaves lyrics-active mode');
+  lyricsBtn.click();
+  await sleep(20);
+
+  const beforeSeek = state.ipcCalls.length;
+  $('deckSeekSlider').value = '42';
+  $('deckSeekSlider').dispatchEvent(new window.Event('change'));
+  await sleep(20);
+  check(state.ipcCalls.slice(beforeSeek).some((c) => c.channel === 'media-control' && c.payload && c.payload.action === 'seek' && c.payload.position === 42), 'HUD seek slider sends the exact song minute');
+
+  const beforeVolume = state.ipcCalls.length;
+  $('deckVolSlider').value = '33';
+  $('deckVolSlider').dispatchEvent(new window.Event('change'));
+  await sleep(20);
+  check(state.ipcCalls.slice(beforeVolume).some((c) => c.channel === 'media-control' && c.payload && c.payload.action === 'volume' && c.payload.value === 33), 'HUD volume slider sends the exact volume');
+  check($('deckVolumeLbl').textContent === '33%', 'Volume label follows the slider');
+
+  const beforePlayer = state.ipcCalls.length;
+  $('deckShuffleBtn').click();
+  $('deckRepeatBtn').click();
+  $('deckLikeBtn').click();
+  $('deckPlayBtn').click();
+  await sleep(20);
+  const playerCalls = state.ipcCalls.slice(beforePlayer).filter((c) => c.channel === 'media-control').map((c) => c.payload && c.payload.action);
+  for (const action of ['shuffle', 'repeat', 'like', 'toggle']) {
+    check(playerCalls.includes(action), `Player control sends the ${action} action`);
+  }
+  check($('deckShuffleBtn').classList.contains('active'), 'Shuffle button reflects its toggled state');
+  check($('deckLikeBtn').classList.contains('active'), 'Like button reflects its toggled state');
+  includes($('deckRepeatBtn').textContent, 'Rep All', 'Repeat button displays the canonical next mode');
+
+  const beforeStudio = state.ipcCalls.length;
+  $('openIslandStudioBtn').click();
+  await sleep(20);
+  check(state.ipcCalls.slice(beforeStudio).some((c) => c.channel === 'open-control-app' && c.payload === 'ui'), 'Studio button opens the Dynamic Island settings tab');
+
+  window.dispatchIpc('spotify-tick', {
+    connected: true, state: 'playing', active: true, playing: true, is_playing: true,
+    title: 'Sunflower', track: 'Sunflower', artist: 'Post Malone',
+    position: 12.4, duration: 158, lyrics: [{ t: 0, text: 'First line' }],
+    hasLyrics: true, bpm: 118, updatedAtMs: Date.now(), source: 'test'
+  });
+  await sleep(160);
+  const firstFlow = $('islandFlows').querySelector('.flow-bar');
+  check(Boolean(firstFlow.style.getPropertyValue('--flow-level')), 'Rhythm sync writes live per-bar flow levels');
+  check($('islandFlows').classList.contains('rhythm'), 'Rhythm sync disables the generic CSS animation');
+
+  const gazeEvent = new window.MouseEvent('mousemove', { clientX: 900, clientY: 500 });
+  window.dispatchEvent(gazeEvent);
+  await sleep(20);
+  check(Boolean($('avatarArt').style.getPropertyValue('--eye-x')), 'Mouse movement updates the avatar gaze CSS variable');
+  check(Boolean($('deckAvatarArt').style.getPropertyValue('--eye-y')), 'Mouse-following eyes apply to the expanded HUD avatar too');
+
+  $('avatarOrbBtn').click();
+  $('avatarOrbBtn').click();
+  await sleep(20);
+  check($('avatarLive').querySelector('svg').getAttribute('data-expression') === 'dizzy', 'Repeated pokes make the avatar dizzy');
+  includes(text('statusToast'), 'gyroscopes', 'Dizzy state gives visible feedback');
 
   $('wakeBtn').click();
   await sleep(80);
@@ -625,9 +719,31 @@ async function testControlCenter() {
   check(Boolean(clockOption), 'Control Center offers the clock/date filler');
   fillSelect.value = 'clock';
   fillSelect.dispatchEvent(new window.Event('change'));
-  await sleep(30);
+  await sleep(120);
+
   check(state.ipcCalls.some((c) => c.channel === 'save-ui-settings' && c.payload && c.payload.emptySongFill === 'clock'), 'Changing the filler selector saves that choice');
   check($('opSlider').value === '95' && $('glowSlider').value === '38', 'Granular settings sync from saved UI settings');
+
+  const studioGrid = $('islandStudioGrid');
+  check(Boolean(studioGrid) && studioGrid.dataset.built === 'true', 'Control Center builds the full Dynamic Island/HUD studio');
+  for (const key of ['islandLyricsEnabled', 'islandMaxWidth', 'expandedWidth', 'deckAvatarSize', 'rhythmBpm', 'flowCount', 'eyeTracking', 'dizzyPokes', 'showDeckAvatar']) {
+    check(Boolean($('studio_' + key)), `Island Studio exposes ${key}`);
+  }
+  check(!$('opNotes') && !$('chkNotes') && !$('chkChameleon'), 'Dead particle and wallpaper-sync toggles are removed from Control Center');
+  const beforeStudioPatch = state.ipcCalls.length;
+  $('studio_islandMaxWidth').value = '980';
+  $('studio_islandMaxWidth').dispatchEvent(new window.Event('input'));
+  $('studio_islandLyricsEnabled').checked = false;
+  $('studio_islandLyricsEnabled').dispatchEvent(new window.Event('change'));
+  $('studio_lyricAlign').value = 'center';
+  $('studio_lyricAlign').dispatchEvent(new window.Event('change'));
+  await sleep(140);
+  const studioPatch = state.ipcCalls.slice(beforeStudioPatch)
+    .filter((c) => c.channel === 'save-ui-settings')
+    .map((c) => c.payload || {})
+    .find((p) => p.islandMaxWidth === 980 && p.islandLyricsEnabled === false && p.lyricAlign === 'center');
+  check(Boolean(studioPatch), 'Island Studio controls persist multiple live settings together');
+  check($('studio_val_islandMaxWidth').textContent === '980px', 'Island Studio labels follow the live value');
 
   window.dispatchIpc('spotify-tick', {
     connected: true, state: 'playing', title: 'Sunflower', artist: 'Post Malone',

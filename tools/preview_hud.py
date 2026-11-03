@@ -46,10 +46,16 @@ MOCK_SCRIPT = r"""
   const defaultSettings = {
     avatarSkin: 'classic', skinSchemaVersion: 2, emptySongFill: 'status',
     reducedMotion: false, hudPosition: 'top-center', hudOpacity: 0.95,
-    glowIntensity: 0.38, pillHeight: 54, lyricFontSize: 13.5,
-    borderWidth: 1.5, vinylSpeed: 6.5, floatingNotes: true,
-    chameleonSync: true, customAccentHex: '#00F0FF', fontScale: 1,
-    themePreset: 'stark_cyan', eyeTracking: true
+    glowIntensity: 0.38, pillHeight: 76, lyricFontSize: 15,
+    borderWidth: 1.5, vinylSpeed: 6.5, customAccentHex: '#00F0FF', fontScale: 1,
+    themePreset: 'stark_cyan', eyeTracking: true,
+    islandLyricsEnabled: true, islandMaxWidth: 1190, islandMinWidth: 520,
+    expandedWidth: 1080, avatarSize: 60, deckAvatarSize: 210, coverSize: 44,
+    flowHeight: 34, flowCount: 7, showIslandAvatar: true, showIslandCover: true,
+    showIslandFlows: true, showIslandClock: true, showIslandDate: true,
+    showDeckAvatar: true, islandBlur: 24, islandGap: 10, islandPadding: 10,
+    lyricAlign: 'left', clock24Hour: false, dateFormat: 'short',
+    rhythmSync: true, rhythmBpm: 0, flowSensitivity: 1, dizzyPokes: 5
   };
   let settings = { ...defaultSettings };
   try {
@@ -63,20 +69,38 @@ MOCK_SCRIPT = r"""
     { t: 32, text: 'Sunflower, just you and me' },
     { t: 40, text: 'We’re made for each other, apparently' }
   ];
-  const startedAt = Date.now();
+  const playback = {
+    playing: true, position: 0, startedAt: Date.now(), volume: 75,
+    shuffle: false, repeat: 'off', liked: false, bpm: 118
+  };
+  const TRACK_DURATION = 158;
+  function playbackPosition() {
+    if (!playback.playing) return playback.position;
+    return (playback.position + (Date.now() - playback.startedAt) / 1000) % TRACK_DURATION;
+  }
+  function commitPlaybackPosition(seconds) {
+    playback.position = Math.max(0, Math.min(TRACK_DURATION, Number(seconds) || 0));
+    playback.startedAt = Date.now();
+  }
   function spotify() {
-    const position = ((Date.now() - startedAt) / 1000) % 158;
+    const position = playbackPosition();
     let idx = 0;
     for (let i = 0; i < lyrics.length; i++) if (position + 0.15 >= lyrics[i].t) idx = i;
     return {
-      connected: true, state: 'playing', active: true, playing: true, is_playing: true,
+      connected: true, state: playback.playing ? 'playing' : 'paused',
+      active: true, playing: playback.playing, is_playing: playback.playing,
       title: 'Sunflower', track: 'Sunflower', artist: 'Post Malone',
       cover_url: '__COVER__', position: position, position_sec: position,
-      duration: 158, duration_sec: 158, lyrics: lyrics,
-      current_lyric: lyrics[idx].text, currentLyric: lyrics[idx].text,
+      duration: TRACK_DURATION, duration_sec: TRACK_DURATION,
+      volume: playback.volume, shuffle: playback.shuffle, repeat: playback.repeat,
+      liked: playback.liked, bpm: playback.bpm,
+      lyrics: lyrics, current_lyric: lyrics[idx].text, currentLyric: lyrics[idx].text,
       currentLyricIndex: idx, hasLyrics: true,
       updatedAtMs: Date.now(), source: 'preview-mock', reason: ''
     };
+  }
+  function publishSpotify() {
+    window.dispatchIpc('spotify-tick', spotify());
   }
   const listeners = {};
   function publishSettings() {
@@ -104,7 +128,30 @@ MOCK_SCRIPT = r"""
       if (channel === 'jarvis-chat') return { ok: true, reply: 'At your service, sir. (preview mode)' };
       return null;
     },
-    send: () => {},
+    send: (channel, payload) => {
+      if (channel !== 'media-control') return;
+      const a = payload && payload.action;
+      if (a === 'toggle' || a === 'play' || a === 'pause') {
+        commitPlaybackPosition(playbackPosition());
+        playback.playing = a === 'play' ? true : a === 'pause' ? false : !playback.playing;
+      } else if (a === 'volume') {
+        playback.volume = Math.max(0, Math.min(100, Number(payload.value) || 0));
+      } else if (a === 'seek') {
+        commitPlaybackPosition(payload.position ?? payload.value ?? 0);
+      } else if (a === 'shuffle') {
+        playback.shuffle = typeof payload.value === 'boolean' ? payload.value : !playback.shuffle;
+      } else if (a === 'repeat') {
+        const modes = ['off', 'context', 'track'];
+        playback.repeat = modes.includes(payload.value)
+          ? payload.value
+          : modes[(modes.indexOf(playback.repeat) + 1) % modes.length];
+      } else if (a === 'like') {
+        playback.liked = typeof payload.value === 'boolean' ? payload.value : !playback.liked;
+      } else if (a === 'next' || a === 'prev') {
+        commitPlaybackPosition(0);
+      }
+      publishSpotify();
+    },
     on: (channel, cb) => { (listeners[channel] = listeners[channel] || []).push(cb); },
     once: (channel, cb) => { (listeners[channel] = listeners[channel] || []).push(cb); },
     removeListener: () => {}
@@ -148,8 +195,8 @@ MOCK_SCRIPT = r"""
 
   window.addEventListener('load', () => {
     setTimeout(() => window.dispatchIpc('ui-settings-update', settings), 120);
-    setTimeout(() => window.dispatchIpc('spotify-tick', spotify()), 320);
-    setInterval(() => window.dispatchIpc('spotify-tick', spotify()), 1000);
+    setTimeout(publishSpotify, 320);
+    setInterval(publishSpotify, 1000);
   });
 })();
 </script>

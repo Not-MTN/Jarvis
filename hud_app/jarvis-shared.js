@@ -105,14 +105,15 @@
     const s = Number(size || 68);
     const uid = String(o.uid || id).replace(/[^a-zA-Z0-9_-]/g, '_');
     const face = o.face !== false;
+    const eyeStyle = ' style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"';
     const lEye = id === 'pirate' ? '' :
-      `<rect class="skin-eye" x="22.5" y="30" width="5" height="7" rx="2.5" fill="${c}"/>`;
+      `<rect class="skin-eye" x="22.5" y="30" width="5" height="7" rx="2.5" fill="${c}"${eyeStyle}/>`;
     const mouth = `<path d="M29,40 Q32,42.5 35,40" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/>`;
-    return `<svg class="skin-svg-bot" width="${s}" height="${s}" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
+    return `<svg xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" width="${s}" height="${s}" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
       <defs><radialGradient id="g_${uid}" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="50%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#0F172A"/></radialGradient></defs>
       <circle cx="32" cy="35" r="20" fill="url(#g_${uid})" stroke="${c}" stroke-width="2.2"/>
       <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="${c}" stroke-width="1.6"/>
-      ${face ? lEye : ''}${face ? `<rect class="skin-eye" x="36.5" y="30" width="5" height="7" rx="2.5" fill="${c}"/>` : ''}${face ? mouth : ''}
+      ${face ? lEye : ''}${face ? `<rect class="skin-eye" x="36.5" y="30" width="5" height="7" rx="2.5" fill="${c}"${eyeStyle}/>` : ''}${face ? mouth : ''}
       ${headgearSvg(id, c)}
     </svg>`;
   }
@@ -129,6 +130,9 @@
     const uid = String(o.uid || `avatar_${sid}`).replace(/[^a-zA-Z0-9_-]/g, '_');
     let svg = skinSvg(sid, color, size, { uid, face: true });
     svg = svg.replace('<svg ', `<svg data-skin="${sid}" data-expression="${expr}" `);
+    if (expr === 'dizzy') {
+      svg = svg.replace('</svg>', `<g class="avatar-dizzy" fill="none" stroke="${color || skinColor(sid)}" stroke-width="1.4" opacity="0.9"><circle cx="17" cy="14" r="3"/><circle cx="47" cy="14" r="3"/><path d="M12,9 l4,8 M21,9 l-4,8 M42,9 l4,8 M51,9 l-4,8"/></g></svg>`);
+    }
     return svg;
   }
 
@@ -317,6 +321,10 @@
     else if (isPlaying && title) state = 'playing';
     else if (hasSession && title) state = 'paused';
     else state = 'waiting';
+    let repeat = String(r.repeat ?? r.repeat_state ?? 'off').toLowerCase();
+    if (repeat === 'all' || repeat === 'context' || repeat === 'playlist') repeat = 'context';
+    else if (repeat === 'one' || repeat === 'track' || repeat === 'single') repeat = 'track';
+    else repeat = 'off';
     const payload = {
       connected, daemonFresh, state, stale,
       active: hasSession,
@@ -327,6 +335,10 @@
       cover_url: coverUrl,
       position, duration,
       volume: toNumber(r.volume, 75),
+      shuffle: Boolean(r.shuffle ?? r.shuffle_state ?? false),
+      repeat,
+      liked: Boolean(r.liked ?? r.is_liked ?? false),
+      bpm: toNumber(r.bpm ?? r.tempo, 0),
       lyrics,
       current_lyric: currentLyric,
       currentLyric,

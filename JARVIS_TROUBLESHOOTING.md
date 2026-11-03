@@ -165,3 +165,103 @@ Electron HUD or offline preview.
 
 If the diagnostic report on your PC shows a specific blocker, send me its text
 and I will fix that exact path rather than guessing.
+
+## 5. Current feature pass — eyes, dizzy, player, rhythm and Island Studio
+
+This pass is **work in progress**, not a final visual acceptance. It implements
+the next set of requested HUD behaviors and updates PR #5 with a new commit.
+
+### Implemented and locally exercised
+
+- **Eyes follow the mouse:** the Shared gallery SVG marks each eye with
+  `.skin-eye`; both the compact orb and expanded-HUD avatar receive
+  `--eye-x` / `--eye-y` from a `requestAnimationFrame`-throttled mousemove
+  handler. Reduced motion disables the effect. A real browser mousemove set
+  `--eye-x: 1.60px` on the compact avatar.
+- **Dizzy after repeated pokes:** `dizzyPokes` is configurable (default 5).
+  Two quick pokes in a real headless browser with the threshold set to 2
+  changed the live inline SVG to `data-expression="dizzy"` and added the
+  animated dizzy glyph group. Pokes decay after 1.8 s.
+- **Lyrics toggle with song-name fallback:** a working `Lyrics On/Off` button
+  in the expanded player persists `islandLyricsEnabled`. With lyrics on, the
+  compact island shows the active timed lyric and fits its width to the text;
+  with lyrics off, it shows only `Sunflower — Post Malone` and leaves
+  `lyrics-active`. The compact width is bounded by configurable minimum /
+  maximum values (defaults 520 px / 1190 px).
+- **Spinning cover disk and rhythm-synced flows:** the compact cover and the
+  expanded player disk use the live cover URL and spin while playing. Flow
+  bars use `--flow-level` values derived from playback position, track BPM or a
+  configurable BPM override, sensitivity and bar count. Generic CSS animation
+  is disabled in rhythm mode. A real browser render showed three distinct
+  per-bar levels.
+- **Expanded real-time player:** Prev / Play-Pause / Next, Shuffle, Repeat,
+  Like, Lyrics, Studio and Relink are laid out in a readable 3×3 grid.
+  Duration, elapsed time, seek and volume are visible. A real browser seek to
+  64 s showed `1:04`; shuffle, repeat and like updated their visible states.
+  These actions send `media-control` IPC; the Electron main process routes
+  volume / seek / shuffle / repeat / like to the Spotify daemon action file and
+  transport actions to the core media API. The offline preview implements the
+  same action surface with a mutable playback mock.
+- **Canonical player state:** `shuffle`, `repeat`, `liked`, `bpm` and `volume`
+  now flow through Shared normalization, the daemon status, core online /
+  offline status and the preview mock. Repeat values are canonicalized to
+  `off | context | track`.
+- **Dynamic Island / HUD customization studio:** Control Center builds 33 live
+  controls in three groups — Compact Dynamic Island, Expanded HUD, Player /
+  Rhythm / Avatar. They cover lyrics toggle, fit-to-lyrics maximum, minimum
+  width, expanded width, avatar / cover / flow sizes, blur, gap, padding,
+  radius, alignment, clock/date visibility and formats, all compact element
+  visibility flags, large-HUD avatar visibility, HUD visibility, interface
+  scale, reduced motion, high contrast, speak-chat, auto-expressions, rhythm
+  sync, BPM override, flow sensitivity, flow count, eye tracking and dizzy
+  threshold. Changes are debounced, persisted and broadcast to both windows.
+  The dead `Floating music notes` and `Wallpaper Engine sync` toggles were
+  removed rather than left as nonfunctional controls.
+- **Improved expanded HUD:** the Music & Lyrics pane is now a unified player
+  card plus a live lyrics panel with highlighted active line. The old cramped
+  five-column control row was replaced with a readable 3×3 grid; the Spotify
+  link chip, song/artist and player labels stay inside their card.
+
+### Verification in this sandbox
+
+- `220 checks passed` in `npm run test:frontend`, including new jsdom tests
+  that actually dispatch DOM events for lyrics toggle, seek, volume, shuffle /
+  repeat / like, studio-opener, eye-tracking, dizzy, rhythm levels, generated
+  studio fields and dead-toggle removal. It also verifies canonical repeat
+  aliases and standalone-SVG namespace / eye classes.
+- `259 passed` in `.venv/bin/python -m pytest -q`; `node --check`, `py_compile`
+  and `git diff --check` all passed.
+- Real headless Chromium at 1440×900: HUD page had `errors=[]`; collapsed
+  shell measured 759×78 px with a 56×56 px inline SVG avatar, zero compact
+  buttons, `fitWidth=762px`, no document overflow and no visible text
+  overflow. Expanded HUD measured 1080×618 px with a 210×210 px inline SVG
+  avatar and nine readable player buttons. Lyrics-off, seek, shuffle, repeat
+  and like interactions were exercised in the browser.
+- Control Center studio render: 33 controls in 3 groups, no dead particle /
+  wallpaper toggles, no horizontal overflow. The offline preview's control page
+  still reports one nonfatal `ERR_CONNECTION_CLOSED` from unavailable local
+  core APIs; the HUD page had no console/page errors.
+- New screenshots are local, gitignored review artifacts:
+  `hud_app/preview-new-collapsed.png`, `preview-new-expanded.png`,
+  `preview-new-lyrics-off.png`, `preview-new-control.png`,
+  `preview-new-control-studio.png`, `preview-new-dizzy.png`.
+
+### Still unverified / limitations
+
+- This sandbox cannot prove real Windows SMTC / `winsdk` capture, real desktop
+  Spotify hotkeys or `pycaw` volume changes, real microphone / wake-word
+  behavior, browser mic permission, Windows privacy settings, Electron GPU
+  compositing, or pixel-perfect layout at the user's desktop resolution.
+- The offline preview's mutable playback mock proves the UI/action contract,
+  not a real Spotify account. Transport actions still depend on the Windows /
+  SMTC path when Jarvis runs on the user's PC. The daemon tracks requested
+  shuffle / repeat / like state and sends Windows hotkeys when available, but
+  this Linux sandbox cannot verify that the desktop Spotify app obeys them.
+- CPU usage was not benchmarked on the user's machine. The new animations use
+  a 120 ms playback tick, throttled mousemove work and CSS variables rather
+  than a per-frame canvas or cursor particles; no low-CPU claim is made beyond
+  that design choice.
+- No visual acceptance of this new pass has been given yet. The user should
+  hard-refresh the live preview, confirm the compact / expanded HUD and
+  Control Center studio, and report any remaining dead buttons or layout
+  issues.

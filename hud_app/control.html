@@ -53,6 +53,16 @@
     100% { opacity: 1; transform: translate3d(0, 0, 0); }
   }
   .tab-pane { animation: tabSlideIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards; position: relative; z-index: 2; }
+  .island-studio-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px; min-width:0; }
+  .island-studio-group { border:1px solid rgba(var(--accent-rgb),0.18); border-radius:14px; padding:12px; background:rgba(2,6,16,0.55); min-width:0; display:flex; flex-direction:column; gap:8px; }
+  .island-studio-group h4 { margin:0; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--accent-hex); }
+  .island-studio-row { display:grid; grid-template-columns:minmax(100px,1fr) minmax(90px,120px) 48px; align-items:center; gap:8px; font-size:11.5px; min-width:0; }
+  .island-studio-row > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .island-studio-row input[type="range"] { width:100%; min-width:0; accent-color:var(--accent-hex); }
+  .island-studio-row select, .island-studio-row input[type="checkbox"] { min-width:0; }
+  .island-studio-row .studio-value { text-align:right; font-family:var(--mono); color:var(--accent-hex); }
+  .island-studio-check { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:11.5px; }
+  .island-studio-check input { accent-color:var(--accent-hex); }
 
   @keyframes dashFlow { to { stroke-dashoffset: -24; } }
   .schema-cable { stroke-dasharray: 8 6; animation: dashFlow 0.8s linear infinite; }
@@ -819,7 +829,6 @@
           <div><div class="row tiny muted-txt"><span class="grow">Interface scale</span><span id="opScaleLbl" class="mono">100%</span></div><input id="opScale" type="range" min="0.85" max="1.25" step="0.05" value="1" oninput="ccApplyScale(this.value)" onchange="ccSaveUi({fontScale:Number(this.value)})" aria-label="Interface scale" /></div>
           <div class="opt-row"><div><div class="o-t">Reduced motion</div><div class="o-s">Calmer animations everywhere</div></div><span class="switch"><input type="checkbox" id="opMotion" onchange="ccSaveUi({reducedMotion:this.checked})" /><span class="slider"></span></span></div>
           <div class="opt-row"><div><div class="o-t">High contrast</div><div class="o-s">Stronger borders &amp; text</div></div><span class="switch"><input type="checkbox" id="opContrast" onchange="ccSaveUi({highContrast:this.checked})" /><span class="slider"></span></span></div>
-          <div class="opt-row"><div><div class="o-t">Floating music notes</div><div class="o-s">Particles around the HUD while music plays</div></div><span class="switch"><input type="checkbox" id="opNotes" onchange="ccSaveUi({floatingNotes:this.checked})" /><span class="slider"></span></span></div>
         </div>
 
         <div class="glass col">
@@ -1060,13 +1069,11 @@
           </div>
           <div><div style="display:flex;justify-content:space-between;"><span>HUD Glass Opacity:</span><span id="opValLbl" class="mono">95%</span></div><input id="opSlider" type="range" min="65" max="100" value="95" oninput="saveGranularUI()" /></div>
           <div><div style="display:flex;justify-content:space-between;"><span>Aura Neon Glow:</span><span id="glowValLbl" class="mono">38%</span></div><input id="glowSlider" type="range" min="10" max="85" value="38" oninput="saveGranularUI()" /></div>
-          <div><div style="display:flex;justify-content:space-between;"><span>Dynamic Island Height:</span><span id="heightLbl" class="mono">52px</span></div><input id="heightSlider" type="range" min="44" max="64" value="52" oninput="saveGranularUI()" /></div>
-          <div><div style="display:flex;justify-content:space-between;"><span>Lyrics Font Size:</span><span id="fontLbl" class="mono">13.5px</span></div><input id="fontSlider" type="range" min="11" max="17" step="0.5" value="13.5" oninput="saveGranularUI()" /></div>
+          <div><div style="display:flex;justify-content:space-between;"><span>Dynamic Island Height:</span><span id="heightLbl" class="mono">76px</span></div><input id="heightSlider" type="range" min="44" max="90" value="76" oninput="saveGranularUI()" /></div>
+          <div><div style="display:flex;justify-content:space-between;"><span>Lyrics Font Size:</span><span id="fontLbl" class="mono">15px</span></div><input id="fontSlider" type="range" min="11" max="18" step="0.5" value="15" oninput="saveGranularUI()" /></div>
           <div><div style="display:flex;justify-content:space-between;"><span>Neon Border Width:</span><span id="borderLbl" class="mono">1.5px</span></div><input id="borderSlider" type="range" min="1" max="3.5" step="0.5" value="1.5" oninput="saveGranularUI()" /></div>
           <div><div style="display:flex;justify-content:space-between;"><span>Vinyl Spin Speed:</span><span id="vinylSpeedLbl" class="mono">6.5s</span></div><input id="vinylSlider" type="range" min="2" max="14" step="0.5" value="6.5" oninput="saveGranularUI()" /></div>
-          <div style="display:flex;justify-content:space-between;align-items:center;"><span>Sync with Wallpaper Engine:</span><input id="chkChameleon" type="checkbox" checked onchange="saveGranularUI()" /></div>
           <div style="display:flex;justify-content:space-between;align-items:center;"><span>Custom Visor Color:</span><input id="colorPicker" type="color" value="#00F0FF" onchange="saveGranularUI()" style="width:44px;height:24px;background:transparent;border:none;" /></div>
-          <div style="display:flex;justify-content:space-between;align-items:center;"><span>Floating Music Notes:</span><input id="chkNotes" type="checkbox" checked onchange="saveGranularUI()" /></div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
             <span>Empty Island Fill (no song playing):</span>
             <select id="emptyFillSelect" class="inp" onchange="saveGranularUI()">
@@ -1083,6 +1090,12 @@
             <span class="tiny muted-txt">Equipped: <b id="equippedSkinLbl" class="mono">classic</b></span>
           </div>
           <div class="tiny muted-txt" style="line-height:1.5;">The same equipped skin now renders in the Dynamic Island, mini reactor and expression previews.</div>
+        </div>
+
+        <div class="card" style="grid-column:1/-1;display:flex;flex-direction:column;gap:10px;min-width:0;">
+          <div class="mono" style="font-size:12px;font-weight:800;color:var(--accent-hex);">DYNAMIC ISLAND &amp; EXPANDED HUD STUDIO — EVERY CONTROL IS LIVE</div>
+          <div id="islandStudioGrid" class="island-studio-grid"></div>
+          <div class="tiny muted-txt">Changes are saved immediately and broadcast to the HUD and Control Center. “Fit to lyrics” uses the maximum width as its upper bound.</div>
         </div>
       </div>
 
@@ -2859,56 +2872,199 @@ function ccBuildEmptyFillOptions() {
   if (current && ids.includes(current)) sel.value = current;
 }
 
+const ISLAND_STUDIO_FIELDS = [
+  { group: 'Compact Dynamic Island', key: 'islandLyricsEnabled', label: 'Show lyrics on island', type: 'check', def: true },
+  { group: 'Compact Dynamic Island', key: 'islandMaxWidth', label: 'Fit-to-lyrics maximum', type: 'range', min: 560, max: 1400, step: 10, def: 1190, suffix: 'px' },
+  { group: 'Compact Dynamic Island', key: 'islandMinWidth', label: 'Minimum width', type: 'range', min: 320, max: 900, step: 10, def: 520, suffix: 'px' },
+  { group: 'Compact Dynamic Island', key: 'pillRadius', label: 'Corner radius', type: 'range', min: 8, max: 999, step: 1, def: 999, suffix: 'px' },
+  { group: 'Compact Dynamic Island', key: 'avatarSize', label: 'Avatar size', type: 'range', min: 36, max: 96, step: 1, def: 60, suffix: 'px' },
+  { group: 'Compact Dynamic Island', key: 'coverSize', label: 'Spinning cover size', type: 'range', min: 24, max: 84, step: 1, def: 44, suffix: 'px' },
+  { group: 'Compact Dynamic Island', key: 'flowHeight', label: 'Flow bar height', type: 'range', min: 18, max: 64, step: 1, def: 34, suffix: 'px' },
+  { group: 'Compact Dynamic Island', key: 'islandBlur', label: 'Glass blur', type: 'range', min: 0, max: 48, step: 1, def: 24, suffix: 'px' },
+  { group: 'Compact Dynamic Island', key: 'islandGap', label: 'Element gap', type: 'range', min: 2, max: 24, step: 1, def: 10, suffix: 'px' },
+  { group: 'Compact Dynamic Island', key: 'islandPadding', label: 'Side padding', type: 'range', min: 2, max: 28, step: 1, def: 10, suffix: 'px' },
+  { group: 'Compact Dynamic Island', key: 'lyricAlign', label: 'Lyric alignment', type: 'select', def: 'left', options: [['left', 'Left'], ['center', 'Center'], ['right', 'Right']] },
+  { group: 'Compact Dynamic Island', key: 'clock24Hour', label: '24-hour clock', type: 'check', def: false },
+  { group: 'Compact Dynamic Island', key: 'dateFormat', label: 'Date format', type: 'select', def: 'short', options: [['short', 'Short'], ['numeric', 'Numeric'], ['weekday', 'Weekday'], ['none', 'Hidden']] },
+  { group: 'Compact Dynamic Island', key: 'showIslandAvatar', label: 'Show avatar', type: 'check', def: true },
+  { group: 'Compact Dynamic Island', key: 'showIslandCover', label: 'Show cover disk', type: 'check', def: true },
+  { group: 'Compact Dynamic Island', key: 'showIslandFlows', label: 'Show flow bars', type: 'check', def: true },
+  { group: 'Compact Dynamic Island', key: 'showIslandClock', label: 'Show clock', type: 'check', def: true },
+  { group: 'Compact Dynamic Island', key: 'showIslandDate', label: 'Show date', type: 'check', def: true },
+
+  { group: 'Expanded HUD', key: 'expandedWidth', label: 'Expanded width', type: 'range', min: 820, max: 1400, step: 10, def: 1080, suffix: 'px' },
+  { group: 'Expanded HUD', key: 'deckAvatarSize', label: 'Large avatar size', type: 'range', min: 120, max: 320, step: 5, def: 210, suffix: 'px' },
+  { group: 'Expanded HUD', key: 'showDeckAvatar', label: 'Show large avatar', type: 'check', def: true },
+  { group: 'Expanded HUD', key: 'hudVisible', label: 'HUD visible', type: 'check', def: true },
+  { group: 'Expanded HUD', key: 'fontScale', label: 'Interface scale', type: 'range', min: 0.85, max: 1.25, step: 0.05, def: 1, suffix: '%', scale: 100 },
+  { group: 'Expanded HUD', key: 'reducedMotion', label: 'Reduced motion', type: 'check', def: false },
+  { group: 'Expanded HUD', key: 'highContrast', label: 'High contrast', type: 'check', def: false },
+  { group: 'Expanded HUD', key: 'autoSpeakChat', label: 'Speak chat replies', type: 'check', def: false },
+  { group: 'Expanded HUD', key: 'autoExpressions', label: 'Automatic expressions', type: 'check', def: true },
+
+  { group: 'Player, Rhythm & Avatar', key: 'rhythmSync', label: 'Rhythm-synced flow bars', type: 'check', def: true },
+  { group: 'Player, Rhythm & Avatar', key: 'rhythmBpm', label: 'BPM override', type: 'range', min: 0, max: 200, step: 1, def: 0, suffix: 'bpm' },
+  { group: 'Player, Rhythm & Avatar', key: 'flowSensitivity', label: 'Flow sensitivity', type: 'range', min: 0.2, max: 2, step: 0.1, def: 1, suffix: 'x' },
+  { group: 'Player, Rhythm & Avatar', key: 'flowCount', label: 'Flow bar count', type: 'range', min: 3, max: 9, step: 1, def: 7, suffix: '' },
+  { group: 'Player, Rhythm & Avatar', key: 'eyeTracking', label: 'Eyes follow mouse', type: 'check', def: true },
+  { group: 'Player, Rhythm & Avatar', key: 'dizzyPokes', label: 'Pokes before dizzy', type: 'range', min: 2, max: 12, step: 1, def: 5, suffix: '' }
+];
+
+function ccStudioFieldValue(field, ui) {
+  const v = ui[field.key];
+  if (field.type === 'check') return v === undefined ? field.def : Boolean(v);
+  if (field.type === 'select') return ['short', 'numeric', 'weekday', 'none', 'left', 'center', 'right'].includes(v) ? v : field.def;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : field.def;
+}
+function ccStudioLabel(field, value) {
+  if (field.type === 'check') return value ? 'On' : 'Off';
+  if (field.type === 'select') return (field.options.find(o => o[0] === value) || [value, value])[1];
+  if (field.key === 'rhythmBpm' && Number(value) === 0) return 'Auto';
+  const n = Number(value);
+  if (field.scale) return Math.round(n * field.scale) + (field.suffix || '');
+  const shown = Number.isInteger(n) ? String(n) : n.toFixed(1);
+  return shown + (field.suffix || '');
+}
+function ccBuildIslandStudio() {
+  const grid = $id('islandStudioGrid');
+  if (!grid || grid.dataset.built === 'true') return;
+  const groups = [...new Set(ISLAND_STUDIO_FIELDS.map(f => f.group))];
+  groups.forEach(group => {
+    const card = document.createElement('div');
+    card.className = 'island-studio-group';
+    const heading = document.createElement('h4');
+    heading.textContent = group;
+    card.appendChild(heading);
+    ISLAND_STUDIO_FIELDS.filter(f => f.group === group).forEach(f => {
+      const key = f.key;
+      const id = 'studio_' + key;
+      const valId = 'studio_val_' + key;
+      if (f.type === 'check') {
+        const label = document.createElement('label');
+        label.className = 'island-studio-check';
+        label.htmlFor = id;
+        const span = document.createElement('span');
+        span.textContent = f.label;
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.id = id;
+        input.dataset.studioKey = key;
+        input.onchange = () => saveGranularUI();
+        label.append(span, input);
+        card.appendChild(label);
+        return;
+      }
+      const row = document.createElement('div');
+      row.className = 'island-studio-row';
+      const name = document.createElement('span');
+      name.textContent = f.label;
+      const control = document.createElement(f.type === 'select' ? 'select' : 'input');
+      control.id = id;
+      control.dataset.studioKey = key;
+      if (f.type === 'select') {
+        control.className = 'inp';
+        f.options.forEach(([value, label]) => {
+          const option = document.createElement('option');
+          option.value = value;
+          option.textContent = label;
+          control.appendChild(option);
+        });
+        control.onchange = () => saveGranularUI();
+      } else {
+        control.type = 'range';
+        control.min = String(f.min);
+        control.max = String(f.max);
+        control.step = String(f.step);
+        control.value = String(f.def);
+        control.oninput = () => saveGranularUI();
+      }
+      const valueLabel = document.createElement('span');
+      valueLabel.className = 'studio-value';
+      valueLabel.id = valId;
+      row.append(name, control, valueLabel);
+      card.appendChild(row);
+    });
+    grid.appendChild(card);
+  });
+  grid.dataset.built = 'true';
+}
+function ccSyncStudioFields(ui) {
+  ccBuildIslandStudio();
+  ISLAND_STUDIO_FIELDS.forEach(f => {
+    const id = 'studio_' + f.key;
+    const valId = 'studio_val_' + f.key;
+    const el = $id(id);
+    const value = ccStudioFieldValue(f, ui || {});
+    if (el && document.activeElement !== el) {
+      if (f.type === 'check') el.checked = Boolean(value);
+      else el.value = String(value);
+    }
+    const lbl = $id(valId);
+    if (lbl) lbl.textContent = ccStudioLabel(f, value);
+  });
+}
+function ccCollectStudioFields() {
+  const patch = {};
+  ISLAND_STUDIO_FIELDS.forEach(f => {
+    const el = $id('studio_' + f.key);
+    if (!el) return;
+    if (f.type === 'check') patch[f.key] = Boolean(el.checked);
+    else if (f.type === 'select') patch[f.key] = el.value;
+    else patch[f.key] = Number(el.value);
+    const lbl = $id('studio_val_' + f.key);
+    if (lbl) lbl.textContent = ccStudioLabel(f, patch[f.key]);
+  });
+  return patch;
+}
 function ccSyncGranularUi() {
   const ui = CC.ui || {};
   ccBuildEmptyFillOptions();
+  ccSyncStudioFields(ui);
   const val = (id, v) => { const el = $id(id); if (el && document.activeElement !== el) el.value = v; };
-  const chk = (id, v) => { const el = $id(id); if (el && document.activeElement !== el) el.checked = Boolean(v); };
   val('opSlider', Math.round((Number(ui.hudOpacity) || 0.95) * 100));
   val('glowSlider', Math.round((Number(ui.glowIntensity) || 0.38) * 100));
-  val('heightSlider', ui.pillHeight || 54);
-  val('fontSlider', ui.lyricFontSize || 13.5);
+  val('heightSlider', ui.pillHeight || 76);
+  val('fontSlider', ui.lyricFontSize || 15);
   val('borderSlider', ui.borderWidth || 1.5);
   val('vinylSlider', ui.vinylSpeed || 6.5);
   val('posSelect', ui.hudPosition || 'top-center');
   val('colorPicker', ui.customAccentHex || '#00F0FF');
   val('emptyFillSelect', ui.emptySongFill || 'status');
-  chk('chkChameleon', ui.chameleonSync);
-  chk('chkNotes', ui.floatingNotes !== false);
   const txt = (id, v) => { const el = $id(id); if (el) el.textContent = v; };
   txt('opValLbl', Math.round((Number(ui.hudOpacity) || 0.95) * 100) + '%');
   txt('glowValLbl', Math.round((Number(ui.glowIntensity) || 0.38) * 100) + '%');
-  txt('heightLbl', (ui.pillHeight || 54) + 'px');
-  txt('fontLbl', (ui.lyricFontSize || 13.5) + 'px');
+  txt('heightLbl', (ui.pillHeight || 76) + 'px');
+  txt('fontLbl', (ui.lyricFontSize || 15) + 'px');
   txt('borderLbl', (ui.borderWidth || 1.5) + 'px');
   txt('vinylSpeedLbl', (ui.vinylSpeed || 6.5) + 's');
 }
-
+let ccStudioSaveTimer = 0;
 function saveGranularUI() {
-  const op = Number(document.getElementById('opSlider').value) / 100;
-  const glow = Number(document.getElementById('glowSlider').value) / 100;
-  const ph = Number(document.getElementById('heightSlider').value);
-  const fs = Number(document.getElementById('fontSlider').value);
-  const bw = Number(document.getElementById('borderSlider').value);
-  const vs = Number(document.getElementById('vinylSlider').value);
-  const pos = document.getElementById('posSelect').value;
-  const cham = document.getElementById('chkChameleon').checked;
-  const col = document.getElementById('colorPicker').value;
-  const notes = document.getElementById('chkNotes').checked;
-  const fill = document.getElementById('emptyFillSelect').value;
-
-  document.getElementById('opValLbl').textContent = Math.round(op * 100) + '%';
-  document.getElementById('glowValLbl').textContent = Math.round(glow * 100) + '%';
-  document.getElementById('heightLbl').textContent = ph + 'px';
-  document.getElementById('fontLbl').textContent = fs + 'px';
-  document.getElementById('borderLbl').textContent = bw + 'px';
-  document.getElementById('vinylSpeedLbl').textContent = vs + 's';
-
-  ipcRenderer.invoke('save-ui-settings', {
+  const op = Number($id('opSlider')?.value || 95) / 100;
+  const glow = Number($id('glowSlider')?.value || 38) / 100;
+  const ph = Number($id('heightSlider')?.value || 76);
+  const fs = Number($id('fontSlider')?.value || 15);
+  const bw = Number($id('borderSlider')?.value || 1.5);
+  const vs = Number($id('vinylSlider')?.value || 6.5);
+  const pos = $id('posSelect')?.value || 'top-center';
+  const col = $id('colorPicker')?.value || '#00F0FF';
+  const fill = $id('emptyFillSelect')?.value || 'status';
+  const txt = (id, v) => { const el = $id(id); if (el) el.textContent = v; };
+  txt('opValLbl', Math.round(op * 100) + '%');
+  txt('glowValLbl', Math.round(glow * 100) + '%');
+  txt('heightLbl', ph + 'px');
+  txt('fontLbl', fs + 'px');
+  txt('borderLbl', bw + 'px');
+  txt('vinylSpeedLbl', vs + 's');
+  const patch = {
     hudOpacity: op, glowIntensity: glow, pillHeight: ph, lyricFontSize: fs,
     borderWidth: bw, vinylSpeed: vs, emptySongFill: fill, hudPosition: pos,
-    chameleonSync: cham, customAccentHex: col, eyeColor: cham ? '' : col, floatingNotes: notes
-  });
+    customAccentHex: col, ...ccCollectStudioFields()
+  };
+  CC.ui = { ...CC.ui, ...patch };
+  clearTimeout(ccStudioSaveTimer);
+  ccStudioSaveTimer = setTimeout(() => { ipcRenderer.invoke('save-ui-settings', patch).catch(() => {}); }, 70);
 }
 
 async function toggleHudVisibility() {
@@ -3399,7 +3555,7 @@ function ccApplyUiSettings(s) {
   document.body.classList.toggle('high-contrast', Boolean(CC.ui.highContrast));
   const set = (id, v) => { const el = $id(id); if (el) el.checked = Boolean(v); };
   set('opMotion', CC.ui.reducedMotion); set('opContrast', CC.ui.highContrast);
-  set('opNotes', CC.ui.floatingNotes !== false); set('exEyes', CC.ui.eyeTracking !== false);
+  set('exEyes', CC.ui.eyeTracking !== false);
   const sc = $id('opScale'); if (sc) sc.value = CC.ui.fontScale || 1;
   ccSyncGranularUi();
   ccSyncSkinGallery();
