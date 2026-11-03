@@ -372,12 +372,10 @@
   #islandShell.fit-hide-clock #islandClock,
   #islandShell.fit-hide-flows #islandFlows,
   #islandShell.fit-hide-cover #miniVinyl,
-  #islandShell.fit-hide-avatar #avatarOrbBtn { display: none !important; }
   #islandShell.fit-hide-clock.fit-hide-date .status-top-row { display: none; }
   #islandShell.fit-hide-clock.fit-hide-date .status-top-row { display: none; }
   #islandShell.fit-compact #islandBar { padding: 0 5px; gap: 5px; }
   #islandShell.fit-compact .island-center { gap: 5px; padding: 0 3px; }
-  #islandShell.fit-compact #avatarOrbBtn { transform: scale(0.72); margin: 0 -6px; }
   #islandShell.fit-compact #miniVinyl { transform: scale(0.72); margin: 0 -5px; }
   #islandShell.fit-compact .island-line { font-size: calc(var(--lyric-size) * 0.78); }
   #islandShell.fit-compact .island-clock, #islandShell.fit-compact .island-date { font-size: 9px; }
@@ -538,7 +536,7 @@
   }
   #islandShell.expanded #deckDrawer {
     display: grid;
-    grid-template-columns: 150px minmax(0, 1fr);
+    grid-template-columns: 170px minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
     align-items: stretch;
   }
@@ -553,9 +551,44 @@
     border: 1px solid rgba(255, 255, 255, 0.08);
     background: rgba(255, 255, 255, 0.025);
   }
-  #deckAvatarArt { position: relative; width: 72px; height: 72px; display: flex; align-items: center; justify-content: center; }
+  #deckAvatarArt { position: relative; width: 104px; height: 104px; display: flex; align-items: center; justify-content: center; }
   #deckAvatarArt img { object-fit: contain; filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), 0.35)); }
   #deckAvatarArt .avatar-live svg { filter: drop-shadow(0 0 6px rgba(var(--accent-rgb), 0.35)); }
+  .deck-avatar-btn {
+    appearance: none; border: 0; background: transparent; padding: 0; margin: 0;
+    width: 104px; height: 104px; border-radius: 50%; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; position: relative;
+  }
+  .deck-avatar-btn::before {
+    content: ''; position: absolute; inset: 4px; border-radius: 50%;
+    border: 1px solid rgba(var(--accent-rgb), 0.18); opacity: 0.55;
+    animation: avatarPresence 3.2s ease-in-out infinite; pointer-events: none;
+  }
+  .deck-avatar-btn:hover::before { border-color: rgba(var(--accent-rgb), 0.42); opacity: 0.9; }
+  .deck-avatar-btn:active { transform: scale(0.96); }
+  #deckAvatarArt .skin-svg-bot { animation: avatarAlive 3.1s ease-in-out infinite; }
+  #deckAvatarArt .skin-antenna { transform-box: fill-box; transform-origin: center; animation: antennaBob 1.7s ease-in-out infinite; }
+  #deckAvatarArt .skin-visor-shine { animation: visorShimmer 2.8s ease-in-out infinite; }
+  #deckAvatarArt .skin-expression-extra { transform-box: fill-box; transform-origin: center; animation: expressionExtra 2.2s ease-in-out infinite; }
+  #deckAvatarArt .skin-svg-bot[data-expression="excited"], #deckAvatarArt .skin-svg-bot[data-expression="celebrating"] { animation: avatarExcited 0.82s ease-in-out infinite; }
+  #deckAvatarArt .skin-svg-bot[data-expression="sleepy"] { animation: avatarSleepy 4.4s ease-in-out infinite; }
+  #deckAvatarArt .skin-svg-bot[data-expression="angry"] { animation: avatarAlert 0.65s ease-in-out infinite; }
+  #deckAvatarArt .skin-svg-bot[data-expression="dizzy"] { animation: none; }
+  #deckAvatarArt .skin-svg-bot[data-expression="love"] { filter: drop-shadow(0 0 8px rgba(236,72,153,0.65)); }
+  #deckAvatarArt .skin-svg-bot[data-expression="sad"] { filter: saturate(0.78); }
+  #deckAvatarArt .skin-svg-bot[data-expression="cool"] { filter: drop-shadow(0 0 6px rgba(6,182,212,0.45)); }
+  @keyframes avatarPresence { 0%,100% { transform: scale(0.96); opacity: 0.35; } 50% { transform: scale(1.04); opacity: 0.75; } }
+  @keyframes avatarAlive { 0%,100% { transform: translateY(0) rotate(-0.6deg); } 50% { transform: translateY(-2.5px) rotate(0.6deg); } }
+  @keyframes antennaBob { 0%,100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-1.6px) scale(1.16); } }
+  @keyframes visorShimmer { 0%,100% { opacity: 0.12; transform: translateX(-2px); } 50% { opacity: 0.48; transform: translateX(2px); } }
+  @keyframes expressionExtra { 0%,100% { opacity: 0.65; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-1px); } }
+  @keyframes avatarExcited { 0%,100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-4px) rotate(2deg); } }
+  @keyframes avatarSleepy { 0%,100% { transform: translateY(1px) rotate(-1deg); } 50% { transform: translateY(3px) rotate(1deg); } }
+  @keyframes avatarAlert { 0%,100% { transform: translateX(0); } 50% { transform: translateX(1.5px); } }
+  body.reduce-motion .deck-avatar-btn::before, body.reduce-motion #deckAvatarArt .skin-svg-bot,
+  body.reduce-motion #deckAvatarArt .skin-antenna, body.reduce-motion #deckAvatarArt .skin-visor-shine,
+  body.reduce-motion #deckAvatarArt .skin-expression-extra { animation: none; }
+
   #deckAvatarName { font-size: 11px; font-weight: 800; color: #FFF; letter-spacing: 0.06em; text-align: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 92%; }
   #deckAvatarHint { font-size: 9.5px; color: var(--text-muted); text-align: center; }
   .deck-nav {
@@ -960,22 +993,6 @@
   <div id="islandShell" role="region" aria-label="Jarvis Dynamic Island">
     <!-- Top Compact Island Bar -->
     <div id="islandBar" title="Click to toggle Command Deck">
-      <div class="avatar-wrap" id="avatarOrbBtn" title="Poke Jarvis or click to cycle expression">
-        <div id="avatarArt" class="avatar-svg-host" aria-hidden="true">
-          <img id="avatarArtImg" class="avatar-img" src="avatar-classic.svg?v=3" data-skin="classic" alt="" />
-          <div id="avatarLive" class="avatar-live"><svg data-skin="classic" data-expression="neutral" xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" width="76" height="76" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
-      <defs><radialGradient id="g_static_compact" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="50%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#0F172A"/></radialGradient></defs>
-      <g class="avatar-body">
-        <circle cx="32" cy="35" r="20" fill="url(#g_static_compact)" stroke="#00F0FF" stroke-width="2.2"/>
-        <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="#00F0FF" stroke-width="1.6"/>
-        <g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="22.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="23.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="36.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="37.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><ellipse class="skin-blush" cx="20.2" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><ellipse class="skin-blush" cx="43.8" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><path class="skin-mouth" d="M29,40 Q32,42.5 35,40" fill="none" stroke="#00F0FF" stroke-width="1.8" stroke-linecap="round"/>
-        <circle cx="32" cy="12" r="2.5" fill="#00F0FF"/>
-      </g>
-    </svg></div>
-        </div>
-        <div class="expr-dot" id="exprBadgeDot">◉</div>
-      </div>
-
       <div class="island-center" id="islandExpandArea">
         <div class="mini-vinyl" id="miniVinyl"></div>
         <div class="island-flows" id="islandFlows">
@@ -1000,18 +1017,21 @@
     <!-- Expanded 5-Tab Command Deck -->
     <div id="deckDrawer">
       <div id="deckAvatarPanel" aria-label="Equipped Jarvis avatar">
-          <div id="deckAvatarArt" aria-hidden="true">
+          <button id="deckAvatarBtn" class="deck-avatar-btn" type="button" title="Poke Jarvis — five pokes make him dizzy">
+            <div id="deckAvatarArt" aria-hidden="true">
             <img id="deckAvatarImg" class="avatar-img" src="avatar-classic.svg?v=3" data-skin="classic" alt="" />
-            <div id="deckAvatarLive" class="avatar-live"><svg data-skin="classic" data-expression="neutral" xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" width="72" height="72" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
+            <div id="deckAvatarLive" class="avatar-live"><svg data-skin="classic" data-expression="neutral" xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" width="104" height="104" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
       <defs><radialGradient id="g_static_deck" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="50%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#0F172A"/></radialGradient></defs>
       <g class="avatar-body">
         <circle cx="32" cy="35" r="20" fill="url(#g_static_deck)" stroke="#00F0FF" stroke-width="2.2"/>
         <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="#00F0FF" stroke-width="1.6"/>
-        <g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="22.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="23.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="36.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="37.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><ellipse class="skin-blush" cx="20.2" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><ellipse class="skin-blush" cx="43.8" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><path class="skin-mouth" d="M29,40 Q32,42.5 35,40" fill="none" stroke="#00F0FF" stroke-width="1.8" stroke-linecap="round"/>
-        <circle cx="32" cy="12" r="2.5" fill="#00F0FF"/>
+        <path class="skin-visor-shine" d="M19,28 Q32,24 45,28" fill="none" stroke="#FFFFFF" stroke-width="1.1" stroke-linecap="round" opacity="0.28"/>
+        <g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="22.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="23.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="36.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="37.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><path class="skin-mouth" d="M29,40 Q32,42.5 35,40" fill="none" stroke="#00F0FF" stroke-width="1.8" stroke-linecap="round"/><ellipse class="skin-blush" cx="20.2" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><ellipse class="skin-blush" cx="43.8" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/>
+        <circle class="skin-antenna" cx="32" cy="12" r="2.5" fill="#00F0FF"/>
       </g>
     </svg></div>
-          </div>
+            </div>
+          </button>
         <div id="deckAvatarName">Sentinel Prime</div>
         <div id="deckAvatarHint">Equipped · Classic</div>
       </div>
@@ -1028,7 +1048,6 @@
           <button class="deck-tab" data-pane="music">Music &amp; Lyrics</button>
           <button class="deck-tab" data-pane="telegram">Telegram</button>
           <button class="deck-tab" data-pane="focus">Focus &amp; Audio</button>
-          <button class="deck-tab" data-pane="expressions">Expressions &amp; Deck</button>
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
           <button class="pill-btn" id="stopVoiceBtn" title="Stop Jarvis speech immediately" style="height:27px;font-size:11px;">Quiet</button>
@@ -1037,13 +1056,9 @@
         <div class="deck-quick-actions" id="deckQuickActions" aria-label="Island controls moved into the open HUD">
           <div class="badge-pill" id="tgBadgePill" title="Unmuted unread Telegram messages">Unread <span id="tgBadgeCount">0</span></div>
           <div class="badge-pill" id="focusBadgePill" title="Active Focus Shield timer">Focus <span id="focusBadgeTime">25:00</span></div>
-          <button class="pill-btn" id="pttBtn" title="Push-to-Talk (F9) — Click and speak directly to Jarvis">
-            <span id="pttIcon">●</span><span id="pttLabel">Speak</span>
+          <button class="pill-btn" id="smartTalkBtn" title="Talk to Jarvis (F8/F9) — starts or stops listening">
+            <span>◎</span><span id="smartTalkLabel">Talk</span>
           </button>
-          <button class="pill-btn" id="talkModeBtn" title="Toggle Hands-Free Continuous Talk Mode (F8)">
-            <span>◎</span><span id="talkModeLabel">Talk</span>
-          </button>
-          <button class="pill-btn icon-only" id="wakeBtn" title="Wake word / microphone diagnostics — click to fix voice">●</button>
           <button class="pill-btn icon-only" id="dndBtn" title="Toggle Do Not Disturb (Silence all notifications)">!</button>
           <button class="pill-btn icon-only" id="openStudioBtn" title="Open Master Control Center (Alt+J)">⊞</button>
           <button class="pill-btn icon-only" id="drawerToggleBtn" title="Collapse Command Deck">▴</button>
@@ -1063,12 +1078,7 @@
           <span class="chip" data-cmd="Wink at me">Wink</span>
         </div>
         <div class="chat-input-row">
-          <button class="pill-btn" id="deckMicBtn" title="Speak now (F9)">Voice</button>
-          <button class="pill-btn" id="voiceFixBtn" title="Check microphone, wake word and speech engines">Mic Check</button>
           <input class="hud-input" id="hudChatInput" type="text" placeholder="Talk or type anything to J.A.R.V.I.S. (e.g. 'Remind me in 10 minutes to stretch')..." />
-          <label style="display:flex;align-items:center;gap:4px;font-size:11px;color:var(--text-dim);cursor:pointer;" title="Speak replies out loud">
-            <input type="checkbox" id="hudAutoSpeakChk" /> Speak
-          </label>
           <button class="pill-btn" id="hudSendBtn" style="background:rgba(var(--accent-rgb),0.22);border-color:var(--accent);">Send ↵</button>
         </div>
       </div>
@@ -1201,24 +1211,6 @@
         </div>
       </div>
 
-      <!-- PANE 5: 16 EXPRESSIONS, QUICK NOTES & TELEMETRY -->
-      <div class="deck-pane" id="pane-expressions">
-        <div style="display:flex;align-items:center;justify-content:space-between;">
-          <span style="font-size:11.5px;font-weight:700;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.07em;">Jarvis Live Expressions (16 Modes)</span>
-          <span id="telemetryMiniBar" style="font-size:11px;color:var(--accent);font-family:monospace;">CPU --% • RAM --% • DISK --%</span>
-        </div>
-        <div class="expr-grid" id="hudExprGrid"></div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:2px;">
-          <div class="chat-input-row">
-            <input class="hud-input" id="quickNoteInp" type="text" placeholder="Quick note to scratchpad..." style="height:32px;" />
-            <button class="pill-btn" id="quickNoteBtn" style="height:32px;">Save</button>
-          </div>
-          <div class="chat-input-row">
-            <input class="hud-input" id="quickRemInp" type="text" placeholder="TIME Reminder (e.g. Stretch)..." style="height:32px;" />
-            <button class="pill-btn" id="quickRemBtn" style="height:32px;">+15m</button>
-          </div>
-        </div>
-      </div>
     </div>
   </div>
 
@@ -1286,6 +1278,19 @@
   let lookCurr = { x: 0, y: 0 };
   let pokeCount = 0;
   let dizzyUntil = 0;
+  let autoExpression = '';
+  let autoExpressionUntil = 0;
+  let lastActivityAt = Date.now();
+  function noteActivity(expr, ms) {
+    lastActivityAt = Date.now();
+    if (expr) setAutoExpression(expr, ms);
+  }
+  function setAutoExpression(expr, ms) {
+    if (!EXPRESSION_LIST.some(e => e.id === expr)) return;
+    autoExpression = expr;
+    autoExpressionUntil = Date.now() + (Number(ms) || 2200);
+    renderAvatar(false);
+  }
   let isExpanded = false;
   let activePane = 'comms';
 
@@ -1309,7 +1314,6 @@
     { id: 'islandClock', cls: 'fit-hide-clock' },
     { id: 'islandFlows', cls: 'fit-hide-flows' },
     { id: 'miniVinyl', cls: 'fit-hide-cover' },
-    { id: 'avatarOrbBtn', cls: 'fit-hide-avatar' }
   ];
   let islandFitFrame = 0;
   let lastIslandFitSig = '';
@@ -1331,7 +1335,7 @@
     onResult: (d, source) => {
       if (d && d.reply) setStatusToast(d.reply);
       if (d && d.heard) loadMainSessionHistory();
-      if (source) document.getElementById('wakeBtn').title = 'Voice capture: ' + source;
+      if (source) { const talk = document.getElementById('smartTalkBtn'); if (talk) talk.title = 'Talk to Jarvis — voice capture: ' + source; }
     },
     onHeard: (text) => setStatusToast(`Heard “${String(text).slice(0, 80)}” — say “Jarvis” or press Talk.`),
     isSpeaking: () => wsState.mode === 'speaking'
@@ -1528,7 +1532,7 @@
         setStatusToast(data.reply);
         loadMainSessionHistory();
       } else if (data && data.heard && data.ignoredWake) {
-        setStatusToast('Heard "' + data.text + '" (say "Jarvis" or press Speak / F8).');
+        setStatusToast('Heard "' + data.text + '" (say "Jarvis" or press Talk / F8).');
       } else if (forceExecute) {
         // Fallback: try Web Speech API or server listen_once if no STT engine transcribed
         setStatusToast('No speech detected — try speaking closer to the mic.');
@@ -1539,8 +1543,8 @@
   }
 
   async function togglePushToTalk() {
-    const pttBtn = document.getElementById('pttBtn');
-    const pttLabel = document.getElementById('pttLabel');
+    const smartTalkBtn = document.getElementById('smartTalkBtn');
+    const smartTalkLabel = document.getElementById('smartTalkLabel');
     if (pttRecording) {
       await finishPushToTalk();
       return;
@@ -1552,8 +1556,8 @@
     if (okMic) {
       pttChunks = [];
       pttRecording = true;
-      pttBtn.classList.add('ptt-active');
-      pttLabel.textContent = 'Done';
+      smartTalkBtn.classList.add('ptt-active');
+      smartTalkLabel.textContent = 'Done';
       islandShell.classList.add('listening-glow');
       setStatusToast('Listening... speak now, then click Done (or press F9).');
       return;
@@ -1566,13 +1570,13 @@
         webSpeechRec = new SR();
         webSpeechRec.lang = 'en-US';
         webSpeechRec.interimResults = false;
-        pttBtn.classList.add('ptt-active');
-        pttLabel.textContent = 'Listening';
+        smartTalkBtn.classList.add('ptt-active');
+        smartTalkLabel.textContent = 'Listening';
         setStatusToast('Listening via browser speech engine...');
         webSpeechRec.onresult = async (e) => {
           const transcript = e.results[0][0].transcript;
-          pttBtn.classList.remove('ptt-active');
-          pttLabel.textContent = 'Speak';
+          smartTalkBtn.classList.remove('ptt-active');
+          smartTalkLabel.textContent = 'Speak';
           if (transcript) {
             const r = await fetch(API + '/api/voice/transcribe_text', {
               method: 'POST',
@@ -1584,12 +1588,12 @@
           }
         };
         webSpeechRec.onerror = () => {
-          pttBtn.classList.remove('ptt-active');
-          pttLabel.textContent = 'Speak';
+          smartTalkBtn.classList.remove('ptt-active');
+          smartTalkLabel.textContent = 'Speak';
         };
         webSpeechRec.onend = () => {
-          pttBtn.classList.remove('ptt-active');
-          pttLabel.textContent = 'Speak';
+          smartTalkBtn.classList.remove('ptt-active');
+          smartTalkLabel.textContent = 'Speak';
         };
         webSpeechRec.start();
         return;
@@ -1597,8 +1601,8 @@
     }
 
     // Fallback 2: Server-side host microphone capture
-    pttBtn.classList.add('ptt-active');
-    pttLabel.textContent = '4.5s...';
+    smartTalkBtn.classList.add('ptt-active');
+    smartTalkLabel.textContent = '4.5s...';
     setStatusToast('Listening on host microphone (4.5s)...');
     try {
       const r = await fetch(API + '/api/voice/listen_once', {
@@ -1615,17 +1619,17 @@
     } catch {
       setStatusToast('Could not reach Jarvis voice core.');
     } finally {
-      pttBtn.classList.remove('ptt-active');
-      pttLabel.textContent = 'Speak';
+      smartTalkBtn.classList.remove('ptt-active');
+      smartTalkLabel.textContent = 'Speak';
     }
   }
 
   async function finishPushToTalk() {
-    const pttBtn = document.getElementById('pttBtn');
-    const pttLabel = document.getElementById('pttLabel');
+    const smartTalkBtn = document.getElementById('smartTalkBtn');
+    const smartTalkLabel = document.getElementById('smartTalkLabel');
     pttRecording = false;
-    pttBtn.classList.remove('ptt-active');
-    pttLabel.textContent = 'Speak';
+    smartTalkBtn.classList.remove('ptt-active');
+    smartTalkLabel.textContent = 'Speak';
     islandShell.classList.remove('listening-glow');
     updateMicEqualizer(0);
     if (!pttChunks.length) return;
@@ -1672,9 +1676,15 @@
     syncVoiceMode(true);
   }
 
+  async function toggleSmartTalk() {
+    noteActivity('listening', 1800);
+    if (pttRecording) { await finishPushToTalk(); return; }
+    await toggleHandsFreeMode();
+  }
+
   function syncTalkButtons() {
-    const btn = document.getElementById('talkModeBtn');
-    const lbl = document.getElementById('talkModeLabel');
+    const btn = document.getElementById('smartTalkBtn');
+    const lbl = document.getElementById('smartTalkLabel');
     btn.classList.toggle('talk-active', Boolean(wsState.conversationMode));
     lbl.textContent = wsState.conversationMode ? 'Live' : 'Talk';
     islandShell.classList.toggle('listening-glow', Boolean(wsState.conversationMode || pttRecording));
@@ -1687,12 +1697,6 @@
     if (!force && now - lastWakeSync < 4000) return;
     lastWakeSync = now;
     const st = voiceEngine.status();
-    const wakeBtn = document.getElementById('wakeBtn');
-    wakeBtn.classList.toggle('talk-active', Boolean(wsState.wakeEnabled || st.mode === 'wake'));
-    wakeBtn.textContent = wsState.wakeEnabled ? '●' : '×';
-    wakeBtn.title = wsState.wakeEnabled
-      ? 'Wake word enabled — click for microphone diagnostics'
-      : 'Wake word disabled — click to fix microphone & wake word';
     if (wsState.conversationMode) {
       if (st.mode === 'wake') voiceEngine.stop();
       return;
@@ -1750,23 +1754,33 @@
   }
 
   // ==================== 16-EXPRESSION SENTINEL AVATAR ENGINE ====================
-  const avatarArt = document.getElementById('avatarArt');
   const deckAvatarArt = document.getElementById('deckAvatarArt');
   const deckAvatarName = document.getElementById('deckAvatarName');
   let lastAvatarSig = '';
 
   function getActiveExpression() {
-    if (Date.now() < dizzyUntil) return 'dizzy';
-    if (pttRecording) return 'listening';
+    const now = Date.now();
+    if (now < dizzyUntil) return 'dizzy';
+    if (now < autoExpressionUntil && autoExpression) return autoExpression;
+    if (pttRecording || wsState.conversationMode || wsState.mode === 'listening') return 'listening';
     if (wsState.mode === 'speaking') return 'speaking';
     if (wsState.mode === 'thinking') return 'thinking';
-    if (wsState.mode === 'listening' && wsState.expression === 'neutral') return 'listening';
-    return wsState.expression || uiSettings.defaultExpression || 'neutral';
+    const bpm = Number(spData.bpm || 0);
+    if (spData.is_playing) {
+      if (spData.liked) return 'love';
+      if (bpm >= 140) return 'excited';
+      if (wsState.notificationsDnd) return 'cool';
+      return bpm > 100 ? 'happy' : 'focused';
+    }
+    if (wsState.notificationsDnd) return 'cool';
+    if (now - lastActivityAt > 90000) return 'sleepy';
+    const serverExpr = String(wsState.expression || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    if (serverExpr && serverExpr !== 'neutral' && EXPRESSION_LIST.some(e => e.id === serverExpr)) return serverExpr;
+    return 'neutral';
   }
 
   // STATIC_AVATAR inline SVG fallback is visible even if Shared or inline JS fails.
   // When Shared is available, upgrade the live layer to the exact gallery SVG.
-  const avatarLive = document.getElementById('avatarLive');
   const deckAvatarLive = document.getElementById('deckAvatarLive');
   function paintAvatarLive(host, live, skin, expr, svg) {
     if (!live) return;
@@ -1784,20 +1798,17 @@
     applyEyeOffset();
   }
   function renderAvatar(force) {
-    if (!avatarArt) return;
+    if (!deckAvatarArt) return;
     const skin = SHARED && SHARED.SKIN_BY_ID[uiSettings.avatarSkin] ? uiSettings.avatarSkin : 'classic';
     const expr = getActiveExpression();
     const exprMeta = EXPRESSION_LIST.find(e => e.id === expr);
     const sig = `${skin}|${expr}|${uiSettings.customAccentHex || ''}|${Boolean(uiSettings.reducedMotion)}`;
     if (!force && sig === lastAvatarSig) return;
     lastAvatarSig = sig;
-    const dot = document.getElementById('exprBadgeDot');
-    if (dot && exprMeta) dot.textContent = exprMeta.icon;
     if (deckAvatarName && SHARED) deckAvatarName.textContent = SHARED.SKIN_BY_ID[skin].name;
     if (!SHARED) return;
     const color = SHARED.skinColor(skin);
-    paintAvatarLive(avatarArt, avatarLive, skin, expr, SHARED.avatarSvg(skin, color, 76, { expr, uid: 'island' }));
-    paintAvatarLive(deckAvatarArt, deckAvatarLive, skin, expr, SHARED.avatarSvg(skin, color, 210, { expr, uid: 'deck' }));
+    paintAvatarLive(deckAvatarArt, deckAvatarLive, skin, expr, SHARED.avatarSvg(skin, color, 104, { expr, uid: 'deck' }));
   }
   renderAvatar(true);
   setInterval(() => renderAvatar(false), 500);
@@ -1810,20 +1821,21 @@
     const gy = Math.max(-1, Math.min(1, lookTarget.y || 0));
     const dx = gx * 1.35;
     const dy = gy * 1.05;
-    for (const host of [avatarArt, deckAvatarArt]) {
+    for (const host of [deckAvatarArt]) {
       if (!host) continue;
       host.style.setProperty('--eye-x', dx.toFixed(2) + 'px');
       host.style.setProperty('--eye-y', dy.toFixed(2) + 'px');
     }
   }
   function queueAvatarGaze(ev) {
+    lastActivityAt = Date.now();
     if (!uiSettings.eyeTracking || uiSettings.reducedMotion) return;
     pendingGaze = { x: Number(ev.clientX) || 0, y: Number(ev.clientY) || 0 };
     if (gazeFrame) return;
     gazeFrame = requestAnimationFrame(() => {
       gazeFrame = 0;
       if (!pendingGaze) return;
-      const rect = avatarArt.getBoundingClientRect();
+      const rect = deckAvatarArt.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
       lookTarget.x = Math.max(-1, Math.min(1, (pendingGaze.x - cx) / Math.max(180, window.innerWidth * 0.45)));
@@ -1834,33 +1846,10 @@
   window.addEventListener('mousemove', queueAvatarGaze, { passive: true });
   applyEyeOffset();
 
-  // ==================== EXPRESSION GRID & POKE ====================
-  function renderExpressionGrid() {
-    const grid = document.getElementById('hudExprGrid');
-    grid.innerHTML = EXPRESSION_LIST.map(e => `
-      <button class="expr-card ${wsState.expression === e.id ? 'active' : ''}" data-expr="${e.id}" title="${e.label}">
-        <span class="ei">${e.icon}</span>
-        <span>${e.label}</span>
-      </button>
-    `).join('');
-    grid.querySelectorAll('.expr-card').forEach(btn => {
-      btn.onclick = async () => {
-        const id = btn.dataset.expr;
-        wsState.expression = id;
-        renderExpressionGrid();
-        await fetch(API + '/api/expression', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ expression: id, durationSec: 45 })
-        }).catch(() => {});
-      };
-    });
-    renderAvatar(false);
-  }
-  renderExpressionGrid();
-
-  document.getElementById('avatarOrbBtn').onclick = (event) => {
+  // ==================== POKE & AUTOMATIC EXPRESSION ====================
+  document.getElementById('deckAvatarBtn').onclick = (event) => {
     if (event && event.stopPropagation) event.stopPropagation();
+    noteActivity();
     const threshold = Math.max(2, Math.min(12, Number(uiSettings.dizzyPokes) || 5));
     pokeCount++;
     setTimeout(() => { if (pokeCount > 0) pokeCount--; }, 1800);
@@ -1869,18 +1858,11 @@
       pokeCount = 0;
       renderAvatar(true);
       setStatusToast('Whoa, sir — gyroscopes spinning!');
-      setTimeout(() => renderAvatar(true), 4300);
+      setTimeout(() => { if (typeof document !== 'undefined' && document.getElementById) renderAvatar(true); }, 4300);
       return;
     }
-    const idx = EXPRESSION_LIST.findIndex(e => e.id === (wsState.expression || 'neutral'));
-    const next = EXPRESSION_LIST[(idx + 1) % EXPRESSION_LIST.length];
-    wsState.expression = next.id;
-    renderExpressionGrid();
-    fetch(API + '/api/expression', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ expression: next.id, durationSec: 30 })
-    }).catch(() => {});
+    const reactions = ['wink', 'surprised', 'happy', 'confused'];
+    setAutoExpression(reactions[Math.min(pokeCount - 1, reactions.length - 1)], 1500);
   };
 
   // ==================== EXPAND / TABS / CHAT ====================
@@ -1901,7 +1883,6 @@
     document.querySelectorAll('.deck-tab').forEach(b => b.classList.toggle('active', b.dataset.pane === pane));
     document.querySelectorAll('.deck-pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + pane));
     if (pane === 'telegram') renderHudTelegram();
-    if (pane === 'expressions') fetchTelemetryMini();
   }
 
   document.getElementById('islandBar').onclick = () => setExpanded(!isExpanded);
@@ -1932,7 +1913,7 @@
     renderedChatSig = sig;
     if (!items.length) {
       feed.innerHTML = `<div style="color:var(--text-muted);font-size:12px;margin:auto;text-align:center;">
-        Ready for voice or text commands, sir.<br/>Click <b>Speak</b> (or press <b>F9</b>) to talk directly to J.A.R.V.I.S.
+        Ready for voice or text commands, sir.<br/>Click <b>Talk</b> (or press <b>F8/F9</b>) to talk directly to J.A.R.V.I.S.
       </div>`;
       return;
     }
@@ -1983,12 +1964,13 @@
     const cmd = String(rawText !== undefined ? rawText : inp.value).trim();
     if (!cmd) return;
     if (rawText === undefined) inp.value = '';
-    const speak = document.getElementById('hudAutoSpeakChk').checked;
+    const speak = Boolean(uiSettings.autoSpeakChat);
 
     wsState.chatHistory = [...(wsState.chatHistory || []), { role: 'user', text: cmd }];
     renderedChatSig = '';
     renderChatFeed(wsState.chatHistory);
     setStatusToast('Thinking...');
+    setAutoExpression('thinking', 3000);
 
     try {
       const r = await fetch(API + '/api/chat_sync', {
@@ -2001,9 +1983,11 @@
         renderedChatSig = '';
         renderChatFeed(wsState.chatHistory);
         setStatusToast(r.reply);
+        setAutoExpression('celebrating', 2200);
       }
     } catch {
       setStatusToast('Core server reconnecting...');
+      setAutoExpression('sad', 2200);
     }
   }
 
@@ -2222,47 +2206,8 @@
     if (ambGain) ambGain.gain.value = Number(e.target.value) / 300;
   };
 
-  // ==================== QUICK NOTES, REMINDERS & TELEMETRY ====================
-  document.getElementById('quickNoteBtn').onclick = async () => {
-    const inp = document.getElementById('quickNoteInp');
-    const content = inp.value.trim();
-    if (!content) return;
-    inp.value = '';
-    await fetch(API + '/api/notes', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'add', content, tags: ['hud'] })
-    }).catch(() => {});
-    setStatusToast('Saved note: "' + content.slice(0, 48) + '"');
-  };
-
-  document.getElementById('quickRemBtn').onclick = async () => {
-    const inp = document.getElementById('quickRemInp');
-    const text = inp.value.trim();
-    if (!text) return;
-    inp.value = '';
-    await fetch(API + '/api/reminders', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'add', text, inMinutes: 15 })
-    }).catch(() => {});
-    setStatusToast('Reminder set (+15m): "' + text.slice(0, 48) + '"');
-  };
-
-  async function fetchTelemetryMini() {
-    try {
-      const d = await fetch(API + '/api/system/telemetry').then(x => x.json());
-      if (d && d.ok) {
-        document.getElementById('telemetryMiniBar').textContent =
-          `CPU ${d.cpuPct}% • RAM ${d.ram.pct}% • DISK ${d.disk.pct}%`;
-      }
-    } catch {}
-  }
-
   // ==================== BUTTONS & DND & NOTIFICATIONS ====================
-  document.getElementById('pttBtn').onclick = () => togglePushToTalk();
-  document.getElementById('deckMicBtn').onclick = () => togglePushToTalk();
-  document.getElementById('talkModeBtn').onclick = () => toggleHandsFreeMode();
-  document.getElementById('wakeBtn').onclick = () => runVoiceFix();
-  document.getElementById('voiceFixBtn').onclick = () => runVoiceFix();
+  document.getElementById('smartTalkBtn').onclick = () => toggleSmartTalk();
   document.getElementById('openStudioBtn').onclick = () => ipc.send('open-control-app');
   document.getElementById('openFullAppBtn').onclick = () => ipc.send('open-control-app');
   document.getElementById('stopVoiceBtn').onclick = () => fetch(API + '/api/stop_speaking', { method: 'POST' }).catch(() => {});
@@ -2653,7 +2598,14 @@
     syncLyricsToggle();
   }
   function updateSpotifyUi(sp) {
+    const prev = spData;
     spData = SHARED.normalizeSpotify(sp || {});
+    const trackKey = `${spData.title}__${spData.artist}`;
+    const prevKey = `${prev.title}__${prev.artist}`;
+    if (prev.is_playing !== spData.is_playing) setAutoExpression(spData.is_playing ? 'happy' : 'wink', 1800);
+    else if (prev.liked !== spData.liked) setAutoExpression(spData.liked ? 'love' : 'confused', 2400);
+    else if (prev.volume !== spData.volume) setAutoExpression('surprised', 1300);
+    else if (trackKey !== prevKey && spData.title) setAutoExpression('excited', 2200);
     const playing = Boolean(spData.is_playing && spData.title);
     const hasTrack = Boolean(spData.title);
     const vinyl = document.getElementById('miniVinyl');
@@ -2679,7 +2631,6 @@
     renderSpotifyLink(spData);
     updatePlayerControls();
 
-    const trackKey = `${spData.title}__${spData.artist}`;
     if (trackKey !== lastLyricsTrack) {
       lastLyricsTrack = trackKey;
       lastLyricsKey = '';
@@ -2763,8 +2714,7 @@
     let visible = 0;
     const fallback = {
       islandDate: 34, islandClock: 52, islandFlows: 68,
-      miniVinyl: numSetting('coverSize', 24, 84, 44),
-      avatarOrbBtn: numSetting('avatarSize', 36, 96, 60)
+      miniVinyl: numSetting('coverSize', 24, 84, 44)
     };
     for (const item of ISLAND_FIT_PRIORITY) {
       const el = document.getElementById(item.id);
@@ -2773,15 +2723,12 @@
         visible++;
       }
     }
-    const avatar = document.getElementById('avatarOrbBtn');
-    if (avatar && getComputedStyle(avatar).display !== 'none') {
-      // avatar is already counted above; keep this explicit for clarity.
-    }
     const gap = numSetting('islandGap', 2, 24, 10);
     const pad = numSetting('islandPadding', 2, 28, 10);
     return fixed + (gap * Math.max(1, visible + 1)) + (pad * 2) + 26;
   }
   function fitIslandToLine() {
+    if (typeof document === 'undefined' || !document.getElementById) return;
     const inner = document.getElementById('lyricOrTitleText');
     const line = document.getElementById('lyricOrTitle');
     if (!inner || !line || islandShell.classList.contains('expanded')) return;
@@ -2795,7 +2742,7 @@
     let needed = islandFixedWidth() + textW + lyricReserve;
     const hidden = [];
     islandShell.classList.remove('fit-compact');
-    // First remove low-priority ornaments while keeping the avatar and cover.
+    // First remove low-priority ornaments while keeping the cover and lyric.
     for (const item of ISLAND_FIT_PRIORITY.slice(0, 3)) {
       if (needed <= max) break;
       const el = document.getElementById(item.id);
@@ -2847,6 +2794,7 @@
     }
   }
   function scheduleIslandFit() {
+    if (typeof document === 'undefined' || !document.getElementById) return;
     if (islandFitFrame) return;
     islandFitFrame = requestAnimationFrame(() => {
       islandFitFrame = 0;
@@ -2884,7 +2832,6 @@
     r.style.setProperty('--island-blur', numSetting('islandBlur', 0, 48, 24) + 'px');
     r.style.setProperty('--island-gap', numSetting('islandGap', 2, 24, 10) + 'px');
     r.style.setProperty('--island-pad', numSetting('islandPadding', 2, 28, 10) + 'px');
-    islandShell.classList.toggle('hide-avatar', !boolSetting('showIslandAvatar', true));
     islandShell.classList.toggle('hide-cover', !boolSetting('showIslandCover', true));
     islandShell.classList.toggle('hide-flows', !boolSetting('showIslandFlows', true));
     islandShell.classList.toggle('hide-clock', !boolSetting('showIslandClock', true));
@@ -2902,7 +2849,6 @@
     });
     document.body.classList.toggle('high-contrast', Boolean(uiSettings.highContrast));
     document.body.classList.toggle('reduce-motion', Boolean(uiSettings.reducedMotion));
-    document.getElementById('hudAutoSpeakChk').checked = Boolean(uiSettings.autoSpeakChat);
     syncEmptyFillChips();
     syncDndButton();
     syncLyricsToggle();
@@ -2921,13 +2867,10 @@
     lookTarget.x = Number(d.lookX || 0);
     lookTarget.y = Number(d.lookY || 0);
   });
-  ipc.on('f8-pressed', () => toggleHandsFreeMode());
-  ipc.on('ptt-pressed', () => togglePushToTalk());
+  ipc.on('f8-pressed', () => toggleSmartTalk());
+  ipc.on('ptt-pressed', () => toggleSmartTalk());
   setTimeout(() => syncVoiceMode(true), 1600);
 
-  document.getElementById('hudAutoSpeakChk').onchange = (e) => {
-    ipc.invoke('save-ui-settings', { autoSpeakChat: e.target.checked }).catch(() => {});
-  };
 
   function connectWebSocket() {
     let ws;
@@ -2941,11 +2884,13 @@
     ws.onmessage = (ev) => {
       try {
         const d = JSON.parse(ev.data);
-        const prevExpr = wsState.expression;
         wsState = { ...wsState, ...d };
         if (d.telegramThreads) wsState.telegramThreads = d.telegramThreads;
 
         islandShell.classList.toggle('speaking-glow', wsState.mode === 'speaking');
+        if (d.notificationsDnd === true && wsState.mode !== 'speaking') setAutoExpression('cool', 1800);
+        if (d.mode === 'error') setAutoExpression('angry', 2200);
+        if (d.telegramThreads && d.telegramThreads.length !== (wsState.telegramThreads || []).length) setAutoExpression('surprised', 1800);
         syncTalkButtons();
         syncDndButton();
         renderAvatar(false);
@@ -2965,7 +2910,6 @@
           syncVoiceMode(false);
         }
 
-        if (wsState.expression !== prevExpr) renderExpressionGrid();
 
         if (Array.isArray(d.chatHistory) && isExpanded && activePane === 'comms') {
           renderChatFeed(d.chatHistory);

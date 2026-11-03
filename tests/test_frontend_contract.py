@@ -78,15 +78,16 @@ def test_exact_gallery_avatars_and_no_mouse_particles():
     index = read_hud("index.html")
     assert "particleCanvas" not in index
     assert "AMBIENT PARTICLE FIELD" not in index
-    assert "id=\"avatarArt\"" in index
+    assert 'id="avatarArt"' not in index
+    assert 'id="avatarOrbBtn"' not in index
+    assert 'id="deckAvatarBtn"' in index
     assert "id=\"deckAvatarPanel\"" in index
-    assert "grid-template-columns: 150px minmax(0, 1fr)" in index
+    assert "grid-template-columns: 170px minmax(0, 1fr)" in index
     assert "@keyframes avatarGrow" not in index
     for stripped in ("avatarStage", "companion-ribbon", "lyrics-visualizer", "hudAmbient", "avatarMoodBubble", "hudLifeCards"):
         assert stripped not in index
     assert "renderAvatar(true)" in index
-    assert "SHARED.avatarSvg(skin, color, 210" in index
-    assert 'id="avatarArtImg"' in index
+    assert "SHARED.avatarSvg(skin, color, 104" in index
     assert 'id="deckAvatarImg"' in index
     assert 'src="avatar-classic.svg?v=3"' in index
     assert "STATIC_AVATAR" in index
@@ -105,22 +106,22 @@ def test_compact_island_is_minimal_and_controls_move_to_deck():
     bar = index.split('<div id="islandBar"', 1)[1].split('<!-- Expanded 5-Tab Command Deck -->', 1)[0]
     assert "<button" not in bar
     for moved in (
-        "personaTag", "statusToast", "micEqBars", "pttBtn", "talkModeBtn",
-        "wakeBtn", "dndBtn", "openStudioBtn", "drawerToggleBtn",
-        "tgBadgePill", "focusBadgePill"
+        "personaTag", "statusToast", "micEqBars", "smartTalkBtn", "dndBtn",
+        "openStudioBtn", "drawerToggleBtn", "tgBadgePill", "focusBadgePill"
     ):
         assert f'id="{moved}"' not in bar
-    for kept in ("avatarArt", "miniVinyl", "islandFlows", "lyricOrTitleText", "islandClock", "islandDate"):
+    for kept in ("miniVinyl", "islandFlows", "lyricOrTitleText", "islandClock", "islandDate"):
         assert f'id="{kept}"' in bar
     assert "id=\"deckQuickActions\"" in index
     assert "island-actions" not in index
     assert "document.getElementById('islandBar').onclick" in index
     assert "document.getElementById('islandExpandArea').onclick" not in index
-    for moved in (
-        "pttBtn", "talkModeBtn", "wakeBtn", "dndBtn", "openStudioBtn",
-        "drawerToggleBtn", "tgBadgePill", "focusBadgePill"
-    ):
-        assert f'id="{moved}"' in index
+    assert 'id="smartTalkBtn"' in index
+    for removed in ("pttBtn", "talkModeBtn", "wakeBtn", "deckMicBtn", "voiceFixBtn", "hudAutoSpeakChk", "pane-expressions"):
+        assert f'id="{removed}"' not in index
+    assert 'data-pane="expressions"' not in index
+    for kept in ("dndBtn", "openStudioBtn", "drawerToggleBtn", "tgBadgePill", "focusBadgePill"):
+        assert f'id="{kept}"' in index
 
 
 def test_legacy_island_uses_shared_gallery_and_minimal_pill():

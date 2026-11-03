@@ -87,7 +87,7 @@
       tophat: `<rect x="13" y="14" width="38" height="4" rx="2" fill="#0F172A" stroke="#38BDF8" stroke-width="1.4"/><rect x="21" y="2" width="22" height="13" rx="2" fill="#0F172A" stroke="#38BDF8" stroke-width="1.4"/>`,
       santa: `<path d="M16,16 Q32,1 48,19 Z" fill="#DC2626"/><rect x="14" y="14" width="36" height="5" rx="2" fill="#FFFFFF"/><circle cx="49" cy="19" r="3.5" fill="#FFFFFF"/>`,
       chef: `<circle cx="25" cy="8" r="6" fill="#FFFFFF"/><circle cx="32" cy="6" r="7" fill="#FFFFFF"/><circle cx="39" cy="8" r="6" fill="#FFFFFF"/><rect x="20" y="11" width="24" height="6" rx="2" fill="#FFFFFF" stroke="#38BDF8" stroke-width="1.2"/>`,
-      classic: `<circle cx="32" cy="12" r="2.5" fill="${color}"/>`,
+      classic: `<circle class="skin-antenna" cx="32" cy="12" r="2.5" fill="${color}"/>`,
       nova: `<circle cx="32" cy="16" r="6" fill="#FACC15"/><circle cx="32" cy="16" r="10" fill="none" stroke="#7C3AED" stroke-width="2" stroke-dasharray="4 4"/>`,
       void: `<ellipse cx="32" cy="24" rx="14" ry="6" fill="#0F172A" stroke="#334155" stroke-width="2"/>`,
       chronos: `<path d="M22,20 Q32,10 42,20 Q32,30 22,20 Z" fill="none" stroke="#D97706" stroke-width="2"/><circle cx="32" cy="20" r="2" fill="#D97706"/>`,
@@ -105,26 +105,74 @@
     const s = Number(size || 68);
     const uid = String(o.uid || id).replace(/[^a-zA-Z0-9_-]/g, '_');
     const face = o.face !== false;
-    const dizzy = o.eyes === 'dizzy';
+    const expr = String(o.expr || o.expression || 'neutral').replace(/[^a-zA-Z0-9_-]/g, '');
+    const dizzy = expr === 'dizzy' || o.eyes === 'dizzy';
     const gazeStyle = ' style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"';
-    const eyeGroup = (x, isLeft) => {
-      const cx = x + 2.5;
+    const eyeGroup = (x) => {
       if (dizzy) {
+        const cx = x + 2.5;
         return `<g class="skin-eye"${gazeStyle}><path class="avatar-dizzy-eye" d="M${cx} 30.4 C${cx + 3.4} 30.4 ${cx + 3.4} 36.6 ${cx} 36.6 C${cx - 2.8} 36.6 ${cx - 2.8} 32.2 ${cx} 32.2 C${cx + 1.7} 32.2 ${cx + 1.7} 34.8 ${cx} 34.8" fill="none" stroke="${c}" stroke-width="1.35" stroke-linecap="round"/></g>`;
       }
       return `<g class="skin-eye"${gazeStyle}><rect class="skin-eye-shape" x="${x}" y="30" width="5" height="7" rx="2.5" fill="${c}"/><circle class="skin-eye-shine" cx="${x + 1.35}" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g>`;
     };
-    const leftEye = id === 'pirate' ? '' : eyeGroup(22.5, true);
-    const rightEye = eyeGroup(36.5, false);
-    const blush = `<ellipse class="skin-blush" cx="20.2" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><ellipse class="skin-blush" cx="43.8" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/>`;
-    const mouth = `<path class="skin-mouth" d="M29,40 Q32,42.5 35,40" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/>`;
+    const normalEyes = () => (id === 'pirate' ? '' : eyeGroup(22.5)) + eyeGroup(36.5);
+    const eyeArc = (x, up) => `<g class="skin-eye"${gazeStyle}><path class="skin-eye-shape" d="M${x} 34 Q${x + 2.5} ${up ? 29 : 38} ${x + 5} 34" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/></g>`;
+    const eyeLine = (x) => `<g class="skin-eye"${gazeStyle}><path class="skin-eye-shape" d="M${x} 33.5 L${x + 5} 33.5" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/></g>`;
+    const eyeDot = (x) => `<g class="skin-eye"${gazeStyle}><circle class="skin-eye-shape" cx="${x + 2.5}" cy="33.5" r="2.2" fill="${c}"/></g>`;
+    const heartEye = (x) => `<g class="skin-eye"${gazeStyle}><path class="skin-eye-shape" d="M${x + 2.5} 36 C${x - 2} 33 ${x} 29.5 ${x + 2.5} 31.5 C${x + 5} 29.5 ${x + 7} 33 ${x + 2.5} 36 Z" fill="#EC4899"/></g>`;
+    const starEye = (x) => `<g class="skin-eye"${gazeStyle}><path class="skin-eye-shape" d="M${x + 2.5} 29 l1 2.4 2.5 .2 -1.9 1.7 .6 2.5 -2.2 -1.3 -2.2 1.3 .6 -2.5 -1.9 -1.7 2.5 -.2 z" fill="#FACC15"/></g>`;
+    const smile = (wide) => `<path class="skin-mouth" d="M${wide ? 27 : 29},40 Q32,${wide ? 44 : 42.5} ${wide ? 37 : 35},40" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/>`;
+    const flatMouth = `<path class="skin-mouth" d="M29,41 L35,41" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/>`;
+    const frown = `<path class="skin-mouth" d="M29,42 Q32,39 35,42" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/>`;
+    const oMouth = `<ellipse class="skin-mouth" cx="32" cy="41" rx="2.4" ry="3" fill="none" stroke="${c}" stroke-width="1.7"/>`;
+    const wavyMouth = `<path class="skin-mouth" d="M28,41 Q30,39 32,41 T36,41" fill="none" stroke="${c}" stroke-width="1.7" stroke-linecap="round"/>`;
+    const extras = {
+      listening: `<path class="skin-expression-extra" d="M12,32 Q9,35 12,38 M52,32 Q55,35 52,38" fill="none" stroke="${c}" stroke-width="1.4" stroke-linecap="round"/>`,
+      speaking: `<path class="skin-expression-extra" d="M12,29 L8,27 M12,34 L7,34 M52,29 L56,27 M52,34 L57,34" fill="none" stroke="${c}" stroke-width="1.3" stroke-linecap="round"/>`,
+      thinking: `<g class="skin-expression-extra" fill="none" stroke="${c}" stroke-width="1.2"><circle cx="47" cy="17" r="2.4"/><circle cx="52" cy="12" r="1.5"/></g>`,
+      surprised: `<path class="skin-expression-extra" d="M32,17 L32,21" fill="none" stroke="${c}" stroke-width="1.4" stroke-linecap="round"/>`,
+      sleepy: `<text class="skin-expression-extra" x="48" y="18" font-size="8" font-family="monospace" fill="${c}">Z</text>`,
+      angry: `<path class="skin-expression-extra" d="M20,27 L27,29 M37,29 L44,27" fill="none" stroke="${c}" stroke-width="1.7" stroke-linecap="round"/>`,
+      confused: `<text class="skin-expression-extra" x="48" y="23" font-size="10" font-family="monospace" fill="${c}">?</text>`,
+      celebrating: `<g class="skin-expression-extra" fill="#FACC15"><circle cx="16" cy="20" r="1.4"/><circle cx="49" cy="18" r="1.4"/><path d="M13,40 l3,-2 M50,40 l3,-2" stroke="#34D399" stroke-width="1.4"/></g>`,
+      cool: `<path class="skin-expression-extra" d="M18,29 L46,29" fill="none" stroke="${c}" stroke-width="1.2" opacity="0.8"/>`,
+      love: `<path class="skin-expression-extra" d="M32,18 C29,15 27,18 32,21 C37,18 35,15 32,18 Z" fill="#EC4899"/>`,
+      excited: `<path class="skin-expression-extra" d="M10,24 L7,21 M54,24 L57,21 M12,44 L9,47 M52,44 L55,47" fill="none" stroke="#FACC15" stroke-width="1.5" stroke-linecap="round"/>`,
+      focused: `<circle class="skin-expression-extra" cx="32" cy="18" r="6" fill="none" stroke="${c}" stroke-width="1.2" opacity="0.7"/>`
+    };
+    const faces = {
+      neutral: normalEyes() + smile(false),
+      happy: eyeArc(22.5, true) + eyeArc(36.5, true) + smile(true),
+      excited: starEye(22.5) + starEye(36.5) + oMouth,
+      thinking: eyeGroup(22.5) + eyeLine(36.5) + wavyMouth,
+      listening: normalEyes() + smile(false),
+      speaking: normalEyes() + oMouth,
+      focused: eyeLine(22.5) + eyeLine(36.5) + flatMouth,
+      love: heartEye(22.5) + heartEye(36.5) + smile(true),
+      wink: eyeGroup(22.5) + eyeLine(36.5) + smile(false),
+      surprised: eyeDot(22.5) + eyeDot(36.5) + oMouth,
+      sleepy: eyeLine(22.5) + eyeLine(36.5) + flatMouth,
+      angry: eyeLine(22.5) + eyeLine(36.5) + frown,
+      sad: eyeArc(22.5, false) + eyeArc(36.5, false) + frown,
+      cool: `<g class="skin-eye"${gazeStyle}><rect class="skin-eye-shape" x="20" y="30" width="10" height="6" rx="2" fill="#02050E" stroke="${c}" stroke-width="1.3"/><rect class="skin-eye-shape" x="34" y="30" width="10" height="6" rx="2" fill="#02050E" stroke="${c}" stroke-width="1.3"/><path d="M30,32 L34,32" stroke="${c}" stroke-width="1.3"/></g>` + smile(false),
+      confused: eyeGroup(22.5) + eyeArc(36.5, true) + wavyMouth,
+      celebrating: eyeArc(22.5, true) + eyeArc(36.5, true) + smile(true),
+      dizzy: normalEyes().replace(/<rect class="skin-eye-shape"[^>]*\/><circle class="skin-eye-shine"[^>]*\/>/g, '') + flatMouth
+    };
+    let faceSvg = faces[expr] || faces.neutral;
+    if (dizzy) {
+      faceSvg = (id === 'pirate' ? '' : eyeGroup(22.5)) + eyeGroup(36.5) + frown;
+    }
+    const extra = extras[expr] || '';
     const dizzyStars = dizzy ? `<g class="avatar-dizzy-stars" fill="${c}" opacity="0.92"><path d="M19,20.5 l0.65,1.7 1.7,0.65 -1.7,0.65 -0.65,1.7 -0.65,-1.7 -1.7,-0.65 1.7,-0.65 z"/><path d="M45,20.5 l0.65,1.7 1.7,0.65 -1.7,0.65 -0.65,1.7 -0.65,-1.7 -1.7,-0.65 1.7,-0.65 z"/><circle cx="32" cy="17" r="0.8"/></g>` : '';
+    const blush = `<ellipse class="skin-blush" cx="20.2" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><ellipse class="skin-blush" cx="43.8" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/>`;
     return `<svg xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" width="${s}" height="${s}" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
       <defs><radialGradient id="g_${uid}" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="50%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#0F172A"/></radialGradient></defs>
       <g class="avatar-body">
         <circle cx="32" cy="35" r="20" fill="url(#g_${uid})" stroke="${c}" stroke-width="2.2"/>
         <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="${c}" stroke-width="1.6"/>
-        ${face ? leftEye : ''}${face ? rightEye : ''}${face ? blush : ''}${face ? mouth : ''}${dizzyStars}
+        <path class="skin-visor-shine" d="M19,28 Q32,24 45,28" fill="none" stroke="#FFFFFF" stroke-width="1.1" stroke-linecap="round" opacity="0.28"/>
+        ${face ? faceSvg : ''}${face ? extra : ''}${face ? blush : ''}${dizzyStars}
         ${headgearSvg(id, c)}
       </g>
     </svg>`;
@@ -140,7 +188,7 @@
     const sid = SKIN_BY_ID[skinId] ? skinId : 'classic';
     const expr = String(o.expr || 'neutral').replace(/[^a-zA-Z0-9_-]/g, '');
     const uid = String(o.uid || `avatar_${sid}`).replace(/[^a-zA-Z0-9_-]/g, '_');
-    const svg = skinSvg(sid, color, size, { uid, face: true, eyes: expr === 'dizzy' ? 'dizzy' : 'normal' });
+    const svg = skinSvg(sid, color, size, { uid, face: true, expr });
     return svg.replace('<svg ', `<svg data-skin="${sid}" data-expression="${expr}" `);
   }
 

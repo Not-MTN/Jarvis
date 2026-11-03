@@ -56,6 +56,9 @@ function testPureModules() {
   check(!exactAvatar.includes('avatar-head') && !exactAvatar.includes('skin-sparkles'), 'Shared avatar uses a single subtle body group without decorative sparkles');
   const dizzyAvatar = Shared.avatarSvg('classic', '#00F0FF', 76, { expr: 'dizzy', uid: 'dizzy-test' });
   check(dizzyAvatar.includes('avatar-dizzy-eye') && dizzyAvatar.includes('avatar-dizzy-stars'), 'Dizzy expression uses spiral eyes and tiny stars');
+  const allExprSvgs = Shared.EXPRESSIONS.map(e => Shared.avatarSvg('classic', '#00F0FF', 96, { expr: e.id, uid: 'all_' + e.id }));
+  check(new Set(allExprSvgs).size === Shared.EXPRESSIONS.length, 'All 17 expressions render visibly distinct SVG faces');
+  check(allExprSvgs.every(svg => svg.includes('class="skin-eye"') && svg.includes('class="skin-mouth"')), 'Every expression keeps addressable eyes and mouth');
   check(!dizzyAvatar.includes('class="skin-eye-shine"'), 'Dizzy expression replaces normal pupils instead of spinning the whole avatar');
   const canonicalRepeat = Shared.normalizeSpotify({ repeat: 'all', active: true, updatedAtMs: Date.now() });
   check(canonicalRepeat.repeat === 'context', 'normalizeSpotify canonicalizes repeat-all state');
@@ -459,34 +462,36 @@ async function testHud() {
 
   check(!$('particleCanvas'), 'Cursor-following particle canvas is removed from the HUD');
   check(!/particleCanvas|AMBIENT PARTICLE FIELD/.test(inlineScript), 'Cursor-following particle script is removed from the HUD');
-  check(Boolean($('avatarArt').querySelector('img')), 'Dynamic Island keeps a static classic avatar fallback');
-  includes($('avatarArtImg').getAttribute('src'), 'avatar-classic.svg', 'Static avatar fallback points at the local SVG');
-  check(Boolean($('avatarLive').querySelector('svg')), 'Dynamic Island upgrades the static fallback to an inline gallery SVG');
+  check(!$('avatarArt') && !$('avatarLive') && !$('avatarOrbBtn'), 'Collapsed Island has no duplicate or profile-picture avatar');
+  check(Boolean($('deckAvatarBtn')) && Boolean($('deckAvatarArt').querySelector('img')), 'Open HUD has exactly one interactive avatar');
+  includes($('deckAvatarImg').getAttribute('src'), 'avatar-classic.svg', 'Expanded avatar fallback points at the local SVG');
   check(Boolean($('deckAvatarLive').querySelector('svg')), 'Open HUD upgrades the static fallback to an inline gallery SVG');
-  check($('avatarLive').querySelector('svg').getAttribute('data-skin') === 'classic', 'HUD opens with Sentinel Prime as the default avatar');
-  check($('avatarLive').querySelector('svg').getAttribute('data-skin') === 'classic', 'HUD opens with Sentinel Prime as the default avatar');
-  check(Boolean($('avatarLive').querySelector('.skin-blush')) && Boolean($('avatarLive').querySelector('.skin-eye-shine')), 'Live HUD avatar keeps the cute face details');
+  check($('deckAvatarLive').querySelector('svg').getAttribute('data-skin') === 'classic', 'HUD opens with Sentinel Prime as the default avatar');
+  check(Boolean($('deckAvatarLive').querySelector('.skin-blush')) && Boolean($('deckAvatarLive').querySelector('.skin-eye')), 'Live HUD avatar keeps addressable face details');
   check(!$('hudAmbient') && !$('avatarMoodBubble') && !$('hudPulseLine'), 'Expanded HUD strips ambient effects, mood bubble and living cards');
   check(!$('avatarStage') && !document.querySelector('.avatar-head'), 'Expanded HUD removes the character stage and trackable head group');
   check(!document.querySelector('.companion-ribbon') && !document.querySelector('.lyrics-visualizer'), 'Expanded HUD removes companion ribbon and lyric waveform');
   check(!$('islandShell').dataset.pane && !document.querySelector('[data-scene]'), 'Expanded HUD has no scene labels or pane-tinted ambience');
-  check($('avatarLive').querySelector('.skin-eye-shine') && !$('avatarLive').querySelector('.skin-sparkles'), 'Minimal avatar retains eye highlights but drops sparkles');
+  check($('deckAvatarLive').querySelector('.skin-eye') && !$('deckAvatarLive').querySelector('.skin-sparkles'), 'Minimal avatar keeps expressive eyes but drops sparkles');
   includes(text('deckAvatarName'), 'Sentinel Prime', 'Open HUD names the equipped classic avatar');
 
   check(document.querySelectorAll('#islandBar button').length === 0, 'Compact Dynamic Island has no buttons');
-  for (const id of ['personaTag', 'statusToast', 'micEqBars', 'pttBtn', 'wakeBtn', 'drawerToggleBtn', 'tgBadgePill', 'focusBadgePill']) {
+  for (const id of ['personaTag', 'statusToast', 'micEqBars', 'smartTalkBtn', 'drawerToggleBtn', 'tgBadgePill', 'focusBadgePill']) {
     check(!$('islandBar').querySelector(`#${id}`), `Compact Dynamic Island omits ${id}`);
   }
-  for (const id of ['avatarArt', 'miniVinyl', 'islandFlows', 'lyricOrTitleText', 'islandClock', 'islandDate']) {
+  for (const id of ['miniVinyl', 'islandFlows', 'lyricOrTitleText', 'islandClock', 'islandDate']) {
     check(Boolean($('islandBar').querySelector(`#${id}`)), `Compact Dynamic Island keeps ${id}`);
   }
   check(Boolean($('deckQuickActions')), 'Open HUD has a dedicated row for the moved controls');
-  for (const id of ['tgBadgePill', 'focusBadgePill', 'pttBtn', 'talkModeBtn', 'wakeBtn', 'dndBtn', 'openStudioBtn', 'drawerToggleBtn']) {
+  check(!$('pttBtn') && !$('talkModeBtn') && !$('wakeBtn') && !$('deckMicBtn') && !$('voiceFixBtn'), 'Duplicate talk/mic buttons are removed');
+  check(!document.querySelector('[data-pane="expressions"]') && !$('pane-expressions'), 'HUD has no manual Expressions & Deck tab or pane');
+  check(!$('hudAutoSpeakChk'), 'Redundant Speak checkbox is removed from the chat row');
+  for (const id of ['tgBadgePill', 'focusBadgePill', 'smartTalkBtn', 'dndBtn', 'openStudioBtn', 'drawerToggleBtn']) {
     check(Boolean($('deckQuickActions').querySelector(`#${id}`)), `${id} moved into the open HUD`);
   }
-  $('avatarOrbBtn').click();
+  $('deckAvatarBtn').click();
   await sleep(10);
-  check(!$('islandShell').classList.contains('expanded'), 'Poking the avatar does not open the HUD');
+  check(!$('islandShell').classList.contains('expanded'), 'Poking the expanded avatar does not toggle the HUD');
   $('islandBar').click();
   await sleep(10);
   check($('islandShell').classList.contains('expanded'), 'Clicking the compact island opens the HUD');
@@ -498,11 +503,10 @@ async function testHud() {
   await sleep(20);
   check($('islandShell').classList.contains('expanded'), 'HUD can open its command deck');
   check(window.getComputedStyle($('deckDrawer')).display === 'grid', 'Open HUD uses the two-column avatar/deck layout');
-  includes(window.getComputedStyle($('deckDrawer')).gridTemplateColumns, '150px', 'Small equipped-avatar rail replaces the oversized left column');
-  check(Boolean($('deckAvatarArt').querySelector('img')), 'Large left-side avatar is present when the HUD opens');
+  includes(window.getComputedStyle($('deckDrawer')).gridTemplateColumns, '170px', 'Slightly larger single avatar rail replaces the duplicate layout');
+  check(Boolean($('deckAvatarArt').querySelector('img')) && window.getComputedStyle($('deckAvatarArt')).width === '104px', 'One slightly bigger 104px avatar is present when the HUD opens');
   window.dispatchIpc('ui-settings-update', { avatarSkin: 'stark_mk85' });
   await sleep(20);
-  check($('avatarLive').querySelector('svg').getAttribute('data-skin') === 'stark_mk85', 'Equipped gallery skin updates the Dynamic Island');
   check($('deckAvatarLive').querySelector('svg').getAttribute('data-skin') === 'stark_mk85', 'Equipped gallery skin updates the large HUD avatar');
   window.dispatchIpc('ui-settings-update', { avatarSkin: 'classic' });
   await sleep(20);
@@ -642,6 +646,7 @@ async function testHud() {
   // A narrow viewport must hide low-priority island ornaments instead of overflowing.
   if ($('islandShell').classList.contains('expanded')) $('islandBar').click();
   await sleep(20);
+  window.dispatchIpc('ui-settings-update', { islandStableWidth: false });
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 420 });
   window.dispatchEvent(new window.Event('resize'));
   await sleep(80);
@@ -649,10 +654,11 @@ async function testHud() {
   check(fitW <= 420 - 16, 'Compact island width stays inside a narrow viewport (' + fitW + 'px)');
   check($('islandShell').classList.contains('fit-hide-date'), 'Narrow island hides the date before higher-priority content');
   check($('islandShell').classList.contains('fit-hide-clock'), 'Narrow island hides the clock before higher-priority content');
-  check($('islandShell').classList.contains('fit-hide-flows'), 'Narrow island hides flow bars before cover and avatar');
-  check($('islandShell').classList.contains('fit-compact'), 'Narrow island shrinks the avatar and cover before hiding them');
-  check(!$('islandShell').classList.contains('fit-hide-cover') && !$('islandShell').classList.contains('fit-hide-avatar'), 'Narrow island keeps the avatar and cover visible');
+  check($('islandShell').classList.contains('fit-hide-flows'), 'Narrow island hides flow bars before cover');
+  check($('islandShell').classList.contains('fit-compact'), 'Narrow island shrinks the cover before hiding it');
+  check(!$('islandShell').classList.contains('fit-hide-cover') && !$('avatarOrbBtn'), 'Narrow island keeps cover visible and has no compact avatar to hide');
   check(window.getComputedStyle($('lyricOrTitle')).textOverflow === 'ellipsis', 'Long island text clamps instead of escaping');
+  window.dispatchIpc('ui-settings-update', { islandStableWidth: true });
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
   window.dispatchEvent(new window.Event('resize'));
   await sleep(80);
@@ -694,35 +700,34 @@ async function testHud() {
   const gazeEvent = new window.MouseEvent('mousemove', { clientX: 900, clientY: 500 });
   window.dispatchEvent(gazeEvent);
   await sleep(20);
-  check(Boolean($('avatarArt').style.getPropertyValue('--eye-x')), 'Mouse movement updates the avatar gaze CSS variable');
+  check(Boolean($('deckAvatarArt').style.getPropertyValue('--eye-x')), 'Mouse movement updates the single avatar gaze CSS variable');
   check(Boolean($('deckAvatarArt').style.getPropertyValue('--eye-y')), 'Mouse-following eyes apply to the expanded HUD avatar too');
-  const eyeX = Math.abs(parseFloat($('avatarArt').style.getPropertyValue('--eye-x')) || 0);
+  const eyeX = Math.abs(parseFloat($('deckAvatarArt').style.getPropertyValue('--eye-x')) || 0);
   check(eyeX > 0 && eyeX <= 1.36, 'Mouse movement uses a small, gentle eye offset');
-  check(!$('avatarArt').style.getPropertyValue('--head-x') && !$('avatarArt').style.getPropertyValue('--head-rot'), 'Mouse movement does not translate or tilt the head');
-  check(!$('avatarLive').querySelector('svg').classList.contains('is-dancing'), 'Playing music does not start an exaggerated avatar dance');
+  check(!$('deckAvatarArt').style.getPropertyValue('--head-x') && !$('deckAvatarArt').style.getPropertyValue('--head-rot'), 'Mouse movement does not translate or tilt the head');
+  check(!$('deckAvatarLive').querySelector('svg').classList.contains('is-dancing'), 'Playing music does not start an exaggerated avatar dance');
   check(!document.querySelector('.avatar-stage'), 'Playing music does not light up a character stage');
 
-  $('avatarOrbBtn').click();
-  $('avatarOrbBtn').click();
+  for (let i = 0; i < 5; i++) $('deckAvatarBtn').click();
   await sleep(20);
-  check($('avatarLive').querySelector('svg').getAttribute('data-expression') === 'dizzy', 'Repeated pokes make the avatar dizzy');
-  check(Boolean($('avatarLive').querySelector('.avatar-dizzy-eye')), 'Dizzy state draws spiral eyes');
-  check(Boolean($('avatarLive').querySelector('.avatar-dizzy-stars')), 'Dizzy state adds tiny stars near the eyes');
+  check($('deckAvatarLive').querySelector('svg').getAttribute('data-expression') === 'dizzy', 'Five pokes make the single avatar dizzy');
+  check(Boolean($('deckAvatarLive').querySelector('.avatar-dizzy-eye')), 'Dizzy state draws spiral eyes');
+  check(Boolean($('deckAvatarLive').querySelector('.avatar-dizzy-stars')), 'Dizzy state adds tiny stars near the eyes');
   check(!document.documentElement.innerHTML.includes('@keyframes avatarDizzy'), 'Dizzy state no longer spins the whole avatar');
   check(!document.documentElement.innerHTML.includes('@keyframes avatarDance'), 'Eyes-only dizzy keeps the avatar body still and removes dance animation');
 
-  $('wakeBtn').click();
-  await sleep(80);
-  check(state.voiceStarts.includes('wake'), 'Wake button starts continuous listening');
-  includes($('hudChatFeed').textContent, 'VOICE DIAGNOSTICS', 'Wake button prints an actionable voice diagnostic report');
-  check(state.fetches.some((f) => f.url.includes('/api/options') && f.body && f.body.wake_enabled === true), 'Mic Check re-enables the wake word in core options');
-  check(state.fetches.some((f) => f.url.includes('/api/voice/diagnose')), 'Mic Check queries voice diagnostics');
-  check(state.permissionRequests > 0, 'Mic Check requests browser microphone permission');
-
-  $('talkModeBtn').click();
+  $('smartTalkBtn').click();
   await sleep(60);
-  check(state.voiceStarts.includes('handsfree'), 'Talk button starts hands-free conversation');
-  check(state.fetches.some((f) => f.url.includes('/api/conversation_mode')), 'Talk button syncs conversation mode with the core');
+  check(state.voiceStarts.includes('handsfree'), 'One smart Talk button starts hands-free conversation');
+  check(state.fetches.some((f) => f.url.includes('/api/conversation_mode')), 'Smart Talk button syncs conversation mode with the core');
+
+  await sleep(4300);
+  window.dispatchIpc('spotify-tick', { connected: true, is_playing: true, active: true, playing: true, title: 'Celebration', artist: 'Test', liked: true, bpm: 150, volume: 60, duration: 180, position: 10, updatedAtMs: Date.now(), source: 'test' });
+  await sleep(20);
+  check($('deckAvatarLive').querySelector('svg').getAttribute('data-expression') === 'love', 'Liking a track automatically selects the love expression');
+  window.dispatchIpc('ui-settings-update', { reducedMotion: false, dizzyPokes: 5 });
+  await sleep(20);
+  check($('deckAvatarLive').querySelector('svg').getAttribute('data-expression') !== 'neutral', 'Automatic expression engine reacts to app state without manual selection');
 
   await clickAllButtons(window, document, state, 'HUD');
   } finally {

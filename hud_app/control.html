@@ -291,6 +291,20 @@
   .skin-svg-bot[data-expression="love"] { filter: drop-shadow(0 0 8px rgba(236,72,153,0.85)); }
   .skin-svg-bot[data-expression="angry"] { filter: drop-shadow(0 0 8px rgba(239,68,68,0.85)); }
   .avatar-body { transform-box: view-box; transform-origin: 32px 35px; animation: avatarBreathe 4.2s ease-in-out infinite; }
+  .avatar-svg-host .skin-svg-bot, #exprPreview .skin-svg-bot { animation: ccAvatarAlive 3.4s ease-in-out infinite; }
+  .skin-antenna { transform-box: fill-box; transform-origin: center; animation: ccAntennaBob 1.9s ease-in-out infinite; }
+  .skin-visor-shine { animation: ccVisorShimmer 3s ease-in-out infinite; }
+  .skin-expression-extra { transform-box: fill-box; transform-origin: center; animation: ccExpressionExtra 2.4s ease-in-out infinite; }
+  .skin-svg-bot[data-expression="excited"], .skin-svg-bot[data-expression="celebrating"] { animation: ccAvatarExcited 0.9s ease-in-out infinite; }
+  .skin-svg-bot[data-expression="sleepy"] { animation: ccAvatarSleepy 4.6s ease-in-out infinite; }
+  .skin-svg-bot[data-expression="angry"] { animation: ccAvatarAlert 0.7s ease-in-out infinite; }
+  @keyframes ccAvatarAlive { 0%,100% { transform: translateY(0) rotate(-0.5deg); } 50% { transform: translateY(-1.5px) rotate(0.5deg); } }
+  @keyframes ccAntennaBob { 0%,100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-1px) scale(1.12); } }
+  @keyframes ccVisorShimmer { 0%,100% { opacity: 0.12; } 50% { opacity: 0.42; } }
+  @keyframes ccExpressionExtra { 0%,100% { opacity: 0.65; } 50% { opacity: 1; } }
+  @keyframes ccAvatarExcited { 0%,100% { transform: translateY(0) rotate(-1.5deg); } 50% { transform: translateY(-3px) rotate(1.5deg); } }
+  @keyframes ccAvatarSleepy { 0%,100% { transform: translateY(1px); } 50% { transform: translateY(2px); } }
+  @keyframes ccAvatarAlert { 0%,100% { transform: translateX(0); } 50% { transform: translateX(1px); } }
   .skin-eye-shape, .skin-eye-shine { transform-box: fill-box; transform-origin: center; animation: avatarBlink 5.2s ease-in-out infinite; }
   .skin-blush { animation: blushPulse 3.4s ease-in-out infinite; }
   .skin-sparkles { animation: sparkleTwinkle 2.8s ease-in-out infinite; }
@@ -304,7 +318,8 @@
   @keyframes dizzyStars { 0%,100% { transform: translateY(0) rotate(-6deg); opacity: 0.55; } 50% { transform: translateY(-2px) rotate(6deg); opacity: 1; } }
   .reduce-motion .avatar-body, .reduce-motion .skin-eye-shape, .reduce-motion .skin-eye-shine,
   .reduce-motion .skin-blush, .reduce-motion .skin-sparkles, .reduce-motion .avatar-dizzy-eye,
-  .reduce-motion .avatar-dizzy-stars, .reduce-motion .skin-svg-bot { animation: none; transition: none; }
+  .reduce-motion .avatar-dizzy-stars, .reduce-motion .skin-svg-bot, .reduce-motion .skin-antenna,
+  .reduce-motion .skin-visor-shine, .reduce-motion .skin-expression-extra { animation: none; transition: none; }
   @keyframes avatarListen { 0%,100% { transform: scale(1); } 50% { transform: scale(1.055); filter: drop-shadow(0 0 9px rgba(var(--accent-rgb),0.7)); } }
   @keyframes avatarSpeak { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
 
