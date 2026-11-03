@@ -160,6 +160,11 @@ class PreviewHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(HUD), **kwargs)
 
+    def end_headers(self):
+        # Static avatar/cache-busting assets should never be served stale in preview.
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
     def do_GET(self):
         clean = self.path.split("?", 1)[0]
         if clean in ("/", "/index.html", "/control.html"):

@@ -84,6 +84,12 @@ def test_exact_gallery_avatars_and_no_mouse_particles():
     assert "@keyframes avatarGrow" in index
     assert "renderAvatar(true)" in index
     assert "SHARED.avatarSvg(skin, color, 210" in index
+    assert 'id="avatarArtImg"' in index
+    assert 'id="deckAvatarImg"' in index
+    assert 'src="avatar-classic.svg?v=3"' in index
+    assert "STATIC_AVATAR" in index
+    assert 'xmlns="http://www.w3.org/2000/svg"' in index
+    assert os.path.isfile(os.path.join(HUD, "avatar-classic.svg"))
     preview = read_root("tools/preview_hud.py")
     assert "STORAGE_KEY" in preview
     assert "applySettingsPatch" in preview

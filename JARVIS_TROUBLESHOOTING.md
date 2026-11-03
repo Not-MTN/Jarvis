@@ -98,6 +98,16 @@ The old path had several independent blockers:
   76 px height, 56 px glowing avatar, 44 px cover disk, larger flow bars, and
   15 px lyric text. The Electron HUD remains transparent; only the offline
   preview gets a dark desktop backdrop so the HUD is visually readable.
+- After the proxied preview still showed only a cyan ring, the visible avatar
+  was made independent of inline JS: both the compact orb and the large HUD
+  avatar now start with a cache-busted static `<img src="avatar-classic.svg?v=3">`.
+  `renderAvatar()` upgrades those images to the exact Shared gallery SVG as a
+  data URI, adding the missing SVG namespace and falling back to the static
+  file if the data URI fails. `tools/preview_hud.py` now sends `no-store` for
+  static assets. This still needs your confirmation in the proxied preview.
+- Replaced missing-glyph emoji/media symbols across the HUD and Control Center
+  with renderable text/symbols and cleaned redundant icon labels, so both
+  rendered pages no longer show empty boxes in the local browser capture.
 
 **Avatar caveat:** the local Git history is a single shallow commit, so the
 exact prior avatar cannot be recovered from history. You rejected the earlier
@@ -112,10 +122,11 @@ Electron HUD or offline preview.
 
 - `259 passed` Python tests (`pytest -q`), including new Spotify/voice/API,
   portable-diagnostics, and launcher tests.
-- `177 checks passed` in `npm run test:frontend`: real jsdom execution of both
+- `179 checks passed` in `npm run test:frontend`: real jsdom execution of both
   live renderer scripts, **62 HUD + 153 Control Center static buttons clicked
-  with zero runtime errors**, exact gallery-SVG avatars, 24-skin gallery order,
-  `classic` default, large expanded-HUD avatar, particle removal, minimal
+  with zero runtime errors**, static avatar fallback, exact gallery-SVG
+  avatars, 24-skin gallery order, `classic` default, large expanded-HUD
+  avatar, particle removal, minimal
   compact island with all controls moved into the deck, lyrics/cover/link
   rendering, filler choices, voice diagnostics, skin equip/restore, settings
   sync, CSS containment, IPC whitelists, and all static UI `/api` paths
@@ -130,9 +141,11 @@ Electron HUD or offline preview.
   it is for visual review only.
 - Real headless-browser screenshots at 1440×900 were captured and inspected
   before/after the layout correction. The final collapsed pill measured
-  566×78 px with a 56×56 px visible avatar and zero compact-island buttons;
+  563×78 px with a 56×56 px visible avatar and zero compact-island buttons;
   the final expanded HUD showed the 210 px Sentinel Prime avatar in its left
-  column. Browser console/page errors: none.
+  column. Both avatar `<img>` elements loaded with `naturalWidth` 76/210 and
+  no console/page errors. HUD and Control Center screenshots were also checked
+  for missing-glyph boxes after the icon cleanup.
 
 ## 4. What this sandbox cannot prove
 

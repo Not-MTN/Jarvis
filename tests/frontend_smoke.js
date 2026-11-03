@@ -438,9 +438,11 @@ async function testHud() {
 
   check(!$('particleCanvas'), 'Cursor-following particle canvas is removed from the HUD');
   check(!/particleCanvas|AMBIENT PARTICLE FIELD/.test(inlineScript), 'Cursor-following particle script is removed from the HUD');
-  check(Boolean($('avatarArt').querySelector('svg')), 'Dynamic Island renders the exact gallery avatar SVG');
-  check(Boolean($('deckAvatarArt').querySelector('svg')), 'Open HUD left panel renders the exact gallery avatar SVG');
-  check($('avatarArt').querySelector('svg').getAttribute('data-skin') === 'classic', 'HUD opens with Sentinel Prime as the default avatar');
+  check(Boolean($('avatarArt').querySelector('img')), 'Dynamic Island renders the exact gallery avatar image');
+  check($('avatarArtImg').getAttribute('src').startsWith('data:image/svg+xml'), 'Dynamic Island upgrades the static avatar to the exact gallery SVG');
+  check($('deckAvatarImg').getAttribute('src').startsWith('data:image/svg+xml'), 'Open HUD upgrades the static avatar to the exact gallery SVG');
+  check(Boolean($('deckAvatarArt').querySelector('img')), 'Open HUD left panel renders the exact gallery avatar image');
+  check($('avatarArtImg').dataset.skin === 'classic', 'HUD opens with Sentinel Prime as the default avatar');
   includes(text('deckAvatarName'), 'Sentinel Prime', 'Open HUD names the equipped classic avatar');
 
   check(document.querySelectorAll('#islandBar button').length === 0, 'Compact Dynamic Island has no buttons');
@@ -469,11 +471,11 @@ async function testHud() {
   check($('islandShell').classList.contains('expanded'), 'HUD can open its command deck');
   check(window.getComputedStyle($('deckDrawer')).display === 'grid', 'Open HUD uses the two-column avatar/deck layout');
   includes(window.getComputedStyle($('deckDrawer')).gridTemplateColumns, '240px', 'Large avatar covers a dedicated left column');
-  check(Boolean($('deckAvatarArt').querySelector('svg')), 'Large left-side avatar is present when the HUD opens');
+  check(Boolean($('deckAvatarArt').querySelector('img')), 'Large left-side avatar is present when the HUD opens');
   window.dispatchIpc('ui-settings-update', { avatarSkin: 'stark_mk85' });
   await sleep(20);
-  check($('avatarArt').querySelector('svg').getAttribute('data-skin') === 'stark_mk85', 'Equipped gallery skin updates the Dynamic Island');
-  check($('deckAvatarArt').querySelector('svg').getAttribute('data-skin') === 'stark_mk85', 'Equipped gallery skin updates the large HUD avatar');
+  check($('avatarArtImg').dataset.skin === 'stark_mk85', 'Equipped gallery skin updates the Dynamic Island');
+  check($('deckAvatarImg').dataset.skin === 'stark_mk85', 'Equipped gallery skin updates the large HUD avatar');
   window.dispatchIpc('ui-settings-update', { avatarSkin: 'classic' });
   await sleep(20);
 

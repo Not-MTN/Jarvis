@@ -168,7 +168,7 @@
     width: 56px; height: 56px; border-radius: 50%; overflow: hidden;
     display: flex; align-items: center; justify-content: center;
   }
-  .avatar-svg-host svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 0 7px rgba(var(--accent-rgb), 0.9)); }
+  .avatar-svg-host img { width: 100%; height: 100%; display: block; object-fit: contain; filter: drop-shadow(0 0 7px rgba(var(--accent-rgb), 0.9)); }
   .skin-svg-bot[data-expression="listening"] { animation: avatarListen 1.25s ease-in-out infinite; }
   .skin-svg-bot[data-expression="speaking"] { animation: avatarSpeak 0.62s ease-in-out infinite; }
   .skin-svg-bot[data-expression="dizzy"] { animation: avatarDizzy 1.4s linear infinite; }
@@ -479,7 +479,7 @@
   #islandShell.expanded #deckAvatarPanel { animation: avatarGrow 0.34s cubic-bezier(0.16, 1, 0.3, 1); }
   @keyframes avatarGrow { from { transform: scale(0.72); opacity: 0; } to { transform: scale(1); opacity: 1; } }
   #deckAvatarArt { width: min(210px, 92%); height: min(210px, 82%); display: flex; align-items: center; justify-content: center; }
-  #deckAvatarArt svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 0 16px rgba(var(--accent-rgb), 0.45)); }
+  #deckAvatarArt img { width: 100%; height: 100%; display: block; object-fit: contain; filter: drop-shadow(0 0 16px rgba(var(--accent-rgb), 0.45)); }
   #deckAvatarName { font-size: 11px; font-weight: 800; color: #FFF; letter-spacing: 0.06em; text-align: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 92%; }
   #deckAvatarHint { font-size: 9.5px; color: var(--text-muted); text-align: center; }
 
@@ -853,7 +853,9 @@
     <!-- Top Compact Island Bar -->
     <div id="islandBar" title="Click to toggle Command Deck">
       <div class="avatar-wrap" id="avatarOrbBtn" title="Poke Jarvis or click to cycle expression">
-        <div id="avatarArt" class="avatar-svg-host" aria-hidden="true"></div>
+        <div id="avatarArt" class="avatar-svg-host" aria-hidden="true">
+          <img id="avatarArtImg" class="avatar-img" src="avatar-classic.svg?v=3" data-skin="classic" alt="" />
+        </div>
         <div class="expr-dot" id="exprBadgeDot">◉</div>
       </div>
 
@@ -881,7 +883,9 @@
     <!-- Expanded 5-Tab Command Deck -->
     <div id="deckDrawer">
       <div id="deckAvatarPanel" aria-label="Equipped Jarvis avatar">
-        <div id="deckAvatarArt" aria-hidden="true"></div>
+          <div id="deckAvatarArt" aria-hidden="true">
+            <img id="deckAvatarImg" class="avatar-img" src="avatar-classic.svg?v=3" data-skin="classic" alt="" />
+          </div>
         <div id="deckAvatarName">Sentinel Prime</div>
         <div id="deckAvatarHint">Equipped avatar · Settings → Skins &amp; HUD Studio</div>
       </div>
@@ -894,27 +898,27 @@
           </div>
         </div>
         <div class="deck-tabs" role="tablist">
-          <button class="deck-tab active" data-pane="comms">💬 Comms &amp; Voice</button>
-          <button class="deck-tab" data-pane="music">🎵 Music &amp; Lyrics</button>
-          <button class="deck-tab" data-pane="telegram">✈️ Telegram</button>
-          <button class="deck-tab" data-pane="focus">🛡️ Focus &amp; Audio</button>
-          <button class="deck-tab" data-pane="expressions">🎭 Expressions &amp; Deck</button>
+          <button class="deck-tab active" data-pane="comms">Comms &amp; Voice</button>
+          <button class="deck-tab" data-pane="music">Music &amp; Lyrics</button>
+          <button class="deck-tab" data-pane="telegram">Telegram</button>
+          <button class="deck-tab" data-pane="focus">Focus &amp; Audio</button>
+          <button class="deck-tab" data-pane="expressions">Expressions &amp; Deck</button>
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
-          <button class="pill-btn" id="stopVoiceBtn" title="Stop Jarvis speech immediately" style="height:27px;font-size:11px;">⏹ Quiet</button>
-          <button class="pill-btn" id="openFullAppBtn" style="height:27px;font-size:11px;">⚡ Full Control Center</button>
+          <button class="pill-btn" id="stopVoiceBtn" title="Stop Jarvis speech immediately" style="height:27px;font-size:11px;">Quiet</button>
+          <button class="pill-btn" id="openFullAppBtn" style="height:27px;font-size:11px;">Full Control Center</button>
         </div>
         <div class="deck-quick-actions" id="deckQuickActions" aria-label="Island controls moved into the open HUD">
-          <div class="badge-pill" id="tgBadgePill" title="Unmuted unread Telegram messages">💬 <span id="tgBadgeCount">0</span></div>
-          <div class="badge-pill" id="focusBadgePill" title="Active Focus Shield timer">🛡️ <span id="focusBadgeTime">25:00</span></div>
+          <div class="badge-pill" id="tgBadgePill" title="Unmuted unread Telegram messages">Unread <span id="tgBadgeCount">0</span></div>
+          <div class="badge-pill" id="focusBadgePill" title="Active Focus Shield timer">Focus <span id="focusBadgeTime">25:00</span></div>
           <button class="pill-btn" id="pttBtn" title="Push-to-Talk (F9) — Click and speak directly to Jarvis">
-            <span id="pttIcon">🎤</span><span id="pttLabel">Speak</span>
+            <span id="pttIcon">●</span><span id="pttLabel">Speak</span>
           </button>
           <button class="pill-btn" id="talkModeBtn" title="Toggle Hands-Free Continuous Talk Mode (F8)">
             <span>◎</span><span id="talkModeLabel">Talk</span>
           </button>
-          <button class="pill-btn icon-only" id="wakeBtn" title="Wake word / microphone diagnostics — click to fix voice">👂</button>
-          <button class="pill-btn icon-only" id="dndBtn" title="Toggle Do Not Disturb (Silence all notifications)">🔔</button>
+          <button class="pill-btn icon-only" id="wakeBtn" title="Wake word / microphone diagnostics — click to fix voice">●</button>
+          <button class="pill-btn icon-only" id="dndBtn" title="Toggle Do Not Disturb (Silence all notifications)">!</button>
           <button class="pill-btn icon-only" id="openStudioBtn" title="Open Master Control Center (Alt+J)">⊞</button>
           <button class="pill-btn icon-only" id="drawerToggleBtn" title="Collapse Command Deck">▴</button>
         </div>
@@ -924,20 +928,20 @@
       <div class="deck-pane active" id="pane-comms">
         <div id="hudChatFeed" aria-live="polite"></div>
         <div class="quick-chips">
-          <span class="chip" data-cmd="What is my system status right now?">⚡ System Status</span>
-          <span class="chip" data-cmd="Read my unread Telegram messages">✈️ Unread Telegram</span>
-          <span class="chip" data-cmd="Start focus for 25 minutes on Deep Work">🛡️ 25m Focus</span>
-          <span class="chip" data-cmd="Read my notes">📝 My Notes</span>
-          <span class="chip" data-cmd="What are my reminders?">⏰ Reminders</span>
-          <span class="chip" data-cmd="Put on your sunglasses">🕶️ Cool Shades</span>
-          <span class="chip" data-cmd="Wink at me">😉 Wink</span>
+          <span class="chip" data-cmd="What is my system status right now?">System Status</span>
+          <span class="chip" data-cmd="Read my unread Telegram messages">Unread Telegram</span>
+          <span class="chip" data-cmd="Start focus for 25 minutes on Deep Work">25m Focus</span>
+          <span class="chip" data-cmd="Read my notes">My Notes</span>
+          <span class="chip" data-cmd="What are my reminders?">Reminders</span>
+          <span class="chip" data-cmd="Put on your sunglasses">Cool Shades</span>
+          <span class="chip" data-cmd="Wink at me">Wink</span>
         </div>
         <div class="chat-input-row">
-          <button class="pill-btn" id="deckMicBtn" title="Speak now (F9)">🎤 Voice</button>
-          <button class="pill-btn" id="voiceFixBtn" title="Check microphone, wake word and speech engines">🎚 Mic Check</button>
+          <button class="pill-btn" id="deckMicBtn" title="Speak now (F9)">Voice</button>
+          <button class="pill-btn" id="voiceFixBtn" title="Check microphone, wake word and speech engines">Mic Check</button>
           <input class="hud-input" id="hudChatInput" type="text" placeholder="Talk or type anything to J.A.R.V.I.S. (e.g. 'Remind me in 10 minutes to stretch')..." />
           <label style="display:flex;align-items:center;gap:4px;font-size:11px;color:var(--text-dim);cursor:pointer;" title="Speak replies out loud">
-            <input type="checkbox" id="hudAutoSpeakChk" /> 🔊 Speak
+            <input type="checkbox" id="hudAutoSpeakChk" /> Speak
           </label>
           <button class="pill-btn" id="hudSendBtn" style="background:rgba(var(--accent-rgb),0.22);border-color:var(--accent);">Send ↵</button>
         </div>
@@ -952,12 +956,12 @@
             <div id="deckArtist">Open Spotify to link live audio</div>
             <div id="spLinkState" class="sp-link err">Spotify not connected <small>start / relink the daemon</small></div>
             <div class="media-btns">
-              <button class="pill-btn icon-only" data-media="prev" title="Previous">⏮</button>
-              <button class="pill-btn" data-media="toggle" id="deckPlayBtn" style="padding:0 14px;">⏯ Play</button>
-              <button class="pill-btn icon-only" data-media="next" title="Next">⏭</button>
+              <button class="pill-btn icon-only" data-media="prev" title="Previous"><<</button>
+              <button class="pill-btn" data-media="toggle" id="deckPlayBtn" style="padding:0 14px;">Play</button>
+              <button class="pill-btn icon-only" data-media="next" title="Next">>></button>
             </div>
             <div style="display:flex;align-items:center;gap:6px;width:100%;margin-top:4px;">
-              <span style="font-size:11px;color:var(--text-dim);">🔉</span>
+              <span style="font-size:11px;color:var(--text-dim);">VOL</span>
               <input type="range" id="deckVolSlider" min="0" max="100" value="75" style="flex:1;accent-color:var(--accent);" />
               <button class="pill-btn" id="relinkSpBtn" style="height:24px;font-size:10px;padding:0 8px;">Relink</button>
             </div>
@@ -970,12 +974,12 @@
           <div id="deckEmptyFill">
             <div style="font-size:11.5px;color:var(--text-dim);font-weight:700;">Nothing is playing — what would you like here instead?</div>
             <div class="quick-chips">
-              <span class="chip" data-fill="status">👋 Jarvis greeting &amp; status</span>
-              <span class="chip" data-fill="quote">💬 Daily quote</span>
-              <span class="chip" data-fill="focus">⏱ Next focus reminder</span>
-              <span class="chip" data-fill="agenda">📅 Today's agenda line</span>
-              <span class="chip" data-fill="clock">🕒 Clock, date &amp; system pulse</span>
-              <span class="chip" data-fill="none">➖ Minimal — nothing</span>
+              <span class="chip" data-fill="status">Jarvis greeting &amp; status</span>
+              <span class="chip" data-fill="quote">Daily quote</span>
+              <span class="chip" data-fill="focus">Next focus reminder</span>
+              <span class="chip" data-fill="agenda">Today's agenda line</span>
+              <span class="chip" data-fill="clock">Clock, date &amp; system pulse</span>
+              <span class="chip" data-fill="none">Minimal — nothing</span>
             </div>
             <div style="font-size:11px;color:var(--text-muted);">Your choice is saved in Settings → Skins &amp; HUD Studio.</div>
           </div>
@@ -987,7 +991,7 @@
         <div class="tg-deck-grid">
           <div class="tg-side">
             <div class="tg-filter-bar">
-              <button class="tg-fbtn active" data-tgf="unmuted">🔔 Active</button>
+              <button class="tg-fbtn active" data-tgf="unmuted">Active</button>
               <button class="tg-fbtn" data-tgf="unread">Unread</button>
               <button class="tg-fbtn" data-tgf="all">All</button>
             </div>
@@ -997,8 +1001,8 @@
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
               <div id="hudTgActiveTitle" style="font-weight:700;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;">Select a conversation</div>
               <div style="display:flex;gap:5px;">
-                <button class="pill-btn" id="hudTgMuteActiveBtn" style="height:25px;font-size:10.5px;display:none;">🔕 Mute</button>
-                <button class="pill-btn" id="hudTgAiReplyBtn" style="height:25px;font-size:10.5px;">✨ AI Reply</button>
+                <button class="pill-btn" id="hudTgMuteActiveBtn" style="height:25px;font-size:10.5px;display:none;">Mute</button>
+                <button class="pill-btn" id="hudTgAiReplyBtn" style="height:25px;font-size:10.5px;">AI Reply</button>
                 <button class="pill-btn" id="hudTgOpenFullBtn" style="height:25px;font-size:10.5px;">Full View ↗</button>
               </div>
             </div>
@@ -1018,7 +1022,7 @@
         <div class="focus-deck-grid">
           <div class="deck-box">
             <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span style="font-weight:700;color:var(--accent);">🛡️ Focus Shield Timer</span>
+              <span style="font-weight:700;color:var(--accent);">Focus Shield Timer</span>
               <span id="deckFocusClock" style="font-family:monospace;font-size:18px;font-weight:800;">25:00</span>
             </div>
             <input class="hud-input" id="deckFocusGoal" type="text" placeholder="Session goal (e.g. Ship v19.7 architecture)..." style="height:32px;" />
@@ -1029,23 +1033,23 @@
               <button class="pill-btn" data-fmin="90">90m Lock</button>
             </div>
             <div style="display:flex;gap:6px;">
-              <button class="pill-btn" id="focusPauseBtn" style="flex:1;justify-content:center;">⏸ Pause / Resume</button>
-              <button class="pill-btn" id="focusStopBtn" style="flex:1;justify-content:center;border-color:rgba(239,68,68,0.4);color:#FCA5A5;">⏹ End Session</button>
+              <button class="pill-btn" id="focusPauseBtn" style="flex:1;justify-content:center;">Pause / Resume</button>
+              <button class="pill-btn" id="focusStopBtn" style="flex:1;justify-content:center;border-color:rgba(239,68,68,0.4);color:#FCA5A5;">End Session</button>
             </div>
           </div>
 
           <div class="deck-box">
             <div style="display:flex;justify-content:space-between;align-items:center;">
-              <span style="font-weight:700;color:#A855F7;">🎧 Neural Ambient Soundscapes</span>
+              <span style="font-weight:700;color:#A855F7;">Neural Ambient Soundscapes</span>
               <span id="ambientStatusLbl" style="font-size:11px;color:var(--text-dim);">Off</span>
             </div>
             <div class="sound-grid">
-              <button class="pill-btn amb-btn active" data-amb="off" style="justify-content:center;">⏹ Off</button>
-              <button class="pill-btn amb-btn" data-amb="gamma" style="justify-content:center;">⚡ 40Hz Gamma</button>
-              <button class="pill-btn amb-btn" data-amb="beta" style="justify-content:center;">🔥 14Hz Beta</button>
-              <button class="pill-btn amb-btn" data-amb="alpha" style="justify-content:center;">🌊 10Hz Alpha</button>
-              <button class="pill-btn amb-btn" data-amb="brown" style="justify-content:center;">☁️ Brown Noise</button>
-              <button class="pill-btn amb-btn" data-amb="rain" style="justify-content:center;">🌧️ Cyber Rain</button>
+              <button class="pill-btn amb-btn active" data-amb="off" style="justify-content:center;">Off</button>
+              <button class="pill-btn amb-btn" data-amb="gamma" style="justify-content:center;">>> 40Hz Gamma</button>
+              <button class="pill-btn amb-btn" data-amb="beta" style="justify-content:center;">BETA 14Hz Beta</button>
+              <button class="pill-btn amb-btn" data-amb="alpha" style="justify-content:center;">ALPHA 10Hz Alpha</button>
+              <button class="pill-btn amb-btn" data-amb="brown" style="justify-content:center;">Brown Noise</button>
+              <button class="pill-btn amb-btn" data-amb="rain" style="justify-content:center;">Cyber Rain</button>
             </div>
             <div style="display:flex;align-items:center;gap:8px;margin-top:auto;">
               <span style="font-size:11px;color:var(--text-dim);">Ambient Vol</span>
@@ -1058,17 +1062,17 @@
       <!-- PANE 5: 16 EXPRESSIONS, QUICK NOTES & TELEMETRY -->
       <div class="deck-pane" id="pane-expressions">
         <div style="display:flex;align-items:center;justify-content:space-between;">
-          <span style="font-size:11.5px;font-weight:700;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.07em;">🎭 Jarvis Live Expressions (16 Modes)</span>
+          <span style="font-size:11.5px;font-weight:700;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.07em;">Jarvis Live Expressions (16 Modes)</span>
           <span id="telemetryMiniBar" style="font-size:11px;color:var(--accent);font-family:monospace;">CPU --% • RAM --% • DISK --%</span>
         </div>
         <div class="expr-grid" id="hudExprGrid"></div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:2px;">
           <div class="chat-input-row">
-            <input class="hud-input" id="quickNoteInp" type="text" placeholder="📝 Quick note to scratchpad..." style="height:32px;" />
+            <input class="hud-input" id="quickNoteInp" type="text" placeholder="Quick note to scratchpad..." style="height:32px;" />
             <button class="pill-btn" id="quickNoteBtn" style="height:32px;">Save</button>
           </div>
           <div class="chat-input-row">
-            <input class="hud-input" id="quickRemInp" type="text" placeholder="⏰ Reminder (e.g. Stretch)..." style="height:32px;" />
+            <input class="hud-input" id="quickRemInp" type="text" placeholder="TIME Reminder (e.g. Stretch)..." style="height:32px;" />
             <button class="pill-btn" id="quickRemBtn" style="height:32px;">+15m</button>
           </div>
         </div>
@@ -1081,7 +1085,7 @@
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
       <div style="font-weight:700;font-size:12.5px;color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;" id="notifTitle">Telegram</div>
       <div style="display:flex;align-items:center;gap:5px;">
-        <button class="pill-btn" id="notifMuteChatBtn" style="height:23px;font-size:10.5px;padding:0 8px;" title="Mute this chat permanently">🔕 Mute Chat</button>
+        <button class="pill-btn" id="notifMuteChatBtn" style="height:23px;font-size:10.5px;padding:0 8px;" title="Mute this chat permanently">Mute Chat</button>
         <button class="pill-btn icon-only" id="notifCloseBtn" style="width:23px;height:23px;font-size:11px;">✕</button>
       </div>
     </div>
@@ -1089,7 +1093,7 @@
     <div class="chat-input-row">
       <input class="hud-input" id="notifReplyInp" type="text" placeholder="Quick reply..." style="height:29px;font-size:11.5px;" />
       <button class="pill-btn" id="notifSendBtn" style="height:29px;font-size:11px;">Reply</button>
-      <button class="pill-btn" id="notifAiBtn" style="height:29px;font-size:11px;">✨ AI</button>
+      <button class="pill-btn" id="notifAiBtn" style="height:29px;font-size:11px;">AI</button>
     </div>
   </div>
 </div>
@@ -1161,7 +1165,7 @@
   let lastWakeSync = 0;
   let lastReplyShown = '';
   const voiceEngine = window.JarvisVoice ? new window.JarvisVoice.Engine({
-    onStatus: (msg, tone) => setStatusToast((tone === 'err' ? '⚠ ' : tone === 'warn' ? '• ' : '') + msg),
+    onStatus: (msg, tone) => setStatusToast((tone === 'err' ? 'WARN ' : tone === 'warn' ? '• ' : '') + msg),
     onLevel: (rms) => updateMicEqualizer(rms),
     onResult: (d, source) => {
       if (d && d.reply) setStatusToast(d.reply);
@@ -1524,7 +1528,7 @@
     const st = voiceEngine.status();
     const wakeBtn = document.getElementById('wakeBtn');
     wakeBtn.classList.toggle('talk-active', Boolean(wsState.wakeEnabled || st.mode === 'wake'));
-    wakeBtn.textContent = wsState.wakeEnabled ? '👂' : '🔇';
+    wakeBtn.textContent = wsState.wakeEnabled ? '●' : '×';
     wakeBtn.title = wsState.wakeEnabled
       ? 'Wake word enabled — click for microphone diagnostics'
       : 'Wake word disabled — click to fix microphone & wake word';
@@ -1581,7 +1585,7 @@
       feed.scrollTop = feed.scrollHeight;
     }
     renderedChatSig = 'voice-diagnostics';
-    setStatusToast(lines[1] + ' Press 🎚 Mic Check any time to re-run.');
+    setStatusToast(lines[1] + ' Press Mic Check any time to re-run.');
   }
 
   // ==================== 16-EXPRESSION SENTINEL AVATAR ENGINE ====================
@@ -1599,20 +1603,39 @@
     return wsState.expression || uiSettings.defaultExpression || 'neutral';
   }
 
+  // The static <img> in the markup is visible even if Shared or inline JS fails.
+  // When Shared is available, upgrade it to the exact gallery SVG as a data URI.
+  const STATIC_AVATAR = 'avatar-classic.svg?v=3';
+  function avatarDataUri(svg) {
+    // Shared emits an SVG fragment; standalone image documents need the xmlns.
+    const standalone = /xmlns=/.test(svg.slice(0, 300)) ? svg : svg.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(standalone);
+  }
+  function paintAvatar(img, skin, expr, svg) {
+    if (!img) return;
+    img.dataset.skin = skin;
+    img.dataset.expression = expr;
+    img.onerror = () => {
+      img.onerror = null;
+      img.src = STATIC_AVATAR;
+    };
+    img.src = avatarDataUri(svg);
+  }
   function renderAvatar(force) {
-    if (!SHARED || !avatarArt) return;
-    const skin = SHARED.SKIN_BY_ID[uiSettings.avatarSkin] ? uiSettings.avatarSkin : 'classic';
+    if (!avatarArt) return;
+    const skin = SHARED && SHARED.SKIN_BY_ID[uiSettings.avatarSkin] ? uiSettings.avatarSkin : 'classic';
     const expr = getActiveExpression();
     const exprMeta = EXPRESSION_LIST.find(e => e.id === expr);
     const sig = `${skin}|${expr}|${uiSettings.customAccentHex || ''}|${Boolean(uiSettings.reducedMotion)}`;
     if (!force && sig === lastAvatarSig) return;
     lastAvatarSig = sig;
-    const color = SHARED.skinColor(skin);
-    avatarArt.innerHTML = SHARED.avatarSvg(skin, color, 76, { expr, uid: 'island' });
-    if (deckAvatarArt) deckAvatarArt.innerHTML = SHARED.avatarSvg(skin, color, 210, { expr, uid: 'deck' });
-    if (deckAvatarName) deckAvatarName.textContent = SHARED.SKIN_BY_ID[skin].name;
     const dot = document.getElementById('exprBadgeDot');
     if (dot && exprMeta) dot.textContent = exprMeta.icon;
+    if (deckAvatarName && SHARED) deckAvatarName.textContent = SHARED.SKIN_BY_ID[skin].name;
+    if (!SHARED) return;
+    const color = SHARED.skinColor(skin);
+    paintAvatar(document.getElementById('avatarArtImg'), skin, expr, SHARED.avatarSvg(skin, color, 76, { expr, uid: 'island' }));
+    paintAvatar(document.getElementById('deckAvatarImg'), skin, expr, SHARED.avatarSvg(skin, color, 210, { expr, uid: 'deck' }));
   }
   renderAvatar(true);
   setInterval(() => renderAvatar(false), 500);
@@ -1710,7 +1733,7 @@
     renderedChatSig = sig;
     if (!items.length) {
       feed.innerHTML = `<div style="color:var(--text-muted);font-size:12px;margin:auto;text-align:center;">
-        Ready for voice or text commands, sir.<br/>Click <b>🎤 Speak</b> (or press <b>F9</b>) to talk directly to J.A.R.V.I.S.
+        Ready for voice or text commands, sir.<br/>Click <b>Speak</b> (or press <b>F9</b>) to talk directly to J.A.R.V.I.S.
       </div>`;
       return;
     }
@@ -1720,8 +1743,8 @@
         <div class="chat-msg-meta">
           <span>${isUser ? 'YOU' : 'J.A.R.V.I.S.'}</span>
           ${!isUser ? `<span>
-            <button class="mini-act-btn" data-speak="${idx}" title="Speak aloud">🔊</button>
-            <button class="mini-act-btn" data-copy="${idx}" title="Copy">📋</button>
+            <button class="mini-act-btn" data-speak="${idx}" title="Speak aloud">VOL</button>
+            <button class="mini-act-btn" data-copy="${idx}" title="Copy">COPY</button>
           </span>` : ''}
         </div>
         <div>${escapeHtml(m.text || '')}</div>
@@ -1810,9 +1833,9 @@
         const active = cid === activeTgThreadId;
         const unread = Number(t.unread || 0);
         return `<div class="tg-item ${active ? 'active' : ''} ${t.muted ? 'is-muted' : ''}" data-cid="${escapeHtml(cid)}">
-          <div class="tg-item-name">${t.muted ? '🔕 ' : ''}${escapeHtml(t.name || 'Chat')}</div>
+          <div class="tg-item-name">${t.muted ? 'MUTE ' : ''}${escapeHtml(t.name || 'Chat')}</div>
           ${unread > 0 ? `<span style="font-size:10px;padding:1px 6px;border-radius:99px;background:${t.muted ? 'rgba(148,163,184,0.2)' : 'rgba(56,189,248,0.25)'};">${unread}</span>` : ''}
-          <button class="tg-mute-btn" data-mutecid="${escapeHtml(cid)}" title="${t.muted ? 'Unmute chat' : 'Mute chat'}">${t.muted ? '🔕' : '🔔'}</button>
+          <button class="tg-mute-btn" data-mutecid="${escapeHtml(cid)}" title="${t.muted ? 'Unmute chat' : 'Mute chat'}">${t.muted ? 'MUTE' : 'ALERT'}</button>
         </div>`;
       }).join('');
     }
@@ -1847,9 +1870,9 @@
       muteBtn.style.display = 'none';
       return;
     }
-    document.getElementById('hudTgActiveTitle').textContent = (cur.muted ? '🔕 ' : '') + cur.name;
+    document.getElementById('hudTgActiveTitle').textContent = (cur.muted ? 'Muted · ' : '') + cur.name;
     muteBtn.style.display = 'inline-flex';
-    muteBtn.textContent = cur.muted ? '🔔 Unmute' : '🔕 Mute';
+    muteBtn.textContent = cur.muted ? 'Unmute' : 'Mute';
     muteBtn.onclick = async () => {
       const r = await fetch(API + '/api/telegram/mute', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -2064,7 +2087,7 @@
   function syncDndButton() {
     const dnd = Boolean(wsState.notificationsDnd || uiSettings.dndMode);
     const btn = document.getElementById('dndBtn');
-    btn.textContent = dnd ? '🔕' : '🔔';
+    btn.textContent = dnd ? '×' : '!';
     btn.classList.toggle('dnd-active', dnd);
   }
 
@@ -2251,7 +2274,7 @@
     document.getElementById('deckArtist').textContent = hasTrack
       ? (spData.artist || 'Unknown artist')
       : (spData.state === 'offline' ? 'Spotify link offline' : 'Waiting for Spotify playback');
-    document.getElementById('deckPlayBtn').textContent = playing ? '⏸ Pause' : '▶ Play';
+    document.getElementById('deckPlayBtn').textContent = playing ? 'Pause' : '▶ Play';
     renderSpotifyLink(spData);
 
     const trackKey = `${spData.title}__${spData.artist}`;
@@ -2446,7 +2469,7 @@
           const isMutedChat = Boolean(notif.muted || (matchedThread && matchedThread.muted));
           if (!dndOn && !focusActive && !isMutedChat) {
             activeNotifChatId = String(notif.chat_id || '');
-            document.getElementById('notifTitle').textContent = `✈️ ${notif.chat_title || 'Telegram'} — ${notif.from || ''}`;
+            document.getElementById('notifTitle').textContent = `TG ${notif.chat_title || 'Telegram'} — ${notif.from || ''}`;
             document.getElementById('notifBody').textContent = notif.text || '';
             notifBanner.classList.add('show');
             setTimeout(() => notifBanner.classList.remove('show'), 9500);

@@ -42,17 +42,17 @@
     { id: 'thinking',    label: 'Thinking',   icon: '◌', color: '#A855F7' },
     { id: 'listening',   label: 'Listening',  icon: '◎', color: '#10B981' },
     { id: 'speaking',    label: 'Speaking',   icon: '≋', color: '#00F0FF' },
-    { id: 'focused',     label: 'Focused',    icon: '⌖', color: '#10B981' },
+    { id: 'focused',     label: 'Focused',    icon: '◎', color: '#10B981' },
     { id: 'love',        label: 'Love',       icon: '♥', color: '#EC4899' },
-    { id: 'wink',        label: 'Wink',       icon: '😉', color: '#22D3EE' },
+    { id: 'wink',        label: 'Wink',       icon: 'WINK', color: '#22D3EE' },
     { id: 'surprised',   label: 'Surprised',  icon: '!', color: '#F59E0B' },
     { id: 'sleepy',      label: 'Sleepy',     icon: '☾', color: '#818CF8' },
-    { id: 'angry',       label: 'Alert',      icon: '⚡', color: '#EF4444' },
+    { id: 'angry',       label: 'Alert',      icon: '>>', color: '#EF4444' },
     { id: 'sad',         label: 'Sorry',      icon: '◡', color: '#60A5FA' },
-    { id: 'cool',        label: 'Shades',     icon: '🕶', color: '#06B6D4' },
+    { id: 'cool',        label: 'Shades',     icon: 'SHADES', color: '#06B6D4' },
     { id: 'confused',    label: 'Puzzled',    icon: '?', color: '#FBBF24' },
     { id: 'celebrating', label: 'Victory',    icon: '★', color: '#34D399' },
-    { id: 'dizzy',       label: 'Dizzy',      icon: '🌀', color: '#C084FC' }
+    { id: 'dizzy',       label: 'Dizzy',      icon: '~', color: '#C084FC' }
   ];
 
   const EMPTY_FILLS = [

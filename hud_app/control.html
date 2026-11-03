@@ -454,10 +454,10 @@
     <span class="sb-chip" id="sbCore" title="Core server link"><span class="sb-dot" id="sbCoreDot"></span><span id="sbCoreTxt">CORE …</span></span>
     <span class="sb-chip" id="sbMode" title="Current Jarvis mode"><span class="sb-dot" id="sbModeDot"></span><span id="sbModeTxt">IDLE</span></span>
     <button class="sb-chip" id="sbExpr" title="Active expression — click to open Expression Studio" onclick="switchTab('expr')"><span id="sbExprIco">◉</span><span id="sbExprTxt">neutral</span></button>
-    <span class="sb-chip" id="sbVoice" title="Voice engine status"><span>🎙</span><span id="sbVoiceTxt" class="ellipsis" style="max-width:150px;">voice …</span></span>
-    <button class="sb-chip" id="sbPtt" title="Push-to-Talk (F9 while this window is focused)" onclick="ccTogglePtt()"><span>🎤</span><span id="sbPttTxt">Push-to-Talk</span></button>
-    <button class="sb-chip" id="sbHands" title="Hands-Free conversation mode (F8)" onclick="ccToggleHandsFree()"><span>🗣</span><span id="sbHandsTxt">Hands-Free</span></button>
-    <button class="sb-chip" id="sbDnd" title="Do Not Disturb — silences every notification" onclick="ccToggleDnd()"><span id="sbDndIco">🔔</span><span id="sbDndTxt">Alerts on</span></button>
+    <span class="sb-chip" id="sbVoice" title="Voice engine status"><span>●</span><span id="sbVoiceTxt" class="ellipsis" style="max-width:150px;">voice …</span></span>
+    <button class="sb-chip" id="sbPtt" title="Push-to-Talk (F9 while this window is focused)" onclick="ccTogglePtt()"><span>●</span><span id="sbPttTxt">Push-to-Talk</span></button>
+    <button class="sb-chip" id="sbHands" title="Hands-Free conversation mode (F8)" onclick="ccToggleHandsFree()"><span>○</span><span id="sbHandsTxt">Hands-Free</span></button>
+    <button class="sb-chip" id="sbDnd" title="Do Not Disturb — silences every notification" onclick="ccToggleDnd()"><span id="sbDndIco">!</span><span id="sbDndTxt">Alerts on</span></button>
     <span class="sb-spacer"></span>
     <span class="sb-chip" title="CPU load">CPU <span class="sb-meter"><i id="sbCpuBar"></i></span><span id="sbCpuTxt">–</span></span>
     <span class="sb-chip" title="Memory usage">RAM <span class="sb-meter"><i id="sbRamBar"></i></span><span id="sbRamTxt">–</span></span>
@@ -546,7 +546,7 @@
       <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px;display:flex;flex-direction:column;gap:6px;">
         <button class="btn w-full" onclick="toggleHudVisibility()">Show / Hide Top HUD</button>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-          <button class="btn" onclick="toggleDoctorPanel()" title="Diagnostics, logs, audit, backups, daemons">🩺 Ops</button>
+          <button class="btn" onclick="toggleDoctorPanel()" title="Diagnostics, logs, audit, backups, daemons">Ops</button>
           <button class="btn" onclick="ipcRenderer.invoke('relink-spotify')" title="Relink Spotify">♫ Spotify</button>
         </div>
       </div>
@@ -565,7 +565,7 @@
               <div id="dashClock" class="mono" style="font-size:12px;color:var(--text-secondary);">--:--</div>
               <div id="dashLastReply" class="muted-txt" style="font-size:12.5px;line-height:1.5;max-height:58px;overflow:hidden;" aria-live="polite">All systems nominal.</div>
               <div class="composer" style="margin-top:6px;">
-                <button class="mic-orb" id="dashMicBtn" style="width:34px;height:34px;font-size:14px;" onclick="ccTogglePtt()" aria-label="Push to talk">🎤</button>
+                <button class="mic-orb" id="dashMicBtn" style="width:34px;height:34px;font-size:14px;" onclick="ccTogglePtt()" aria-label="Push to talk">MIC</button>
                 <input id="dashAskInp" class="inp grow" placeholder="Ask Jarvis anything… (Enter)" aria-label="Ask Jarvis" onkeydown="if(event.key==='Enter'){ccSendChat(this.value);this.value='';}" />
                 <button class="btn btn-primary" onclick="const i=document.getElementById('dashAskInp');ccSendChat(i.value);i.value='';">Send</button>
               </div>
@@ -574,13 +574,13 @@
           <div class="glass col">
             <div class="sec-title">Quick Actions <span class="sub">one click, no menus</span></div>
             <div class="qa-grid">
-              <button class="qa" onclick="ccTogglePtt()"><span class="qa-ico">🎤</span><span class="qa-t">Talk</span><span class="qa-s">Push-to-Talk · F9</span></button>
-              <button class="qa" id="qaHands" onclick="ccToggleHandsFree()"><span class="qa-ico">🗣</span><span class="qa-t">Hands-Free</span><span class="qa-s">Continuous · F8</span></button>
-              <button class="qa" id="qaDnd" onclick="ccToggleDnd()"><span class="qa-ico">🔕</span><span class="qa-t">Do Not Disturb</span><span class="qa-s">Silence alerts</span></button>
-              <button class="qa" onclick="ccStopSpeech()"><span class="qa-ico">⏹</span><span class="qa-t">Stop Speech</span><span class="qa-s">Barge-in · Esc</span></button>
-              <button class="qa" onclick="ccQuickFocus(25)"><span class="qa-ico">⏱</span><span class="qa-t">Focus 25</span><span class="qa-s">Pomodoro shield</span></button>
-              <button class="qa" onclick="switchTab('notes');setTimeout(()=>document.getElementById('remTextInp').focus(),80)"><span class="qa-ico">⏰</span><span class="qa-t">Reminder</span><span class="qa-s">Smart scheduler</span></button>
-              <button class="qa" onclick="toggleDoctorPanel()"><span class="qa-ico">🩺</span><span class="qa-t">Diagnostics</span><span class="qa-s">Doctor &amp; logs</span></button>
+              <button class="qa" onclick="ccTogglePtt()"><span class="qa-ico">●</span><span class="qa-t">Talk</span><span class="qa-s">Push-to-Talk · F9</span></button>
+              <button class="qa" id="qaHands" onclick="ccToggleHandsFree()"><span class="qa-ico">○</span><span class="qa-t">Hands-Free</span><span class="qa-s">Continuous · F8</span></button>
+              <button class="qa" id="qaDnd" onclick="ccToggleDnd()"><span class="qa-ico">×</span><span class="qa-t">Do Not Disturb</span><span class="qa-s">Silence alerts</span></button>
+              <button class="qa" onclick="ccStopSpeech()"><span class="qa-ico">×</span><span class="qa-t">Stop Speech</span><span class="qa-s">Barge-in · Esc</span></button>
+              <button class="qa" onclick="ccQuickFocus(25)"><span class="qa-ico">•</span><span class="qa-t">Focus 25</span><span class="qa-s">Pomodoro shield</span></button>
+              <button class="qa" onclick="switchTab('notes');setTimeout(()=>document.getElementById('remTextInp').focus(),80)"><span class="qa-ico">•</span><span class="qa-t">Reminder</span><span class="qa-s">Smart scheduler</span></button>
+              <button class="qa" onclick="toggleDoctorPanel()"><span class="qa-ico">+</span><span class="qa-t">Diagnostics</span><span class="qa-s">Doctor &amp; logs</span></button>
               <button class="qa" onclick="ccPokeExpression('celebrating')"><span class="qa-ico">★</span><span class="qa-t">Celebrate</span><span class="qa-s">Victory face</span></button>
             </div>
           </div>
@@ -628,7 +628,7 @@
             <button onclick="ccSendChat('Mute notifications')">Do not disturb</button>
           </div>
           <div class="composer">
-            <button class="mic-orb" id="chatMicBtn" onclick="ccTogglePtt()" aria-label="Push to talk (F9)" title="Push-to-Talk (F9)">🎤</button>
+            <button class="mic-orb" id="chatMicBtn" onclick="ccTogglePtt()" aria-label="Push to talk (F9)" title="Push-to-Talk (F9)">MIC</button>
             <textarea id="ccChatInp" class="inp grow" rows="1" style="resize:none;max-height:120px;" placeholder="Message Jarvis… (Enter to send · Shift+Enter for new line)" aria-label="Message Jarvis"></textarea>
             <button class="btn btn-primary" style="height:38px;padding:0 18px;" onclick="ccSendFromComposer()">Send</button>
           </div>
@@ -639,8 +639,8 @@
           <div class="glass col">
             <div class="sec-title">Capture</div>
             <div class="row">
-              <button class="btn btn-primary grow" id="vPttBtn" onclick="ccTogglePtt()">🎤 Push-to-Talk</button>
-              <button class="btn grow" id="vHandsBtn" onclick="ccToggleHandsFree()">🗣 Hands-Free</button>
+              <button class="btn btn-primary grow" id="vPttBtn" onclick="ccTogglePtt()">Push-to-Talk</button>
+              <button class="btn grow" id="vHandsBtn" onclick="ccToggleHandsFree()">Hands-Free</button>
             </div>
             <div class="row tiny muted-txt"><span>Mic level</span><div class="level grow"><i id="vMicLevel"></i></div><span id="vMicDb" class="mono">–</span></div>
             <div class="row">
@@ -649,8 +649,8 @@
               <button class="btn" onclick="ccHostListen()" title="Record with the PC's default microphone on the server side">Host Mic</button>
             </div>
             <div class="row">
-              <button class="btn btn-primary grow" onclick="ccFixVoice()">🛠 Fix microphone &amp; wake word</button>
-              <button class="btn" onclick="ccVoiceDiagnose()" title="Report exactly why Jarvis cannot hear">🔎 Diagnose</button>
+              <button class="btn btn-primary grow" onclick="ccFixVoice()">Fix microphone &amp; wake word</button>
+              <button class="btn" onclick="ccVoiceDiagnose()" title="Report exactly why Jarvis cannot hear">Diagnose</button>
             </div>
             <div id="vVoiceDiag" class="tiny mono muted-txt" style="line-height:1.55;white-space:pre-wrap;max-height:112px;overflow-y:auto;"></div>
             <div class="row tiny muted-txt">Capture path: <b id="vCapturePath" class="mono" style="color:var(--accent-hex);">auto</b></div>
@@ -729,8 +729,8 @@
           </div>
           <div class="row">
             <input id="mmSearch" class="inp grow" placeholder="Search chats, groups, channels…" aria-label="Search chats" oninput="renderMuteManager()" />
-            <button class="btn" onclick="ccBulkMute(true)" title="Mute every chat in the current filter">🔕 Mute shown</button>
-            <button class="btn" onclick="ccBulkMute(false)" title="Unmute every chat in the current filter">🔔 Unmute shown</button>
+            <button class="btn" onclick="ccBulkMute(true)" title="Mute every chat in the current filter">Mute shown</button>
+            <button class="btn" onclick="ccBulkMute(false)" title="Unmute every chat in the current filter">Unmute shown</button>
           </div>
           <div id="mmList" class="col" style="gap:6px;overflow-y:auto;flex:1;min-height:0;"></div>
           <div class="divider"></div>
@@ -756,7 +756,7 @@
             <div id="exprPreview" class="avatar-svg-host" data-size="440" style="width:220px;height:220px;" aria-hidden="true"></div>
             <div id="exprPreviewLbl" style="font-size:15px;font-weight:900;color:#FFF;">Calm Standby</div>
             <div id="exprPreviewDesc" class="tiny muted-txt" style="text-align:center;line-height:1.5;">Attentive visor with smooth gaze tracking.</div>
-            <div class="row"><button class="btn" onclick="ccPokeExpression('dizzy')">🌀 Poke</button><button class="btn" onclick="ccPokeExpression(CC.options.default_expression||'neutral', 1)">Reset</button></div>
+            <div class="row"><button class="btn" onclick="ccPokeExpression('dizzy')">~ Poke</button><button class="btn" onclick="ccPokeExpression(CC.options.default_expression||'neutral', 1)">Reset</button></div>
           </div>
           <div class="glass col">
             <div class="sec-title">Behaviour</div>
@@ -765,7 +765,7 @@
             <label class="tiny muted-txt" for="exDefault">Resting expression</label>
             <select id="exDefault" class="inp" onchange="ccSaveExprOpts()"></select>
             <div class="tiny muted-txt" style="line-height:1.5;">Voice works too: “Jarvis, look happy”, “wink at me”, “put on your sunglasses”.</div>
-            <button class="btn" onclick="switchTab('ui')">🎭 Change avatar skin →</button>
+            <button class="btn" onclick="switchTab('ui')">Change avatar skin →</button>
           </div>
         </div>
       </div>
@@ -843,7 +843,7 @@
           <input id="opOllama" class="inp" data-opt="ollama_model" placeholder="qwen2.5:7b" />
           <label class="tiny muted-txt" for="opOpenrouter">OpenRouter model</label>
           <input id="opOpenrouter" class="inp" data-opt="openrouter_model" placeholder="deepseek/deepseek-chat" />
-          <button class="btn" onclick="switchTab('vault')">🔐 Manage API keys →</button>
+          <button class="btn" onclick="switchTab('vault')">Manage API keys →</button>
         </div>
 
         <div class="glass col">
@@ -1128,7 +1128,7 @@
                 <div id="appTgActiveType" class="mono" style="font-size:10px;color:#38BDF8;">Personal DM &bull; Two-Way Messaging Active</div>
               </div>
               <div style="display:flex;gap:6px;align-items:center;">
-                <button id="tgActiveMuteBtn" class="btn bell" style="width:auto;padding:0 12px;height:34px;font-size:11.5px;" onclick="ccToggleActiveThreadMute()" title="Mute / unmute notifications from this chat">🔔 Alerts on</button>
+                <button id="tgActiveMuteBtn" class="btn bell" style="width:auto;padding:0 12px;height:34px;font-size:11.5px;" onclick="ccToggleActiveThreadMute()" title="Mute / unmute notifications from this chat">Alerts on</button>
                 <button class="btn btn-primary" onclick="jarvisAutoReplyApp()">Let Jarvis Read &amp; Reply</button>
               </div>
             </div>
@@ -1168,7 +1168,7 @@
           </div>
         </div>
         <div class="card" style="display:flex;flex-direction:column;align-items:center;justify-content:center;position:relative;min-height:480px;">
-          <div id="imgPromptLog" class="mono" style="position:absolute;top:12px;left:14px;right:14px;font-size:10.5px;color:#94A3B8;">PRISM Standby</div>
+          <div id="imgPromptLog" class="mono" style="position:absolute;top:12px;left:14px;right:14px;font-size:10.5px;color:#94A3B8;">Standby</div>
           <img id="generatedImgView" src="" class="hidden" style="max-height:410px;max-width:100%;border-radius:14px;border:1.5px solid rgba(var(--accent-rgb),0.45);" />
         </div>
       </div>
@@ -2098,7 +2098,7 @@ async function opsLoadBrowser() {
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px;">
       <div style="background:rgba(255,255,255,0.04);border-radius:12px;padding:12px;border:1px solid rgba(56,189,248,0.2);">
         <div style="font-size:11px;font-weight:800;color:#E2E8F0;">Session</div>
-        <div style="font-size:10.5px;color:#94A3B8;margin:6px 0;">State: ${esc(st.state||'unknown')} • ${st.hasState?'🔒 encrypted saved':'no saved state'}</div>
+        <div style="font-size:10.5px;color:#94A3B8;margin:6px 0;">State: ${esc(st.state||'unknown')} • ${st.hasState?'Encrypted saved':'no saved state'}</div>
         <div style="font-size:10px;color:#CBD5E1;">Logged-in domains: ${(st.loggedInDomains||[]).join(', ')||'none'}</div>
         <div style="display:flex;gap:6px;margin-top:8px;">
           <button class="btn btn-primary" onclick="opsBrowserAct('save')">Save Login</button>
@@ -2180,7 +2180,7 @@ async function opsLoadPersons() {
               <div style="font-size:9.5px;color:#FDA4AF;">${esc(p.kind)} • priority ${esc(p.priority)} • seen ${Number(p.seen||0)}x</div>
             </div>
             <div style="display:flex;gap:4px;">
-              <span style="font-size:9px;padding:2px 6px;border-radius:999px;background:${p.notify?'rgba(16,185,129,0.2)':'rgba(100,116,139,0.2)'};color:${p.notify?'#6EE7B7':'#94A3B8'};">${p.notify?'🔔 notify':'🔕 mute'}</span>
+              <span style="font-size:9px;padding:2px 6px;border-radius:999px;background:${p.notify?'rgba(16,185,129,0.2)':'rgba(100,116,139,0.2)'};color:${p.notify?'#6EE7B7':'#94A3B8'};">${p.notify?'notify':'mute'}</span>
               <button class="btn" style="height:22px;padding:0 6px;font-size:9px;" onclick="opsTogglePersonNotify('${esc(p.name)}', ${!p.notify})">${p.notify?'Mute':'Notify'}</button>
             </div>
           </div>
@@ -2484,7 +2484,7 @@ function renderAppTelegramUICore() {
           ${t.unread ? `<span class="mono" style="font-size:9.5px;background:${t.muted ? '#475569' : '#38BDF8'};color:#020617;font-weight:900;padding:1px 6px;border-radius:99px;flex-shrink:0;">${t.unread}</span>` : ''}
         </div>
       </div>
-      <button class="bell ${t.muted ? 'muted' : ''}" title="${t.muted ? 'Unmute notifications' : 'Mute notifications'}" aria-label="${t.muted ? 'Unmute' : 'Mute'} ${esc(t.name)}" onclick="event.stopPropagation();ccSetMute('${esc(String(t.id))}', ${!t.muted})">${t.muted ? '🔕' : '🔔'}</button>
+      <button class="bell ${t.muted ? 'muted' : ''}" title="${t.muted ? 'Unmute notifications' : 'Mute notifications'}" aria-label="${t.muted ? 'Unmute' : 'Mute'} ${esc(t.name)}" onclick="event.stopPropagation();ccSetMute('${esc(String(t.id))}', ${!t.muted})">${t.muted ? 'MUTE' : 'ALERT'}</button>
     </div>`;
   }).join('');
 
@@ -3263,17 +3263,17 @@ const CC_EXPRESSIONS_FALLBACK = [
   { id: 'thinking', label: 'Thinking', icon: '◌', color: '#A855F7', description: 'Glancing up while thought dots orbit.' },
   { id: 'listening', label: 'Listening', icon: '◎', color: '#10B981', description: 'Wide eyes with pulsing sound rings.' },
   { id: 'speaking', label: 'Speaking', icon: '≋', color: '#00F0FF', description: 'Animated voice bars as Jarvis talks.' },
-  { id: 'focused', label: 'Focused', icon: '⌖', color: '#10B981', description: 'Narrow determined visor slits.' },
+  { id: 'focused', label: 'Focused', icon: '◎', color: '#10B981', description: 'Narrow determined visor slits.' },
   { id: 'love', label: 'Love', icon: '♥', color: '#EC4899', description: 'Glowing heart eyes.' },
-  { id: 'wink', label: 'Wink', icon: '😉', color: '#22D3EE', description: 'A playful one-eyed wink.' },
+  { id: 'wink', label: 'Wink', icon: 'WINK', color: '#22D3EE', description: 'A playful one-eyed wink.' },
   { id: 'surprised', label: 'Surprised', icon: '!', color: '#F59E0B', description: 'Big round eyes and an O mouth.' },
   { id: 'sleepy', label: 'Sleepy', icon: '☾', color: '#818CF8', description: 'Drooping eyes with floating Zs.' },
-  { id: 'angry', label: 'Alert', icon: '⚡', color: '#EF4444', description: 'Sharp slanted eyes — red alert.' },
+  { id: 'angry', label: 'Alert', icon: '>>', color: '#EF4444', description: 'Sharp slanted eyes — red alert.' },
   { id: 'sad', label: 'Sorry', icon: '◡', color: '#60A5FA', description: 'Apologetic eyes with a single tear.' },
-  { id: 'cool', label: 'Shades', icon: '🕶', color: '#06B6D4', description: 'Sunglasses on. Deal with it.' },
+  { id: 'cool', label: 'Shades', icon: 'SHADES', color: '#06B6D4', description: 'Sunglasses on. Deal with it.' },
   { id: 'confused', label: 'Puzzled', icon: '?', color: '#FBBF24', description: 'Mismatched eyes and a wavy mouth.' },
   { id: 'celebrating', label: 'Victory', icon: '★', color: '#34D399', description: 'Joyful eyes with confetti.' },
-  { id: 'dizzy', label: 'Dizzy', icon: '🌀', color: '#C084FC', description: 'Spiral eyes after a poke.' }
+  { id: 'dizzy', label: 'Dizzy', icon: '~', color: '#C084FC', description: 'Spiral eyes after a poke.' }
 ];
 
 // ------------------------------------------------------------- helpers
@@ -3344,10 +3344,10 @@ function reduceMotion() {
 function toast(msg, kind, ms) {
   const stack = $id('toastStack'); if (!stack) return;
   const k = kind || 'info';
-  const icons = { info: 'ℹ️', ok: '✅', err: '⚠️', warn: '🔕' };
+  const icons = { info: 'i', ok: '✓', err: '!', warn: '×' };
   const el = document.createElement('div');
   el.className = 'toast ' + k;
-  el.innerHTML = `<span class="t-ico">${icons[k] || 'ℹ️'}</span><span class="t-body">${ccEsc(msg)}</span>`;
+  el.innerHTML = `<span class="t-ico">${icons[k] || 'i'}</span><span class="t-body">${ccEsc(msg)}</span>`;
   el.onclick = () => dismiss();
   stack.appendChild(el);
   while (stack.children.length > 4) stack.removeChild(stack.firstChild);
@@ -3456,7 +3456,7 @@ function ccRenderLive() {
 function ccRenderDnd(on) {
   const b = $id('sbDnd'); if (!b) return;
   b.classList.toggle('warn', on);
-  $id('sbDndIco').textContent = on ? '🔕' : '🔔';
+  $id('sbDndIco').textContent = on ? '×' : '!';
   $id('sbDndTxt').textContent = on ? 'Silenced' : 'Alerts on';
   const qa = $id('qaDnd'); if (qa) qa.classList.toggle('on', on);
   const ns = $id('nsDnd'); if (ns && document.activeElement !== ns) ns.checked = Boolean(CC.dnd);
@@ -3466,7 +3466,7 @@ function ccRenderHands() {
   const b = $id('sbHands'); if (b) b.classList.toggle('on', on);
   const t = $id('sbHandsTxt'); if (t) t.textContent = on ? 'Hands-Free ON' : 'Hands-Free';
   const qa = $id('qaHands'); if (qa) qa.classList.toggle('on', on);
-  const vb = $id('vHandsBtn'); if (vb) { vb.classList.toggle('active', on); vb.textContent = on ? '🗣 Hands-Free ON' : '🗣 Hands-Free'; }
+  const vb = $id('vHandsBtn'); if (vb) { vb.classList.toggle('active', on); vb.textContent = on ? 'Hands-Free ON' : 'Hands-Free'; }
 }
 function ccRenderTgBadges() {
   const threads = Array.isArray(appTgThreads) ? appTgThreads : [];
@@ -3499,7 +3499,7 @@ async function ccPollTelemetry() {
     txt('kCpu', cpu.toFixed(0) + '%'); txt('kProc', (t.processCount || 0) + ' processes');
     txt('kRam', ram.toFixed(0) + '%'); txt('kRamSub', `${(t.ram || {}).usedGb || 0} / ${(t.ram || {}).totalGb || 0} GB`);
     txt('kDisk', disk.toFixed(0) + '%'); txt('kDiskSub', `${(t.disk || {}).freeGb || 0} GB free on ${(t.disk || {}).path || '/'}`);
-    txt('kUp', fmtUptime(t.uptimeSec)); txt('kPlat', `${t.platform || ''} · Py ${t.python || ''}${t.battery ? ' · 🔋' + t.battery.percent + '%' : ''}`);
+    txt('kUp', fmtUptime(t.uptimeSec)); txt('kPlat', `${t.platform || ''} · Py ${t.python || ''}${t.battery ? ' · PWR' + t.battery.percent + '%' : ''}`);
     const tg = t.telegram || {};
     txt('kTgUnread', String(tg.unmutedUnread || 0)); txt('kTgMuted', `${tg.mutedUnread || 0} unread in muted chats (silent)`);
     txt('kSuppressed', String(tg.mutedSuppressed || 0)); txt('nsSuppressed', String(tg.mutedSuppressed || 0));
@@ -3794,13 +3794,13 @@ function ccRenderChat(typing) {
   const items = CC.chat.slice(-60);
   if (feed) {
     if (!items.length && !typing) {
-      feed.innerHTML = `<div class="empty"><span class="e-ico">💬</span>Say hello — type below, press <kbd>F9</kbd> to talk, or <kbd>F8</kbd> for a hands-free conversation.</div>`;
+      feed.innerHTML = `<div class="empty"><span class="e-ico">●</span>Say hello — type below, press <kbd>F9</kbd> to talk, or <kbd>F8</kbd> for a hands-free conversation.</div>`;
     } else {
       feed.innerHTML = items.map((m, i) => {
         const isUser = m.role === 'user';
         return `<div class="msg ${isUser ? 'user' : 'jarvis'}"><div class="av">${isUser ? 'YOU' : 'J'}</div><div style="min-width:0;">
           <div class="bub" dir="auto">${ccEsc(m.text)}</div>
-          <div class="meta">${m.ts ? new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}${m.via ? ' · ' + ccEsc(m.via) : ''}${!isUser ? ` <button class="speak-btn" onclick="ccSpeakIdx(${CC.chat.length - items.length + i})" title="Speak this reply">🔊 replay</button>` : ''}</div>
+          <div class="meta">${m.ts ? new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}${m.via ? ' · ' + ccEsc(m.via) : ''}${!isUser ? ` <button class="speak-btn" onclick="ccSpeakIdx(${CC.chat.length - items.length + i})" title="Speak this reply">VOL replay</button>` : ''}</div>
         </div></div>`;
       }).join('') + (typing ? `<div class="msg jarvis"><div class="av">J</div><div class="bub"><span class="typing"><i></i><i></i><i></i></span></div></div>` : '');
     }
@@ -3810,7 +3810,7 @@ function ccRenderChat(typing) {
   if (prev) {
     const last = CC.chat.slice(-5);
     prev.innerHTML = last.length ? last.map(m => `<div class="row" style="align-items:flex-start;"><span class="pill ${m.role === 'user' ? 'imp' : 'unread'}" style="margin-top:2px;">${m.role === 'user' ? 'YOU' : 'J'}</span><span class="tiny ellipsis grow" style="font-size:11.5px;color:#CBD5E1;" dir="auto">${ccEsc(m.text)}</span></div>`).join('')
-      : `<div class="empty"><span class="e-ico">💬</span>No conversation yet.</div>`;
+      : `<div class="empty"><span class="e-ico">●</span>No conversation yet.</div>`;
   }
 }
 function ccSpeakIdx(i) { const m = CC.chat[i]; if (m) ccApi('/api/voice/speak', { text: m.text }).catch(e => toast('Speak failed: ' + e.message, 'err')); }
@@ -3909,7 +3909,7 @@ function ccSetPttUi(on) {
   const sb = $id('sbPtt'); if (sb) sb.classList.toggle('rec', on);
   const t = $id('sbPttTxt'); if (t) t.textContent = on ? 'Recording… click to send' : 'Push-to-Talk';
   ['chatMicBtn', 'dashMicBtn'].forEach(id => { const b = $id(id); if (b) b.classList.toggle('rec', on); });
-  const v = $id('vPttBtn'); if (v) v.textContent = on ? '⏺ Recording — click to send' : '🎤 Push-to-Talk';
+  const v = $id('vPttBtn'); if (v) v.textContent = on ? 'Recording — click to send' : 'Push-to-Talk';
   const hint = $id('voiceHint'); if (hint) hint.textContent = on ? 'Listening… speak now, then press F9 / click again to send.' : 'Tip: press F9 to talk, F8 for hands-free conversation, Esc to interrupt Jarvis.';
 }
 async function ccTogglePtt() {
@@ -3934,7 +3934,7 @@ async function ccFinishPtt() {
 }
 async function ccShipPcm(pcm) {
   CC.pending = true;
-  CC.chat.push({ role: 'user', text: '🎙 …transcribing', ts: Date.now(), via: 'voice' });
+  CC.chat.push({ role: 'user', text: '…transcribing', ts: Date.now(), via: 'voice' });
   ccRenderChat(true);
   try {
     const d = await ccApi('/api/audio_phrase', { pcm_b64: ccFloat32ToBase64(pcm), force_execute: true, wait: true }, { timeout: 90000 });
@@ -4227,8 +4227,8 @@ async function ccLoadNotifSettings() {
     $id('nsSuppressed').textContent = String(d.mutedSuppressedCount || 0);
     const rec = $id('nsRecent');
     const items = (d.notifications || []).slice().reverse();
-    rec.innerHTML = items.length ? items.slice(0, 12).map(n => `<div class="mm-row" style="padding:7px 9px;"><span>${n.kind === 'reminder' ? '⏰' : n.kind === 'telegram' ? '✈️' : '🔔'}</span><div class="grow"><div class="ellipsis" style="font-size:11.5px;font-weight:700;">${ccEsc(n.title || n.from || 'Notification')}</div><div class="ellipsis tiny muted-txt">${ccEsc(n.text || n.body || '')}</div></div><span class="tiny mono muted-txt">${ccEsc(n.ts ? fmtAgo(n.ts) : (n.time || ''))}</span></div>`).join('')
-      : `<div class="empty"><span class="e-ico">🔔</span>No recent alerts.</div>`;
+    rec.innerHTML = items.length ? items.slice(0, 12).map(n => `<div class="mm-row" style="padding:7px 9px;"><span>${n.kind === 'reminder' ? 'TIME' : n.kind === 'telegram' ? 'TG' : 'ALERT'}</span><div class="grow"><div class="ellipsis" style="font-size:11.5px;font-weight:700;">${ccEsc(n.title || n.from || 'Notification')}</div><div class="ellipsis tiny muted-txt">${ccEsc(n.text || n.body || '')}</div></div><span class="tiny mono muted-txt">${ccEsc(n.ts ? fmtAgo(n.ts) : (n.time || ''))}</span></div>`).join('')
+      : `<div class="empty"><span class="e-ico">!</span>No recent alerts.</div>`;
     ccRenderMutedIds(d.mutedIds || []);
   } catch {}
 }
@@ -4266,11 +4266,11 @@ function renderMuteManager() {
     const id = ccEsc(String(t.id));
     return `<div class="mm-row ${t.muted ? 'is-muted' : ''}">
       <div class="mm-av" style="background:${ccEsc(t.avatarColor || '#38BDF8')};">${ccEsc(String(t.name || '?').slice(0, 1).toUpperCase())}</div>
-      <div class="grow"><div class="row"><span class="ellipsis" style="font-size:12px;font-weight:800;">${ccEsc(t.name || t.id)}</span>${t.unread ? `<span class="pill unread">${t.unread}</span>` : ''}${ccThreadMatches(t, 'important') ? '<span class="pill imp">★</span>' : ''}${t.muted ? '<span class="pill mute">MUTED</span>' : ''}</div>
+      <div class="grow"><div class="row"><span class="ellipsis" style="font-size:12px;font-weight:800;">${ccEsc(t.name || t.id)}</span>${t.unread ? `<span class="pill unread">${t.unread}</span>` : ''}${ccThreadMatches(t, 'important') ? '<span class="pill imp">★</span>' : ''}${t.muted ? '<span class="pill mute">Muted</span>' : ''}</div>
       <div class="tiny muted-txt ellipsis">${ccEsc(t.type || 'Chat')} · ${ccEsc(t.lastText || '')}</div></div>
-      <button class="bell ${t.muted ? 'muted' : ''}" title="${t.muted ? 'Unmute notifications' : 'Mute notifications'}" aria-label="${t.muted ? 'Unmute' : 'Mute'} ${ccEsc(t.name || '')}" onclick="ccSetMute('${id}', ${!t.muted})">${t.muted ? '🔕' : '🔔'}</button>
+      <button class="bell ${t.muted ? 'muted' : ''}" title="${t.muted ? 'Unmute notifications' : 'Mute notifications'}" aria-label="${t.muted ? 'Unmute' : 'Mute'} ${ccEsc(t.name || '')}" onclick="ccSetMute('${id}', ${!t.muted})">${t.muted ? 'MUTE' : 'ALERT'}</button>
     </div>`;
-  }).join('') : `<div class="empty"><span class="e-ico">📭</span>${threads.length ? 'No chats match this filter.' : 'No Telegram chats synced yet — link your account in the Telegram workspace.'}</div>`;
+  }).join('') : `<div class="empty"><span class="e-ico">○</span>${threads.length ? 'No chats match this filter.' : 'No Telegram chats synced yet — link your account in the Telegram workspace.'}</div>`;
 }
 async function ccSetMute(threadId, muted) {
   const th = (appTgThreads || []).find(t => String(t.id) === String(threadId));
@@ -4279,7 +4279,7 @@ async function ccSetMute(threadId, muted) {
     if (Array.isArray(d.threads) && d.threads.length) appTgThreads = d.threads;
     else if (th) th.muted = Boolean(d.muted);
     renderAppTelegramUI(); renderMuteManager(); ccRenderTgBadges(); ccLoadNotifSettings();
-    toast(d.muted ? `🔕 ${th ? th.name : threadId} muted — no more alerts.` : `🔔 ${th ? th.name : threadId} unmuted.`, d.muted ? 'warn' : 'ok', 2200);
+    toast(d.muted ? `MUTE ${th ? th.name : threadId} muted — no more alerts.` : `ALERT ${th ? th.name : threadId} unmuted.`, d.muted ? 'warn' : 'ok', 2200);
   } catch (e) { toast('Mute failed: ' + e.message, 'err'); }
 }
 async function ccBulkMute(muted) {
@@ -4312,7 +4312,7 @@ function ccDecorateTelegramUI() {
   Object.entries(counts).forEach(([k, v]) => { const el = $id('tgCnt_' + k); if (el) el.textContent = v ? String(v) : ''; });
   const th = threads.find(t => String(t.id) === String(appSelectedThreadId));
   const btn = $id('tgActiveMuteBtn');
-  if (btn) { btn.textContent = th && th.muted ? '🔕 Muted' : '🔔 Alerts on'; btn.classList.toggle('muted', Boolean(th && th.muted)); btn.disabled = !th; }
+  if (btn) { btn.textContent = th && th.muted ? 'Muted' : 'Alerts on'; btn.classList.toggle('muted', Boolean(th && th.muted)); btn.disabled = !th; }
   ccRenderTgBadges();
 }
 
@@ -4339,15 +4339,15 @@ function ccRenderNotes() {
   const notes = CC.notes.slice().sort((a, b) => (b.pinned - a.pinned) || (b.updatedAt - a.updatedAt));
   if ($id('notesCount')) $id('notesCount').textContent = notes.length ? notes.length + ' notes' : '';
   if (grid) grid.innerHTML = notes.length ? notes.map(n => `<div class="note" style="--nc:${ccEsc(n.color || '#00F0FF')};">
-      <div class="n-act"><button class="icon-btn" title="${n.pinned ? 'Unpin' : 'Pin'}" onclick="ccPinNote('${ccEsc(n.id)}', ${!n.pinned})">${n.pinned ? '📌' : '📍'}</button><button class="icon-btn" title="Read aloud" onclick="ccApi('/api/voice/speak',{text:${ccEsc(JSON.stringify((n.title || '') + '. ' + (n.content || '')))}}).catch(()=>{})">🔊</button><button class="icon-btn" title="Delete" onclick="ccDeleteNote('${ccEsc(n.id)}')">🗑</button></div>
+      <div class="n-act"><button class="icon-btn" title="${n.pinned ? 'Unpin' : 'Pin'}" onclick="ccPinNote('${ccEsc(n.id)}', ${!n.pinned})">${n.pinned ? '★' : 'LOC'}</button><button class="icon-btn" title="Read aloud" onclick="ccApi('/api/voice/speak',{text:${ccEsc(JSON.stringify((n.title || '') + '. ' + (n.content || '')))}}).catch(()=>{})">VOL</button><button class="icon-btn" title="Delete" onclick="ccDeleteNote('${ccEsc(n.id)}')">DEL</button></div>
       <div class="n-t">${ccEsc(n.title || 'Untitled')}</div>
       ${n.content && n.content !== n.title ? `<div class="n-c" dir="auto">${ccEsc(n.content)}</div>` : ''}
       <div class="row"><div class="n-tags grow">${(n.tags || []).map(t => `<span>#${ccEsc(t)}</span>`).join('')}</div><span class="tiny mono muted-txt">${fmtAgo(n.updatedAt || n.createdAt)}</span></div>
-    </div>`).join('') : `<div class="empty" style="grid-column:1/-1;"><span class="e-ico">🗒</span>No notes yet. Write one above, or say “Jarvis, take a note…”.</div>`;
+    </div>`).join('') : `<div class="empty" style="grid-column:1/-1;"><span class="e-ico">•</span>No notes yet. Write one above, or say “Jarvis, take a note…”.</div>`;
   const dn = $id('dashNotes');
   if (dn) {
     const top = notes.filter(n => n.pinned).concat(notes.filter(n => !n.pinned)).slice(0, 4);
-    dn.innerHTML = top.length ? top.map(n => `<div class="rem" style="--rc:${ccEsc(n.color || '#00F0FF')};"><span>${n.pinned ? '📌' : '🗒'}</span><span class="ellipsis grow" style="font-size:11.5px;">${ccEsc(n.title || n.content)}</span></div>`).join('') : `<div class="empty"><span class="e-ico">🗒</span>No notes yet.</div>`;
+    dn.innerHTML = top.length ? top.map(n => `<div class="rem" style="--rc:${ccEsc(n.color || '#00F0FF')};"><span>${n.pinned ? '★' : '•'}</span><span class="ellipsis grow" style="font-size:11.5px;">${ccEsc(n.title || n.content)}</span></div>`).join('') : `<div class="empty"><span class="e-ico">•</span>No notes yet.</div>`;
   }
 }
 async function ccAddNote() {
@@ -4375,18 +4375,18 @@ function ccRenderReminders() {
   const items = CC.reminders.slice().sort((a, b) => (a.done - b.done) || (a.dueAt - b.dueAt));
   const prioCol = { high: '#F43F5E', normal: 'var(--accent-hex)', low: '#64748B' };
   const row = (r, compact) => `<div class="rem ${r.done ? 'done' : ''} ${!r.done && r.dueAt <= now ? 'overdue' : ''}" style="--rc:${prioCol[r.priority] || prioCol.normal};">
-      ${compact ? '<span>⏰</span>' : `<button class="icon-btn" title="Mark done" onclick="ccRemAction('complete','${ccEsc(r.id)}')">${r.done ? '☑' : '☐'}</button>`}
+      ${compact ? '<span>•</span>' : `<button class="icon-btn" title="Mark done" onclick="ccRemAction('complete','${ccEsc(r.id)}')">${r.done ? '☑' : '☐'}</button>`}
       <span class="grow ellipsis" style="font-size:12px;" dir="auto">${ccEsc(r.text)}</span>
       <span class="r-when">${ccEsc(r.dueLabel || '')}<br>${r.done ? 'done' : fmtIn(r.dueAt)}</span>
-      ${compact ? '' : `<button class="icon-btn" title="Delete" onclick="ccRemAction('delete','${ccEsc(r.id)}')">🗑</button>`}
+      ${compact ? '' : `<button class="icon-btn" title="Delete" onclick="ccRemAction('delete','${ccEsc(r.id)}')">DEL</button>`}
     </div>`;
   const list = $id('remList');
-  if (list) list.innerHTML = items.length ? items.map(r => row(r, false)).join('') : `<div class="empty"><span class="e-ico">⏰</span>No reminders. Try “Jarvis, remind me at 18:30 to call mom”.</div>`;
+  if (list) list.innerHTML = items.length ? items.map(r => row(r, false)).join('') : `<div class="empty"><span class="e-ico">•</span>No reminders. Try “Jarvis, remind me at 18:30 to call mom”.</div>`;
   const pending = items.filter(r => !r.done);
   if ($id('remCount')) $id('remCount').textContent = pending.length ? pending.length + ' upcoming' : '';
   const badge = $id('navRemBadge'); if (badge) badge.textContent = pending.filter(r => r.dueAt - now < 3600000).length || '';
   const dash = $id('dashReminders');
-  if (dash) dash.innerHTML = pending.length ? pending.slice(0, 4).map(r => row(r, true)).join('') : `<div class="empty"><span class="e-ico">⏰</span>Nothing scheduled.</div>`;
+  if (dash) dash.innerHTML = pending.length ? pending.slice(0, 4).map(r => row(r, true)).join('') : `<div class="empty"><span class="e-ico">•</span>Nothing scheduled.</div>`;
 }
 async function ccAddReminder() {
   const text = $id('remTextInp').value.trim();
@@ -4471,33 +4471,33 @@ async function ccResetOptions() {
 
 // ------------------------------------------------------------- command palette
 const CC_TABS = [
-  ['dash', 'Dashboard & Telemetry', '▦'], ['voice', 'Voice & Live Chat', '🎙'], ['bots', 'Specialist Bots', '🤖'], ['workflow', 'Workflow Schema', '⛓'],
-  ['apps', 'Telegram Messenger', '✈️'], ['notify', 'Notifications & Mute', '🔕'], ['notes', 'Notes & Reminders', '🗒'], ['focus', 'Focus Studio', '⏱'],
-  ['memory', '3D Memory Graph', '🧠'], ['image', 'PRISM Picture Lab', '🖼'], ['expr', 'Expression Studio', '😀'], ['ui', 'Skins & HUD Studio', '🎭'],
-  ['options', 'Options & Preferences', '⚙️'], ['vault', 'AI Key Vault', '🔐']
+  ['dash', 'Dashboard & Telemetry', '▦'], ['voice', 'Voice & Live Chat', 'MIC'], ['bots', 'Specialist Bots', 'BOT'], ['workflow', 'Workflow Schema', 'LINK'],
+  ['apps', 'Telegram Messenger', 'TG'], ['notify', 'Notifications & Mute', 'MUTE'], ['notes', 'Notes & Reminders', '•'], ['focus', 'Focus Studio', '•'],
+  ['memory', '3D Memory Graph', 'AI'], ['image', 'PRISM Picture Lab', '▣'], ['expr', 'Expression Studio', '◡'], ['ui', 'Skins & HUD Studio', '◆'],
+  ['options', 'Options & Preferences', '⚙'], ['vault', 'AI Key Vault', '#']
 ];
 function ccPaletteCommands() {
   const cmds = CC_TABS.map(([id, label, ico]) => ({ label: 'Go to ' + label, ico, grp: 'navigate', run: () => switchTab(id) }));
   cmds.push(
-    { label: 'Push-to-Talk', ico: '🎤', grp: 'voice', run: ccTogglePtt },
-    { label: CC.conversationMode ? 'Turn Hands-Free off' : 'Turn Hands-Free on', ico: '🗣', grp: 'voice', run: ccToggleHandsFree },
-    { label: 'Stop Jarvis speaking', ico: '⏹', grp: 'voice', run: ccStopSpeech },
-    { label: 'Test microphone', ico: '🎚', grp: 'voice', run: () => { switchTab('voice'); ccTestMic(); } },
-    { label: 'Test voice', ico: '🔊', grp: 'voice', run: ccTestVoice },
-    { label: CC.dnd ? 'Turn Do Not Disturb off' : 'Turn Do Not Disturb on', ico: '🔕', grp: 'alerts', run: ccToggleDnd },
-    { label: 'Clear notifications', ico: '🧹', grp: 'alerts', run: ccClearNotifications },
-    { label: 'Show muted chats', ico: '🔕', grp: 'alerts', run: () => { switchTab('notify'); ccSetMmFilter('muted'); } },
-    { label: 'Start 25-minute focus', ico: '⏱', grp: 'focus', run: () => ccQuickFocus(25) },
-    { label: 'Start 50-minute focus', ico: '⏱', grp: 'focus', run: () => ccQuickFocus(50) },
-    { label: 'New note', ico: '🗒', grp: 'notes', run: () => { switchTab('notes'); setTimeout(() => $id('noteBodyInp').focus(), 60); } },
-    { label: 'New reminder', ico: '⏰', grp: 'notes', run: () => { switchTab('notes'); setTimeout(() => $id('remTextInp').focus(), 60); } },
-    { label: 'Open diagnostics (Dr. Jarvis)', ico: '🩺', grp: 'system', run: toggleDoctorPanel },
-    { label: 'Show / hide HUD', ico: '🪟', grp: 'system', run: toggleHudVisibility },
+    { label: 'Push-to-Talk', ico: 'MIC', grp: 'voice', run: ccTogglePtt },
+    { label: CC.conversationMode ? 'Turn Hands-Free off' : 'Turn Hands-Free on', ico: 'TALK', grp: 'voice', run: ccToggleHandsFree },
+    { label: 'Stop Jarvis speaking', ico: '×', grp: 'voice', run: ccStopSpeech },
+    { label: 'Test microphone', ico: 'the', grp: 'voice', run: () => { switchTab('voice'); ccTestMic(); } },
+    { label: 'Test voice', ico: 'VOL', grp: 'voice', run: ccTestVoice },
+    { label: CC.dnd ? 'Turn Do Not Disturb off' : 'Turn Do Not Disturb on', ico: 'MUTE', grp: 'alerts', run: ccToggleDnd },
+    { label: 'Clear notifications', ico: 'CLEAR', grp: 'alerts', run: ccClearNotifications },
+    { label: 'Show muted chats', ico: 'MUTE', grp: 'alerts', run: () => { switchTab('notify'); ccSetMmFilter('muted'); } },
+    { label: 'Start 25-minute focus', ico: '•', grp: 'focus', run: () => ccQuickFocus(25) },
+    { label: 'Start 50-minute focus', ico: '•', grp: 'focus', run: () => ccQuickFocus(50) },
+    { label: 'New note', ico: '•', grp: 'notes', run: () => { switchTab('notes'); setTimeout(() => $id('noteBodyInp').focus(), 60); } },
+    { label: 'New reminder', ico: 'TIME', grp: 'notes', run: () => { switchTab('notes'); setTimeout(() => $id('remTextInp').focus(), 60); } },
+    { label: 'Open diagnostics (Dr. Jarvis)', ico: 'OPS', grp: 'system', run: toggleDoctorPanel },
+    { label: 'Show / hide HUD', ico: 'WINDOW', grp: 'system', run: toggleHudVisibility },
     { label: 'Export settings', ico: '⬇', grp: 'system', run: ccExportSettings },
-    { label: 'Clear conversation', ico: '🧽', grp: 'voice', run: ccClearChat }
+    { label: 'Clear conversation', ico: 'CLEAN', grp: 'voice', run: ccClearChat }
   );
   (CC.expressions.length ? CC.expressions : CC_EXPRESSIONS_FALLBACK).forEach(e => cmds.push({ label: 'Expression: ' + (e.label || e.id), ico: e.icon || '◉', grp: 'face', run: () => ccPokeExpression(e.id) }));
-  Object.entries(CC_THEMES).forEach(([id, t]) => cmds.push({ label: 'Theme: ' + t.name, ico: '🎨', grp: 'theme', run: () => ccSetTheme(id) }));
+  Object.entries(CC_THEMES).forEach(([id, t]) => cmds.push({ label: 'Theme: ' + t.name, ico: 'ART', grp: 'theme', run: () => ccSetTheme(id) }));
   return cmds;
 }
 let ccPal = { items: [], sel: 0 };
@@ -4510,7 +4510,7 @@ function ccFuzzy(label, q) {
 function renderPalette() {
   const q = $id('paletteInp').value.trim().toLowerCase();
   const scored = ccPaletteCommands().map(c => ({ c, s: ccFuzzy(c.label, q) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 40).map(x => x.c);
-  if (q) scored.push({ label: `Ask Jarvis: “${$id('paletteInp').value.trim()}”`, ico: '💬', grp: 'chat', run: () => { switchTab('voice'); ccSendChat($id('paletteInp').value.trim()); } });
+  if (q) scored.push({ label: `Ask Jarvis: “${$id('paletteInp').value.trim()}”`, ico: 'CHAT', grp: 'chat', run: () => { switchTab('voice'); ccSendChat($id('paletteInp').value.trim()); } });
   ccPal.items = scored; ccPal.sel = Math.min(ccPal.sel, Math.max(0, scored.length - 1));
   $id('paletteList').innerHTML = scored.map((c, i) => `<div class="p-item ${i === ccPal.sel ? 'sel' : ''}" role="option" aria-selected="${i === ccPal.sel}" data-i="${i}"><span class="p-ico">${ccEsc(c.ico)}</span><span class="ellipsis">${ccEsc(c.label)}</span><span class="p-grp">${ccEsc(c.grp)}</span></div>`).join('');
   $id('paletteList').querySelectorAll('.p-item').forEach(el => { el.onclick = () => runPalette(Number(el.dataset.i)); el.onmousemove = () => { if (ccPal.sel !== Number(el.dataset.i)) { ccPal.sel = Number(el.dataset.i); renderPalette(); } }; });
