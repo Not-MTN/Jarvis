@@ -1,0 +1,228 @@
+/*
+ * Shared companion choreography. Poses live on their own groups, outside the
+ * HUD's gaze transforms, while the nested motion groups supply small gestures.
+ * A paused gallery still shows the expression's pose without running dozens
+ * of animations at once. Only the selected/live avatar moves by default.
+ */
+.skin-svg-bot {
+  --avatar-play-state: running;
+  --pose-left-arm: 0deg;
+  --pose-right-arm: 0deg;
+  --pose-head: 0deg;
+  --pose-head-y: 0px;
+  --pose-body: 0deg;
+  --pose-body-y: 0px;
+  --motion-left-arm: companionLeftIdle 5.6s ease-in-out infinite;
+  --motion-right-arm: companionRightIdle 4.8s ease-in-out infinite;
+  --motion-head: companionHeadIdle 6.4s ease-in-out infinite;
+  --motion-body: none;
+  --motion-chest: companionChestGlow 4.8s ease-in-out infinite;
+  --motion-mouth: none;
+}
+
+/* Each mood has a readable silhouette as well as its own rhythm. */
+.skin-svg-bot[data-expression="neutral"] { --pose-right-arm: 3deg; }
+.skin-svg-bot[data-expression="happy"] {
+  --pose-left-arm: 11deg; --pose-right-arm: 5deg; --pose-head: -3deg;
+  --motion-left-arm: companionLeftCheer 2.8s ease-in-out infinite;
+  --motion-right-arm: companionWave 2.1s ease-in-out infinite;
+  --motion-head: companionHeadNod 3.3s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="excited"] {
+  --pose-left-arm: 18deg; --pose-right-arm: 7deg; --pose-head: -2deg;
+  --motion-left-arm: companionLeftCheer 1.05s ease-in-out infinite;
+  --motion-right-arm: companionWave 1.05s ease-in-out infinite;
+  --motion-head: companionHeadNod 1.3s ease-in-out infinite;
+  --motion-body: companionJoyBounce 1.05s ease-in-out infinite;
+  --motion-chest: companionChestGlow 1.5s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="thinking"] {
+  --pose-left-arm: 5deg; --pose-right-arm: 27deg; --pose-head: 7deg; --pose-body: -1deg;
+  --motion-left-arm: companionLeftIdle 6.2s ease-in-out infinite;
+  --motion-right-arm: companionRightThink 4.2s ease-in-out infinite;
+  --motion-head: companionHeadWonder 5s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="listening"] {
+  --pose-left-arm: 9deg; --pose-right-arm: 7deg; --pose-head: -6deg;
+  --motion-left-arm: companionLeftIdle 4.8s ease-in-out infinite;
+  --motion-right-arm: companionRightThink 3.6s ease-in-out infinite;
+  --motion-head: companionHeadListen 3.6s ease-in-out infinite;
+  --motion-chest: companionChestGlow 2.1s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="speaking"] {
+  --pose-left-arm: 7deg; --pose-right-arm: 13deg; --pose-head: -2deg;
+  --motion-left-arm: companionLeftTalk 1.8s ease-in-out infinite;
+  --motion-right-arm: companionRightTalk 1.45s ease-in-out infinite;
+  --motion-head: companionHeadNod 2.3s ease-in-out infinite;
+  --motion-chest: companionChestGlow 1.8s ease-in-out infinite;
+  --motion-mouth: companionMouthTalk .72s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="focused"] {
+  --pose-left-arm: -5deg; --pose-right-arm: 29deg; --pose-head: -1deg;
+  --motion-left-arm: companionLeftIdle 7s ease-in-out infinite;
+  --motion-right-arm: companionRightThink 5s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="love"] {
+  --pose-left-arm: -12deg; --pose-right-arm: 32deg; --pose-head: 6deg; --pose-body: 1deg;
+  --motion-left-arm: companionLeftIdle 4.6s ease-in-out infinite;
+  --motion-right-arm: companionRightThink 3.8s ease-in-out infinite;
+  --motion-head: companionHeadWonder 3.8s ease-in-out infinite;
+  --motion-body: companionSway 4.2s ease-in-out infinite;
+  --motion-chest: companionChestGlow 2.4s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="wink"] {
+  --pose-left-arm: 6deg; --pose-right-arm: 6deg; --pose-head: -5deg;
+  --motion-right-arm: companionWave 1.55s ease-in-out infinite;
+  --motion-head: companionHeadNod 3s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="surprised"] {
+  --pose-left-arm: 20deg; --pose-right-arm: 22deg; --pose-head-y: -1px; --pose-body-y: 1px;
+  --motion-left-arm: companionLeftCheer 1.7s ease-in-out infinite;
+  --motion-right-arm: companionRightTalk 1.7s ease-in-out infinite;
+  --motion-head: companionHeadListen 2.2s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="sleepy"] {
+  --pose-left-arm: -10deg; --pose-right-arm: 38deg; --pose-head: 8deg; --pose-head-y: 1px; --pose-body-y: 1px;
+  --motion-left-arm: companionLeftIdle 8s ease-in-out infinite;
+  --motion-right-arm: companionRightThink 7s ease-in-out infinite;
+  --motion-head: companionHeadSleep 6s ease-in-out infinite;
+  --motion-chest: companionChestGlow 7s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="angry"] {
+  --pose-left-arm: -7deg; --pose-right-arm: 35deg; --pose-head: -2deg; --pose-body: -1deg;
+  --motion-left-arm: companionLeftTalk 2.2s ease-in-out infinite;
+  --motion-right-arm: companionRightTalk 2.2s ease-in-out infinite;
+  --motion-head: companionHeadNod 3.2s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="sad"] {
+  --pose-left-arm: -9deg; --pose-right-arm: 40deg; --pose-head: 7deg; --pose-head-y: 1px; --pose-body-y: 1px;
+  --motion-left-arm: companionLeftIdle 8s ease-in-out infinite;
+  --motion-right-arm: companionRightThink 7s ease-in-out infinite;
+  --motion-head: companionHeadSleep 6s ease-in-out infinite;
+  --motion-chest: companionChestGlow 6.5s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="cool"] {
+  --pose-left-arm: -4deg; --pose-right-arm: 10deg; --pose-head: -6deg;
+  --motion-right-arm: companionWave 3.4s ease-in-out infinite;
+  --motion-body: companionSway 5.2s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="confused"] {
+  --pose-left-arm: 14deg; --pose-right-arm: 23deg; --pose-head: 9deg;
+  --motion-left-arm: companionLeftTalk 3.2s ease-in-out infinite;
+  --motion-right-arm: companionRightTalk 3.2s ease-in-out infinite;
+  --motion-head: companionHeadWonder 3.4s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="celebrating"] {
+  --pose-left-arm: 20deg; --pose-right-arm: 4deg; --pose-head: -3deg;
+  --motion-left-arm: companionLeftCheer 1.3s ease-in-out infinite;
+  --motion-right-arm: companionWave 1.3s ease-in-out infinite;
+  --motion-head: companionHeadNod 1.6s ease-in-out infinite;
+  --motion-body: companionJoyBounce 1.3s ease-in-out infinite;
+  --motion-chest: companionChestGlow 1.6s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="dizzy"] {
+  --pose-left-arm: 12deg; --pose-right-arm: 25deg; --pose-head: 7deg;
+  --motion-left-arm: companionLeftTalk 2.4s ease-in-out infinite;
+  --motion-right-arm: companionRightTalk 2.4s ease-in-out infinite;
+  --motion-head: companionHeadWonder 2.4s ease-in-out infinite;
+  --motion-body: companionSway 2.4s ease-in-out infinite;
+}
+
+.avatar-expression-body, .avatar-body-motion,
+.avatar-expression-head, .avatar-head-motion,
+.avatar-arm-left, .avatar-arm-right, .avatar-arm-motion {
+  transform-box: view-box;
+}
+.avatar-expression-body, .avatar-body-motion { transform-origin: 32px 50px; }
+.avatar-expression-head, .avatar-head-motion { transform-origin: 32px 37px; }
+.avatar-arm-left, .avatar-arm-left .avatar-arm-motion { transform-origin: 19px 40px; }
+.avatar-arm-right, .avatar-arm-right .avatar-arm-motion { transform-origin: 46px 42px; }
+.avatar-expression-body {
+  transform: translateY(var(--pose-body-y)) rotate(var(--pose-body));
+  transition: transform .45s cubic-bezier(.16, 1, .3, 1);
+}
+.avatar-expression-head {
+  transform: translateY(var(--pose-head-y)) rotate(var(--pose-head));
+  transition: transform .45s cubic-bezier(.16, 1, .3, 1);
+}
+.avatar-arm-left { transform: rotate(var(--pose-left-arm)); transition: transform .5s cubic-bezier(.16, 1, .3, 1); }
+.avatar-arm-right { transform: rotate(var(--pose-right-arm)); transition: transform .5s cubic-bezier(.16, 1, .3, 1); }
+.avatar-body-motion { animation: var(--motion-body); }
+.avatar-head-motion { animation: var(--motion-head); }
+.avatar-arm-left .avatar-arm-motion { animation: var(--motion-left-arm); }
+.avatar-arm-right .avatar-arm-motion { animation: var(--motion-right-arm); }
+.robot-chest { animation: var(--motion-chest); }
+.skin-mouth { transform-box: fill-box; transform-origin: center; animation: var(--motion-mouth); }
+
+/* These are deliberately independent of the outer SVG: no whole-robot spin. */
+.skin-svg-bot[data-expression="dizzy"] .avatar-dizzy-eye {
+  transform-box: fill-box; transform-origin: center;
+  animation: companionDizzyEye 1.15s linear infinite;
+}
+.skin-svg-bot[data-expression="dizzy"] .avatar-dizzy-stars {
+  transform-box: view-box; transform-origin: 34px 19px;
+  animation: companionDizzyStars 1.15s ease-in-out infinite;
+}
+
+/* Only the card under the pointer or keyboard focus runs its preview. */
+.skin-svg-bot[data-motion="hover"] { --avatar-play-state: paused; }
+.skin-card:hover .skin-svg-bot[data-motion="hover"],
+.skin-card:focus-visible .skin-svg-bot[data-motion="hover"],
+.skin-card-3d:hover .skin-svg-bot[data-motion="hover"],
+.skin-card-3d:focus-visible .skin-svg-bot[data-motion="hover"],
+.expr-card:hover .skin-svg-bot[data-motion="hover"],
+.expr-card:focus-visible .skin-svg-bot[data-motion="hover"] { --avatar-play-state: running; }
+/* The page's animation shorthands otherwise reset play-state to running. */
+.skin-svg-bot, .skin-svg-bot * { animation-play-state: var(--avatar-play-state) !important; }
+
+@keyframes companionLeftIdle { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(4deg); } }
+@keyframes companionRightIdle { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(5deg); } }
+@keyframes companionLeftCheer { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(10deg); } }
+@keyframes companionWave {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(14deg); }
+  55% { transform: rotate(-3deg); }
+  78% { transform: rotate(10deg); }
+}
+@keyframes companionLeftTalk {
+  0%, 100% { transform: rotate(0deg); }
+  35% { transform: rotate(9deg); }
+  68% { transform: rotate(3deg); }
+}
+@keyframes companionRightTalk {
+  0%, 100% { transform: rotate(0deg); }
+  32% { transform: rotate(13deg); }
+  68% { transform: rotate(3deg); }
+}
+@keyframes companionRightThink { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(5deg); } }
+@keyframes companionHeadIdle { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(1.2deg); } }
+@keyframes companionHeadNod { 0%, 100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(-.65px) rotate(1.8deg); } }
+@keyframes companionHeadListen { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-2deg); } }
+@keyframes companionHeadWonder { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-3deg); } }
+@keyframes companionHeadSleep { 0%, 100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(1px) rotate(2deg); } }
+@keyframes companionJoyBounce { 0%, 100% { transform: translateY(0) rotate(-1deg); } 50% { transform: translateY(-1.6px) rotate(1deg); } }
+@keyframes companionSway { 0%, 100% { transform: rotate(-1deg); } 50% { transform: rotate(1deg); } }
+@keyframes companionChestGlow {
+  0%, 100% { filter: brightness(1) drop-shadow(0 0 0 transparent); }
+  50% { filter: brightness(1.16) drop-shadow(0 0 1px var(--skin-glow, #00F0FF)); }
+}
+@keyframes companionMouthTalk {
+  0%, 100% { transform: scaleY(.7); }
+  28% { transform: scaleY(1.2); }
+  56% { transform: scaleY(.82); }
+  78% { transform: scaleY(1.08); }
+}
+@keyframes companionDizzyEye { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes companionDizzyStars {
+  0%, 100% { transform: translateY(0) rotate(-6deg); opacity: .55; }
+  50% { transform: translateY(-2px) rotate(6deg); opacity: 1; }
+}
+
+/* Stop both our gestures and the host page's breathing/blinking animations. */
+.skin-svg-bot[data-motion="off"], .skin-svg-bot[data-motion="off"] *,
+body.reduce-motion .skin-svg-bot, body.reduce-motion .skin-svg-bot * {
+  animation: none !important; transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .skin-svg-bot, .skin-svg-bot * { animation: none !important; transition: none !important; }
+}

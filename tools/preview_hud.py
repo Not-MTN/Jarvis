@@ -39,12 +39,44 @@ MOCK_SCRIPT = r"""
       background-size: auto, 44px 44px, 44px 44px, auto !important;
     }
     #hudRoot { min-height: 100vh; padding: 24px 16px 16px !important; }
+    @media (max-height: 520px) { #hudRoot { padding-top: 8px !important; padding-bottom: 8px !important; } }
   `;
   (document.head || document.documentElement).appendChild(previewStyle);
 
   const STORAGE_KEY = 'jarvis-preview-settings';
+  const EXPRESSION_KEY = 'jarvis-preview-expression';
+  const previewSockets = new Set();
+  let previewExpression = { expression: 'neutral', expressionUntil: 0 };
+  let expressionExpiryTimer = 0;
+  try {
+    const saved = JSON.parse(localStorage.getItem(EXPRESSION_KEY) || 'null');
+    if (saved && Number(saved.expressionUntil) > Date.now()) previewExpression = saved;
+  } catch (_) {}
+  function publishExpression(next) {
+    if (!next || typeof next !== 'object') return;
+    previewExpression = next;
+    clearTimeout(expressionExpiryTimer);
+    const deadline = Number(next.expressionUntil) || 0;
+    if (deadline) {
+      expressionExpiryTimer = setTimeout(() => {
+        if (Number(previewExpression.expressionUntil) !== deadline) return;
+        // Another preview tab may have selected a newer expression before its
+        // storage event reached this one. Never overwrite that newer choice.
+        try {
+          const latest = JSON.parse(localStorage.getItem(EXPRESSION_KEY) || 'null');
+          if (latest && Number(latest.expressionUntil) !== deadline) return;
+        } catch (_) {}
+        const fallback = { expression: settings.defaultExpression || 'neutral', expressionUntil: 0 };
+        try { localStorage.setItem(EXPRESSION_KEY, JSON.stringify(fallback)); } catch (_) {}
+        publishExpression(fallback);
+      }, Math.max(0, deadline - Date.now()));
+    }
+    const event = { data: JSON.stringify(next) };
+    previewSockets.forEach(socket => { if (socket.onmessage) socket.onmessage(event); });
+  }
   const defaultSettings = {
-    avatarSkin: 'classic', skinSchemaVersion: 2, emptySongFill: 'status',
+    avatarSkin: 'classic', skinSchemaVersion: 2, emptySongFill: 'status', defaultExpression: 'neutral',
+    emptySongText: 'At your service.', islandHeaderContent: 'track', islandCenterContent: 'smart', islandRightContent: 'smart', islandShowProgress: true, marqueeSpeed: 13,
     reducedMotion: false, hudPosition: 'top-center', hudOpacity: 0.95,
     glowIntensity: 0.38, pillHeight: 76, lyricFontSize: 15,
     borderWidth: 1.5, vinylSpeed: 6.5, customAccentHex: '#00F0FF', fontScale: 1,
@@ -61,6 +93,7 @@ MOCK_SCRIPT = r"""
   try {
     settings = { ...settings, ...JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') };
   } catch (_) {}
+  if (!previewExpression.expressionUntil) previewExpression.expression = settings.defaultExpression || 'neutral';
   const lyrics = [
     { t: 0,  text: 'Needless to say, I keep her in check' },
     { t: 8,  text: 'She was all bad news to me' },
@@ -72,6 +105,11 @@ MOCK_SCRIPT = r"""
   const playback = {
     playing: true, position: 0, startedAt: Date.now(), volume: 75,
     shuffle: false, repeat: 'off', liked: false, bpm: 118
+  };
+  const previewMemory = {
+    nodes: [{ id: 'jarvis', label: 'JARVIS', group: 'core', detail: 'Preview memory node' },
+            { id: 'example', label: 'Example project', group: 'project', detail: 'Mock data for the preview' }],
+    links: [{ source: 'jarvis', target: 'example' }]
   };
   const TRACK_DURATION = 158;
   function playbackPosition() {
@@ -113,10 +151,14 @@ MOCK_SCRIPT = r"""
     return { ...settings };
   }
   window.addEventListener('storage', (ev) => {
-    if (ev.key !== STORAGE_KEY || !ev.newValue) return;
+    if (!ev.newValue) return;
     try {
-      settings = { ...defaultSettings, ...JSON.parse(ev.newValue) };
-      publishSettings();
+      if (ev.key === STORAGE_KEY) {
+        settings = { ...defaultSettings, ...JSON.parse(ev.newValue) };
+        publishSettings();
+      } else if (ev.key === EXPRESSION_KEY) {
+        publishExpression(JSON.parse(ev.newValue));
+      }
     } catch (_) {}
   });
   window.jarvisIpc = {
@@ -129,6 +171,19 @@ MOCK_SCRIPT = r"""
       return null;
     },
     send: (channel, payload) => {
+      // In preview mode there is no Electron window manager. Navigate within
+      // the same preview origin instead of silently ignoring the HUD buttons.
+      if (channel === 'open-control-app') {
+        if (typeof payload === 'string' && payload) {
+          try { localStorage.setItem('jarvis-cc-tab', payload); } catch (_) {}
+        }
+        window.location.assign('/control.html');
+        return;
+      }
+      if (channel === 'control-window-act' && payload === 'close') {
+        window.location.assign('/');
+        return;
+      }
       if (channel !== 'media-control') return;
       const a = payload && payload.action;
       if (a === 'toggle' || a === 'play' || a === 'pause') {
@@ -173,17 +228,47 @@ MOCK_SCRIPT = r"""
     if (u.includes('/api/voice/status')) return jsonResponse({ ok: true, wakeEnabled: true, wakePhrase: 'jarvis', conversationMode: false, sttEngines: [], ttsEngines: [], micDevices: [], voices: [] });
     if (u.includes('/api/conversation_mode')) return jsonResponse({ ok: true, conversationMode: Boolean(body.enable) });
     if (u.includes('/api/options')) return jsonResponse({ ok: true, options: { ...body, persona_address: 'sir' } });
-    if (u.includes('/api/status')) return jsonResponse({ ok: true, state: { mode: 'idle', wakeEnabled: true, conversationMode: false }, spotify: spotify(), focus: {}, telegramAuth: false, progress: {} });
-    if (u.includes('/api/expressions')) return jsonResponse({ ok: true, expressions: [{ id: 'neutral', label: 'Calm Standby', icon: '◉', color: '#00F0FF', description: 'Attentive visor.' }] });
+    if (u.includes('/api/status')) return jsonResponse({ ok: true, state: { mode: 'idle', wakeEnabled: true, conversationMode: false, ...previewExpression }, spotify: spotify(), focus: {}, telegramAuth: false, progress: {} });
+    if (u.includes('/api/expressions')) return jsonResponse({ ok: true, current: previewExpression.expression, expressions: [{ id: 'neutral', label: 'Calm Standby', icon: '◉', color: '#00F0FF', description: 'Attentive visor.' }] });
+    if (u.includes('/api/expression')) {
+      const requested = String(body.expression || body.id || 'neutral').replace(/[^a-zA-Z0-9_-]/g, '');
+      const expression = window.JarvisShared && window.JarvisShared.EXPRESSIONS.some(e => e.id === requested) ? requested : 'neutral';
+      const duration = Math.max(1, Math.min(3600, Number(body.durationSec) || 25));
+      const next = { expression, expressionUntil: Date.now() + duration * 1000 };
+      try { localStorage.setItem(EXPRESSION_KEY, JSON.stringify(next)); } catch (_) {}
+      publishExpression(next);
+      return jsonResponse({ ok: true, ...next });
+    }
     if (u.includes('/api/lyrics')) return jsonResponse({ ok: true, lyrics: [] });
+    if (u.includes('/api/memory_add')) {
+      const id = 'preview_' + Date.now();
+      previewMemory.nodes.push({ id, label: String(body.label || 'Fact'), detail: String(body.detail || ''), group: String(body.group || 'fact') });
+      return jsonResponse({ ok: true, memory: previewMemory });
+    }
+    if (u.includes('/api/memory_delete')) {
+      previewMemory.nodes = previewMemory.nodes.filter(n => n.id !== body.id);
+      previewMemory.links = previewMemory.links.filter(l => l.source !== body.id && l.target !== body.id);
+      return jsonResponse({ ok: true, memory: previewMemory });
+    }
+    if (u.includes('/api/memory')) return jsonResponse({ ok: true, memory: previewMemory });
+    if (u.includes('/api/reminders')) return jsonResponse({ ok: true, reminders: [] });
     if (u.includes('/api/audio_phrase')) return jsonResponse({ ok: true, text: '', reply: '', heard: false });
     if (u.includes('/api/voice/transcribe_text')) return jsonResponse({ ok: true, reply: 'At your service, sir. (preview mode)' });
     if (u.includes('/api/voice/listen_once')) return jsonResponse({ ok: true, text: '', reply: '' });
     return jsonResponse({ ok: true });
   };
   window.WebSocket = class {
-    constructor(url) { this.url = String(url); this.readyState = 1; this.OPEN = 1; this.onopen = null; this.onmessage = null; this.onclose = null; this.onerror = null; setTimeout(() => { if (this.onopen) this.onopen({}); }, 0); }
-    addEventListener() {} removeEventListener() {} send() {} close() {}
+    constructor(url) {
+      this.url = String(url); this.readyState = 1; this.OPEN = 1;
+      this.onopen = null; this.onmessage = null; this.onclose = null; this.onerror = null;
+      previewSockets.add(this);
+      setTimeout(() => {
+        if (this.onopen) this.onopen({});
+        if (this.onmessage) this.onmessage({ data: JSON.stringify(previewExpression) });
+      }, 0);
+    }
+    addEventListener() {} removeEventListener() {} send() {}
+    close() { this.readyState = 3; previewSockets.delete(this); }
   };
   window.WebSocket.OPEN = 1;
   Object.defineProperty(navigator, 'mediaDevices', {
@@ -194,6 +279,7 @@ MOCK_SCRIPT = r"""
   window.webkitSpeechRecognition = undefined;
 
   window.addEventListener('load', () => {
+    publishExpression(previewExpression);
     setTimeout(() => window.dispatchIpc('ui-settings-update', settings), 120);
     setTimeout(publishSpotify, 320);
     setInterval(publishSpotify, 1000);
@@ -206,6 +292,13 @@ MOCK_SCRIPT = r"""
 class PreviewHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(HUD), **kwargs)
+
+    def handle(self):
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError):
+            # Browser navigation can close an in-flight preview asset request.
+            pass
 
     def end_headers(self):
         # Static avatar/cache-busting assets should never be served stale in preview.

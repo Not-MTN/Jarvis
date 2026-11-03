@@ -7,6 +7,7 @@ every button, and validates the rendered Spotify/lyrics/voice UI.
 """
 
 import collections
+import json
 import os
 import re
 import shutil
@@ -42,6 +43,33 @@ def test_both_pages_load_shared_and_voice_modules():
         assert "window.JarvisShared" in html
         assert "SHARED.avatarSvg" in html
         assert "new window.JarvisVoice.Engine" in html
+
+
+def test_control_center_offline_assets_and_private_telegram_qr():
+    control = read_hud("control.html")
+    assert '<script src="vendor/three.min.js"></script>' in control
+    assert '<script src="vendor/qrcode-generator.js"></script>' in control
+    assert "api.qrserver.com" not in control
+    assert "cdnjs.cloudflare.com" not in control
+    assert "code.createDataURL" in control
+    for asset in ("three.min.js", "qrcode-generator.js", "THREE-LICENSE.txt", "QRCODE-LICENSE.txt"):
+        assert os.path.isfile(os.path.join(HUD, "vendor", asset))
+
+
+def test_expression_choreography_is_shared_and_accessible():
+    for page in PAGES:
+        assert '<link rel="stylesheet" href="avatar-motion.css" />' in read_hud(page)
+    for page in ("ui/index.html", "ui/island.html"):
+        assert '<link rel="stylesheet" href="../hud_app/avatar-motion.css" />' in read_root(page)
+    css = read_hud("avatar-motion.css")
+    assert "--pose-left-arm" in css and "--pose-right-arm" in css
+    assert ".avatar-head-motion" in css and ".avatar-body-motion" in css
+    assert "prefers-reduced-motion" in css and "body.reduce-motion" in css
+    assert ".skin-card:focus-visible" in css and ".expr-card:focus-visible" in css
+    assert "legacyDizzy" not in read_root("ui/island.html")
+    preview = read_root("tools/preview_hud.py")
+    assert "jarvis-preview-expression" in preview and "publishExpression" in preview
+    assert "expressionUntil" in preview
 
 
 def test_classic_avatar_is_the_restorable_default_everywhere():
@@ -84,7 +112,7 @@ def test_exact_gallery_avatars_and_no_mouse_particles():
     assert 'id="deckAvatarArt"' not in index
     assert 'id="deckAvatarLive"' not in index
     assert "id=\"deckAvatarPanel\"" in index
-    assert "grid-template-columns: 170px minmax(0, 1fr)" in index
+    assert "grid-template-columns: var(--deck-avatar-col) minmax(0, 1fr)" in index
     assert "@keyframes avatarGrow" not in index
     for stripped in ("avatarStage", "companion-ribbon", "lyrics-visualizer", "hudAmbient", "avatarMoodBubble", "hudLifeCards"):
         assert stripped not in index
@@ -92,6 +120,8 @@ def test_exact_gallery_avatars_and_no_mouse_particles():
     assert "SHARED.avatarSvg(skin, color, 128" in index
     assert 'src="avatar-classic.svg?v=5"' in index
     assert 'id="avatarArtImg"' in index
+    assert 'src="avatar-classic-head.svg?v=1"' in index
+    assert 'id="avatarHeadImg"' in index
     assert "@keyframes avatarSoftBreathe" in index
     assert "@keyframes avatarSoftMusic" in index
     assert "@keyframes faceSettle" in index
@@ -106,7 +136,7 @@ def test_exact_gallery_avatars_and_no_mouse_particles():
     assert "animateFaceTo(" in index
     assert "scheduleMicroExpression()" not in index
     assert "setActiveAvatarExpression" in index
-    assert "width: 128px; height: 128px" in index
+    assert "width: var(--deck-rig-size); height: var(--deck-rig-size)" in index
     assert 'id="deckAvatarName"' not in index
     assert 'id="deckAvatarHint"' not in index
     assert "Equipped · Classic" not in index
@@ -115,10 +145,13 @@ def test_exact_gallery_avatars_and_no_mouse_particles():
     assert "STATIC_AVATAR" in index
     assert 'xmlns="http://www.w3.org/2000/svg"' in index
     assert os.path.isfile(os.path.join(HUD, "avatar-classic.svg"))
+    assert os.path.isfile(os.path.join(HUD, "avatar-classic-head.svg"))
     preview = read_root("tools/preview_hud.py")
     assert "STORAGE_KEY" in preview
     assert "applySettingsPatch" in preview
     assert "avatarSkin: 'classic'" in preview
+    assert "window.location.assign('/control.html')" in preview
+    assert "localStorage.setItem('jarvis-cc-tab', payload)" in preview
     assert "previewStyle" in preview
     assert "#020617 !important" in preview
 
@@ -179,12 +212,12 @@ def test_no_duplicate_element_ids():
         assert not duplicates, f"{page} has duplicate ids: {duplicates}"
 
 
-def test_empty_song_filler_is_one_setting_with_six_choices():
+def test_empty_song_filler_is_one_setting_with_seven_choices():
     control = read_hud("control.html")
     index = read_hud("index.html")
     assert control.count('id="emptyFillSelect"') == 1
-    assert index.count('data-fill="') == 6
-    for fill in ("status", "quote", "focus", "agenda", "clock", "none"):
+    assert index.count('data-fill="') == 7
+    for fill in ("status", "quote", "focus", "agenda", "clock", "custom", "none"):
         assert f'data-fill="{fill}"' in index
         assert f'<option value="{fill}">' in control
     assert "emptyFillText()" in index
@@ -273,12 +306,21 @@ def test_new_core_routes_exist(server):
         assert route in routes
 
 
+def test_hud_npm_start_does_not_overwrite_the_electron_entrypoint():
+    pkg = json.loads(read_hud("package.json"))
+    assert pkg["main"] == "main.js"
+    assert pkg["scripts"]["start"] == "electron ."
+    assert not any("--outfile=main.js" in script for script in pkg["scripts"].values())
+
+
 def test_windows_launchers_are_portable():
     batch = read_root("Start_Jarvis.bat")
     vbs = read_root("Launch_Jarvis.vbs")
     assert r"C:\Jarvis" not in batch
     assert r"C:\Jarvis" not in vbs
     assert "%~dp0" in batch and "JARVIS_HOME" in batch
+    assert "taskkill /F /T /IM python" not in batch
+    assert "taskkill /F /T /IM electron" not in batch
     assert "ScriptFullName" in vbs and "JARVIS_HOME" in vbs
     assert "get_storage_dir()" in read_root("core/diagnostics.py")
 

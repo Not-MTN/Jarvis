@@ -12,10 +12,9 @@ if not exist "%JARVIS_PY%" set "JARVIS_PY=python"
 set "JARVIS_PYW=%JARVIS_VENV%\Scripts\pythonw.exe"
 if not exist "%JARVIS_PYW%" set "JARVIS_PYW=pythonw"
 
-echo [1/4] Stopping previous Jarvis processes...
-taskkill /F /T /IM electron.exe >nul 2>&1
-taskkill /F /T /IM pythonw.exe >nul 2>&1
-taskkill /F /T /IM python.exe >nul 2>&1
+echo [1/4] Checking for already-running Jarvis components...
+rem Jarvis core, HUD and Spotify daemon each use their own single-instance lock.
+rem Never kill every Python or Electron process: other applications may use them.
 
 echo [2/4] Running boot doctor (self-check)...
 "%JARVIS_PY%" "%JARVIS_ROOT%doctor.py" --quiet --fast

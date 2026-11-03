@@ -55,7 +55,7 @@ The old path had several independent blockers:
 ## 2. Avatar, Spotify, lyrics, and the Dynamic Island
 
 - Both renderers now load `hud_app/jarvis-shared.js` — one catalog of 24 skins,
-  17 expressions, 6 empty-song fillers, one **exact SVG avatar renderer**, and
+  17 expressions, 7 empty-song fillers, one **exact SVG avatar renderer**, and
   one canonical Spotify normalizer. `classic` / Sentinel Prime is the default
   when the HUD opens and has a **Restore classic avatar** button in HUD Studio.
   The Dynamic Island, the large open-HUD avatar, and every Control Center avatar
@@ -65,18 +65,22 @@ The old path had several independent blockers:
   cover, position, lyrics, freshness, reason, platform). It uses
   `JARVIS_HOME`, no longer hard-codes `C:\Jarvis`, clears stale cover art, and
   publishes an actionable reason instead of a blank “not connected”.
-- The compact Dynamic Island now contains **only** the avatar, spinning cover
-  disk, flow bars, lyric/song-name line, and clock/date. It widens and grows
-  taller in `lyrics-active` mode. If no lyrics are available, it shows the song
-  name. If no song is playing, it shows the selected filler. Clicking the pill
-  opens the HUD.
+- In the compact Dynamic Island, the song title replaces the clock/date while
+  a track is present. The main line shows synced lyrics, or explains when no
+  lyrics are available without repeating the title. On wide bars, the middle
+  context shows the next lyric or artist; the right readout shows playback
+  state, time remaining and progress. On narrow bars, context gives way to
+  the main line. When no song is playing, the clock/date and selected filler
+  return. Clicking the pill opens the HUD.
 - Speak, Talk, Ear, Reminder, App, Expand, Telegram, Focus, persona, status,
   and mic-equalizer controls were **moved out of the pill** into the expanded
   HUD deck. They remain wired and working; they are simply no longer cluttering
   the compact island.
-- All six fillers are available from **Settings → Skins & HUD Studio → Empty
-  Island Fill** and from the HUD chips: `status`, `quote`, `focus`, `agenda`,
-  `clock`, `none`. You asked to keep them all selectable — they are.
+- All seven fillers are available from **Control Center → Skins & HUD Studio
+  → Empty Island Fill** and the expanded HUD: `status`, `quote`, `focus`,
+  `agenda` (next saved reminder), `clock`, `custom` and `none`. The custom
+  message is edited in the same settings page. Paused playback also uses the
+  selected filler; its playback readout says **PAUSED**.
 - Added containment/overflow CSS, clipped marquee/lyric-pop animations,
   reduced-motion support, full-width filler chips, and removed the duplicated
   18-skin catalog from the Control Center. Granular settings now sync back into
@@ -92,19 +96,14 @@ The old path had several independent blockers:
   gallery, uses the exact same SVG avatars, has clock/date, and has the same
   minimal pill with no Speak/Talk/Ear/etc. button row. It is still not a third
   live window served by the active Electron app or offline preview.
-- After a real-browser capture showed the compact island as a 1120 px strip
-  with a barely visible 38 px avatar and a white preview background, the pill
-  was rebuilt: compact `fit-content` width with an 820 px lyrics-active cap,
-  76 px height, 56 px glowing avatar, 44 px cover disk, larger flow bars, and
-  15 px lyric text. The Electron HUD remains transparent; only the offline
-  preview gets a dark desktop backdrop so the HUD is visually readable.
-- After the proxied preview still showed only a cyan ring, the visible avatar
-  was made independent of inline JS: both the compact orb and the large HUD
-  avatar now start with a cache-busted static `<img src="avatar-classic.svg?v=3">`.
-  `renderAvatar()` upgrades those images to the exact Shared gallery SVG as a
-  data URI, adding the missing SVG namespace and falling back to the static
-  file if the data URI fails. `tools/preview_hud.py` now sends `no-store` for
-  static assets. This still needs your confirmation in the proxied preview.
+- The pill has a configurable width range, stable-width option, 76 px default
+  height, larger avatar and cover, and customizable lyric text. The Electron
+  HUD remains transparent; only the offline preview gets a dark desktop
+  backdrop so the HUD is visually readable.
+- The HUD starts with an inline classic fallback and upgrades it to the shared
+  animated SVG rig. Generated head-only and full-body images provide a fallback
+  if inline rendering is unavailable. `tools/preview_hud.py` sends `no-store`
+  for static assets.
 - Replaced missing-glyph emoji/media symbols across the HUD and Control Center
   with renderable text/symbols and cleaned redundant icon labels, so both
   rendered pages no longer show empty boxes in the local browser capture.
@@ -118,7 +117,10 @@ you confirm it in the live preview. The separate, unserved `ui/island.html`
 legacy renderer has now been converted too, but it is not part of the active
 Electron HUD or offline preview.
 
-## 3. What was actually verified in this sandbox
+## 3. Earlier sandbox verification
+
+These are historical results from an earlier pass; the current verification
+and limitations are in section 16 below.
 
 - `259 passed` Python tests (`pytest -q`), including new Spotify/voice/API,
   portable-diagnostics, and launcher tests.
@@ -424,3 +426,171 @@ Control Center uses the same renderer and still lists all 17 manual expressions.
 
 - User/Electron visual acceptance, Windows GPU compositing, real Spotify/SMTC/volume/mic/wake actions and CPU smoothness on target hardware.
 - This pass is a correction, not a `RequirementDone` or final acceptance claim.
+
+## 13. Shared full-body robot skins
+
+All 24 existing skin IDs now use one floating, full-body companion model: a
+rounded helmet and crest, recessed reflective visor, ear pods and fins,
+capsule arms, a floating torso, waist seam and shield-shaped chest. Each skin
+has its own shaded shell, visor and trim materials, plus themed details. The
+model is **3D-styled SVG**, not a WebGL mesh, so it stays scalable and works
+in offline HUDs and in a gallery with many simultaneous avatars. The existing
+17-expression face rig, gaze tracking, reduced motion and classic default
+remain in place.
+
+The HUD, Control Center and legacy `ui/` gallery/island use the same renderer.
+Legacy selections save a stable skin ID and update an already-open island.
+Both galleries support keyboard selection. After editing the shared model,
+regenerate the standalone and inline classic fallbacks with:
+
+```sh
+node tools/sync_avatar_fallbacks.js
+```
+
+`npm run test:frontend` checks the anatomy and materials of every skin, the
+fallbacks, expression parameters, canvas alignment and legacy selection sync.
+The browser preview can open the Control Center from the expanded HUD; select
+**Skins & HUD Studio** to see the full catalogue.
+
+
+## 14. Expressive companion motion
+
+The shared robot now has separate pose and motion groups for its head, body
+and both arms. `hud_app/avatar-motion.css` gives all 17 expressions distinct
+poses and coordinated gestures: for example, speaking moves its hands and
+mouth, listening tilts its head, and excited/celebrating adds a gentle bounce.
+The chest plate has a subtle light pulse. These groups sit inside the existing
+pointer-following transforms, so gestures do not replace eye/head tracking.
+Dizzy animates the eyes and stars instead of spinning the whole character.
+
+Live avatars and the large expression preview animate automatically; the 24
+skin cards and 17 expression thumbnails are paused until hovered or keyboard
+focused. OS reduced-motion and the in-app reduced-motion setting stop all
+avatar animations and transitions while keeping static expressive poses. The
+HUD also skips JavaScript facial interpolation and pointer-following under
+reduced motion. Shared SVG consumers can set `motion: 'auto'`, `'hover'`, or
+`'off'`; canvas base images use the static mode. Any HTML view embedding the
+shared SVG should load `avatar-motion.css` alongside `jarvis-shared.js`.
+
+A timed expression selected in the studio takes precedence over the
+music-derived mood, including a timed return to neutral; higher-priority poke
+and active voice reactions still work. Once its duration ends, the core restores
+the configured default, and an old expiry cannot overwrite a newer selection.
+The HUD and Control Center also fall back gracefully if disconnected. Hands-free
+replies and thinking show their own poses instead of remaining in the listening
+pose. The browser preview's mock expression API synchronizes and expires
+selections across its Control Center and HUD, without requiring the real core.
+The speaking mouth is an expressive loop, not audio-synchronized lip-sync.
+
+Verification: `npm run test:frontend` passed 330 checks, and the full Python
+suite passed 263 tests, including timed-expression API/WebSocket and race
+coverage. Real Chromium verified that both hands move for all 17 expressions,
+head and mouth gestures run, thumbnails stay paused until hover or keyboard
+focus, gaze still follows the pointer, both reduced-motion settings work, and
+expression selection/expiry synchronizes between windows with and without
+music. Windows/Electron GPU performance and real audio/Spotify integrations
+still need target-device verification.
+
+## 15. Compact head and expanded companion
+
+The HUD uses the same live SVG in both states. In the compact Dynamic Island,
+its head (including each skin's headwear and expression) is centered and the
+arms and torso are hidden. Opening the deck reframes that same rig and fades
+in the complete floating body; collapsing reverses the change. Expressions,
+pointer gaze and gestures continue on the existing rig. The compact size is
+capped to fit short pills, and narrow-island scaling no longer carries over to
+the expanded avatar. The legacy island never grows into a deck, so it stays in
+head-only mode.
+
+The inline classic fallback follows the same rules without JavaScript. If the
+inline SVG is unavailable, the HUD switches between generated
+`avatar-classic-head.svg` and `avatar-classic.svg` image fallbacks. Regenerate
+both along with the inline fallback after any shared model change using
+`node tools/sync_avatar_fallbacks.js`. Both OS and in-app reduced-motion
+preferences switch framing and visibility immediately instead of animating.
+
+Verification: the frontend smoke suite passed 344 checks and the Python suite
+passed 263 tests. Chromium 127 and 153 checked all 24 skins in both states,
+transitions, short pills, narrow windows, reduced motion and offline fallbacks;
+the earlier expression, gesture, legacy and navigation browser checks also
+passed. A packaged Windows/Electron run still needs target-device verification.
+
+## 16. Latest Dynamic Island, reliability, and verification pass
+
+### What is shown in the compact bar
+
+- During playback, the song title replaces the clock/date in the top row. The
+  line below shows synchronized lyrics. If there are no synced lyrics it says
+  so, instead of showing the song name twice. When lyrics are switched off,
+  the line says **Lyrics hidden**. If the title has nowhere else to appear on
+  a narrow/customized bar, it stays on the main line instead.
+- The previously empty wide middle area now shows the next synchronized lyric
+  or, when there is no next lyric, the artist. With no track it shows focus
+  information. The right readout shows playback state, elapsed/total time,
+  remaining time, and optional progress, or the assistant's actual activity.
+  Secondary readouts automatically disappear on narrower bars.
+- Open **Control Center → Skins & HUD Studio → Dynamic Island Studio** to
+  choose the top row (**song or clock/date**), middle context (**smart, next
+  lyric, artist, activity, hidden**), right readout, progress, lyric alignment,
+  width, and scrolling speed. The next-lyric preview may contain spoilers;
+  select **Artist**, **Assistant activity**, or **Hidden** if preferred.
+- When nothing is playing, the selected **Empty Island Fill** is shown:
+  assistant status/reply, daily quote, focus, next pending reminder, clock and
+  activity, a custom message, or an empty main line. Clock/date return in the
+  top row if enabled. A paused track uses that filler but retains its title
+  and a **PAUSED** playback indicator. The empty option clears the main line;
+  the separately configurable middle/right readouts may still be visible.
+- Lyrics are preferably supplied by the local Spotify daemon; LRCLIB is an
+  optional online fallback. A missing or unavailable result is reported as
+  such. Delayed results from a previous song are discarded.
+
+### Reliability changes
+
+- The standalone `hud_app` Electron start script now uses its checked-in
+  `main.js`; it no longer overwrites it by building an empty `main.ts`. The
+  Windows launcher no longer kills unrelated Python or Electron processes.
+  Jarvis components use their own instance locks; the Spotify daemon's lock is
+  a loopback socket on port 17776, released when the process exits.
+- A microphone is not shown as listening before the host/browser capture path
+  is confirmed. A completed or failed one-shot host capture returns to idle
+  without overwriting a concurrent speaking/thinking state or timed expression.
+  These are state fixes, not proof that a microphone or STT engine is installed.
+- Three.js and the QR generator are bundled locally with their MIT notices.
+  Telegram QR login is generated locally instead of sending its short-lived
+  login URL to an external QR service. The memory graph provides an accessible
+  list if WebGL is unavailable, keeps a failed add as an editable draft, and
+  preserves deliberately small graphs and user-provided labels.
+- The Ops panel keeps its Close button visible, allows horizontal access to
+  all sections, stays open during startup diagnostics, and cleans up its
+  auto-refresh timer on close. The live status bar is horizontally scrollable
+  when the window is narrow.
+
+### Latest checks in this sandbox
+
+- Full Python suite: **272 passed**, using a temporary `JARVIS_HOME`.
+  An Edge TTS connection attempted in an earlier run could not reach its
+  external service; a working online voice was not verified.
+- `npm run test:frontend`: **434 checks passed**, including mocked clicks on
+  44 static HUD and 169 static Control Center buttons, state transitions,
+  settings, lyric races, local QR, and voice failure/capture cases.
+- `npm run test:browser`: **172 checks passed** in each of Chromium 127 and
+  153 with the offline preview. These include all 14 Control Center navigation
+  tabs, all 13 Ops tabs, WebGL node selection and fallback memory add/delete,
+  local QR, reduced motion, and compact/expanded geometry at six viewport/DPI
+  sizes.
+- `npm run test:integration`: **15 checks passed** against an isolated real
+  FastAPI/WebSocket server and the actual HUD/Control Center renderers,
+  including authenticated requests, expression synchronization and expiry,
+  reminders, memory, playback status and listening/idle transitions. Electron
+  IPC, Spotify status, the audio device and transcription were simulated; TTS,
+  background services and account connections were not run. This optional
+  test requires Python runtime dependencies (including `uvicorn[standard]` and
+  NumPy), a Chromium executable via `CHROME_PATH`, and an unused port 17780.
+- Modified Python/JS modules and inline renderer scripts passed syntax checks;
+  avatar fallback regeneration and `git diff --check` passed.
+
+The running preview is an offline mock, not the native application. Packaged
+Windows/Electron startup, GPU drivers, a real microphone/wake word/STT/TTS,
+Spotify/SMTC and an actual Telegram login or account remain to be tested on
+that device. The automated button sweeps verify handlers under mocks; they do
+not prove that every external provider or destructive system action works.

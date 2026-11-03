@@ -45,12 +45,16 @@ def test_websocket_accepts_token(client, server):
     assert "focus" in payload
 
 
-def test_patch_target_allowlist(server):
-    allow, _ = server.safe_patch_target(r"C:\Jarvis\core\server.py")
+def test_patch_target_allowlist(server, tmp_path, monkeypatch):
+    # Exercise real platform paths and a portable root rather than treating a
+    # Windows path as one literal filename on POSIX.
+    root = tmp_path / "jarvis"
+    monkeypatch.setattr(server, "PROJECT_ROOT", str(root))
+    allow, _ = server.safe_patch_target(str(root / "core" / "server.py"))
     assert allow
-    for blocked in (r"C:\Jarvis\.git\config", r"C:\Jarvis\storage\ai_config.json",
-                    r"C:\Jarvis\node_modules\x.js", r"C:\Windows\system32\drivers\etc\hosts"):
-        ok, reason = server.safe_patch_target(blocked)
+    for blocked in (root / ".git" / "config", root / "storage" / "ai_config.json",
+                    root / "node_modules" / "x.js", tmp_path / "outside" / "x.py"):
+        ok, reason = server.safe_patch_target(str(blocked))
         assert not ok and reason
 
 

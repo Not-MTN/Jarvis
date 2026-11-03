@@ -207,3 +207,14 @@ def test_daemon_writes_one_canonical_status(tmp_path, monkeypatch):
     written = json.loads((tmp_path / "storage" / "spotify_status.json").read_text(encoding="utf-8"))
     assert written["title"] == "Sunflower"
     assert written["current_lyric"] == "Second line"
+
+    first = module.acquire_daemon_lock(0)
+    assert first is not None
+    port = first.getsockname()[1]
+    try:
+        assert module.acquire_daemon_lock(port) is None
+    finally:
+        first.close()
+    replacement = module.acquire_daemon_lock(port)
+    assert replacement is not None
+    replacement.close()

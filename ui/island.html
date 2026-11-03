@@ -4,6 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>J.A.R.V.I.S. // Dynamic Island</title>
+<link rel="stylesheet" href="../hud_app/avatar-motion.css" />
 <style>
   :root {
     --bg-core: rgba(6, 10, 22, 0.94);
@@ -101,11 +102,14 @@
     justify-content: center;
     overflow: hidden;
   }
-  #avatar-canvas svg { width: 100%; height: 100%; display: block; }
+  /* This legacy island stays compact even on hover; frame only the head. */
+  #avatar-canvas svg { width: 100%; height: 100%; display: block; transform: translateY(24%) scale(1.12); }
+  #avatar-canvas .robot-arms, #avatar-canvas .robot-torso { display: none; }
   .skin-svg-bot[data-expression="listening"] { animation: legacyListen 1.25s ease-in-out infinite; }
-  .skin-svg-bot[data-expression="dizzy"] { animation: legacyDizzy 1.4s linear infinite; }
-  @keyframes legacyListen { 0%,100% { transform: scale(1); } 50% { transform: scale(1.06); } }
-  @keyframes legacyDizzy { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+  @keyframes legacyListen {
+    0%,100% { transform: translateY(24%) scale(1.12); }
+    50% { transform: translateY(24%) scale(1.18); }
+  }
 
   .legacy-clock-wrap {
     display: flex;
@@ -517,10 +521,12 @@ document.getElementById('avatar-box').addEventListener('click', (e) => {
 function cycleSkin() {
   if (!SKINS.length) return;
   const idx = SKINS.findIndex(s => s.id === avatar.skinId);
-  avatar.skinId = SKINS[(idx + 1 + SKINS.length) % SKINS.length].id;
+  const nextIndex = (idx + 1 + SKINS.length) % SKINS.length;
+  avatar.skinId = SKINS[nextIndex].id;
+  localStorage.setItem('jarvis_skin', String(nextIndex));
   localStorage.setItem('jarvis_skin_id', avatar.skinId);
   const label = document.getElementById('skin-idx');
-  if (label) label.textContent = String(SKINS.findIndex(s => s.id === avatar.skinId) + 1);
+  if (label) label.textContent = String(nextIndex + 1);
   renderAvatar(true);
 }
 
@@ -552,6 +558,13 @@ function renderAvatar(force) {
 }
 renderAvatar(true);
 setInterval(() => renderAvatar(false), 500);
+// A skin equipped in the legacy gallery should update an already-open island.
+window.addEventListener('storage', event => {
+  if (event.key !== 'jarvis_skin_id' || !SHARED.SKIN_BY_ID[event.newValue]) return;
+  avatar.skinId = event.newValue;
+  if (skinIdxLabel) skinIdxLabel.textContent = String(SKINS.findIndex(s => s.id === avatar.skinId) + 1);
+  renderAvatar(true);
+});
 
 function animateFlowBars(ts) {
   if (state.isPlaying) {
