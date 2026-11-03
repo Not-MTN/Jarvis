@@ -49,7 +49,7 @@ MOCK_SCRIPT = r"""
     glowIntensity: 0.38, pillHeight: 76, lyricFontSize: 15,
     borderWidth: 1.5, vinylSpeed: 6.5, customAccentHex: '#00F0FF', fontScale: 1,
     themePreset: 'stark_cyan', eyeTracking: true,
-    islandLyricsEnabled: true, islandMaxWidth: 1190, islandMinWidth: 520,
+    islandLyricsEnabled: true, islandStableWidth: true, islandMaxWidth: 1190, islandMinWidth: 520,
     expandedWidth: 1080, avatarSize: 60, deckAvatarSize: 210, coverSize: 44,
     flowHeight: 34, flowCount: 7, showIslandAvatar: true, showIslandCover: true,
     showIslandFlows: true, showIslandClock: true, showIslandDate: true,

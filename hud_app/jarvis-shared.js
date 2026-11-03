@@ -122,11 +122,13 @@
     const dizzyStars = dizzy ? `<g class="avatar-dizzy-stars" fill="${c}" opacity="0.92"><path d="M19,20.5 l0.65,1.7 1.7,0.65 -1.7,0.65 -0.65,1.7 -0.65,-1.7 -1.7,-0.65 1.7,-0.65 z"/><path d="M45,20.5 l0.65,1.7 1.7,0.65 -1.7,0.65 -0.65,1.7 -0.65,-1.7 -1.7,-0.65 1.7,-0.65 z"/><circle cx="32" cy="17" r="0.8"/></g>` : '';
     return `<svg xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" width="${s}" height="${s}" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
       <defs><radialGradient id="g_${uid}" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="50%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#0F172A"/></radialGradient></defs>
-      <g class="avatar-body">
-      <circle cx="32" cy="35" r="20" fill="url(#g_${uid})" stroke="${c}" stroke-width="2.2"/>
-      <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="${c}" stroke-width="1.6"/>
-      ${face ? leftEye : ''}${face ? rightEye : ''}${face ? blush : ''}${face ? mouth : ''}${face ? sparkles : ''}${dizzyStars}
-      ${headgearSvg(id, c)}
+      <g class="avatar-head">
+        <g class="avatar-body">
+        <circle cx="32" cy="35" r="20" fill="url(#g_${uid})" stroke="${c}" stroke-width="2.2"/>
+        <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="${c}" stroke-width="1.6"/>
+        ${face ? leftEye : ''}${face ? rightEye : ''}${face ? blush : ''}${face ? mouth : ''}${face ? sparkles : ''}${dizzyStars}
+        ${headgearSvg(id, c)}
+        </g>
       </g>
     </svg>`;
   }

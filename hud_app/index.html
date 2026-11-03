@@ -40,6 +40,9 @@
     --eye-y: 0px;
     --flow-scale: 1;
     --life-pulse: 0.18;
+    --head-x: 0px;
+    --head-y: 0px;
+    --head-rot: 0deg;
   }
 
   body.high-contrast {
@@ -234,7 +237,15 @@
     transform: translate(var(--eye-x, 0px), var(--eye-y, 0px));
     transition: transform 0.08s linear;
   }
+  .avatar-head {
+    transform-box: view-box; transform-origin: 32px 35px;
+    transform: translate(var(--head-x, 0px), var(--head-y, 0px)) rotate(var(--head-rot, 0deg));
+    transition: transform 0.12s ease-out;
+  }
   .avatar-body { transform-box: view-box; transform-origin: 32px 35px; animation: avatarBreathe 4.2s ease-in-out infinite; }
+  .skin-svg-bot.is-dancing .avatar-body { animation: avatarDance 0.92s ease-in-out infinite; }
+  .skin-svg-bot.is-dancing .skin-blush { animation-duration: 1.1s; }
+  .skin-svg-bot.is-dancing .skin-sparkles { animation-duration: 0.9s; }
   .skin-eye-shape, .skin-eye-shine { transform-box: fill-box; transform-origin: center; animation: avatarBlink 5.2s ease-in-out infinite; }
   .skin-blush { animation: blushPulse 3.4s ease-in-out infinite; }
   .skin-sparkles { animation: sparkleTwinkle 2.8s ease-in-out infinite; }
@@ -253,12 +264,19 @@
   @keyframes avatarListen { 0%,100% { transform: scale(1); } 50% { transform: scale(1.055); filter: drop-shadow(0 0 9px rgba(var(--accent-rgb),0.7)); } }
   @keyframes avatarSpeak { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
   @keyframes avatarBreathe { 0%,100% { transform: scale(1) translateY(0); } 50% { transform: scale(1.018) translateY(-0.5px); } }
+  @keyframes avatarDance {
+    0%,100% { transform: translate(0, 0) rotate(-2deg) scale(1); }
+    20% { transform: translate(-2px, -3px) rotate(-6deg) scale(1.025); }
+    40% { transform: translate(2px, -1px) rotate(4deg) scale(0.99); }
+    60% { transform: translate(-1px, -4px) rotate(6deg) scale(1.03); }
+    80% { transform: translate(2px, -2px) rotate(-3deg) scale(1.01); }
+  }
   @keyframes avatarBlink { 0%, 91%, 100% { transform: scaleY(1); } 94% { transform: scaleY(0.12); } 97% { transform: scaleY(1); } }
   @keyframes blushPulse { 0%,100% { opacity: 0.32; } 50% { opacity: 0.62; } }
   @keyframes sparkleTwinkle { 0%,100% { opacity: 0.35; transform: translateY(0); } 50% { opacity: 0.9; transform: translateY(-1px); } }
   @keyframes dizzyEyeSpin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
   @keyframes dizzyStars { 0%,100% { transform: translateY(0) rotate(-6deg); opacity: 0.55; } 50% { transform: translateY(-2px) rotate(6deg); opacity: 1; } }
-  .reduce-motion .avatar-body, .reduce-motion .skin-eye-shape, .reduce-motion .skin-eye-shine,
+  .reduce-motion .avatar-head, .reduce-motion .avatar-body, .reduce-motion .skin-eye-shape, .reduce-motion .skin-eye-shine,
   .reduce-motion .skin-blush, .reduce-motion .skin-sparkles, .reduce-motion .avatar-dizzy-eye,
   .reduce-motion .avatar-dizzy-stars, .reduce-motion .skin-svg-bot { animation: none; transition: none; }
 
@@ -596,7 +614,40 @@
   }
   #islandShell.expanded #deckAvatarPanel { animation: avatarGrow 0.34s cubic-bezier(0.16, 1, 0.3, 1); }
   @keyframes avatarGrow { from { transform: scale(0.72); opacity: 0; } to { transform: scale(1); opacity: 1; } }
-  #deckAvatarArt { position: relative; width: min(var(--deck-avatar-size), 92%); height: min(var(--deck-avatar-size), 82%); display: flex; align-items: center; justify-content: center; }
+  #deckAvatarArt { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; z-index: 2; }
+  .avatar-stage {
+    position: relative; flex-shrink: 0;
+    width: min(var(--deck-avatar-size), 92%); height: min(var(--deck-avatar-size), 82%);
+    display: flex; align-items: center; justify-content: center;
+    isolation: isolate;
+  }
+  .stage-halo {
+    position: absolute; inset: 6%; border-radius: 50%; z-index: 0;
+    background: radial-gradient(circle, rgba(var(--accent-rgb), 0.3), transparent 65%);
+    filter: blur(8px); opacity: 0.55; animation: stageHalo 4.2s ease-in-out infinite;
+  }
+  .stage-floor {
+    position: absolute; bottom: -2%; left: 14%; width: 72%; height: 12px; z-index: 0;
+    border-radius: 50%; background: rgba(var(--accent-rgb), 0.38); filter: blur(7px);
+    opacity: 0.45; animation: stageFloor 3.6s ease-in-out infinite;
+  }
+  .stage-note {
+    position: absolute; width: 7px; height: 7px; z-index: 1; opacity: 0;
+    background: #FFFFFF; clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+    box-shadow: 0 0 12px rgba(var(--accent-rgb), 0.9);
+  }
+  .stage-note.n1 { left: 4%; top: 34%; }
+  .stage-note.n2 { right: 5%; top: 22%; width: 5px; height: 5px; }
+  .stage-note.n3 { right: 12%; bottom: 20%; width: 6px; height: 6px; }
+  .avatar-stage.dancing .stage-halo { animation-duration: 0.92s; opacity: 0.85; }
+  .avatar-stage.dancing .stage-floor { animation-duration: 0.46s; opacity: 0.7; }
+  .avatar-stage.dancing .stage-note { animation: stageNote 1.35s ease-out infinite; }
+  .avatar-stage.dancing .n2 { animation-delay: -0.45s; }
+  .avatar-stage.dancing .n3 { animation-delay: -0.9s; }
+  @keyframes stageHalo { 0%,100% { transform: scale(0.92); opacity: 0.4; } 50% { transform: scale(1.08); opacity: 0.72; } }
+  @keyframes stageFloor { 0%,100% { transform: scaleX(0.86); opacity: 0.32; } 50% { transform: scaleX(1.08); opacity: 0.58; } }
+  @keyframes stageNote { 0% { transform: translateY(10px) scale(0.5) rotate(0deg); opacity: 0; } 25% { opacity: 0.9; } 100% { transform: translateY(-34px) scale(1.15) rotate(90deg); opacity: 0; } }
+  body.reduce-motion .stage-halo, body.reduce-motion .stage-floor, body.reduce-motion .stage-note { animation: none; opacity: 0.35; }
   #deckAvatarArt img { object-fit: contain; filter: drop-shadow(0 0 16px rgba(var(--accent-rgb), 0.45)); }
   #deckAvatarArt .avatar-live svg { filter: drop-shadow(0 0 16px rgba(var(--accent-rgb), 0.45)); }
   #deckAvatarName { font-size: 11px; font-weight: 800; color: #FFF; letter-spacing: 0.06em; text-align: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 92%; }
@@ -652,6 +703,25 @@
     gap: 8px;
     min-width: 0;
   }
+  .companion-ribbon {
+    width: 100%; min-width: 0; display: flex; align-items: center; gap: 8px;
+    height: 24px; padding: 0 10px; border-radius: 99px;
+    background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.16), rgba(236, 72, 153, 0.08), transparent);
+    border: 1px solid rgba(var(--accent-rgb), 0.2);
+    font-size: 10px; letter-spacing: 0.05em; position: relative; overflow: hidden;
+  }
+  .companion-ribbon-icon {
+    width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+    background: radial-gradient(circle at 35% 35%, #FFFFFF, var(--accent) 45%, #0F172A 75%);
+    box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.9); animation: companionRibbonPulse 2.4s ease-in-out infinite;
+  }
+  .companion-ribbon-title { font-weight: 900; color: #FFFFFF; text-transform: uppercase; white-space: nowrap; }
+  .companion-ribbon-state { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .companion-ribbon-spark { margin-left: auto; width: 44px; height: 2px; border-radius: 99px; background: linear-gradient(90deg, transparent, var(--accent), transparent); opacity: 0.7; animation: companionRibbonSpark 2.8s ease-in-out infinite; }
+  @keyframes companionRibbonPulse { 0%,100% { transform: scale(0.85); opacity: 0.65; } 50% { transform: scale(1.2); opacity: 1; } }
+  @keyframes companionRibbonSpark { 0%,100% { transform: translateX(-8px) scaleX(0.7); opacity: 0.25; } 50% { transform: translateX(8px) scaleX(1.1); opacity: 0.9; } }
+  body.reduce-motion .companion-ribbon-icon, body.reduce-motion .companion-ribbon-spark { animation: none; }
+
   .deck-tabs {
     flex: 1;
     display: flex;
@@ -792,6 +862,18 @@
   .hud-input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.18); }
 
   /* Pane 2: Music & Lyrics — unified player */
+  .deck-pane.active { position: relative; }
+  .deck-pane.active::before {
+    content: attr(data-scene); position: absolute; top: -7px; right: 2px; z-index: 0;
+    font-size: 8px; letter-spacing: 0.16em; color: rgba(var(--accent-rgb), 0.18); font-weight: 900;
+    pointer-events: none;
+  }
+  #islandShell[data-pane="music"] #hudAmbient::before { filter: hue-rotate(20deg); }
+  #islandShell[data-pane="comms"] #hudAmbient::before { filter: hue-rotate(-18deg); }
+  #islandShell[data-pane="focus"] #hudAmbient::before { filter: hue-rotate(55deg); }
+  #islandShell[data-pane="telegram"] #hudAmbient::before { filter: hue-rotate(130deg); }
+  #islandShell[data-pane="expressions"] #hudAmbient::before { filter: hue-rotate(290deg); }
+
   .music-grid {
     display: grid;
     grid-template-columns: 230px minmax(0, 1fr);
@@ -872,6 +954,20 @@
   .lyrics-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; flex-shrink: 0; }
   .lyrics-title { font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-dim); }
   .lyrics-toggle { height: 26px; font-size: 10.5px; padding: 0 10px; border-radius: 99px; }
+  .lyrics-visualizer {
+    margin-top: auto; display: flex; align-items: flex-end; justify-content: center; gap: 5px;
+    height: 34px; flex-shrink: 0; opacity: 0.58; pointer-events: none;
+  }
+  .lyrics-visualizer i {
+    display: block; width: 5px; height: calc(5px + var(--life-pulse) * 22px);
+    border-radius: 3px; background: linear-gradient(180deg, var(--accent), rgba(var(--accent-rgb), 0.12));
+    animation: lyricsWave 1.35s ease-in-out infinite; transform-origin: bottom;
+  }
+  .lyrics-visualizer i:nth-child(2n) { animation-delay: -0.25s; }
+  .lyrics-visualizer i:nth-child(3n) { animation-delay: -0.55s; }
+  .lyrics-visualizer i:nth-child(5n) { animation-delay: -0.85s; }
+  @keyframes lyricsWave { 0%,100% { transform: scaleY(0.55); opacity: 0.5; } 50% { transform: scaleY(1.18); opacity: 1; } }
+  body.reduce-motion .lyrics-visualizer i { animation: none; }
   .lyric-line { font-size: 12.5px; color: var(--text-muted); transition: all 0.24s ease; line-height: 1.45; }
   .lyric-line.active {
     color: var(--accent); font-weight: 800; font-size: 15px;
@@ -1043,7 +1139,7 @@
 </head>
 <body>
 <div id="hudRoot">
-  <div id="islandShell" role="region" aria-label="Jarvis Dynamic Island">
+  <div id="islandShell" role="region" aria-label="Jarvis Dynamic Island" data-pane="comms">
     <!-- Top Compact Island Bar -->
     <div id="islandBar" title="Click to toggle Command Deck">
       <div class="avatar-wrap" id="avatarOrbBtn" title="Poke Jarvis or click to cycle expression">
@@ -1051,11 +1147,13 @@
           <img id="avatarArtImg" class="avatar-img" src="avatar-classic.svg?v=3" data-skin="classic" alt="" />
           <div id="avatarLive" class="avatar-live"><svg data-skin="classic" data-expression="neutral" xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" width="76" height="76" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
       <defs><radialGradient id="g_static_compact" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="50%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#0F172A"/></radialGradient></defs>
-      <g class="avatar-body">
-      <circle cx="32" cy="35" r="20" fill="url(#g_static_compact)" stroke="#00F0FF" stroke-width="2.2"/>
-      <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="#00F0FF" stroke-width="1.6"/>
-      <g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="22.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="23.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="36.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="37.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><ellipse class="skin-blush" cx="20.2" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><ellipse class="skin-blush" cx="43.8" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><path class="skin-mouth" d="M29,40 Q32,42.5 35,40" fill="none" stroke="#00F0FF" stroke-width="1.8" stroke-linecap="round"/><g class="skin-sparkles" fill="#FFFFFF" opacity="0.72"><circle cx="13.5" cy="16" r="0.9"/><circle cx="50.5" cy="20" r="0.75"/><circle cx="47" cy="10.5" r="0.55"/></g>
-      <circle cx="32" cy="12" r="2.5" fill="#00F0FF"/>
+      <g class="avatar-head">
+        <g class="avatar-body">
+        <circle cx="32" cy="35" r="20" fill="url(#g_static_compact)" stroke="#00F0FF" stroke-width="2.2"/>
+        <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="#00F0FF" stroke-width="1.6"/>
+        <g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="22.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="23.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="36.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="37.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><ellipse class="skin-blush" cx="20.2" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><ellipse class="skin-blush" cx="43.8" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><path class="skin-mouth" d="M29,40 Q32,42.5 35,40" fill="none" stroke="#00F0FF" stroke-width="1.8" stroke-linecap="round"/><g class="skin-sparkles" fill="#FFFFFF" opacity="0.72"><circle cx="13.5" cy="16" r="0.9"/><circle cx="50.5" cy="20" r="0.75"/><circle cx="47" cy="10.5" r="0.55"/></g>
+        <circle cx="32" cy="12" r="2.5" fill="#00F0FF"/>
+        </g>
       </g>
     </svg></div>
         </div>
@@ -1095,17 +1193,24 @@
     <!-- Expanded 5-Tab Command Deck -->
     <div id="deckDrawer">
       <div id="deckAvatarPanel" aria-label="Equipped Jarvis avatar">
-          <div id="deckAvatarArt" aria-hidden="true">
+          <div id="avatarStage" class="avatar-stage" aria-hidden="true">
+            <div class="stage-halo"></div>
+            <div class="stage-floor"></div>
+            <i class="stage-note n1"></i><i class="stage-note n2"></i><i class="stage-note n3"></i>
+            <div id="deckAvatarArt">
             <img id="deckAvatarImg" class="avatar-img" src="avatar-classic.svg?v=3" data-skin="classic" alt="" />
             <div id="deckAvatarLive" class="avatar-live"><svg data-skin="classic" data-expression="neutral" xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" width="210" height="210" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
       <defs><radialGradient id="g_static_deck" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="50%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#0F172A"/></radialGradient></defs>
-      <g class="avatar-body">
-      <circle cx="32" cy="35" r="20" fill="url(#g_static_deck)" stroke="#00F0FF" stroke-width="2.2"/>
-      <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="#00F0FF" stroke-width="1.6"/>
-      <g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="22.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="23.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="36.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="37.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><ellipse class="skin-blush" cx="20.2" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><ellipse class="skin-blush" cx="43.8" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><path class="skin-mouth" d="M29,40 Q32,42.5 35,40" fill="none" stroke="#00F0FF" stroke-width="1.8" stroke-linecap="round"/><g class="skin-sparkles" fill="#FFFFFF" opacity="0.72"><circle cx="13.5" cy="16" r="0.9"/><circle cx="50.5" cy="20" r="0.75"/><circle cx="47" cy="10.5" r="0.55"/></g>
-      <circle cx="32" cy="12" r="2.5" fill="#00F0FF"/>
+      <g class="avatar-head">
+        <g class="avatar-body">
+        <circle cx="32" cy="35" r="20" fill="url(#g_static_deck)" stroke="#00F0FF" stroke-width="2.2"/>
+        <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="#00F0FF" stroke-width="1.6"/>
+        <g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="22.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="23.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="36.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="37.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><ellipse class="skin-blush" cx="20.2" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><ellipse class="skin-blush" cx="43.8" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><path class="skin-mouth" d="M29,40 Q32,42.5 35,40" fill="none" stroke="#00F0FF" stroke-width="1.8" stroke-linecap="round"/><g class="skin-sparkles" fill="#FFFFFF" opacity="0.72"><circle cx="13.5" cy="16" r="0.9"/><circle cx="50.5" cy="20" r="0.75"/><circle cx="47" cy="10.5" r="0.55"/></g>
+        <circle cx="32" cy="12" r="2.5" fill="#00F0FF"/>
+        </g>
       </g>
     </svg></div>
+          </div>
           </div>
         <div id="deckAvatarName">Sentinel Prime</div>
         <div id="deckAvatarHint">Equipped avatar · Settings → Skins &amp; HUD Studio</div>
@@ -1130,6 +1235,12 @@
         </div>
       </div>
       <div class="deck-nav">
+        <div class="companion-ribbon" aria-label="Companion deck status">
+          <span class="companion-ribbon-icon" aria-hidden="true"></span>
+          <span class="companion-ribbon-title">Companion Deck</span>
+          <span id="companionRibbonState" class="companion-ribbon-state">Online · calm standby</span>
+          <span class="companion-ribbon-spark" aria-hidden="true"></span>
+        </div>
         <div class="deck-status-row">
           <span class="persona-tag" id="personaTag">JARVIS</span>
           <div id="statusToast" aria-live="polite">Voice and app controls are in the open HUD.</div>
@@ -1165,7 +1276,7 @@
       </div>
 
       <!-- PANE 1: COMMS & VOICE -->
-      <div class="deck-pane active" id="pane-comms">
+      <div class="deck-pane active" id="pane-comms" data-scene="COMMS & VOICE">
         <div id="hudChatFeed" aria-live="polite"></div>
         <div class="quick-chips">
           <span class="chip" data-cmd="What is my system status right now?">System Status</span>
@@ -1188,7 +1299,7 @@
       </div>
 
       <!-- PANE 2: MUSIC & LYRICS -->
-      <div class="deck-pane" id="pane-music">
+      <div class="deck-pane" id="pane-music" data-scene="MUSIC & LYRICS">
         <div class="music-grid">
           <section class="music-card" aria-label="Spotify player">
             <div id="deckArt" aria-hidden="true"></div>
@@ -1224,6 +1335,9 @@
               <span id="deckLyricsState" class="lyrics-title">Waiting for playback</span>
             </div>
             <div id="deckLyricsLines"></div>
+            <div class="lyrics-visualizer" aria-hidden="true">
+              <i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+            </div>
           </section>
 
           <!-- Empty-song fill: shown only when nothing is playing. Full-width row, never clipped. -->
@@ -1243,7 +1357,7 @@
       </div>
 
       <!-- PANE 3: TELEGRAM (MUTE-PROOF) -->
-      <div class="deck-pane" id="pane-telegram">
+      <div class="deck-pane" id="pane-telegram" data-scene="TELEGRAM">
         <div class="tg-deck-grid">
           <div class="tg-side">
             <div class="tg-filter-bar">
@@ -1274,7 +1388,7 @@
       </div>
 
       <!-- PANE 4: FOCUS SHIELD & BRAINWAVE AUDIO -->
-      <div class="deck-pane" id="pane-focus">
+      <div class="deck-pane" id="pane-focus" data-scene="FOCUS & AUDIO">
         <div class="focus-deck-grid">
           <div class="deck-box">
             <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -1316,7 +1430,7 @@
       </div>
 
       <!-- PANE 5: 16 EXPRESSIONS, QUICK NOTES & TELEMETRY -->
-      <div class="deck-pane" id="pane-expressions">
+      <div class="deck-pane" id="pane-expressions" data-scene="EXPRESSIONS">
         <div style="display:flex;align-items:center;justify-content:space-between;">
           <span style="font-size:11.5px;font-weight:700;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.07em;">Jarvis Live Expressions (16 Modes)</span>
           <span id="telemetryMiniBar" style="font-size:11px;color:var(--accent);font-family:monospace;">CPU --% • RAM --% • DISK --%</span>
@@ -1380,7 +1494,7 @@
     themePreset: 'stark_cyan', customAccentHex: '#00F0FF', dndMode: false,
     autoSpeakChat: false, micGain: 1.25, fontScale: 1, emptySongFill: 'status',
     reducedMotion: false, skinSchemaVersion: 2,
-    islandLyricsEnabled: true, islandMaxWidth: 1190, islandMinWidth: 520,
+    islandLyricsEnabled: true, islandStableWidth: true, islandMaxWidth: 1190, islandMinWidth: 520,
     expandedWidth: 1080, avatarSize: 60, deckAvatarSize: 210, coverSize: 44,
     flowHeight: 34, flowCount: 7, showIslandAvatar: true, showIslandCover: true,
     showIslandFlows: true, showIslandClock: true, showIslandDate: true,
@@ -1428,6 +1542,8 @@
   ];
   let islandFitFrame = 0;
   let lastIslandFitSig = '';
+  let stableIslandWidth = 0;
+  let stableIslandNarrowSince = 0;
   let lrcLines = [];
   let lastLyricsKey = '';
   let lastLyricsTrack = '';
@@ -1919,12 +2035,20 @@
   let pendingGaze = null;
   let gazeFrame = 0;
   function applyEyeOffset() {
-    const dx = Math.max(-1, Math.min(1, lookTarget.x || 0)) * 1.6;
-    const dy = Math.max(-1, Math.min(1, lookTarget.y || 0)) * 1.2;
+    const gx = Math.max(-1, Math.min(1, lookTarget.x || 0));
+    const gy = Math.max(-1, Math.min(1, lookTarget.y || 0));
+    const dx = gx * 2.7;
+    const dy = gy * 2.1;
+    const hx = gx * 2.4;
+    const hy = gy * 1.5;
+    const rot = gx * 4.5;
     for (const host of [avatarArt, deckAvatarArt]) {
       if (!host) continue;
       host.style.setProperty('--eye-x', dx.toFixed(2) + 'px');
       host.style.setProperty('--eye-y', dy.toFixed(2) + 'px');
+      host.style.setProperty('--head-x', hx.toFixed(2) + 'px');
+      host.style.setProperty('--head-y', hy.toFixed(2) + 'px');
+      host.style.setProperty('--head-rot', rot.toFixed(2) + 'deg');
     }
   }
   function queueAvatarGaze(ev) {
@@ -2010,6 +2134,7 @@
 
   function switchDeckPane(pane) {
     activePane = pane;
+    islandShell.dataset.pane = pane;
     document.querySelectorAll('.deck-tab').forEach(b => b.classList.toggle('active', b.dataset.pane === pane));
     document.querySelectorAll('.deck-pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + pane));
     if (pane === 'telegram') renderHudTelegram();
@@ -2739,6 +2864,13 @@
     if (bubble) bubble.textContent = bubbleText;
     if (mood) mood.textContent = moodText;
     if (focus) focus.textContent = focusText;
+    const ribbon = document.getElementById('companionRibbonState');
+    if (ribbon) ribbon.textContent = expr === 'dizzy'
+      ? 'Dizzy · eyes spiralling'
+      : wsState.mode === 'speaking' ? 'Speaking · at your service'
+      : wsState.mode === 'listening' ? 'Listening · ears open'
+      : spData.is_playing ? 'Grooving · music live'
+      : 'Online · calm standby';
     const beat = spData.is_playing && !uiSettings.reducedMotion && !document.hidden
       ? (playbackPosition() * bpmForTrack() / 60)
       : (Date.now() / 1000);
@@ -2749,6 +2881,12 @@
     document.documentElement.style.setProperty('--life-pulse', sample.toFixed(2));
   }
 
+  function syncAvatarDance() {
+    const dancing = Boolean(spData.is_playing && !uiSettings.reducedMotion && !document.hidden);
+    document.querySelectorAll('.avatar-live svg').forEach(svg => svg.classList.toggle('is-dancing', dancing));
+    const stage = document.getElementById('avatarStage');
+    if (stage) stage.classList.toggle('dancing', dancing);
+  }
   function tickPlaybackProgress() {
     if (!spData.title) return;
     const pos = playbackPosition();
@@ -2774,6 +2912,7 @@
     }
     if (activePane === 'music' && spData.is_playing) renderDeckLyrics(lyrics, activeIdx);
     updateRhythm(pos);
+    syncAvatarDance();
   }
   function updatePlayerControls() {
     const playBtn = document.getElementById('deckPlayBtn');
@@ -2821,6 +2960,7 @@
       : (spData.state === 'offline' ? 'Spotify link offline' : 'Waiting for Spotify playback');
     renderSpotifyLink(spData);
     updatePlayerControls();
+    syncAvatarDance();
 
     const trackKey = `${spData.title}__${spData.artist}`;
     if (trackKey !== lastLyricsTrack) {
@@ -2963,9 +3103,27 @@
       hidden.push(item.cls);
       needed = Math.ceil(islandFixedWidth() * (compact ? 0.72 : 1) + textW * (compact ? 0.78 : 1) + (compact ? 24 : lyricReserve));
     }
-    const width = Math.ceil(Math.max(min, Math.min(max, Math.min(needed, max))));
-    islandShell.dataset.fitDebug = JSON.stringify({ textW: Math.round(textW), max, needed: Math.round(needed), hidden, compact });
-    const sig = `${width}|${max}|${text}|${hidden.join(',')}|${compact}`;
+    let width = Math.ceil(Math.max(min, Math.min(max, Math.min(needed, max))));
+    const now = Date.now();
+    if (uiSettings.islandStableWidth !== false) {
+      if (!stableIslandWidth || width > stableIslandWidth) {
+        stableIslandWidth = width;
+        stableIslandNarrowSince = 0;
+      } else if (stableIslandWidth > max) {
+        stableIslandWidth = max;
+      } else if (width < stableIslandWidth - 48) {
+        if (!stableIslandNarrowSince) stableIslandNarrowSince = now;
+        if (now - stableIslandNarrowSince > 3200) stableIslandWidth = Math.max(width, stableIslandWidth - 36);
+      } else if (width > stableIslandWidth - 14) {
+        stableIslandNarrowSince = 0;
+      }
+      width = Math.min(max, stableIslandWidth);
+    } else {
+      stableIslandWidth = 0;
+      stableIslandNarrowSince = 0;
+    }
+    islandShell.dataset.fitDebug = JSON.stringify({ textW: Math.round(textW), max, needed: Math.round(needed), hidden, compact, stable: Math.round(width), highWater: Math.round(stableIslandWidth) });
+    const sig = `${width}|${max}|${text}|${hidden.join(',')}|${compact}|${stableIslandWidth}`;
     if (sig !== lastIslandFitSig) {
       lastIslandFitSig = sig;
       islandShell.style.setProperty('--island-fit-w', width + 'px');
@@ -2981,6 +3139,9 @@
   function applyUiSettings(s) {
     if (!s) return;
     uiSettings = { ...uiSettings, ...s };
+    stableIslandWidth = 0;
+    stableIslandNarrowSince = 0;
+    lastIslandFitSig = '';
     const r = document.documentElement;
     const preset = THEME_PRESETS[uiSettings.themePreset] || THEME_PRESETS.stark_cyan;
     const hex = uiSettings.customAccentHex || preset.accent;

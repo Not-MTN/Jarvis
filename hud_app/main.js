@@ -154,6 +154,7 @@ let uiSettings = {
   floatingNotes: true,
   hudVisible: true,
   islandLyricsEnabled: true,
+  islandStableWidth: true,
   islandMaxWidth: 1190,
   islandMinWidth: 520,
   expandedWidth: 1080,
@@ -209,6 +210,7 @@ function sanitizeSettings(raw) {
     return Math.max(lo, Math.min(hi, Number.isFinite(n) ? n : fallback));
   };
   s.islandLyricsEnabled = s.islandLyricsEnabled !== false;
+  s.islandStableWidth = s.islandStableWidth !== false;
   s.islandMaxWidth = clamp(s.islandMaxWidth, 560, 1400, 1190);
   s.islandMinWidth = clamp(s.islandMinWidth, 320, 900, 520);
   s.expandedWidth = clamp(s.expandedWidth, 820, 1400, 1080);

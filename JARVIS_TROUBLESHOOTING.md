@@ -330,3 +330,11 @@ first when the island gets narrow.
   made beyond that implementation choice.
 - Real Spotify, SMTC, microphone and wake-word limitations from section 5 and
   section 4 still apply.
+
+## 7. Full companion-led redesign — dancing, tracking and stable width
+
+The third HUD iteration is a character-led rebuild rather than another decoration pass. It keeps the existing Sentinel Prime identity and every working control, then adds a trackable `.avatar-head` group so the eyes and head follow the pointer; wider eye offsets and head tilt make the gaze obvious. While a track is playing, `syncAvatarDance()` enables the CSS `avatarDance` rhythm and an `.avatar-stage` halo/floor/note scene; the body stays still for the eyes-only dizzy state.
+
+The Dynamic Island's left/right motion came from recomputing its width on every lyric and resizing the centered shell around each new text width. `islandStableWidth` (default on) now keeps a monotonic high-water width for the current lyric run and only shrinks after a sustained narrower interval, so long/short lyric changes no longer move the pill's centered edges. Width remains bounded by the `1190px` ceiling and the existing priority-hide resize logic.
+
+The expanded HUD gained a Companion Deck ribbon, pane-specific ambient tints, scene labels, a reactive lyric waveform, mood/pulse/focus cards and low-CPU CSS micro-interactions. Control Center now has a matching companion strip, mood line, stable-width studio toggle and matching head/dance styling. Telemetry updates remain throttled to 1 Hz; animation is CSS/SVG-based and reduced-motion aware.

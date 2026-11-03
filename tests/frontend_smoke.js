@@ -53,6 +53,7 @@ function testPureModules() {
   includes(exactAvatar, 'class="skin-blush"', 'Shared avatar keeps cute blush details');
   includes(exactAvatar, 'class="skin-eye-shine"', 'Shared avatar eyes have highlights');
   includes(exactAvatar, 'class="avatar-body"', 'Shared avatar has a separately animatable body group');
+  includes(exactAvatar, 'class="avatar-head"', 'Shared avatar has a separately trackable head group');
   const dizzyAvatar = Shared.avatarSvg('classic', '#00F0FF', 76, { expr: 'dizzy', uid: 'dizzy-test' });
   check(dizzyAvatar.includes('avatar-dizzy-eye') && dizzyAvatar.includes('avatar-dizzy-stars'), 'Dizzy expression uses spiral eyes and tiny stars');
   check(!dizzyAvatar.includes('class="skin-eye-shine"'), 'Dizzy expression replaces normal pupils instead of spinning the whole avatar');
@@ -243,7 +244,7 @@ function prepare(window, state) {
     glowIntensity: 0.38, pillHeight: 76, lyricFontSize: 15,
     borderWidth: 1.5, vinylSpeed: 6.5, customAccentHex: '#00F0FF', fontScale: 1,
     themePreset: 'stark_cyan', eyeTracking: true, islandLyricsEnabled: true,
-    islandMaxWidth: 1190, islandMinWidth: 520, expandedWidth: 1080,
+    islandStableWidth: true, islandMaxWidth: 1190, islandMinWidth: 520, expandedWidth: 1080,
     avatarSize: 60, deckAvatarSize: 210, coverSize: 44, flowHeight: 34,
     flowCount: 7, showIslandAvatar: true, showIslandCover: true,
     showIslandFlows: true, showIslandClock: true, showIslandDate: true,
@@ -466,6 +467,11 @@ async function testHud() {
   check($('avatarLive').querySelector('svg').getAttribute('data-skin') === 'classic', 'HUD opens with Sentinel Prime as the default avatar');
   check(Boolean($('avatarLive').querySelector('.skin-blush')) && Boolean($('avatarLive').querySelector('.skin-eye-shine')), 'Live HUD avatar keeps the cute face details');
   check(Boolean($('hudAmbient')) && Boolean($('avatarMoodBubble')) && Boolean($('hudPulseLine')), 'Expanded HUD has low-CPU ambient life and living cards');
+  check(Boolean($('hudAmbient')) && Boolean($('avatarMoodBubble')) && Boolean($('hudPulseLine')), 'Expanded HUD has low-CPU ambient life and living cards');
+  check(Boolean($('avatarStage')) && Boolean($('avatarLive').querySelector('.avatar-head')), 'Expanded HUD uses a companion stage and trackable avatar head');
+  check(Boolean($('avatarStage')) && Boolean($('avatarLive').querySelector('.avatar-head')), 'Expanded HUD uses a companion stage and trackable avatar head');
+  check(Boolean($('companionRibbonState')) && Boolean(document.querySelector('.lyrics-visualizer')), 'Expanded HUD has a companion ribbon and reactive lyric visualizer');
+  check($('islandShell').dataset.pane === 'comms', 'Expanded HUD exposes the active companion scene');
   includes($('avatarMoodBubble').textContent, 'online', 'Companion mood bubble starts with a contextual message');
   includes(text('deckAvatarName'), 'Sentinel Prime', 'Open HUD names the equipped classic avatar');
 
@@ -652,6 +658,29 @@ async function testHud() {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
   window.dispatchEvent(new window.Event('resize'));
   await sleep(80);
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+  window.dispatchEvent(new window.Event('resize'));
+  await sleep(80);
+
+  // Stable width: a short line immediately after a long lyric must not yank the island sideways.
+  window.dispatchIpc('ui-settings-update', { islandStableWidth: true, reducedMotion: false });
+  window.dispatchIpc('spotify-tick', {
+    connected: true, state: 'playing', active: true, playing: true, is_playing: true,
+    title: 'Long Lyric Track', track: 'Long Lyric Track', artist: 'Test Artist',
+    position: 10, duration: 158, lyrics: [{ t: 0, text: 'A particularly long lyric line that needs a roomy island' }],
+    hasLyrics: true, updatedAtMs: Date.now(), source: 'test'
+  });
+  await sleep(80);
+  const wideStableWidth = parseInt($('islandShell').style.getPropertyValue('--island-fit-w'), 10);
+  window.dispatchIpc('spotify-tick', {
+    connected: true, state: 'playing', active: true, playing: true, is_playing: true,
+    title: 'Short', track: 'Short', artist: 'Test Artist',
+    position: 11, duration: 158, lyrics: [{ t: 0, text: 'Hi' }],
+    hasLyrics: true, updatedAtMs: Date.now(), source: 'test'
+  });
+  await sleep(80);
+  check(parseInt($('islandShell').style.getPropertyValue('--island-fit-w'), 10) === wideStableWidth, 'Stable-width mode prevents left/right jitter between lyric lengths');
+  check($('islandShell').dataset.fitDebug.includes('highWater'), 'Island exposes its width-stabilization state');
 
   window.dispatchIpc('spotify-tick', {
     connected: true, state: 'playing', active: true, playing: true, is_playing: true,
@@ -669,6 +698,9 @@ async function testHud() {
   await sleep(20);
   check(Boolean($('avatarArt').style.getPropertyValue('--eye-x')), 'Mouse movement updates the avatar gaze CSS variable');
   check(Boolean($('deckAvatarArt').style.getPropertyValue('--eye-y')), 'Mouse-following eyes apply to the expanded HUD avatar too');
+  check(Boolean($('avatarArt').style.getPropertyValue('--head-x')) && Boolean($('avatarArt').style.getPropertyValue('--head-rot')), 'Mouse movement also tilts the avatar head');
+  check($('avatarLive').querySelector('svg').classList.contains('is-dancing'), 'Playing music makes the avatar dance');
+  check($('avatarStage').classList.contains('dancing'), 'Playing music lights up the companion stage');
 
   $('avatarOrbBtn').click();
   $('avatarOrbBtn').click();
@@ -759,10 +791,11 @@ async function testControlCenter() {
 
   const studioGrid = $('islandStudioGrid');
   check(Boolean(studioGrid) && studioGrid.dataset.built === 'true', 'Control Center builds the full Dynamic Island/HUD studio');
-  for (const key of ['islandLyricsEnabled', 'islandMaxWidth', 'expandedWidth', 'deckAvatarSize', 'rhythmBpm', 'flowCount', 'eyeTracking', 'dizzyPokes', 'showDeckAvatar']) {
+  for (const key of ['islandLyricsEnabled', 'islandStableWidth', 'islandMaxWidth', 'expandedWidth', 'deckAvatarSize', 'rhythmBpm', 'flowCount', 'eyeTracking', 'dizzyPokes', 'showDeckAvatar']) {
     check(Boolean($('studio_' + key)), `Island Studio exposes ${key}`);
   }
   check(!$('opNotes') && !$('chkNotes') && !$('chkChameleon'), 'Dead particle and wallpaper-sync toggles are removed from Control Center');
+  check(Boolean($('ccCompanionStrip')) && Boolean($('ccCompanionAvatar').querySelector('svg')), 'Control Center shares the living companion visual language');
   const beforeStudioPatch = state.ipcCalls.length;
   $('studio_islandMaxWidth').value = '980';
   $('studio_islandMaxWidth').dispatchEvent(new window.Event('input'));
