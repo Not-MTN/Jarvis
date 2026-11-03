@@ -53,7 +53,7 @@ function testPureModules() {
   includes(exactAvatar, 'class="skin-blush"', 'Shared avatar keeps cute blush details');
   includes(exactAvatar, 'class="skin-eye-shine"', 'Shared avatar eyes have highlights');
   includes(exactAvatar, 'class="avatar-body"', 'Shared avatar has a separately animatable body group');
-  includes(exactAvatar, 'class="avatar-head"', 'Shared avatar has a separately trackable head group');
+  check(!exactAvatar.includes('avatar-head') && !exactAvatar.includes('skin-sparkles'), 'Shared avatar uses a single subtle body group without decorative sparkles');
   const dizzyAvatar = Shared.avatarSvg('classic', '#00F0FF', 76, { expr: 'dizzy', uid: 'dizzy-test' });
   check(dizzyAvatar.includes('avatar-dizzy-eye') && dizzyAvatar.includes('avatar-dizzy-stars'), 'Dizzy expression uses spiral eyes and tiny stars');
   check(!dizzyAvatar.includes('class="skin-eye-shine"'), 'Dizzy expression replaces normal pupils instead of spinning the whole avatar');
@@ -466,13 +466,11 @@ async function testHud() {
   check($('avatarLive').querySelector('svg').getAttribute('data-skin') === 'classic', 'HUD opens with Sentinel Prime as the default avatar');
   check($('avatarLive').querySelector('svg').getAttribute('data-skin') === 'classic', 'HUD opens with Sentinel Prime as the default avatar');
   check(Boolean($('avatarLive').querySelector('.skin-blush')) && Boolean($('avatarLive').querySelector('.skin-eye-shine')), 'Live HUD avatar keeps the cute face details');
-  check(Boolean($('hudAmbient')) && Boolean($('avatarMoodBubble')) && Boolean($('hudPulseLine')), 'Expanded HUD has low-CPU ambient life and living cards');
-  check(Boolean($('hudAmbient')) && Boolean($('avatarMoodBubble')) && Boolean($('hudPulseLine')), 'Expanded HUD has low-CPU ambient life and living cards');
-  check(Boolean($('avatarStage')) && Boolean($('avatarLive').querySelector('.avatar-head')), 'Expanded HUD uses a companion stage and trackable avatar head');
-  check(Boolean($('avatarStage')) && Boolean($('avatarLive').querySelector('.avatar-head')), 'Expanded HUD uses a companion stage and trackable avatar head');
-  check(Boolean($('companionRibbonState')) && Boolean(document.querySelector('.lyrics-visualizer')), 'Expanded HUD has a companion ribbon and reactive lyric visualizer');
-  check($('islandShell').dataset.pane === 'comms', 'Expanded HUD exposes the active companion scene');
-  includes($('avatarMoodBubble').textContent, 'online', 'Companion mood bubble starts with a contextual message');
+  check(!$('hudAmbient') && !$('avatarMoodBubble') && !$('hudPulseLine'), 'Expanded HUD strips ambient effects, mood bubble and living cards');
+  check(!$('avatarStage') && !document.querySelector('.avatar-head'), 'Expanded HUD removes the character stage and trackable head group');
+  check(!document.querySelector('.companion-ribbon') && !document.querySelector('.lyrics-visualizer'), 'Expanded HUD removes companion ribbon and lyric waveform');
+  check(!$('islandShell').dataset.pane && !document.querySelector('[data-scene]'), 'Expanded HUD has no scene labels or pane-tinted ambience');
+  check($('avatarLive').querySelector('.skin-eye-shine') && !$('avatarLive').querySelector('.skin-sparkles'), 'Minimal avatar retains eye highlights but drops sparkles');
   includes(text('deckAvatarName'), 'Sentinel Prime', 'Open HUD names the equipped classic avatar');
 
   check(document.querySelectorAll('#islandBar button').length === 0, 'Compact Dynamic Island has no buttons');
@@ -500,7 +498,7 @@ async function testHud() {
   await sleep(20);
   check($('islandShell').classList.contains('expanded'), 'HUD can open its command deck');
   check(window.getComputedStyle($('deckDrawer')).display === 'grid', 'Open HUD uses the two-column avatar/deck layout');
-  includes(window.getComputedStyle($('deckDrawer')).gridTemplateColumns, '240px', 'Large avatar covers a dedicated left column');
+  includes(window.getComputedStyle($('deckDrawer')).gridTemplateColumns, '150px', 'Small equipped-avatar rail replaces the oversized left column');
   check(Boolean($('deckAvatarArt').querySelector('img')), 'Large left-side avatar is present when the HUD opens');
   window.dispatchIpc('ui-settings-update', { avatarSkin: 'stark_mk85' });
   await sleep(20);
@@ -698,9 +696,11 @@ async function testHud() {
   await sleep(20);
   check(Boolean($('avatarArt').style.getPropertyValue('--eye-x')), 'Mouse movement updates the avatar gaze CSS variable');
   check(Boolean($('deckAvatarArt').style.getPropertyValue('--eye-y')), 'Mouse-following eyes apply to the expanded HUD avatar too');
-  check(Boolean($('avatarArt').style.getPropertyValue('--head-x')) && Boolean($('avatarArt').style.getPropertyValue('--head-rot')), 'Mouse movement also tilts the avatar head');
-  check($('avatarLive').querySelector('svg').classList.contains('is-dancing'), 'Playing music makes the avatar dance');
-  check($('avatarStage').classList.contains('dancing'), 'Playing music lights up the companion stage');
+  const eyeX = Math.abs(parseFloat($('avatarArt').style.getPropertyValue('--eye-x')) || 0);
+  check(eyeX > 0 && eyeX <= 1.36, 'Mouse movement uses a small, gentle eye offset');
+  check(!$('avatarArt').style.getPropertyValue('--head-x') && !$('avatarArt').style.getPropertyValue('--head-rot'), 'Mouse movement does not translate or tilt the head');
+  check(!$('avatarLive').querySelector('svg').classList.contains('is-dancing'), 'Playing music does not start an exaggerated avatar dance');
+  check(!document.querySelector('.avatar-stage'), 'Playing music does not light up a character stage');
 
   $('avatarOrbBtn').click();
   $('avatarOrbBtn').click();
@@ -709,7 +709,7 @@ async function testHud() {
   check(Boolean($('avatarLive').querySelector('.avatar-dizzy-eye')), 'Dizzy state draws spiral eyes');
   check(Boolean($('avatarLive').querySelector('.avatar-dizzy-stars')), 'Dizzy state adds tiny stars near the eyes');
   check(!document.documentElement.innerHTML.includes('@keyframes avatarDizzy'), 'Dizzy state no longer spins the whole avatar');
-  includes(text('avatarMoodBubble'), 'just my eyes are spinning', 'Companion bubble reacts to the eyes-only dizzy state');
+  check(!document.documentElement.innerHTML.includes('@keyframes avatarDance'), 'Eyes-only dizzy keeps the avatar body still and removes dance animation');
 
   $('wakeBtn').click();
   await sleep(80);
@@ -795,7 +795,7 @@ async function testControlCenter() {
     check(Boolean($('studio_' + key)), `Island Studio exposes ${key}`);
   }
   check(!$('opNotes') && !$('chkNotes') && !$('chkChameleon'), 'Dead particle and wallpaper-sync toggles are removed from Control Center');
-  check(Boolean($('ccCompanionStrip')) && Boolean($('ccCompanionAvatar').querySelector('svg')), 'Control Center shares the living companion visual language');
+  check(!$('ccCompanionStrip') && Boolean($('studio_islandStableWidth')), 'Control Center omits the companion strip and keeps the stable-width setting');
   const beforeStudioPatch = state.ipcCalls.length;
   $('studio_islandMaxWidth').value = '980';
   $('studio_islandMaxWidth').dispatchEvent(new window.Event('input'));

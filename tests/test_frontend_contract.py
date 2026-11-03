@@ -80,8 +80,10 @@ def test_exact_gallery_avatars_and_no_mouse_particles():
     assert "AMBIENT PARTICLE FIELD" not in index
     assert "id=\"avatarArt\"" in index
     assert "id=\"deckAvatarPanel\"" in index
-    assert "grid-template-columns: 240px minmax(0, 1fr)" in index
-    assert "@keyframes avatarGrow" in index
+    assert "grid-template-columns: 150px minmax(0, 1fr)" in index
+    assert "@keyframes avatarGrow" not in index
+    for stripped in ("avatarStage", "companion-ribbon", "lyrics-visualizer", "hudAmbient", "avatarMoodBubble", "hudLifeCards"):
+        assert stripped not in index
     assert "renderAvatar(true)" in index
     assert "SHARED.avatarSvg(skin, color, 210" in index
     assert 'id="avatarArtImg"' in index
