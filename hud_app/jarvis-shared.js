@@ -105,16 +105,29 @@
     const s = Number(size || 68);
     const uid = String(o.uid || id).replace(/[^a-zA-Z0-9_-]/g, '_');
     const face = o.face !== false;
-    const eyeStyle = ' style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"';
-    const lEye = id === 'pirate' ? '' :
-      `<rect class="skin-eye" x="22.5" y="30" width="5" height="7" rx="2.5" fill="${c}"${eyeStyle}/>`;
-    const mouth = `<path d="M29,40 Q32,42.5 35,40" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/>`;
+    const dizzy = o.eyes === 'dizzy';
+    const gazeStyle = ' style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"';
+    const eyeGroup = (x, isLeft) => {
+      const cx = x + 2.5;
+      if (dizzy) {
+        return `<g class="skin-eye"${gazeStyle}><path class="avatar-dizzy-eye" d="M${cx} 30.4 C${cx + 3.4} 30.4 ${cx + 3.4} 36.6 ${cx} 36.6 C${cx - 2.8} 36.6 ${cx - 2.8} 32.2 ${cx} 32.2 C${cx + 1.7} 32.2 ${cx + 1.7} 34.8 ${cx} 34.8" fill="none" stroke="${c}" stroke-width="1.35" stroke-linecap="round"/></g>`;
+      }
+      return `<g class="skin-eye"${gazeStyle}><rect class="skin-eye-shape" x="${x}" y="30" width="5" height="7" rx="2.5" fill="${c}"/><circle class="skin-eye-shine" cx="${x + 1.35}" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g>`;
+    };
+    const leftEye = id === 'pirate' ? '' : eyeGroup(22.5, true);
+    const rightEye = eyeGroup(36.5, false);
+    const blush = `<ellipse class="skin-blush" cx="20.2" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><ellipse class="skin-blush" cx="43.8" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/>`;
+    const mouth = `<path class="skin-mouth" d="M29,40 Q32,42.5 35,40" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/>`;
+    const sparkles = `<g class="skin-sparkles" fill="#FFFFFF" opacity="0.72"><circle cx="13.5" cy="16" r="0.9"/><circle cx="50.5" cy="20" r="0.75"/><circle cx="47" cy="10.5" r="0.55"/></g>`;
+    const dizzyStars = dizzy ? `<g class="avatar-dizzy-stars" fill="${c}" opacity="0.92"><path d="M19,20.5 l0.65,1.7 1.7,0.65 -1.7,0.65 -0.65,1.7 -0.65,-1.7 -1.7,-0.65 1.7,-0.65 z"/><path d="M45,20.5 l0.65,1.7 1.7,0.65 -1.7,0.65 -0.65,1.7 -0.65,-1.7 -1.7,-0.65 1.7,-0.65 z"/><circle cx="32" cy="17" r="0.8"/></g>` : '';
     return `<svg xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" width="${s}" height="${s}" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
       <defs><radialGradient id="g_${uid}" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="50%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#0F172A"/></radialGradient></defs>
+      <g class="avatar-body">
       <circle cx="32" cy="35" r="20" fill="url(#g_${uid})" stroke="${c}" stroke-width="2.2"/>
       <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="${c}" stroke-width="1.6"/>
-      ${face ? lEye : ''}${face ? `<rect class="skin-eye" x="36.5" y="30" width="5" height="7" rx="2.5" fill="${c}"${eyeStyle}/>` : ''}${face ? mouth : ''}
+      ${face ? leftEye : ''}${face ? rightEye : ''}${face ? blush : ''}${face ? mouth : ''}${face ? sparkles : ''}${dizzyStars}
       ${headgearSvg(id, c)}
+      </g>
     </svg>`;
   }
 
@@ -128,12 +141,8 @@
     const sid = SKIN_BY_ID[skinId] ? skinId : 'classic';
     const expr = String(o.expr || 'neutral').replace(/[^a-zA-Z0-9_-]/g, '');
     const uid = String(o.uid || `avatar_${sid}`).replace(/[^a-zA-Z0-9_-]/g, '_');
-    let svg = skinSvg(sid, color, size, { uid, face: true });
-    svg = svg.replace('<svg ', `<svg data-skin="${sid}" data-expression="${expr}" `);
-    if (expr === 'dizzy') {
-      svg = svg.replace('</svg>', `<g class="avatar-dizzy" fill="none" stroke="${color || skinColor(sid)}" stroke-width="1.4" opacity="0.9"><circle cx="17" cy="14" r="3"/><circle cx="47" cy="14" r="3"/><path d="M12,9 l4,8 M21,9 l-4,8 M42,9 l4,8 M51,9 l-4,8"/></g></svg>`);
-    }
-    return svg;
+    const svg = skinSvg(sid, color, size, { uid, face: true, eyes: expr === 'dizzy' ? 'dizzy' : 'normal' });
+    return svg.replace('<svg ', `<svg data-skin="${sid}" data-expression="${expr}" `);
   }
 
   // ---------------------------------------------------------------- canvas avatar

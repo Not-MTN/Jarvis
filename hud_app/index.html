@@ -39,6 +39,7 @@
     --eye-x: 0px;
     --eye-y: 0px;
     --flow-scale: 1;
+    --life-pulse: 0.18;
   }
 
   body.high-contrast {
@@ -114,6 +115,41 @@
     pointer-events: none;
   }
   @keyframes islandSheen { 0%, 65% { transform: translateX(-100%); } 90%, 100% { transform: translateX(100%); } }
+
+  /* Expanded HUD atmosphere — CSS-only, GPU-friendly transforms/opacity. */
+  #islandBar, #deckDrawer { position: relative; z-index: 1; }
+  #hudAmbient {
+    position: absolute; inset: 0; z-index: 0; pointer-events: none;
+    opacity: 0; overflow: hidden; border-radius: inherit;
+    transition: opacity 0.35s ease;
+  }
+  #islandShell.expanded #hudAmbient { opacity: 1; }
+  #hudAmbient::before {
+    content: ''; position: absolute; inset: -40%;
+    background:
+      radial-gradient(circle at 18% 30%, rgba(var(--accent-rgb), calc(0.13 + var(--life-pulse) * 0.18)), transparent 34%),
+      radial-gradient(circle at 78% 70%, rgba(56, 189, 248, 0.14), transparent 36%),
+      radial-gradient(circle at 52% 100%, rgba(236, 72, 153, 0.08), transparent 42%);
+    animation: ambientDrift 18s ease-in-out infinite alternate;
+  }
+  #hudAmbient::after {
+    content: ''; position: absolute; inset: 0;
+    background-image: radial-gradient(circle, rgba(255, 255, 255, 0.22) 1px, transparent 1.6px);
+    background-size: 58px 58px;
+    mask-image: radial-gradient(ellipse at center, black 10%, transparent 74%);
+    opacity: 0.28;
+    animation: ambientStars 28s linear infinite;
+  }
+  .hud-spark {
+    position: absolute; width: 4px; height: 4px; border-radius: 50%;
+    background: #FFFFFF; box-shadow: 0 0 10px rgba(var(--accent-rgb), 0.9);
+    opacity: 0.4; animation: hudSparkFloat 7s ease-in-out infinite;
+  }
+  @keyframes ambientDrift { from { transform: translate3d(-2%, -1%, 0) scale(1); } to { transform: translate3d(2%, 1.5%, 0) scale(1.05); } }
+  @keyframes ambientStars { from { background-position: 0 0; } to { background-position: 58px 116px; } }
+  @keyframes hudSparkFloat { 0%,100% { transform: translateY(0) scale(0.8); opacity: 0.18; } 50% { transform: translateY(-9px) scale(1.15); opacity: 0.85; } }
+  body.reduce-motion #hudAmbient::before, body.reduce-motion #hudAmbient::after,
+  body.reduce-motion .hud-spark { animation: none; }
 
   #islandShell.expanded {
     width: min(var(--expanded-w), calc(100vw - 32px));
@@ -195,20 +231,36 @@
   .avatar-ready > img { display: none; }
   .avatar-live .skin-eye, #deckAvatarArt .avatar-live .skin-eye {
     transform-box: fill-box; transform-origin: center;
-    transform: translate(var(--eye-x), var(--eye-y));
-    transition: transform 0.07s linear;
+    transform: translate(var(--eye-x, 0px), var(--eye-y, 0px));
+    transition: transform 0.08s linear;
   }
+  .avatar-body { transform-box: view-box; transform-origin: 32px 35px; animation: avatarBreathe 4.2s ease-in-out infinite; }
+  .skin-eye-shape, .skin-eye-shine { transform-box: fill-box; transform-origin: center; animation: avatarBlink 5.2s ease-in-out infinite; }
+  .skin-blush { animation: blushPulse 3.4s ease-in-out infinite; }
+  .skin-sparkles { animation: sparkleTwinkle 2.8s ease-in-out infinite; }
+  .skin-mouth { transition: d 0.25s ease; }
   .skin-svg-bot[data-expression="listening"] { animation: avatarListen 1.25s ease-in-out infinite; }
   .skin-svg-bot[data-expression="speaking"] { animation: avatarSpeak 0.62s ease-in-out infinite; }
-  .skin-svg-bot[data-expression="dizzy"] { animation: avatarDizzy 1.4s linear infinite; }
-  .avatar-dizzy { transform-origin: 32px 14px; animation: dizzyOrbit 1.1s ease-in-out infinite; }
-  @keyframes dizzyOrbit { 0%,100% { transform: translateX(-2px) rotate(-8deg); } 50% { transform: translateX(2px) rotate(8deg); } }
-  .reduce-motion .avatar-dizzy, .reduce-motion .skin-svg-bot, .reduce-motion .skin-eye { animation: none; transition: none; }
+  .skin-svg-bot[data-expression="dizzy"] { animation: none; }
+  .skin-svg-bot[data-expression="dizzy"] .avatar-body { animation: none; }
+  .avatar-dizzy-eye {
+    transform-box: fill-box; transform-origin: center;
+    animation: dizzyEyeSpin 1.15s linear infinite;
+  }
+  .avatar-dizzy-stars { transform-box: view-box; transform-origin: 32px 20px; animation: dizzyStars 1.15s ease-in-out infinite; }
   .skin-svg-bot[data-expression="love"] { filter: drop-shadow(0 0 8px rgba(236,72,153,0.85)); }
   .skin-svg-bot[data-expression="angry"] { filter: drop-shadow(0 0 8px rgba(239,68,68,0.85)); }
   @keyframes avatarListen { 0%,100% { transform: scale(1); } 50% { transform: scale(1.055); filter: drop-shadow(0 0 9px rgba(var(--accent-rgb),0.7)); } }
   @keyframes avatarSpeak { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-1.5px); } }
-  @keyframes avatarDizzy { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+  @keyframes avatarBreathe { 0%,100% { transform: scale(1) translateY(0); } 50% { transform: scale(1.018) translateY(-0.5px); } }
+  @keyframes avatarBlink { 0%, 91%, 100% { transform: scaleY(1); } 94% { transform: scaleY(0.12); } 97% { transform: scaleY(1); } }
+  @keyframes blushPulse { 0%,100% { opacity: 0.32; } 50% { opacity: 0.62; } }
+  @keyframes sparkleTwinkle { 0%,100% { opacity: 0.35; transform: translateY(0); } 50% { opacity: 0.9; transform: translateY(-1px); } }
+  @keyframes dizzyEyeSpin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+  @keyframes dizzyStars { 0%,100% { transform: translateY(0) rotate(-6deg); opacity: 0.55; } 50% { transform: translateY(-2px) rotate(6deg); opacity: 1; } }
+  .reduce-motion .avatar-body, .reduce-motion .skin-eye-shape, .reduce-motion .skin-eye-shine,
+  .reduce-motion .skin-blush, .reduce-motion .skin-sparkles, .reduce-motion .avatar-dizzy-eye,
+  .reduce-motion .avatar-dizzy-stars, .reduce-motion .skin-svg-bot { animation: none; transition: none; }
 
   .expr-dot {
     position: absolute;
@@ -352,6 +404,21 @@
   #islandShell.hide-cover .mini-vinyl,
   #islandShell.hide-flows .island-flows { display: none !important; }
   #islandShell.hide-deck-avatar #deckDrawer { grid-template-columns: minmax(0, 1fr) !important; }
+  /* Resize priority: keep lyric/song and cover first; remove lower-priority
+     ornaments only when the available viewport actually requires it. */
+  #islandShell.fit-hide-date #islandDate,
+  #islandShell.fit-hide-clock #islandClock,
+  #islandShell.fit-hide-flows #islandFlows,
+  #islandShell.fit-hide-cover #miniVinyl,
+  #islandShell.fit-hide-avatar #avatarOrbBtn { display: none !important; }
+  #islandShell.fit-hide-clock.fit-hide-date .status-top-row { display: none; }
+  #islandShell.fit-hide-clock.fit-hide-date .status-top-row { display: none; }
+  #islandShell.fit-compact #islandBar { padding: 0 5px; gap: 5px; }
+  #islandShell.fit-compact .island-center { gap: 5px; padding: 0 3px; }
+  #islandShell.fit-compact #avatarOrbBtn { transform: scale(0.72); margin: 0 -6px; }
+  #islandShell.fit-compact #miniVinyl { transform: scale(0.72); margin: 0 -5px; }
+  #islandShell.fit-compact .island-line { font-size: calc(var(--lyric-size) * 0.78); }
+  #islandShell.fit-compact .island-clock, #islandShell.fit-compact .island-date { font-size: 9px; }
 
   .status-col {
     flex: 0 1 auto;
@@ -534,6 +601,48 @@
   #deckAvatarArt .avatar-live svg { filter: drop-shadow(0 0 16px rgba(var(--accent-rgb), 0.45)); }
   #deckAvatarName { font-size: 11px; font-weight: 800; color: #FFF; letter-spacing: 0.06em; text-align: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 92%; }
   #deckAvatarHint { font-size: 9.5px; color: var(--text-muted); text-align: center; }
+  .avatar-mood-bubble {
+    position: relative; max-width: 90%; padding: 6px 11px; border-radius: 14px 14px 14px 4px;
+    background: rgba(var(--accent-rgb), 0.13); border: 1px solid rgba(var(--accent-rgb), 0.28);
+    color: #F8FAFC; font-size: 10.5px; font-weight: 700; line-height: 1.2;
+    text-align: center; box-shadow: 0 5px 18px rgba(0, 0, 0, 0.25);
+    animation: moodBubble 4.6s ease-in-out infinite;
+  }
+  .avatar-mood-bubble::before {
+    content: ''; position: absolute; left: 10px; bottom: -4px; width: 8px; height: 8px;
+    background: rgba(var(--accent-rgb), 0.13); border-right: 1px solid rgba(var(--accent-rgb), 0.28);
+    border-bottom: 1px solid rgba(var(--accent-rgb), 0.28); transform: rotate(45deg);
+  }
+  .hud-life-cards {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px;
+    width: 92%; min-width: 0;
+  }
+  .hud-life-card {
+    min-width: 0; height: 45px; padding: 5px 6px; border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: rgba(2, 6, 16, 0.52);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    position: relative; overflow: hidden;
+  }
+  .hud-life-card::after {
+    content: ''; position: absolute; inset: -40%;
+    background: radial-gradient(circle, rgba(var(--accent-rgb), calc(0.08 + var(--life-pulse) * 0.15)), transparent 58%);
+    opacity: 0.8; animation: lifeCardGlow 6s ease-in-out infinite alternate;
+  }
+  .life-label { font-size: 8px; letter-spacing: 0.08em; color: var(--text-muted); text-transform: uppercase; z-index: 1; }
+  .life-value { font-size: 10.5px; font-weight: 800; color: var(--text-main); z-index: 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .life-orb { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); z-index: 1; animation: lifeOrb 2.4s ease-in-out infinite; }
+  .life-sparkline { width: 100%; height: 20px; color: var(--accent); z-index: 1; overflow: visible; }
+  .life-bars { display: flex; align-items: flex-end; gap: 2px; height: 11px; z-index: 1; }
+  .life-bars i { display: block; width: 3px; height: 4px; border-radius: 2px; background: var(--accent); animation: lifeBars 1.6s ease-in-out infinite; }
+  .life-bars i:nth-child(2) { animation-delay: -0.4s; }
+  .life-bars i:nth-child(3) { animation-delay: -0.8s; }
+  @keyframes moodBubble { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
+  @keyframes lifeCardGlow { from { transform: translateX(-8%); } to { transform: translateX(8%); } }
+  @keyframes lifeOrb { 0%,100% { transform: scale(0.85); opacity: 0.65; } 50% { transform: scale(1.25); opacity: 1; } }
+  @keyframes lifeBars { 0%,100% { height: 4px; opacity: 0.55; } 50% { height: 11px; opacity: 1; } }
+  body.reduce-motion .avatar-mood-bubble, body.reduce-motion .hud-life-card::after,
+  body.reduce-motion .life-orb, body.reduce-motion .life-bars i { animation: none; }
 
   .deck-nav {
     grid-column: 2; grid-row: 1;
@@ -562,7 +671,8 @@
     cursor: pointer;
     transition: all 0.15s ease;
   }
-  .deck-tab:hover { color: var(--text-main); border-color: rgba(var(--accent-rgb), 0.35); }
+  .deck-tab:hover { color: var(--text-main); border-color: rgba(var(--accent-rgb), 0.35); transform: translateY(-1px); box-shadow: 0 5px 16px rgba(var(--accent-rgb), 0.12); }
+  .deck-tab:active, .pill-btn:active, .player-btn:active, .chip:active { transform: scale(0.96); }
   .deck-tab.active {
     background: rgba(var(--accent-rgb), 0.18);
     border-color: var(--accent);
@@ -939,12 +1049,14 @@
       <div class="avatar-wrap" id="avatarOrbBtn" title="Poke Jarvis or click to cycle expression">
         <div id="avatarArt" class="avatar-svg-host" aria-hidden="true">
           <img id="avatarArtImg" class="avatar-img" src="avatar-classic.svg?v=3" data-skin="classic" alt="" />
-          <div id="avatarLive" class="avatar-live"><svg xmlns="http://www.w3.org/2000/svg" data-skin="classic" data-expression="neutral" class="skin-svg-bot" width="76" height="76" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
+          <div id="avatarLive" class="avatar-live"><svg data-skin="classic" data-expression="neutral" xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" width="76" height="76" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
       <defs><radialGradient id="g_static_compact" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="50%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#0F172A"/></radialGradient></defs>
+      <g class="avatar-body">
       <circle cx="32" cy="35" r="20" fill="url(#g_static_compact)" stroke="#00F0FF" stroke-width="2.2"/>
       <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="#00F0FF" stroke-width="1.6"/>
-      <rect class="skin-eye" x="22.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><rect class="skin-eye" x="36.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><path d="M29,40 Q32,42.5 35,40" fill="none" stroke="#00F0FF" stroke-width="1.8" stroke-linecap="round"/>
+      <g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="22.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="23.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="36.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="37.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><ellipse class="skin-blush" cx="20.2" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><ellipse class="skin-blush" cx="43.8" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><path class="skin-mouth" d="M29,40 Q32,42.5 35,40" fill="none" stroke="#00F0FF" stroke-width="1.8" stroke-linecap="round"/><g class="skin-sparkles" fill="#FFFFFF" opacity="0.72"><circle cx="13.5" cy="16" r="0.9"/><circle cx="50.5" cy="20" r="0.75"/><circle cx="47" cy="10.5" r="0.55"/></g>
       <circle cx="32" cy="12" r="2.5" fill="#00F0FF"/>
+      </g>
     </svg></div>
         </div>
         <div class="expr-dot" id="exprBadgeDot">◉</div>
@@ -971,21 +1083,51 @@
       </div>
     </div>
 
+    <!-- Low-CPU ambient life: CSS gradients/sparkles only in the expanded HUD. -->
+    <div id="hudAmbient" aria-hidden="true">
+      <i class="hud-spark" style="left:12%;top:24%;animation-delay:0s"></i>
+      <i class="hud-spark" style="left:28%;top:66%;animation-delay:-2.2s"></i>
+      <i class="hud-spark" style="left:48%;top:18%;animation-delay:-4.1s"></i>
+      <i class="hud-spark" style="left:68%;top:72%;animation-delay:-1.3s"></i>
+      <i class="hud-spark" style="left:86%;top:34%;animation-delay:-3.4s"></i>
+    </div>
+
     <!-- Expanded 5-Tab Command Deck -->
     <div id="deckDrawer">
       <div id="deckAvatarPanel" aria-label="Equipped Jarvis avatar">
           <div id="deckAvatarArt" aria-hidden="true">
             <img id="deckAvatarImg" class="avatar-img" src="avatar-classic.svg?v=3" data-skin="classic" alt="" />
-            <div id="deckAvatarLive" class="avatar-live"><svg xmlns="http://www.w3.org/2000/svg" data-skin="classic" data-expression="neutral" class="skin-svg-bot" width="210" height="210" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
+            <div id="deckAvatarLive" class="avatar-live"><svg data-skin="classic" data-expression="neutral" xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" width="210" height="210" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
       <defs><radialGradient id="g_static_deck" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="50%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#0F172A"/></radialGradient></defs>
+      <g class="avatar-body">
       <circle cx="32" cy="35" r="20" fill="url(#g_static_deck)" stroke="#00F0FF" stroke-width="2.2"/>
       <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="#00F0FF" stroke-width="1.6"/>
-      <rect class="skin-eye" x="22.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><rect class="skin-eye" x="36.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><path d="M29,40 Q32,42.5 35,40" fill="none" stroke="#00F0FF" stroke-width="1.8" stroke-linecap="round"/>
+      <g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="22.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="23.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="36.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="37.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><ellipse class="skin-blush" cx="20.2" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><ellipse class="skin-blush" cx="43.8" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><path class="skin-mouth" d="M29,40 Q32,42.5 35,40" fill="none" stroke="#00F0FF" stroke-width="1.8" stroke-linecap="round"/><g class="skin-sparkles" fill="#FFFFFF" opacity="0.72"><circle cx="13.5" cy="16" r="0.9"/><circle cx="50.5" cy="20" r="0.75"/><circle cx="47" cy="10.5" r="0.55"/></g>
       <circle cx="32" cy="12" r="2.5" fill="#00F0FF"/>
+      </g>
     </svg></div>
           </div>
         <div id="deckAvatarName">Sentinel Prime</div>
         <div id="deckAvatarHint">Equipped avatar · Settings → Skins &amp; HUD Studio</div>
+        <div id="avatarMoodBubble" class="avatar-mood-bubble" aria-live="polite">All snug and online, sir.</div>
+        <div id="hudLifeCards" class="hud-life-cards" aria-label="Live HUD ambience">
+          <div class="hud-life-card">
+            <span class="life-label">Mood</span>
+            <span id="hudMoodText" class="life-value">Calm</span>
+            <span class="life-orb"></span>
+          </div>
+          <div class="hud-life-card life-card-wide">
+            <span class="life-label">Pulse</span>
+            <svg id="hudPulseSpark" class="life-sparkline" viewBox="0 0 100 26" preserveAspectRatio="none" aria-hidden="true">
+              <polyline id="hudPulseLine" points="0,18 10,18 20,18 30,18 40,18 50,18 60,18 70,18 80,18 90,18 100,18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+          <div class="hud-life-card">
+            <span class="life-label">Focus</span>
+            <span id="hudFocusText" class="life-value">Ready</span>
+            <span class="life-bars" aria-hidden="true"><i></i><i></i><i></i></span>
+          </div>
+        </div>
       </div>
       <div class="deck-nav">
         <div class="deck-status-row">
@@ -1276,6 +1418,16 @@
 
   // Spotify & Lyrics State
   let spData = SHARED.normalizeSpotify(null, { fresh: false });
+  const hudPulseHistory = Array(11).fill(18);
+  const ISLAND_FIT_PRIORITY = [
+    { id: 'islandDate', cls: 'fit-hide-date' },
+    { id: 'islandClock', cls: 'fit-hide-clock' },
+    { id: 'islandFlows', cls: 'fit-hide-flows' },
+    { id: 'miniVinyl', cls: 'fit-hide-cover' },
+    { id: 'avatarOrbBtn', cls: 'fit-hide-avatar' }
+  ];
+  let islandFitFrame = 0;
+  let lastIslandFitSig = '';
   let lrcLines = [];
   let lastLyricsKey = '';
   let lastLyricsTrack = '';
@@ -1827,8 +1979,9 @@
       dizzyUntil = Date.now() + 4200;
       pokeCount = 0;
       renderAvatar(true);
+      updateHudLife();
       setStatusToast('Whoa, sir — gyroscopes spinning!');
-      setTimeout(() => renderAvatar(true), 4300);
+      setTimeout(() => { renderAvatar(true); updateHudLife(); }, 4300);
       return;
     }
     const idx = EXPRESSION_LIST.findIndex(e => e.id === (wsState.expression || 'neutral'));
@@ -1846,6 +1999,7 @@
   function setExpanded(flag, pane) {
     isExpanded = Boolean(flag);
     islandShell.classList.toggle('expanded', isExpanded);
+    if (!isExpanded) scheduleIslandFit();
     document.getElementById('drawerToggleBtn').textContent = isExpanded ? '▴' : '▾';
     if (pane) switchDeckPane(pane);
     if (isExpanded && activePane === 'comms') {
@@ -2340,7 +2494,7 @@
       ipc.invoke('save-ui-settings', { islandLyricsEnabled: uiSettings.islandLyricsEnabled }).catch(() => {});
       syncLyricsToggle();
       tickPlaybackProgress();
-      fitIslandToLine();
+      scheduleIslandFit();
     };
   }
   const openIslandStudioBtn = document.getElementById('openIslandStudioBtn');
@@ -2360,8 +2514,15 @@
       setStatusToast('Could not relink Spotify — check the daemon log.');
     }
   };
-  window.addEventListener('resize', fitIslandToLine, { passive: true });
+  window.addEventListener('resize', scheduleIslandFit, { passive: true });
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', scheduleIslandFit, { passive: true });
+  if (window.ResizeObserver) {
+    const islandObserver = new ResizeObserver(scheduleIslandFit);
+    islandObserver.observe(document.getElementById('islandBar'));
+  }
   setInterval(tickPlaybackProgress, 120);
+  setInterval(updateHudLife, 1000);
+  updateHudLife();
 
   function syncEmptyFillChips() {
     document.querySelectorAll('#deckEmptyFill [data-fill]').forEach(x => {
@@ -2445,7 +2606,7 @@
     void lineEl.offsetWidth;
     if (animate && changed && clean) lineEl.classList.add('lyric-pop');
     if (measureMarquee(lineEl)) lineEl.classList.add('marquee');
-    fitIslandToLine();
+    scheduleIslandFit();
   }
 
   function measureMarquee(el) {
@@ -2550,6 +2711,7 @@
     const bpm = bpmForTrack();
     const beat = pos * bpm / 60;
     const sensitivity = numSetting('flowSensitivity', 0.2, 2, 1);
+    let pulseAvg = 0;
     bars.forEach((bar, i) => {
       if (i >= count) return;
       const phase = ((beat + i * 0.19) % 1 + 1) % 1;
@@ -2557,8 +2719,36 @@
       const wave = 0.72 + 0.28 * Math.sin(beat * Math.PI + i * 1.4);
       const level = Math.max(0.12, Math.min(1, 0.16 + 0.84 * pulse * wave * sensitivity));
       bar.style.setProperty('--flow-level', level.toFixed(3));
+      pulseAvg += level;
     });
+    if (count > 0) document.documentElement.style.setProperty('--life-pulse', (pulseAvg / count).toFixed(2));
   }
+  function updateHudLife() {
+    const bubble = document.getElementById('avatarMoodBubble');
+    const mood = document.getElementById('hudMoodText');
+    const focus = document.getElementById('hudFocusText');
+    const line = document.getElementById('hudPulseLine');
+    const expr = getActiveExpression();
+    let bubbleText = 'All snug and online, sir.';
+    let moodText = 'Calm';
+    let focusText = 'Ready';
+    if (expr === 'dizzy') { bubbleText = 'Whoa... just my eyes are spinning!'; moodText = 'Dizzy'; }
+    else if (wsState.mode === 'speaking') { bubbleText = 'At your service, sir.'; moodText = 'Chatty'; focusText = 'Voice'; }
+    else if (wsState.mode === 'listening') { bubbleText = 'Listening closely, sir.'; moodText = 'Curious'; focusText = 'Voice'; }
+    else if (spData.is_playing) { bubbleText = 'Keeping the beat with you.'; moodText = 'Grooving'; focusText = 'Music'; }
+    if (bubble) bubble.textContent = bubbleText;
+    if (mood) mood.textContent = moodText;
+    if (focus) focus.textContent = focusText;
+    const beat = spData.is_playing && !uiSettings.reducedMotion && !document.hidden
+      ? (playbackPosition() * bpmForTrack() / 60)
+      : (Date.now() / 1000);
+    const sample = spData.is_playing ? (0.5 + 0.5 * Math.sin(beat * Math.PI * 2)) : 0.14;
+    hudPulseHistory.push(Math.max(3, Math.min(23, 18 - sample * 13)));
+    hudPulseHistory.shift();
+    if (line) line.setAttribute('points', hudPulseHistory.map((y, i) => `${i * 10},${y.toFixed(1)}`).join(' '));
+    document.documentElement.style.setProperty('--life-pulse', sample.toFixed(2));
+  }
+
   function tickPlaybackProgress() {
     if (!spData.title) return;
     const pos = playbackPosition();
@@ -2699,31 +2889,94 @@
   function boolSetting(key, fallback) {
     return uiSettings[key] === undefined ? fallback : uiSettings[key] !== false;
   }
+  function measureIslandText(text, cs) {
+    const font = `${cs.fontWeight || 600} ${cs.fontSize || '15px'} ${cs.fontFamily || 'sans-serif'}`;
+    let measured = 0;
+    try {
+      const canvas = measureIslandText.canvas || (measureIslandText.canvas = document.createElement('canvas'));
+      const ctx = canvas.getContext && canvas.getContext('2d');
+      if (ctx) { ctx.font = font; measured = ctx.measureText(text).width; }
+    } catch (_) {}
+    const fs = numSetting('lyricFontSize', 11, 18, parseFloat(cs.fontSize) || 15);
+    const conservative = text.length * fs * 0.52;
+    return Math.max(measured || 0, conservative || 0);
+  }
+  function islandFixedWidth() {
+    let fixed = 0;
+    let visible = 0;
+    const fallback = {
+      islandDate: 34, islandClock: 52, islandFlows: 68,
+      miniVinyl: numSetting('coverSize', 24, 84, 44),
+      avatarOrbBtn: numSetting('avatarSize', 36, 96, 60)
+    };
+    for (const item of ISLAND_FIT_PRIORITY) {
+      const el = document.getElementById(item.id);
+      if (el && getComputedStyle(el).display !== 'none') {
+        fixed += el.getBoundingClientRect().width || fallback[item.id] || 0;
+        visible++;
+      }
+    }
+    const avatar = document.getElementById('avatarOrbBtn');
+    if (avatar && getComputedStyle(avatar).display !== 'none') {
+      // avatar is already counted above; keep this explicit for clarity.
+    }
+    const gap = numSetting('islandGap', 2, 24, 10);
+    const pad = numSetting('islandPadding', 2, 28, 10);
+    return fixed + (gap * Math.max(1, visible + 1)) + (pad * 2) + 26;
+  }
   function fitIslandToLine() {
     const inner = document.getElementById('lyricOrTitleText');
     const line = document.getElementById('lyricOrTitle');
     if (!inner || !line || islandShell.classList.contains('expanded')) return;
     const text = inner.textContent || '';
-    const cs = getComputedStyle(inner);
-    const font = `${cs.fontWeight || 600} ${cs.fontSize || '15px'} ${cs.fontFamily || 'sans-serif'}`;
-    let textW = 0;
-    try {
-      const canvas = fitIslandToLine.canvas || (fitIslandToLine.canvas = document.createElement('canvas'));
-      const ctx = canvas.getContext && canvas.getContext('2d');
-      if (ctx) { ctx.font = font; textW = ctx.measureText(text).width; }
-    } catch (_) {}
-    if (!textW) textW = text.length * Math.max(7, parseFloat(cs.fontSize) || 15) * 0.56;
-    const ids = ['avatarOrbBtn', 'miniVinyl', 'islandFlows', 'islandClock', 'islandDate'];
-    let fixed = 0;
-    for (const id of ids) {
-      const el = document.getElementById(id);
-      if (el && getComputedStyle(el).display !== 'none') fixed += el.getBoundingClientRect().width;
-    }
-    fixed += (numSetting('islandGap', 2, 24, 10) * 5) + (numSetting('islandPadding', 2, 28, 10) * 2) + 34;
-    const max = Math.min(numSetting('islandMaxWidth', 560, 1400, 1190), window.innerWidth - 32);
+    const textW = measureIslandText(text, getComputedStyle(inner));
+    const max = Math.min(numSetting('islandMaxWidth', 560, 1400, 1190), Math.max(280, window.innerWidth - 32));
     const min = Math.min(numSetting('islandMinWidth', 320, 900, 520), max);
-    const desired = Math.ceil(Math.max(min, Math.min(max, fixed + textW + 24)));
-    islandShell.style.setProperty('--island-fit-w', desired + 'px');
+    const classes = ISLAND_FIT_PRIORITY.map(x => x.cls);
+    classes.forEach(c => islandShell.classList.remove(c));
+    const lyricReserve = uiSettings.islandLyricsEnabled === false ? 24 : 70;
+    let needed = islandFixedWidth() + textW + lyricReserve;
+    const hidden = [];
+    islandShell.classList.remove('fit-compact');
+    // First remove low-priority ornaments while keeping the avatar and cover.
+    for (const item of ISLAND_FIT_PRIORITY.slice(0, 3)) {
+      if (needed <= max) break;
+      const el = document.getElementById(item.id);
+      if (!el || getComputedStyle(el).display === 'none') continue;
+      islandShell.classList.add(item.cls);
+      hidden.push(item.cls);
+      needed = islandFixedWidth() + textW + lyricReserve;
+    }
+    // Then shrink, rather than hide, the character and cover for narrow displays.
+    let compact = false;
+    if (needed > max || max < 520) {
+      compact = true;
+      islandShell.classList.add('fit-compact');
+      needed = Math.ceil(islandFixedWidth() * 0.72 + textW * 0.78 + 24);
+    }
+    // Only in a truly impossible viewport do we drop cover / avatar.
+    for (const item of ISLAND_FIT_PRIORITY.slice(3)) {
+      if (needed <= max) break;
+      const el = document.getElementById(item.id);
+      if (!el || getComputedStyle(el).display === 'none') continue;
+      islandShell.classList.add(item.cls);
+      hidden.push(item.cls);
+      needed = Math.ceil(islandFixedWidth() * (compact ? 0.72 : 1) + textW * (compact ? 0.78 : 1) + (compact ? 24 : lyricReserve));
+    }
+    const width = Math.ceil(Math.max(min, Math.min(max, Math.min(needed, max))));
+    islandShell.dataset.fitDebug = JSON.stringify({ textW: Math.round(textW), max, needed: Math.round(needed), hidden, compact });
+    const sig = `${width}|${max}|${text}|${hidden.join(',')}|${compact}`;
+    if (sig !== lastIslandFitSig) {
+      lastIslandFitSig = sig;
+      islandShell.style.setProperty('--island-fit-w', width + 'px');
+    }
+  }
+  function scheduleIslandFit() {
+    if (islandFitFrame) return;
+    islandFitFrame = requestAnimationFrame(() => {
+      islandFitFrame = 0;
+      fitIslandToLine();
+    });
   }
   function applyUiSettings(s) {
     if (!s) return;
@@ -2777,7 +3030,7 @@
     syncLyricsToggle();
     tickClock();
     renderAvatar(true);
-    fitIslandToLine();
+    scheduleIslandFit();
     if (!spData.is_playing) setIslandLine(emptyFillText(), false);
   }
 

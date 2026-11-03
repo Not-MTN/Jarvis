@@ -265,3 +265,68 @@ the next set of requested HUD behaviors and updates PR #5 with a new commit.
   hard-refresh the live preview, confirm the compact / expanded HUD and
   Control Center studio, and report any remaining dead buttons or layout
   issues.
+
+## 6. Cuter, livelier HUD and eyes-only dizzy pass
+
+The user asked for a cuter/livelier Jarvis, a less button-only expanded HUD, a
+dizzy animation that affects only the eyes, and a compact island that always
+fits when resized. The four answers to the mid-build question were:
+keep the existing avatar and make it cuter/livelier; use all low-CPU life
+options; use spiral eyes plus tiny stars; and hide low-priority island elements
+first when the island gets narrow.
+
+### Implemented
+
+- Kept the 24-skin gallery identity and `classic` default, but added cute
+  details to the Shared SVG: blush cheeks, eye highlights, tiny sparkles,
+  independent eye groups, and a separate `avatar-body` group. Idle life is
+  CSS-only: breathing, periodic blinks, blush pulses and sparkle twinkles.
+  Reduced motion disables all of these.
+- Replaced the whole-avatar dizzy spin with **spiral eyes and tiny orbiting
+  stars only**. The head, body and headgear stay still. The mood bubble now
+  explicitly says “just my eyes are spinning”.
+- Added a low-CPU expanded-HUD atmosphere: animated radial gradients, faint
+  drifting star dots, five floating sparks, a companion mood bubble, and three
+  living cards (Mood, Pulse sparkline, Focus bars). The sparkline and
+  `--life-pulse` are updated once per second / through the existing playback
+  tick; no canvas or per-frame particle loop was added.
+- Added subtle micro-interactions to tabs, pills, player buttons and chips:
+  hover lift/glow and pressed scale. The existing buttons remain functional;
+  no decorative fake buttons were introduced.
+- Reworked compact-island fitting with a priority system. On narrow viewports
+  it first hides date, clock and flow bars, then applies `fit-compact` to
+  shrink the avatar/cover, tighten gaps and reduce lyric size. Cover and avatar
+  are hidden only in an impossible viewport. Width is bounded by viewport and
+  configurable min/max, and long text still clamps with ellipsis. A
+  `ResizeObserver`, visual-viewport resize listener and window resize listener
+  keep it balanced during resizing.
+
+### Verification
+
+- `241 checks passed` in `npm run test:frontend`, including new tests for
+  blush/eye shine/avatar-body, spiral dizzy eyes, removal of the whole-avatar
+  `avatarDizzy` keyframes, ambient/living-card markup, companion mood updates,
+  narrow-viewport priority hiding, shrink-before-hide behavior, and no
+  horizontal overflow.
+- `259 passed` in `.venv/bin/python -m pytest -q`; `node --check`, `py_compile`
+  and `git diff --check` passed.
+- Real headless Chromium at 1440×900: HUD page `errors=[]`; collapsed island
+  measured 802×78 px with `fitWidth=804px`, cute avatar details, no overflow.
+  Expanded HUD measured 1080×618 px with ambient life, mood bubble, pulse
+  sparkline and no overflow. Two pokes produced `data-expression="dizzy"`,
+  spiral-eye and star nodes, with the body still upright.
+- Real headless Chromium at 420×900: compact island measured 388×78 px with
+  `shellRight=404`; it hid date/clock/flows, applied `fit-compact`, kept the
+  avatar and cover visible, and reported `overflow=[]` and no document
+  overflow.
+- New local screenshots: `hud_app/preview-cute-{collapsed,expanded,dizzy,narrow}.png`.
+
+### Still unverified
+
+- Visual acceptance of this cuter/livelier direction is still needed.
+- Real Windows/Electron GPU compositing, exact animation smoothness and CPU
+  usage on the user's PC cannot be measured here. The design avoids canvas
+  particles and uses throttled CSS transforms/opacity, but no low-CPU claim is
+  made beyond that implementation choice.
+- Real Spotify, SMTC, microphone and wake-word limitations from section 5 and
+  section 4 still apply.

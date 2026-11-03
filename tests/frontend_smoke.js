@@ -49,6 +49,13 @@ function testPureModules() {
   includes(exactAvatar, 'data-expression="listening"', 'Shared avatar SVG carries the live expression');
   includes(exactAvatar, 'xmlns="http://www.w3.org/2000/svg"', 'Shared avatar SVG is valid as a standalone data URI');
   includes(Shared.skinSvg('classic', '#00F0FF', 66), 'class="skin-eye"', 'Shared avatar eyes are individually addressable');
+  includes(Shared.skinSvg('classic', '#00F0FF', 66), 'class="skin-eye"', 'Shared avatar eyes are individually addressable');
+  includes(exactAvatar, 'class="skin-blush"', 'Shared avatar keeps cute blush details');
+  includes(exactAvatar, 'class="skin-eye-shine"', 'Shared avatar eyes have highlights');
+  includes(exactAvatar, 'class="avatar-body"', 'Shared avatar has a separately animatable body group');
+  const dizzyAvatar = Shared.avatarSvg('classic', '#00F0FF', 76, { expr: 'dizzy', uid: 'dizzy-test' });
+  check(dizzyAvatar.includes('avatar-dizzy-eye') && dizzyAvatar.includes('avatar-dizzy-stars'), 'Dizzy expression uses spiral eyes and tiny stars');
+  check(!dizzyAvatar.includes('class="skin-eye-shine"'), 'Dizzy expression replaces normal pupils instead of spinning the whole avatar');
   const canonicalRepeat = Shared.normalizeSpotify({ repeat: 'all', active: true, updatedAtMs: Date.now() });
   check(canonicalRepeat.repeat === 'context', 'normalizeSpotify canonicalizes repeat-all state');
   check(Shared.normalizeSpotify({ repeat: 'one', active: true, updatedAtMs: Date.now() }).repeat === 'track', 'normalizeSpotify canonicalizes repeat-one state');
@@ -172,8 +179,8 @@ function prepare(window, state) {
 
   let rafs = 0;
   window.requestAnimationFrame = (cb) => {
-    if (rafs++ < 5) setTimeout(() => cb(window.performance.now()), 0);
-    return rafs;
+    setTimeout(() => cb(window.performance.now()), 0);
+    return ++rafs;
   };
   window.cancelAnimationFrame = () => {};
   window.requestIdleCallback = (cb) => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 10 }), 0);
@@ -456,6 +463,10 @@ async function testHud() {
   check(Boolean($('avatarLive').querySelector('svg')), 'Dynamic Island upgrades the static fallback to an inline gallery SVG');
   check(Boolean($('deckAvatarLive').querySelector('svg')), 'Open HUD upgrades the static fallback to an inline gallery SVG');
   check($('avatarLive').querySelector('svg').getAttribute('data-skin') === 'classic', 'HUD opens with Sentinel Prime as the default avatar');
+  check($('avatarLive').querySelector('svg').getAttribute('data-skin') === 'classic', 'HUD opens with Sentinel Prime as the default avatar');
+  check(Boolean($('avatarLive').querySelector('.skin-blush')) && Boolean($('avatarLive').querySelector('.skin-eye-shine')), 'Live HUD avatar keeps the cute face details');
+  check(Boolean($('hudAmbient')) && Boolean($('avatarMoodBubble')) && Boolean($('hudPulseLine')), 'Expanded HUD has low-CPU ambient life and living cards');
+  includes($('avatarMoodBubble').textContent, 'online', 'Companion mood bubble starts with a contextual message');
   includes(text('deckAvatarName'), 'Sentinel Prime', 'Open HUD names the equipped classic avatar');
 
   check(document.querySelectorAll('#islandBar button').length === 0, 'Compact Dynamic Island has no buttons');
@@ -622,6 +633,25 @@ async function testHud() {
   $('openIslandStudioBtn').click();
   await sleep(20);
   check(state.ipcCalls.slice(beforeStudio).some((c) => c.channel === 'open-control-app' && c.payload === 'ui'), 'Studio button opens the Dynamic Island settings tab');
+  check(state.ipcCalls.slice(beforeStudio).some((c) => c.channel === 'open-control-app' && c.payload === 'ui'), 'Studio button opens the Dynamic Island settings tab');
+
+  // A narrow viewport must hide low-priority island ornaments instead of overflowing.
+  if ($('islandShell').classList.contains('expanded')) $('islandBar').click();
+  await sleep(20);
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 420 });
+  window.dispatchEvent(new window.Event('resize'));
+  await sleep(80);
+  const fitW = parseInt($('islandShell').style.getPropertyValue('--island-fit-w'), 10);
+  check(fitW <= 420 - 16, 'Compact island width stays inside a narrow viewport (' + fitW + 'px)');
+  check($('islandShell').classList.contains('fit-hide-date'), 'Narrow island hides the date before higher-priority content');
+  check($('islandShell').classList.contains('fit-hide-clock'), 'Narrow island hides the clock before higher-priority content');
+  check($('islandShell').classList.contains('fit-hide-flows'), 'Narrow island hides flow bars before cover and avatar');
+  check($('islandShell').classList.contains('fit-compact'), 'Narrow island shrinks the avatar and cover before hiding them');
+  check(!$('islandShell').classList.contains('fit-hide-cover') && !$('islandShell').classList.contains('fit-hide-avatar'), 'Narrow island keeps the avatar and cover visible');
+  check(window.getComputedStyle($('lyricOrTitle')).textOverflow === 'ellipsis', 'Long island text clamps instead of escaping');
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+  window.dispatchEvent(new window.Event('resize'));
+  await sleep(80);
 
   window.dispatchIpc('spotify-tick', {
     connected: true, state: 'playing', active: true, playing: true, is_playing: true,
@@ -644,7 +674,10 @@ async function testHud() {
   $('avatarOrbBtn').click();
   await sleep(20);
   check($('avatarLive').querySelector('svg').getAttribute('data-expression') === 'dizzy', 'Repeated pokes make the avatar dizzy');
-  includes(text('statusToast'), 'gyroscopes', 'Dizzy state gives visible feedback');
+  check(Boolean($('avatarLive').querySelector('.avatar-dizzy-eye')), 'Dizzy state draws spiral eyes');
+  check(Boolean($('avatarLive').querySelector('.avatar-dizzy-stars')), 'Dizzy state adds tiny stars near the eyes');
+  check(!document.documentElement.innerHTML.includes('@keyframes avatarDizzy'), 'Dizzy state no longer spins the whole avatar');
+  includes(text('avatarMoodBubble'), 'just my eyes are spinning', 'Companion bubble reacts to the eyes-only dizzy state');
 
   $('wakeBtn').click();
   await sleep(80);
