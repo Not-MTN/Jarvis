@@ -108,8 +108,8 @@
     const expr = String(o.expr || o.expression || 'neutral').replace(/[^a-zA-Z0-9_-]/g, '');
     const dizzy = expr === 'dizzy' || o.eyes === 'dizzy';
     const gazeStyle = ' style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"';
-    const eyeGroup = (x) => {
-      if (dizzy) {
+    const eyeGroup = (x, forceDizzy) => {
+      if (forceDizzy || dizzy) {
         const cx = x + 2.5;
         return `<g class="skin-eye"${gazeStyle}><path class="avatar-dizzy-eye" d="M${cx} 30.4 C${cx + 3.4} 30.4 ${cx + 3.4} 36.6 ${cx} 36.6 C${cx - 2.8} 36.6 ${cx - 2.8} 32.2 ${cx} 32.2 C${cx + 1.7} 32.2 ${cx + 1.7} 34.8 ${cx} 34.8" fill="none" stroke="${c}" stroke-width="1.35" stroke-linecap="round"/></g>`;
       }
@@ -159,22 +159,38 @@
       celebrating: eyeArc(22.5, true) + eyeArc(36.5, true) + smile(true),
       dizzy: normalEyes().replace(/<rect class="skin-eye-shape"[^>]*\/><circle class="skin-eye-shine"[^>]*\/>/g, '') + flatMouth
     };
-    let faceSvg = faces[expr] || faces.neutral;
-    if (dizzy) {
-      faceSvg = (id === 'pirate' ? '' : eyeGroup(22.5)) + eyeGroup(36.5) + frown;
-    }
-    const extra = extras[expr] || '';
-    const dizzyStars = dizzy ? `<g class="avatar-dizzy-stars" fill="${c}" opacity="0.92"><path d="M19,20.5 l0.65,1.7 1.7,0.65 -1.7,0.65 -0.65,1.7 -0.65,-1.7 -1.7,-0.65 1.7,-0.65 z"/><path d="M45,20.5 l0.65,1.7 1.7,0.65 -1.7,0.65 -0.65,1.7 -0.65,-1.7 -1.7,-0.65 1.7,-0.65 z"/><circle cx="32" cy="17" r="0.8"/></g>` : '';
+    const expressionIds = EXPRESSIONS.map(e => e.id);
+    const activeExpr = expressionIds.includes(expr) ? expr : 'neutral';
+    const dizzyStars = `<g class="avatar-dizzy-stars" fill="${c}" opacity="0.92"><path d="M19,20.5 l0.65,1.7 1.7,0.65 -1.7,0.65 -0.65,1.7 -0.65,-1.7 -1.7,-0.65 1.7,-0.65 z"/><path d="M45,20.5 l0.65,1.7 1.7,0.65 -1.7,0.65 -0.65,1.7 -0.65,-1.7 -1.7,-0.65 1.7,-0.65 z"/><circle cx="32" cy="17" r="0.8"/></g>`;
     const blush = `<ellipse class="skin-blush" cx="20.2" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><ellipse class="skin-blush" cx="43.8" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/>`;
-    return `<svg xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" width="${s}" height="${s}" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
+    const spiralFace = () => eyeGroup(22.5, true) + eyeGroup(36.5, true) + frown;
+    const expressionLayers = expressionIds.map(id => {
+      const layerFace = id === 'dizzy' ? spiralFace() : (faces[id] || faces.neutral);
+      const layerExtra = id === 'dizzy' ? '' : (extras[id] || '');
+      const layerStars = id === 'dizzy' ? dizzyStars : '';
+      const active = id === activeExpr ? 'true' : 'false';
+      return `<g class="avatar-expression-layer" data-expr="${id}" data-active="${active}">${layerFace}${layerExtra}${blush}${layerStars}</g>`;
+    }).join('\n');
+    const activeRules = expressionIds.map(id => `.skin-svg-bot[data-expression="${id}"] .avatar-expression-layer[data-expr="${id}"]{opacity:1;transform:none;}`).join('\n');
+    const expressionStyle = `<style><![CDATA[
+      .avatar-expression-layer{opacity:0;transform-box:view-box;transform-origin:32px 34px;transform:translateY(3px) scale(.94);transition:opacity .26s ease,transform .42s cubic-bezier(.16,1,.3,1)}
+      .avatar-expression-layer[data-active="true"]{opacity:1;transform:none}
+      ${activeRules}
+      .skin-eye,.skin-mouth,.skin-expression-extra{transform-box:fill-box;transform-origin:center;transition:transform .34s cubic-bezier(.16,1,.3,1),opacity .26s ease}
+      @media (prefers-reduced-motion:reduce){.avatar-expression-layer{transition:none}}
+    ]]></style>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" data-expression="${activeExpr}" width="${s}" height="${s}" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
       <defs><radialGradient id="g_${uid}" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="50%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#0F172A"/></radialGradient></defs>
+      ${expressionStyle}
       <g class="avatar-body">
-        <g class="avatar-head">
-          <circle cx="32" cy="35" r="20" fill="url(#g_${uid})" stroke="${c}" stroke-width="2.2"/>
-          <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="${c}" stroke-width="1.6"/>
-          <path class="skin-visor-shine" d="M19,28 Q32,24 45,28" fill="none" stroke="#FFFFFF" stroke-width="1.1" stroke-linecap="round" opacity="0.28"/>
-          ${face ? faceSvg : ''}${face ? extra : ''}${face ? blush : ''}${dizzyStars}
-          ${headgearSvg(id, c)}
+        <g class="avatar-reaction">
+          <g class="avatar-head">
+            <circle cx="32" cy="35" r="20" fill="url(#g_${uid})" stroke="${c}" stroke-width="2.2"/>
+            <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="${c}" stroke-width="1.6"/>
+            <path class="skin-visor-shine" d="M19,28 Q32,24 45,28" fill="none" stroke="#FFFFFF" stroke-width="1.1" stroke-linecap="round" opacity="0.28"/>
+            ${face ? `<g class="avatar-face-rig">${expressionLayers}</g>` : ''}
+            ${headgearSvg(id, c)}
+          </g>
         </g>
       </g>
     </svg>`;
@@ -191,7 +207,7 @@
     const expr = String(o.expr || 'neutral').replace(/[^a-zA-Z0-9_-]/g, '');
     const uid = String(o.uid || `avatar_${sid}`).replace(/[^a-zA-Z0-9_-]/g, '_');
     const svg = skinSvg(sid, color, size, { uid, face: true, expr });
-    return svg.replace('<svg ', `<svg data-skin="${sid}" data-expression="${expr}" `);
+    return svg.replace('<svg ', `<svg data-skin="${sid}" `);
   }
 
   // ---------------------------------------------------------------- canvas avatar

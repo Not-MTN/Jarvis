@@ -378,3 +378,25 @@ Automatic expression detection still uses app/voice/music state and actions, inc
 
 - User/Electron visual acceptance, Windows GPU compositing, real Spotify/SMTC/volume/mic/wake actions and CPU smoothness on target hardware.
 - This pass is a correction, not a `RequirementDone` or final acceptance claim.
+
+## 11. Persistent face rig and soft-aura correction
+
+The one-morphing-avatar pass still read as a profile picture with state-swapped faces. The user asked for expressions that feel like reactions rather than coded switches, plus a bit more mouse tracking. New calibration: `avatar_presence=soft_aura`, `expression_motion=both`; gaze moved from `moderate` to `moderate_plus`.
+
+The hard circular button border/background/box-shadow were removed. `#avatarOrbBtn` is now an unframed character with a blurred radial aura (`::before`), so the robot silhouette itself is the control rather than a picture inside a badge. The compact Island still reserves its own space for the character and cover; expanded HUD still hides the small circular cover.
+
+`Shared.skinSvg()` now emits one persistent `.avatar-face-rig` containing all 17 `.avatar-expression-layer` groups inside `.avatar-body > .avatar-reaction > .avatar-head`. Expression changes no longer rewrite the whole SVG: `setActiveAvatarExpression()` changes `data-expression`, updates the active layer and runs an anticipation/settle performance. The layers transition opacity/scale/position, while `.expression-shift` animates the face and body with `expressionAnticipation` and `expressionWeight`. Expression-specific physical reactions include recoil, swoon, listening tilt, speaking bob, sleepy droop and alert shake. A randomized low-frequency scheduler adds `micro-blink`, `micro-glance`, `micro-brow` and `micro-lean` classes; reduced-motion settings disable the scheduler and animations.
+
+Gaze is stronger but restrained: eyes reach 3.0px horizontally/2.25px vertically, head reaches 2.2px/1.45px with 3.6° rotation, and a subtle body lean reaches 1.25px/1.7°. Eyes, head and body all use CSS variable transitions. Automatic state-derived expressions, one smart Talk toggle, five-poke eyes-only dizzy, 24 skins, six fillers, stable width and priority-hide resizing remain. Control Center now falls back to the full 17 Shared expressions when the preview/API returns only one, so its manual studio still shows every expression using the same face rig.
+
+### Verification
+
+- `273 checks passed` in `npm run test:frontend`, including the 17-layer persistent rig, one active layer, soft aura/no border, expression anticipation/reaction/micro keyframes, stronger gaze, body lean, 17 Control Center expression cards and five-poke dizzy.
+- `259 passed` in `.venv/bin/python -m pytest -q`; extracted inline scripts plus Shared pass `node --check`; `py_compile tools/preview_hud.py` and `git diff --check` pass.
+- Headless Chromium: HUD `errors=[]`; one avatar host; soft aura computed `blur(11px)` and `border=0px`; all 17 expression layers present with only one active; collapsed gaze `--eye-x=3.00px`, `--head-x=2.20px`, `--head-rot=3.60deg`, `--body-rot=1.70deg`; expanded avatar remains `104×104`. An expression change was observed with `expression-shift=true` and a matching active layer; a spontaneous `micro-brow` was observed. Automatic `love` and five-poke `dizzy` still work; narrow 420×900 shell `388×78` with `overflow=[]`. Control Center Expression Studio shows 17 cards, each with 17 layers and one active layer.
+- New local screenshots: `hud_app/preview-organic-{transition,micro,control-expressions}.png` and refreshed `preview-morph-{collapsed,expanded,dizzy,narrow,control}.png`.
+
+### Still unverified
+
+- User/Electron visual acceptance, Windows GPU compositing, real Spotify/SMTC/volume/mic/wake actions and CPU smoothness on target hardware.
+- This pass is a correction, not a `RequirementDone` or final acceptance claim.

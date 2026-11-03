@@ -90,12 +90,21 @@ def test_exact_gallery_avatars_and_no_mouse_particles():
         assert stripped not in index
     assert "renderAvatar(true)" in index
     assert "SHARED.avatarSvg(skin, color, 104" in index
-    assert 'src="avatar-classic.svg?v=3"' in index
+    assert 'src="avatar-classic.svg?v=4"' in index
     assert 'id="avatarArtImg"' in index
     assert "@keyframes avatarAliveStrong" in index
     assert "@keyframes avatarMusicBounce" in index
     assert "@keyframes avatarReactBurst" in index
-    assert "--head-x" in index and "--head-rot" in index
+    assert "--head-x" in index and "--head-rot" in index and "--body-rot" in index
+    assert 'class="avatar-wrap soft-aura"' in index
+    assert ".avatar-wrap::before" in index
+    assert "border: 0;" in index
+    assert "avatar-expression-layer" in index
+    assert "avatar-reaction" in index
+    assert "@keyframes expressionAnticipation" in index
+    assert "@keyframes microBlink" in index
+    assert "scheduleMicroExpression()" in index
+    assert "setActiveAvatarExpression" in index
     assert "padding: 4px 8px 4px calc(var(--avatar-size) + 8px)" in index
     assert "#islandShell.expanded #miniVinyl { display: none !important; }" in index
     assert "STATIC_AVATAR" in index

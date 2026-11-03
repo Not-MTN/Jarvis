@@ -171,16 +171,31 @@
     width: var(--avatar-size);
     height: var(--avatar-size);
     flex-shrink: 0;
-    border-radius: 50%;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: radial-gradient(circle at 50% 40%, rgba(var(--accent-rgb), 0.34), rgba(3, 7, 18, 0.92));
-    border: 2px solid rgba(var(--accent-rgb), 0.85);
-    box-shadow: 0 0 18px rgba(var(--accent-rgb), 0.55), inset 0 0 14px rgba(var(--accent-rgb), 0.28);
-    transition: transform 0.18s ease, border-color 0.2s ease;
+    overflow: visible;
+    appearance: none;
+    transition: transform 0.18s ease;
   }
+  .avatar-wrap::before {
+    content: '';
+    position: absolute;
+    inset: -18%;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(var(--accent-rgb), 0.3) 0%, rgba(var(--accent-rgb), 0.12) 38%, transparent 72%);
+    filter: blur(11px);
+    opacity: 0.72;
+    z-index: 0;
+    pointer-events: none;
+    animation: avatarAura 4.6s ease-in-out infinite;
+  }
+  .avatar-wrap > .avatar-svg-host { position: relative; z-index: 1; }
   #avatarOrbBtn {
     position: absolute; left: 10px; top: 9px; z-index: 8;
     pointer-events: auto; transform-origin: center center;
@@ -190,10 +205,10 @@
   }
   #islandShell.expanded #avatarOrbBtn {
     left: 33px; top: 168px; width: 104px; height: 104px;
-    box-shadow: 0 0 22px rgba(var(--accent-rgb), 0.48), inset 0 0 18px rgba(var(--accent-rgb), 0.22);
   }
   #avatarOrbBtn .avatar-svg-host { width: 100%; height: 100%; }
-  #avatarOrbBtn:hover { transform: scale(1.07); border-color: #FFFFFF; }
+  #avatarOrbBtn:hover { transform: scale(1.06); }
+  #avatarOrbBtn:hover::before { opacity: 0.95; transform: scale(1.08); }
   #avatarOrbBtn:active { transform: scale(0.94); }
   #islandShell.expanded .island-center { padding-left: 8px; }
   #islandShell.expanded #miniVinyl { display: none !important; }
@@ -202,7 +217,7 @@
   .avatar-svg-host {
     position: relative;
     width: calc(var(--avatar-size) - 4px); height: calc(var(--avatar-size) - 4px);
-    border-radius: 50%; overflow: hidden;
+    border-radius: 0; overflow: visible;
     display: flex; align-items: center; justify-content: center;
   }
   .avatar-svg-host > img, .avatar-svg-host > .avatar-live,
@@ -211,7 +226,7 @@
   }
   .avatar-svg-host img { display: block; object-fit: contain; filter: drop-shadow(0 0 7px rgba(var(--accent-rgb), 0.9)); }
   .avatar-live { display: flex; align-items: center; justify-content: center; }
-  .avatar-live svg { width: 100%; height: 100%; display: block; filter: drop-shadow(0 0 7px rgba(var(--accent-rgb), 0.9)); }
+  .avatar-live svg { width: 100%; height: 100%; display: block; overflow: visible; filter: drop-shadow(0 0 8px rgba(var(--accent-rgb), 0.86)); }
   .avatar-ready > img { display: none; }
   .avatar-live .skin-eye {
     transform-box: fill-box; transform-origin: center;
@@ -222,6 +237,39 @@
   .skin-eye-shape, .skin-eye-shine { transform-box: fill-box; transform-origin: center; animation: avatarBlink 3.6s ease-in-out infinite; }
   .skin-blush { animation: blushPulse 3.4s ease-in-out infinite; }
   .skin-mouth { transition: d 0.25s ease; }
+  .avatar-reaction {
+    transform-box: view-box; transform-origin: 32px 35px;
+    transform: translate(var(--body-x, 0px), 0px) rotate(var(--body-rot, 0deg));
+    transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .avatar-face-rig { transform-box: view-box; transform-origin: 32px 34px; }
+  .avatar-expression-layer { will-change: opacity, transform; }
+  .skin-svg-bot.expression-shift .avatar-face-rig { animation: expressionAnticipation 0.62s cubic-bezier(0.16, 1, 0.3, 1); }
+  .skin-svg-bot.expression-shift .avatar-reaction { animation: expressionWeight 0.62s cubic-bezier(0.16, 1, 0.3, 1); }
+  .skin-svg-bot[data-reaction="surprised"] .avatar-reaction { animation: reactionRecoil 0.72s cubic-bezier(0.16, 1, 0.3, 1); }
+  .skin-svg-bot[data-reaction="love"] .avatar-reaction { animation: reactionSwoon 1.05s ease-in-out; }
+  .skin-svg-bot[data-reaction="listening"] .avatar-reaction { animation: reactionListen 1.25s ease-in-out; }
+  .skin-svg-bot[data-reaction="speaking"] .avatar-reaction { animation: reactionSpeak 0.58s ease-in-out; }
+  .skin-svg-bot[data-reaction="sleepy"] .avatar-reaction { animation: reactionSleepy 1.8s ease-in-out; }
+  .skin-svg-bot[data-reaction="angry"] .avatar-reaction { animation: reactionAlert 0.6s ease-in-out; }
+  .skin-svg-bot.micro-blink .avatar-expression-layer[data-active="true"] .skin-eye-shape,
+  .skin-svg-bot.micro-blink .avatar-expression-layer[data-active="true"] .skin-eye-shine { animation: microBlink 0.34s ease-in-out; }
+  .skin-svg-bot.micro-glance .avatar-head { animation: microGlance 0.48s ease-in-out; }
+  .skin-svg-bot.micro-brow .avatar-reaction { animation: microBrow 0.55s ease-in-out; }
+  .skin-svg-bot.micro-lean .avatar-body { animation: microLean 0.72s ease-in-out; }
+  @keyframes avatarAura { 0%,100% { transform: scale(0.96); opacity: 0.58; } 50% { transform: scale(1.06); opacity: 0.82; } }
+  @keyframes expressionAnticipation { 0% { transform: translateY(2px) scale(0.96, 0.9); } 28% { transform: translateY(-2px) scale(1.04, 1.08); } 68% { transform: translateY(1px) scale(0.98, 1.02); } 100% { transform: none; } }
+  @keyframes expressionWeight { 0% { transform: translateY(2px) rotate(-1.5deg) scale(1.03, 0.94); } 45% { transform: translateY(-4px) rotate(2deg) scale(0.96, 1.06); } 100% { transform: translate(var(--body-x, 0px), 0px) rotate(var(--body-rot, 0deg)); } }
+  @keyframes reactionRecoil { 0% { transform: translateY(3px) scale(1.06, 0.9); } 35% { transform: translateY(-6px) scale(0.94, 1.08); } 100% { transform: translate(var(--body-x, 0px), 0px) rotate(var(--body-rot, 0deg)); } }
+  @keyframes reactionSwoon { 0%,100% { transform: translate(var(--body-x, 0px), 0px) rotate(-2deg); } 50% { transform: translate(var(--body-x, 0px), -3px) rotate(3deg); } }
+  @keyframes reactionListen { 0%,100% { transform: translate(var(--body-x, 0px), 0px) rotate(-2deg); } 50% { transform: translate(var(--body-x, 0px), -1px) rotate(3deg); } }
+  @keyframes reactionSpeak { 0%,100% { transform: translateY(0) scale(1, 1); } 50% { transform: translateY(-2px) scale(0.98, 1.03); } }
+  @keyframes reactionSleepy { 0%,100% { transform: translateY(2px) rotate(-2deg); } 50% { transform: translateY(5px) rotate(2deg); } }
+  @keyframes reactionAlert { 0%,100% { transform: translateX(0) rotate(0deg); } 25% { transform: translateX(-2px) rotate(-2deg); } 75% { transform: translateX(2px) rotate(2deg); } }
+  @keyframes microBlink { 0%,100% { transform: scaleY(1); } 45%,60% { transform: scaleY(0.08); } }
+  @keyframes microGlance { 0%,100% { transform: translate(var(--head-x, 0px), var(--head-y, 0px)) rotate(var(--head-rot, 0deg)); } 50% { transform: translate(calc(var(--head-x, 0px) + 1.5px), var(--head-y, 0px)) rotate(calc(var(--head-rot, 0deg) + 1.4deg)); } }
+  @keyframes microBrow { 0%,100% { transform: translate(var(--body-x, 0px), 0px) rotate(var(--body-rot, 0deg)); } 45% { transform: translate(var(--body-x, 0px), -2px) rotate(calc(var(--body-rot, 0deg) - 1.8deg)); } }
+  @keyframes microLean { 0%,100% { transform: scale(1) translateY(0); } 50% { transform: scale(1.015, 0.98) translateY(-2px) rotate(1.2deg); } }
   .skin-svg-bot[data-expression="listening"] { animation: avatarListen 1.25s ease-in-out infinite; }
   .skin-svg-bot[data-expression="speaking"] { animation: avatarSpeak 0.62s ease-in-out infinite; }
   .skin-svg-bot[data-expression="dizzy"] { animation: none; }
@@ -614,7 +662,9 @@
   @keyframes avatarAlert { 0%,100% { transform: translateX(0); } 50% { transform: translateX(2px); } }
   body.reduce-motion #avatarOrbBtn, body.reduce-motion #avatarOrbBtn .skin-svg-bot,
   body.reduce-motion #avatarOrbBtn .skin-antenna, body.reduce-motion #avatarOrbBtn .skin-visor-shine,
-  body.reduce-motion #avatarOrbBtn .skin-expression-extra, body.reduce-motion .avatar-head { animation: none; transition: none; }
+  body.reduce-motion #avatarOrbBtn .skin-expression-extra, body.reduce-motion .avatar-head,
+  body.reduce-motion .avatar-reaction, body.reduce-motion .avatar-face-rig,
+  body.reduce-motion .avatar-expression-layer, body.reduce-motion .avatar-wrap::before { animation: none; transition: none; }
 
   #deckAvatarName { font-size: 11px; font-weight: 800; color: #FFF; letter-spacing: 0.06em; text-align: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 92%; }
   #deckAvatarHint { font-size: 9.5px; color: var(--text-muted); text-align: center; }
@@ -1020,9 +1070,9 @@
   <div id="islandShell" role="region" aria-label="Jarvis Dynamic Island">
     <!-- Top Compact Island Bar -->
     <div id="islandBar" title="Click to toggle Command Deck">
-      <button id="avatarOrbBtn" class="avatar-wrap" type="button" title="Poke Jarvis — five pokes make him dizzy" aria-label="Jarvis avatar">
+      <button id="avatarOrbBtn" class="avatar-wrap soft-aura" type="button" title="Poke Jarvis — five pokes make him dizzy" aria-label="Jarvis avatar">
         <div id="avatarArt" class="avatar-svg-host" aria-hidden="true">
-          <img id="avatarArtImg" class="avatar-img" src="avatar-classic.svg?v=3" data-skin="classic" alt="" />
+          <img id="avatarArtImg" class="avatar-img" src="avatar-classic.svg?v=4" data-skin="classic" alt="" />
           <div id="avatarLive" class="avatar-live"><svg data-skin="classic" data-expression="neutral" xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" width="60" height="60" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
       <defs><radialGradient id="g_static_compact" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="50%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#0F172A"/></radialGradient></defs>
       <g class="avatar-body">
@@ -1819,36 +1869,87 @@
   // STATIC_AVATAR inline SVG fallback is visible even if Shared or inline JS fails.
   // When Shared is available, upgrade the live layer to the exact gallery SVG.
   const avatarLive = document.getElementById('avatarLive');
-  function paintAvatarLive(host, live, skin, expr, svg) {
+  let lastAvatarBaseSig = '';
+  let expressionShiftTimer = 0;
+  let microExpressionTimer = 0;
+  const MICRO_CLASSES = ['micro-blink', 'micro-glance', 'micro-brow', 'micro-lean'];
+
+  function setActiveAvatarExpression(node, expr, animate) {
+    if (!node) return;
+    const previous = node.getAttribute('data-expression');
+    node.setAttribute('data-expression', expr);
+    node.querySelectorAll('.avatar-expression-layer').forEach(layer => {
+      layer.setAttribute('data-active', layer.getAttribute('data-expr') === expr ? 'true' : 'false');
+    });
+    if (!animate || previous === expr || uiSettings.reducedMotion) return;
+    node.dataset.reaction = expr;
+    node.classList.remove('expression-shift');
+    if (typeof node.getBoundingClientRect === 'function') void node.getBoundingClientRect();
+    node.classList.add('expression-shift');
+    clearTimeout(expressionShiftTimer);
+    expressionShiftTimer = setTimeout(() => {
+      if (typeof document === 'undefined' || !document.getElementById) return;
+      node.classList.remove('expression-shift');
+      delete node.dataset.reaction;
+    }, 780);
+  }
+
+  function paintAvatarLive(host, live, skin, expr, svg, baseSig) {
     if (!live) return;
-    live.innerHTML = svg;
-    const node = live.querySelector('svg');
-    if (node) {
-      node.setAttribute('data-skin', skin);
-      node.setAttribute('data-expression', expr);
-      node.removeAttribute('width');
-      node.removeAttribute('height');
-      node.style.width = '100%';
-      node.style.height = '100%';
+    let node = live.querySelector('svg');
+    const reuse = Boolean(node && node.dataset.avatarBase === baseSig);
+    if (!reuse) {
+      live.innerHTML = svg;
+      node = live.querySelector('svg');
+      if (node) {
+        node.dataset.avatarBase = baseSig;
+        node.setAttribute('data-skin', skin);
+        node.removeAttribute('width');
+        node.removeAttribute('height');
+        node.style.width = '100%';
+        node.style.height = '100%';
+      }
     }
+    setActiveAvatarExpression(node, expr, reuse);
     if (host) host.classList.add('avatar-ready');
     applyEyeOffset();
   }
   function renderAvatar(force) {
-    if (!avatarArt) return;
+    if (!avatarArt || !SHARED) return;
     const skin = SHARED && SHARED.SKIN_BY_ID[uiSettings.avatarSkin] ? uiSettings.avatarSkin : 'classic';
     const expr = getActiveExpression();
-    const exprMeta = EXPRESSION_LIST.find(e => e.id === expr);
     const sig = `${skin}|${expr}|${uiSettings.customAccentHex || ''}|${Boolean(uiSettings.reducedMotion)}`;
     if (!force && sig === lastAvatarSig) return;
     lastAvatarSig = sig;
     if (deckAvatarName && SHARED) deckAvatarName.textContent = SHARED.SKIN_BY_ID[skin].name;
-    if (!SHARED) return;
     const color = SHARED.skinColor(skin);
-    paintAvatarLive(avatarArt, avatarLive, skin, expr, SHARED.avatarSvg(skin, color, 104, { expr, uid: 'island' }));
+    const baseSig = `${skin}|${color}|${uiSettings.customAccentHex || ''}|island`;
+    const svg = SHARED.avatarSvg(skin, color, 104, { expr, uid: 'island' });
+    paintAvatarLive(avatarArt, avatarLive, skin, expr, svg, baseSig);
+    lastAvatarBaseSig = baseSig;
   }
   renderAvatar(true);
   setInterval(() => renderAvatar(false), 500);
+
+  function scheduleMicroExpression() {
+    clearTimeout(microExpressionTimer);
+    if (uiSettings.reducedMotion || typeof document === 'undefined' || !document.getElementById) return;
+    microExpressionTimer = setTimeout(() => {
+      if (typeof document === 'undefined' || !document.getElementById || !document.getElementById('avatarOrbBtn')) return;
+      const node = avatarLive && avatarLive.querySelector('svg');
+      if (node) {
+        const cls = MICRO_CLASSES[Math.floor(Math.random() * MICRO_CLASSES.length)];
+        node.classList.remove(...MICRO_CLASSES);
+        if (typeof node.getBoundingClientRect === 'function') void node.getBoundingClientRect();
+        node.classList.add(cls);
+        setTimeout(() => {
+          if (typeof document !== 'undefined' && document.getElementById) node.classList.remove(cls);
+        }, 760);
+      }
+      scheduleMicroExpression();
+    }, 1900 + Math.random() * 3300);
+  }
+  scheduleMicroExpression();
 
   // ==================== MOUSE-FOLLOWING EYES ====================
   let pendingGaze = null;
@@ -1856,11 +1957,13 @@
   function applyEyeOffset() {
     const gx = Math.max(-1, Math.min(1, lookTarget.x || 0));
     const gy = Math.max(-1, Math.min(1, lookTarget.y || 0));
-    const dx = gx * 2.2;
-    const dy = gy * 1.7;
-    const hx = gx * 1.5;
-    const hy = gy * 1.0;
-    const rot = gx * 2.4;
+    const dx = gx * 3.0;
+    const dy = gy * 2.25;
+    const hx = gx * 2.2;
+    const hy = gy * 1.45;
+    const rot = gx * 3.6;
+    const bx = gx * 1.25;
+    const brot = gx * 1.7;
     for (const host of [avatarArt]) {
       if (!host) continue;
       host.style.setProperty('--eye-x', dx.toFixed(2) + 'px');
@@ -1868,6 +1971,8 @@
       host.style.setProperty('--head-x', hx.toFixed(2) + 'px');
       host.style.setProperty('--head-y', hy.toFixed(2) + 'px');
       host.style.setProperty('--head-rot', rot.toFixed(2) + 'deg');
+      host.style.setProperty('--body-x', bx.toFixed(2) + 'px');
+      host.style.setProperty('--body-rot', brot.toFixed(2) + 'deg');
     }
   }
   function queueAvatarGaze(ev) {
@@ -2905,6 +3010,7 @@
     syncLyricsToggle();
     tickClock();
     renderAvatar(true);
+    scheduleMicroExpression();
     scheduleIslandFit();
     if (!spData.is_playing) setIslandLine(emptyFillText(), false);
   }
