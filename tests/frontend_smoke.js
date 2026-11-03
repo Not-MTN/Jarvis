@@ -54,17 +54,20 @@ function testPureModules() {
   includes(exactAvatar, 'class="skin-eye-shine"', 'Shared avatar eyes have highlights');
   includes(exactAvatar, 'class="avatar-body"', 'Shared avatar has a separately animatable body group');
   includes(exactAvatar, 'class="avatar-reaction"', 'Shared avatar has a physical reaction group');
-  includes(exactAvatar, 'class="avatar-face-rig"', 'Shared avatar keeps every expression in one animated face rig');
-  check((exactAvatar.match(/<g class="avatar-expression-layer"/g) || []).length === Shared.EXPRESSIONS.length, 'Shared face rig contains all 17 expression layers');
-  check(exactAvatar.includes('data-active="true"'), 'Shared face rig marks its active expression layer');
+  includes(exactAvatar, 'class="avatar-face-rig"', 'Shared avatar keeps one continuously deforming face rig');
+  includes(exactAvatar, 'avatar-brow-left', 'Shared face rig has movable brows');
+  includes(exactAvatar, 'avatar-eye-left', 'Shared face rig has individually deformable eyes');
+  includes(exactAvatar, 'avatar-pupil', 'Shared face rig has scalable pupils');
+  check(Object.keys(Shared.FACE_PARAMS).length === Shared.EXPRESSIONS.length, 'Shared exposes parameters for all 17 expressions');
+  check(Shared.faceParams('wink').rightEye < 0.2 && Shared.faceParams('surprised').mouthOpen > 1, 'Expressions deform facial features instead of swapping icons');
+  check(!exactAvatar.includes('avatar-expression-layer'), 'Shared no longer uses discrete icon-like expression layers');
   check(exactAvatar.includes('avatar-head') && !exactAvatar.includes('skin-sparkles'), 'Shared avatar has a trackable head group without decorative sparkles');
   const dizzyAvatar = Shared.avatarSvg('classic', '#00F0FF', 76, { expr: 'dizzy', uid: 'dizzy-test' });
   check(dizzyAvatar.includes('avatar-dizzy-eye') && dizzyAvatar.includes('avatar-dizzy-stars'), 'Dizzy expression uses spiral eyes and tiny stars');
   const allExprSvgs = Shared.EXPRESSIONS.map(e => Shared.avatarSvg('classic', '#00F0FF', 96, { expr: e.id, uid: 'all_' + e.id }));
   check(new Set(allExprSvgs).size === Shared.EXPRESSIONS.length, 'All 17 expressions render visibly distinct SVG faces');
-  check(allExprSvgs.every(svg => svg.includes('class="skin-eye"') && svg.includes('class="skin-mouth"')), 'Every expression keeps addressable eyes and mouth');
-  const dizzyLayer = (dizzyAvatar.match(/<g class="avatar-expression-layer" data-expr="dizzy"[\s\S]*?<\/g>/) || [''])[0];
-  check(!dizzyLayer.includes('class="skin-eye-shine"'), 'Dizzy expression replaces normal pupils instead of spinning the whole avatar');
+  check(allExprSvgs.every(svg => svg.includes('skin-eye') && svg.includes('skin-mouth')), 'Every expression keeps addressable eyes and mouth');
+  check(dizzyAvatar.includes('data-expression="dizzy"') && dizzyAvatar.includes('avatar-dizzy-eye'), 'Dizzy expression hides normal eyes behind spirals');
   const canonicalRepeat = Shared.normalizeSpotify({ repeat: 'all', active: true, updatedAtMs: Date.now() });
   check(canonicalRepeat.repeat === 'context', 'normalizeSpotify canonicalizes repeat-all state');
   check(Shared.normalizeSpotify({ repeat: 'one', active: true, updatedAtMs: Date.now() }).repeat === 'track', 'normalizeSpotify canonicalizes repeat-one state');
@@ -479,19 +482,21 @@ async function testHud() {
   check(!document.querySelector('.companion-ribbon') && !document.querySelector('.lyrics-visualizer'), 'Expanded HUD removes companion ribbon and lyric waveform');
   check(!$('islandShell').dataset.pane && !document.querySelector('[data-scene]'), 'Expanded HUD has no scene labels or pane-tinted ambience');
   check($('avatarLive').querySelector('.skin-eye') && !$('avatarLive').querySelector('.skin-sparkles'), 'Morphing avatar keeps expressive eyes but drops sparkles');
-  includes(text('deckAvatarName'), 'Sentinel Prime', 'Open HUD names the equipped classic avatar');
+  check(!$('deckAvatarName') && !$('deckAvatarHint') && !document.body.textContent.includes('Equipped · Classic'), 'Open HUD removes the text label behind the avatar');
 
   check(document.querySelectorAll('#islandBar button').length === 1 && Boolean($('avatarOrbBtn')), 'Compact Dynamic Island has only the one morphing avatar button');
   check(document.documentElement.innerHTML.includes('padding: 4px 8px 4px calc(var(--avatar-size) + 8px)'), 'Compact Island reserves its own space for the morphing avatar');
   check(document.documentElement.innerHTML.includes('#islandShell.expanded #miniVinyl { display: none !important; }'), 'Expanded HUD hides the small circular cover, leaving only one avatar');
   check($('avatarOrbBtn').classList.contains('soft-aura'), 'Avatar uses a soft aura instead of a hard profile-picture frame');
   check(document.documentElement.innerHTML.includes('.avatar-wrap::before') && document.documentElement.innerHTML.includes('border: 0;'), 'Avatar frame is replaced by a blurred aura and no circular border');
-  check(document.querySelectorAll('.avatar-expression-layer').length === 17, 'One persistent SVG holds all expression layers');
-  check($('avatarLive').querySelector('.avatar-expression-layer[data-active="true"]').getAttribute('data-expr') === $('avatarLive').querySelector('svg').getAttribute('data-expression'), 'Only one expression layer is active');
-  for (const kf of ['expressionAnticipation', 'expressionWeight', 'reactionRecoil', 'microBlink']) {
-    includes(document.documentElement.innerHTML, '@keyframes ' + kf, 'Organic expression pass implements ' + kf);
+  check(document.querySelectorAll('.avatar-face-rig').length === 1, 'One persistent face rig drives every expression');
+  check(Boolean($('avatarLive').querySelector('.avatar-brow-left')) && Boolean($('avatarLive').querySelector('.avatar-pupil')), 'Live avatar uses deforming brows and pupils');
+  for (const kf of ['avatarSoftBreathe', 'avatarSoftMusic', 'faceSettle']) {
+    includes(document.documentElement.innerHTML, '@keyframes ' + kf, 'Quiet avatar implements ' + kf);
   }
-  includes(document.documentElement.innerHTML, 'scheduleMicroExpression()', 'Avatar schedules spontaneous micro-expressions');
+  includes(document.documentElement.innerHTML, 'animateFaceTo(', 'Expressions interpolate facial parameters over time');
+  check(!document.documentElement.innerHTML.includes('scheduleMicroExpression()'), 'Spontaneous random movements are removed');
+  check(!document.documentElement.innerHTML.includes('#avatarOrbBtn .skin-svg-bot { animation: avatarAliveStrong'), 'Constant whole-avatar animation is removed');
   for (const id of ['personaTag', 'statusToast', 'micEqBars', 'smartTalkBtn', 'drawerToggleBtn', 'tgBadgePill', 'focusBadgePill']) {
     check(!$('islandBar').querySelector(`#${id}`), `Compact Dynamic Island omits ${id}`);
   }
@@ -520,7 +525,7 @@ async function testHud() {
   check($('islandShell').classList.contains('expanded'), 'HUD can open its command deck');
   check(window.getComputedStyle($('deckDrawer')).display === 'grid', 'Open HUD uses the two-column avatar/deck layout');
   includes(window.getComputedStyle($('deckDrawer')).gridTemplateColumns, '170px', 'Slightly larger single avatar rail replaces the duplicate layout');
-  check(Boolean($('avatarArt').querySelector('img')) && window.getComputedStyle($('avatarOrbBtn')).width === '104px', 'One avatar morphs to 104px when the HUD opens');
+  check(Boolean($('avatarArt').querySelector('img')) && window.getComputedStyle($('avatarOrbBtn')).width === '128px', 'One avatar morphs to 128px when the HUD opens');
   window.dispatchIpc('ui-settings-update', { avatarSkin: 'stark_mk85' });
   await sleep(20);
   check($('avatarLive').querySelector('svg').getAttribute('data-skin') === 'stark_mk85', 'Equipped gallery skin updates the single morphing avatar');
@@ -729,13 +734,12 @@ async function testHud() {
   for (let i = 0; i < 5; i++) $('avatarOrbBtn').click();
   await sleep(20);
   check($('avatarLive').querySelector('svg').getAttribute('data-expression') === 'dizzy', 'Five pokes make the single avatar dizzy');
-  check($('avatarLive').querySelector('.avatar-expression-layer[data-expr="dizzy"]').getAttribute('data-active') === 'true', 'Dizzy layer becomes the active face');
   check(Boolean($('avatarLive').querySelector('.avatar-dizzy-eye')), 'Dizzy state draws spiral eyes');
   check(Boolean($('avatarLive').querySelector('.avatar-dizzy-stars')), 'Dizzy state adds tiny stars near the eyes');
   check(!document.documentElement.innerHTML.includes('@keyframes avatarDizzy'), 'Dizzy state no longer spins the whole avatar');
   check(!document.documentElement.innerHTML.includes('@keyframes avatarDance'), 'Eyes-only dizzy keeps the avatar body still and removes dance animation');
-  for (const kf of ['avatarAliveStrong', 'avatarMusicBounce', 'avatarReactBurst']) {
-    includes(document.documentElement.innerHTML, '@keyframes ' + kf, 'Alive avatar implements ' + kf);
+  for (const kf of ['avatarSoftBreathe', 'avatarSoftMusic', 'faceSettle']) {
+    includes(document.documentElement.innerHTML, '@keyframes ' + kf, 'Quiet avatar implements ' + kf);
   }
 
   $('smartTalkBtn').click();
@@ -776,7 +780,8 @@ async function testControlCenter() {
   window.switchTab('expr');
   await sleep(30);
   check(document.querySelectorAll('#exprGrid .expr-card').length === 17, 'Expression Studio lists all 17 Shared expressions');
-  check(document.querySelectorAll('#exprGrid .expr-card .avatar-expression-layer').length === 17 * 17, 'Every expression card uses the persistent face rig');
+  check(document.querySelectorAll('#exprGrid .expr-card .avatar-face-rig').length === 17, 'Every expression card uses the persistent face rig');
+  check([...document.querySelectorAll('#exprGrid .expr-card')].every(c => c.querySelector('svg').getAttribute('data-expression') === c.dataset.id), 'Each expression card starts on its own facial parameters');
   check($('miniReactor').querySelector('svg').getAttribute('data-skin') === 'classic', 'Control Center opens with Sentinel Prime');
 
   const inlineScript = [...document.querySelectorAll('script:not([src])')].map((s) => s.textContent).join('\n');

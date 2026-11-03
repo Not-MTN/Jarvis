@@ -400,3 +400,27 @@ Gaze is stronger but restrained: eyes reach 3.0px horizontally/2.25px vertically
 
 - User/Electron visual acceptance, Windows GPU compositing, real Spotify/SMTC/volume/mic/wake actions and CPU smoothness on target hardware.
 - This pass is a correction, not a `RequirementDone` or final acceptance claim.
+
+## 12. Quiet parameterized-face correction
+
+The soft-aura pass still moved too much on its own, and its expression layers still read as coded icon swaps. This correction keeps the one morphing avatar but makes three targeted changes: quieter autonomous motion, a larger expanded size, and facial deformation instead of discrete faces.
+
+Autonomous motion was reduced: the constant whole-SVG bob/squash, music bounce, reaction burst, antenna bob, visor shimmer, expression-extra pulse and randomized micro-expression scheduler were removed. Remaining idle motion is a very small 6.2s breathing transform, slower blinks, a slow faint aura and a 1px music-reactive head nod only while playback is active. Expression changes still get a brief 0.46s head settle, but not a whole-body reaction. Mouse tracking remains at the stronger restrained level.
+
+The expanded avatar grows from 104px to **128px** (`left:21px; top:156px`) while staying one element. The duplicated-looking compact cover remains hidden when expanded. The `deckAvatarName` and `deckAvatarHint` markup/CSS were removed, so the open HUD no longer shows “Sentinel Prime” or “Equipped · Classic” behind the avatar.
+
+Shared now uses `faceRigSvg()` for live/gallery avatars. It emits one continuous face with two brows, two deformable eyes, scalable pupils, eyelids, blush and one mouth path. `FACE_PARAMS` defines numeric eyelid, pupil, brow, mouth, lid and blush targets for all 17 expressions; `faceParams()` exposes them. HUD `animateFaceTo()` interpolates those parameters over ~420ms and updates the mouth path each frame, so happy, wink, surprised, sleepy, angry, speaking and the other expressions deform the same facial features rather than swapping heart/star/sunglasses badges. Small contextual extras remain subtle; dizzy still hides normal eyes behind spirals/stars with no whole-avatar spin. The old discrete `avatar-expression-layer` renderer is no longer used by `avatarSvg()`.
+
+Control Center uses the same renderer and still lists all 17 manual expressions. Its autonomous avatar animations were also reduced. Automatic detection, smart Talk, five-poke dizzy, 24 skins, six fillers, stable width and priority-hide resizing remain.
+
+### Verification
+
+- `278 checks passed` in `npm run test:frontend`, including facial parameters, one face rig, no discrete expression layers, no random micro scheduler, no constant whole-SVG animation, quiet keyframes, 128px expanded size, removed label and Control Center expression cards.
+- `259 passed` in `.venv/bin/python -m pytest -q`; extracted inline scripts plus Shared pass `node --check`; `py_compile tools/preview_hud.py` and `git diff --check` pass.
+- Headless Chromium: HUD `errors=[]`; compact avatar 60px, expanded avatar `128×128`, one avatar host, no label text behind it; soft aura `blur(11px)` and `border=0px`; face rig has two brows and two pupils. Expression parameters and mouth path were observed changing during `expression-shift`; no spontaneous micro class appeared. Automatic `love` and five-poke `dizzy` still work; narrow 420×900 shell `388×78` with `overflow=[]`. Control Center shows 17 expression cards using the same face rig.
+- Refreshed screenshots: `hud_app/preview-morph-{collapsed,expanded,dizzy,narrow,control}.png`, `preview-organic-{transition,control-expressions}.png`.
+
+### Still unverified
+
+- User/Electron visual acceptance, Windows GPU compositing, real Spotify/SMTC/volume/mic/wake actions and CPU smoothness on target hardware.
+- This pass is a correction, not a `RequirementDone` or final acceptance claim.

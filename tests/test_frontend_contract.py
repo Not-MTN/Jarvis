@@ -89,22 +89,27 @@ def test_exact_gallery_avatars_and_no_mouse_particles():
     for stripped in ("avatarStage", "companion-ribbon", "lyrics-visualizer", "hudAmbient", "avatarMoodBubble", "hudLifeCards"):
         assert stripped not in index
     assert "renderAvatar(true)" in index
-    assert "SHARED.avatarSvg(skin, color, 104" in index
-    assert 'src="avatar-classic.svg?v=4"' in index
+    assert "SHARED.avatarSvg(skin, color, 128" in index
+    assert 'src="avatar-classic.svg?v=5"' in index
     assert 'id="avatarArtImg"' in index
-    assert "@keyframes avatarAliveStrong" in index
-    assert "@keyframes avatarMusicBounce" in index
-    assert "@keyframes avatarReactBurst" in index
+    assert "@keyframes avatarSoftBreathe" in index
+    assert "@keyframes avatarSoftMusic" in index
+    assert "@keyframes faceSettle" in index
+    assert "#avatarOrbBtn .skin-svg-bot { animation: avatarAliveStrong" not in index
     assert "--head-x" in index and "--head-rot" in index and "--body-rot" in index
     assert 'class="avatar-wrap soft-aura"' in index
     assert ".avatar-wrap::before" in index
     assert "border: 0;" in index
-    assert "avatar-expression-layer" in index
+    assert "avatar-face-rig" in index
+    assert "avatar-expression-layer" not in index
     assert "avatar-reaction" in index
-    assert "@keyframes expressionAnticipation" in index
-    assert "@keyframes microBlink" in index
-    assert "scheduleMicroExpression()" in index
+    assert "animateFaceTo(" in index
+    assert "scheduleMicroExpression()" not in index
     assert "setActiveAvatarExpression" in index
+    assert "width: 128px; height: 128px" in index
+    assert 'id="deckAvatarName"' not in index
+    assert 'id="deckAvatarHint"' not in index
+    assert "Equipped · Classic" not in index
     assert "padding: 4px 8px 4px calc(var(--avatar-size) + 8px)" in index
     assert "#islandShell.expanded #miniVinyl { display: none !important; }" in index
     assert "STATIC_AVATAR" in index

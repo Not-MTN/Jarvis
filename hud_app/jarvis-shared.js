@@ -64,6 +64,31 @@
     { id: 'none',   label: 'Minimal — show nothing' }
   ];
 
+  // Continuous facial parameters, not discrete icon swaps. The HUD interpolates
+  // these over ~420ms so expressions deform the same eyelids, brows and mouth.
+  const FACE_PARAMS = {
+    neutral:     { leftEye: 1.00, rightEye: 1.00, pupil: 1.00, browY: 0,   browLeft: 0,   browRight: 0,   mouthCurve: 2.6, mouthOpen: 0,   lid: 0,    blush: 0.30 },
+    happy:       { leftEye: 0.72, rightEye: 0.72, pupil: 1.05, browY: -0.8,browLeft: -3,  browRight: 3,   mouthCurve: 4.6, mouthOpen: 0,   lid: 0,    blush: 0.42 },
+    excited:     { leftEye: 1.18, rightEye: 1.18, pupil: 1.15, browY: -1.8,browLeft: -5,  browRight: 5,   mouthCurve: 3.4, mouthOpen: 0.9, lid: 0,    blush: 0.50 },
+    thinking:    { leftEye: 0.92, rightEye: 0.76, pupil: 1.00, browY: -1.0,browLeft: -9,  browRight: 10,  mouthCurve: 0.2, mouthOpen: 0,   lid: 0.12, blush: 0.22 },
+    listening:   { leftEye: 1.10, rightEye: 1.10, pupil: 1.10, browY: -0.6,browLeft: -2,  browRight: 2,   mouthCurve: 1.6, mouthOpen: 0.15,lid: 0,    blush: 0.28 },
+    speaking:    { leftEye: 0.94, rightEye: 0.94, pupil: 1.00, browY: -0.4,browLeft: 0,   browRight: 0,   mouthCurve: 0.4, mouthOpen: 1.05,lid: 0,    blush: 0.28 },
+    focused:     { leftEye: 0.52, rightEye: 0.52, pupil: 0.92, browY: 1.0, browLeft: 5,   browRight: -5,  mouthCurve: 0.0, mouthOpen: 0,   lid: 0.18, blush: 0.16 },
+    love:        { leftEye: 1.06, rightEye: 1.06, pupil: 1.12, browY: -1.0,browLeft: -4,  browRight: 4,   mouthCurve: 4.8, mouthOpen: 0,   lid: 0,    blush: 0.82 },
+    wink:        { leftEye: 1.02, rightEye: 0.10, pupil: 1.05, browY: -0.6,browLeft: -2,  browRight: 6,   mouthCurve: 3.2, mouthOpen: 0,   lid: 0,    blush: 0.46 },
+    surprised:   { leftEye: 1.32, rightEye: 1.32, pupil: 1.18, browY: -2.5,browLeft: -6,  browRight: 6,   mouthCurve: 0.0, mouthOpen: 1.35,lid: 0,    blush: 0.30 },
+    sleepy:      { leftEye: 0.28, rightEye: 0.28, pupil: 0.86, browY: 1.4, browLeft: 3,   browRight: -3,  mouthCurve: 0.2, mouthOpen: 0,   lid: 0.62, blush: 0.20 },
+    angry:       { leftEye: 0.84, rightEye: 0.84, pupil: 0.96, browY: 2.0, browLeft: 13,  browRight: -13, mouthCurve: -2.4,mouthOpen: 0,   lid: 0.08, blush: 0.18 },
+    sad:         { leftEye: 0.82, rightEye: 0.82, pupil: 0.94, browY: 1.0, browLeft: -9,  browRight: 9,   mouthCurve: -3.0,mouthOpen: 0,   lid: 0.16, blush: 0.20 },
+    cool:        { leftEye: 0.94, rightEye: 0.94, pupil: 1.00, browY: -0.2,browLeft: 0,   browRight: 0,   mouthCurve: 3.0, mouthOpen: 0,   lid: 0,    blush: 0.24 },
+    confused:    { leftEye: 0.92, rightEye: 1.08, pupil: 1.00, browY: -0.5,browLeft: -8,  browRight: 11,  mouthCurve: 0.0, mouthOpen: 0,   lid: 0.10, blush: 0.24 },
+    celebrating: { leftEye: 1.12, rightEye: 1.12, pupil: 1.12, browY: -1.6,browLeft: -5,  browRight: 5,   mouthCurve: 5.1, mouthOpen: 0.2, lid: 0,    blush: 0.56 },
+    dizzy:       { leftEye: 0.90, rightEye: 0.90, pupil: 0.95, browY: 0.4, browLeft: 5,   browRight: -5,  mouthCurve: -1.2,mouthOpen: 0,   lid: 0.10, blush: 0.22 }
+  };
+  function faceParams(expr) {
+    return { ...FACE_PARAMS.neutral, ...(FACE_PARAMS[expr] || {}) };
+  }
+
   function skinColor(id, fallback) {
     return SKIN_COLORS[id] || fallback || SKIN_COLORS.classic;
   }
@@ -196,6 +221,78 @@
     </svg>`;
   }
 
+
+  function faceRigSvg(skinId, color, size, opts) {
+    const o = opts || {};
+    const id = SKIN_BY_ID[skinId] ? skinId : 'classic';
+    const c = color || skinColor(id);
+    const sz = Number(size || 68);
+    const uid = String(o.uid || id).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const expr = String(o.expr || o.expression || 'neutral').replace(/[^a-zA-Z0-9_-]/g, '');
+    const activeExpr = EXPRESSIONS.some(e => e.id === expr) ? expr : 'neutral';
+    const p = faceParams(activeExpr);
+    const vars = `--left-eye:${p.leftEye};--right-eye:${p.rightEye};--pupil:${p.pupil};--brow-y:${p.browY}px;--brow-left:${p.browLeft}deg;--brow-right:${p.browRight}deg;--lid:${p.lid};--blush:${p.blush};`;
+    const mouthPath = (curve, open) => open > 0.25
+      ? `M29,40.5 Q32,${(40.5 + 2 + open * 1.8).toFixed(2)} 35,40.5 Q32,${(40.5 - 2 - open * 1.8).toFixed(2)} 29,40.5 Z`
+      : `M28,40 Q32,${(40 + curve).toFixed(2)} 36,40`;
+    const extras = {
+      love: `<path d="M32,19 C29,16 27,19 32,22 C37,19 35,16 32,19 Z" fill="#EC4899"/>`,
+      excited: `<g fill="#FACC15"><circle cx="14" cy="22" r="1.2"/><circle cx="50" cy="20" r="1.2"/><path d="M11,42 l3,-2 M50,42 l3,-2" stroke="#34D399" stroke-width="1.3"/></g>`,
+      thinking: `<g fill="none" stroke="${c}" stroke-width="1.1"><circle cx="47" cy="18" r="2.2"/><circle cx="52" cy="13" r="1.4"/></g>`,
+      listening: `<path d="M11,32 Q8,35 11,38 M53,32 Q56,35 53,38" fill="none" stroke="${c}" stroke-width="1.2" stroke-linecap="round"/>`,
+      speaking: `<path d="M11,30 L8,28 M11,35 L7,35 M53,30 L56,28 M53,35 L57,35" fill="none" stroke="${c}" stroke-width="1.1" stroke-linecap="round"/>`,
+      surprised: `<path d="M32,17 L32,20" stroke="${c}" stroke-width="1.3" stroke-linecap="round"/><circle cx="32" cy="23" r="0.8" fill="${c}"/>`,
+      sleepy: `<text x="47" y="18" font-size="7" font-family="monospace" fill="${c}">Z</text>`,
+      confused: `<text x="48" y="23" font-size="9" font-family="monospace" fill="${c}">?</text>`,
+      celebrating: `<g fill="#FACC15"><circle cx="15" cy="20" r="1.2"/><circle cx="49" cy="18" r="1.2"/><circle cx="11" cy="34" r="0.9"/></g>`,
+      focused: `<circle cx="32" cy="18" r="5.5" fill="none" stroke="${c}" stroke-width="1.1" opacity="0.7"/>`,
+      sad: `<path d="M44,37 Q46,40 44,42 Q42,40 44,37 Z" fill="#60A5FA" opacity="0.8"/>`
+    };
+    const extraSvg = Object.entries(extras).map(([k, svg]) => `<g class="skin-expression-extra" data-expr="${k}">${svg}</g>`).join('');
+    const extraRules = Object.keys(extras).map(k => `.skin-svg-bot[data-expression="${k}"] .skin-expression-extra[data-expr="${k}"]{opacity:.9;transform:none}`).join('\n');
+    const style = `<style><![CDATA[
+      .avatar-eye-left,.avatar-eye-right,.avatar-brow-left,.avatar-brow-right,.avatar-pupil,.avatar-lid,.skin-mouth,.skin-blush,.skin-expression-extra,.avatar-cool-shades,.avatar-dizzy-eye,.avatar-dizzy-stars{transform-box:fill-box;transform-origin:center;transition:transform .42s cubic-bezier(.16,1,.3,1),opacity .28s ease}
+      .avatar-eye-left{transform:translate(var(--eye-x,0px),var(--eye-y,0px)) scale(1,var(--left-eye,1))}
+      .avatar-eye-right{transform:translate(var(--eye-x,0px),var(--eye-y,0px)) scale(1,var(--right-eye,1))}
+      .avatar-brow-left{transform:translateY(var(--brow-y,0px)) rotate(var(--brow-left,0deg))}
+      .avatar-brow-right{transform:translateY(var(--brow-y,0px)) rotate(var(--brow-right,0deg))}
+      .avatar-pupil{transform:scale(var(--pupil,1))}
+      .avatar-lid{transform:scaleY(var(--lid,0));transform-origin:top center}
+      .skin-blush{opacity:var(--blush,.3)}
+      .skin-expression-extra{opacity:0;transform:translateY(2px) scale(.9)}
+      ${extraRules}
+      .avatar-cool-shades,.avatar-dizzy-eye,.avatar-dizzy-stars{opacity:0}
+      .skin-svg-bot[data-expression="cool"] .avatar-cool-shades{opacity:1}
+      .skin-svg-bot[data-expression="cool"] .avatar-pupil,.skin-svg-bot[data-expression="cool"] .skin-eye-shine{opacity:0}
+      .skin-svg-bot[data-expression="dizzy"] .avatar-eye{opacity:0}
+      .skin-svg-bot[data-expression="dizzy"] .avatar-dizzy-eye,.skin-svg-bot[data-expression="dizzy"] .avatar-dizzy-stars{opacity:1}
+      @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+    ]]></style>`;
+    const dizzyEyes = `<g class="avatar-dizzy-eye" fill="none" stroke="${c}" stroke-width="1.25" stroke-linecap="round"><path d="M22.5,31.5 C26.5,31.5 26.5,37.5 22.5,37.5 C19.5,37.5 19.5,33.5 22.5,33.5 C24.6,33.5 24.6,35.8 22.5,35.8"/><path d="M36.5,31.5 C40.5,31.5 40.5,37.5 36.5,37.5 C33.5,37.5 33.5,33.5 36.5,33.5 C38.6,33.5 38.6,35.8 36.5,35.8"/></g>`;
+    const dizzyStars = `<g class="avatar-dizzy-stars" fill="${c}" opacity="0.92"><path d="M19,20.5 l0.65,1.7 1.7,0.65 -1.7,0.65 -0.65,1.7 -0.65,-1.7 -1.7,-0.65 1.7,-0.65 z"/><path d="M45,20.5 l0.65,1.7 1.7,0.65 -1.7,0.65 -0.65,1.7 -0.65,-1.7 -1.7,-0.65 1.7,-0.65 z"/><circle cx="32" cy="17" r="0.8"/></g>`;
+    const coolShades = `<g class="avatar-cool-shades"><rect x="18" y="29" width="13" height="6" rx="2" fill="#02050E" stroke="${c}" stroke-width="1.2"/><rect x="33" y="29" width="13" height="6" rx="2" fill="#02050E" stroke="${c}" stroke-width="1.2"/><path d="M31,31.5 L33,31.5" stroke="${c}" stroke-width="1.2"/></g>`;
+    const eye = (side, x) => `<g class="skin-eye avatar-eye avatar-eye-${side}"><rect x="${x}" y="29" width="10" height="9" rx="4.5" fill="#02050E" stroke="${c}" stroke-width="1.1"/><circle class="avatar-pupil skin-eye-shape" cx="${x + 5}" cy="33.5" r="2.35" fill="${c}"/><circle class="skin-eye-shine" cx="${x + 5.8}" cy="32.7" r="0.72" fill="#FFFFFF" opacity="0.9"/><rect class="avatar-lid" x="${x - 0.5}" y="28" width="11" height="7" rx="3" fill="#02050E"/></g>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" data-expression="${activeExpr}" width="${sz}" height="${sz}" viewBox="0 0 64 60" style="overflow:visible;${vars}" aria-hidden="true">
+      <defs><radialGradient id="g_${uid}" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="50%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#0F172A"/></radialGradient></defs>
+      ${style}
+      <g class="avatar-body"><g class="avatar-reaction"><g class="avatar-head">
+        <circle cx="32" cy="35" r="20" fill="url(#g_${uid})" stroke="${c}" stroke-width="2.2"/>
+        <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="${c}" stroke-width="1.6"/>
+        <path class="skin-visor-shine" d="M19,28 Q32,24 45,28" fill="none" stroke="#FFFFFF" stroke-width="1.1" stroke-linecap="round" opacity="0.28"/>
+        ${o.face === false ? '' : `<g class="avatar-face-rig" data-active="true">
+          <g class="avatar-brow avatar-brow-left"><path d="M19,27.5 Q24,26.2 29,27.5" fill="none" stroke="${c}" stroke-width="1.35" stroke-linecap="round"/></g>
+          <g class="avatar-brow avatar-brow-right"><path d="M35,27.5 Q40,26.2 45,27.5" fill="none" stroke="${c}" stroke-width="1.35" stroke-linecap="round"/></g>
+          ${eye('left', 19)}${eye('right', 35)}
+          ${coolShades}${dizzyEyes}${dizzyStars}
+          <path class="skin-mouth" d="${mouthPath(p.mouthCurve, p.mouthOpen)}" fill="none" stroke="${c}" stroke-width="1.8" stroke-linecap="round"/>
+          <ellipse class="skin-blush" cx="20.2" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185"/><ellipse class="skin-blush" cx="43.8" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185"/>
+          ${extraSvg}
+        </g>`}
+        ${headgearSvg(id, c)}
+      </g></g></g>
+    </svg>`;
+  }
+
   /**
    * Exact gallery avatar markup for the Dynamic Island, HUD and Control Center.
    * The settings gallery and every live avatar use this same SVG, so the
@@ -206,7 +303,7 @@
     const sid = SKIN_BY_ID[skinId] ? skinId : 'classic';
     const expr = String(o.expr || 'neutral').replace(/[^a-zA-Z0-9_-]/g, '');
     const uid = String(o.uid || `avatar_${sid}`).replace(/[^a-zA-Z0-9_-]/g, '_');
-    const svg = skinSvg(sid, color, size, { uid, face: true, expr });
+    const svg = faceRigSvg(sid, color, size, { uid, face: true, expr });
     return svg.replace('<svg ', `<svg data-skin="${sid}" `);
   }
 
@@ -445,8 +542,8 @@
   }
 
   const SHARED = {
-    SKINS, SKIN_COLORS, SKIN_BY_ID, EXPRESSIONS, EMPTY_FILLS,
-    skinColor, skinSvg, avatarSvg, drawAvatar, normalizeSpotify, spotifyLabel
+    SKINS, SKIN_COLORS, SKIN_BY_ID, EXPRESSIONS, EMPTY_FILLS, FACE_PARAMS,
+    skinColor, skinSvg, faceParams, faceRigSvg, avatarSvg, drawAvatar, normalizeSpotify, spotifyLabel
   };
   root.JarvisShared = SHARED;
   if (typeof module !== 'undefined' && module.exports) module.exports = SHARED;
