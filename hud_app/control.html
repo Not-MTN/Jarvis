@@ -291,6 +291,11 @@
   .skin-svg-bot[data-expression="love"] { filter: drop-shadow(0 0 8px rgba(236,72,153,0.85)); }
   .skin-svg-bot[data-expression="angry"] { filter: drop-shadow(0 0 8px rgba(239,68,68,0.85)); }
   .avatar-body { transform-box: view-box; transform-origin: 32px 35px; animation: avatarBreathe 4.2s ease-in-out infinite; }
+  .avatar-head {
+    transform-box: view-box; transform-origin: 32px 35px;
+    transform: translate(var(--head-x, 0px), var(--head-y, 0px)) rotate(var(--head-rot, 0deg));
+    transition: transform 0.12s ease-out;
+  }
   .avatar-svg-host .skin-svg-bot, #exprPreview .skin-svg-bot { animation: ccAvatarAlive 3.4s ease-in-out infinite; }
   .skin-antenna { transform-box: fill-box; transform-origin: center; animation: ccAntennaBob 1.9s ease-in-out infinite; }
   .skin-visor-shine { animation: ccVisorShimmer 3s ease-in-out infinite; }
@@ -316,7 +321,7 @@
   @keyframes sparkleTwinkle { 0%,100% { opacity: 0.35; transform: translateY(0); } 50% { opacity: 0.9; transform: translateY(-1px); } }
   @keyframes dizzyEyeSpin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
   @keyframes dizzyStars { 0%,100% { transform: translateY(0) rotate(-6deg); opacity: 0.55; } 50% { transform: translateY(-2px) rotate(6deg); opacity: 1; } }
-  .reduce-motion .avatar-body, .reduce-motion .skin-eye-shape, .reduce-motion .skin-eye-shine,
+  .reduce-motion .avatar-head, .reduce-motion .avatar-body, .reduce-motion .skin-eye-shape, .reduce-motion .skin-eye-shine,
   .reduce-motion .skin-blush, .reduce-motion .skin-sparkles, .reduce-motion .avatar-dizzy-eye,
   .reduce-motion .avatar-dizzy-stars, .reduce-motion .skin-svg-bot, .reduce-motion .skin-antenna,
   .reduce-motion .skin-visor-shine, .reduce-motion .skin-expression-extra { animation: none; transition: none; }

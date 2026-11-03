@@ -356,3 +356,25 @@ The compact Dynamic Island avatar and its static/live fallback were removed, so 
 Pokes no longer cycle expressions manually: five pokes within the short window produce eyes-only dizzy spirals and stars, while 1–4 pokes produce brief automatic wink/surprised/happy/confused reactions. `getActiveExpression()` now derives expressions from voice mode, recording/conversation state, music playing/liked/BPM/volume/track changes, chat success/errors, DND, notifications and long idle. The manual Expressions & Deck tab/pane, expression grid, quick-note widgets and telemetry mini-bar were removed from the HUD; the Control Center expression studio and settings remain.
 
 Voice controls were consolidated into one `smartTalkBtn` that starts/stops listening and covers the old push-to-talk, hands-free and wake-diagnostic buttons. `pttBtn`, `talkModeBtn`, `wakeBtn`, `deckMicBtn`, `voiceFixBtn` and the redundant Speak checkbox are gone. F8/F9 and IPC voice shortcuts route to the same smart toggle. Stable Island width, eyes-only dizzy, priority-hide resizing and reduced-motion guards remain.
+
+## 10. Single morphing avatar correction
+
+The expanded-only avatar pass was explicitly rejected: the user wanted an avatar in the compact Dynamic Island too, with one avatar growing into the 104px HUD position, more life, and stronger mouse tracking. Calibration answers: `growth=morph`, `alive=all_motion`, `mouse=moderate`. Scope remains avatar-only on top of the minimal glass shell; the earlier `talk_control=smart` and `expression_scope=richer` decisions remain active.
+
+There is now exactly one interactive avatar element, `#avatarOrbBtn`, in the compact Island. It stays visible and uses CSS `left/top/width/height` transitions to morph from 60px beside the cover to 104px in the expanded left rail. The duplicate `deckAvatar*` markup and live SVG host are gone. The compact cover now reserves its own space instead of sitting under the avatar, and the small circular cover is hidden while expanded so the open HUD cannot read as two avatars. Narrow resize keeps both the avatar and cover visible; only date, clock and flow bars are hidden before compact scaling.
+
+The shared renderer wraps the face and headgear in `.avatar-head`, allowing restrained head translation/rotation alongside stronger eye tracking. The HUD adds whole-character bob/squash-stretch, antenna bounce, visor shimmer, expressive blinks, reaction bursts and music-reactive whole-character motion. Music playback adds `music-live`; expression changes and pokes trigger a short `react` burst. Reduced-motion guards disable the new animations and transitions. This is motion on the character itself, not a stage, halo, mood bubble, dashboard card or dancing scene.
+
+Automatic expression detection still uses app/voice/music state and actions, including listening, speaking, music BPM/liked state, volume changes, chat success/errors, DND, notifications, likes and idle sleepiness. There is no manual HUD expression selector or Expressions & Deck tab. Five pokes still produce eyes-only dizzy spirals and tiny stars without spinning the whole avatar. The one smart Talk toggle remains.
+
+### Verification
+
+- `256 checks passed` in `npm run test:frontend`, including one morphing avatar host, 60px→104px expanded size, stronger restrained eye/head tracking, alive/music/reaction keyframes, five-poke dizzy, automatic expressions, narrow Island fit and expanded cover hiding.
+- `259 passed` in `.venv/bin/python -m pytest -q`; extracted inline scripts and Shared pass `node --check`; `py_compile tools/preview_hud.py` and `git diff --check` pass.
+- Real headless Chromium at 1440×900: HUD `errors=[]`; collapsed shell `816×78`, one 60px avatar host and visible cover, gaze `--eye-x=2.20px`, `--head-x=1.50px`, `--head-rot=2.40deg`; expanded shell `1080×489`, the same avatar host at `104×104`, no second avatar, cover hidden and no overflow. Liking a track settled on the automatic `love` expression; five pokes produced `dizzy`. Narrow 420×900 shell `388×78` kept the compact avatar and cover with `overflow=[]`. Control Center retained the head-group CSS and stable-width setting without a companion strip.
+- New local screenshots: `hud_app/preview-morph-{collapsed,expanded,dizzy,narrow,control}.png`.
+
+### Still unverified
+
+- User/Electron visual acceptance, Windows GPU compositing, real Spotify/SMTC/volume/mic/wake actions and CPU smoothness on target hardware.
+- This pass is a correction, not a `RequirementDone` or final acceptance claim.
