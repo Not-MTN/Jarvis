@@ -1,0 +1,46 @@
+<svg data-skin="classic" xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" data-expression="neutral" width="240" height="240" viewBox="0 0 64 60" style="overflow:visible;--left-eye:1;--right-eye:1;--pupil:1;--brow-y:0px;--brow-left:0deg;--brow-right:0deg;--lid:0;--blush:0.3;" aria-hidden="true">
+      <defs><radialGradient id="g_static" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="50%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#0F172A"/></radialGradient></defs>
+      <style><![CDATA[
+      .avatar-eye-left,.avatar-eye-right,.avatar-brow-left,.avatar-brow-right,.avatar-pupil,.avatar-lid,.skin-mouth,.skin-blush,.skin-expression-extra,.avatar-cool-shades,.avatar-dizzy-eye,.avatar-dizzy-stars{transform-box:fill-box;transform-origin:center;transition:transform .42s cubic-bezier(.16,1,.3,1),opacity .28s ease}
+      .avatar-eye-left{transform:translate(var(--eye-x,0px),var(--eye-y,0px)) scale(1,var(--left-eye,1))}
+      .avatar-eye-right{transform:translate(var(--eye-x,0px),var(--eye-y,0px)) scale(1,var(--right-eye,1))}
+      .avatar-brow-left{transform:translateY(var(--brow-y,0px)) rotate(var(--brow-left,0deg))}
+      .avatar-brow-right{transform:translateY(var(--brow-y,0px)) rotate(var(--brow-right,0deg))}
+      .avatar-pupil{transform:scale(var(--pupil,1))}
+      .avatar-lid{transform:scaleY(var(--lid,0));transform-origin:top center}
+      .skin-blush{opacity:var(--blush,.3)}
+      .skin-expression-extra{opacity:0;transform:translateY(2px) scale(.9)}
+      .skin-svg-bot[data-expression="love"] .skin-expression-extra[data-expr="love"]{opacity:.9;transform:none}
+.skin-svg-bot[data-expression="excited"] .skin-expression-extra[data-expr="excited"]{opacity:.9;transform:none}
+.skin-svg-bot[data-expression="thinking"] .skin-expression-extra[data-expr="thinking"]{opacity:.9;transform:none}
+.skin-svg-bot[data-expression="listening"] .skin-expression-extra[data-expr="listening"]{opacity:.9;transform:none}
+.skin-svg-bot[data-expression="speaking"] .skin-expression-extra[data-expr="speaking"]{opacity:.9;transform:none}
+.skin-svg-bot[data-expression="surprised"] .skin-expression-extra[data-expr="surprised"]{opacity:.9;transform:none}
+.skin-svg-bot[data-expression="sleepy"] .skin-expression-extra[data-expr="sleepy"]{opacity:.9;transform:none}
+.skin-svg-bot[data-expression="confused"] .skin-expression-extra[data-expr="confused"]{opacity:.9;transform:none}
+.skin-svg-bot[data-expression="celebrating"] .skin-expression-extra[data-expr="celebrating"]{opacity:.9;transform:none}
+.skin-svg-bot[data-expression="focused"] .skin-expression-extra[data-expr="focused"]{opacity:.9;transform:none}
+.skin-svg-bot[data-expression="sad"] .skin-expression-extra[data-expr="sad"]{opacity:.9;transform:none}
+      .avatar-cool-shades,.avatar-dizzy-eye,.avatar-dizzy-stars{opacity:0}
+      .skin-svg-bot[data-expression="cool"] .avatar-cool-shades{opacity:1}
+      .skin-svg-bot[data-expression="cool"] .avatar-pupil,.skin-svg-bot[data-expression="cool"] .skin-eye-shine{opacity:0}
+      .skin-svg-bot[data-expression="dizzy"] .avatar-eye{opacity:0}
+      .skin-svg-bot[data-expression="dizzy"] .avatar-dizzy-eye,.skin-svg-bot[data-expression="dizzy"] .avatar-dizzy-stars{opacity:1}
+      @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+    ]]></style>
+      <g class="avatar-body"><g class="avatar-reaction"><g class="avatar-head">
+        <circle cx="32" cy="35" r="20" fill="url(#g_static)" stroke="#00F0FF" stroke-width="2.2"/>
+        <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="#00F0FF" stroke-width="1.6"/>
+        <path class="skin-visor-shine" d="M19,28 Q32,24 45,28" fill="none" stroke="#FFFFFF" stroke-width="1.1" stroke-linecap="round" opacity="0.28"/>
+        <g class="avatar-face-rig" data-active="true">
+          <g class="avatar-brow avatar-brow-left"><path d="M19,27.5 Q24,26.2 29,27.5" fill="none" stroke="#00F0FF" stroke-width="1.35" stroke-linecap="round"/></g>
+          <g class="avatar-brow avatar-brow-right"><path d="M35,27.5 Q40,26.2 45,27.5" fill="none" stroke="#00F0FF" stroke-width="1.35" stroke-linecap="round"/></g>
+          <g class="skin-eye avatar-eye avatar-eye-left"><rect x="19" y="29" width="10" height="9" rx="4.5" fill="#02050E" stroke="#00F0FF" stroke-width="1.1"/><circle class="avatar-pupil skin-eye-shape" cx="24" cy="33.5" r="2.35" fill="#00F0FF"/><circle class="skin-eye-shine" cx="24.8" cy="32.7" r="0.72" fill="#FFFFFF" opacity="0.9"/><rect class="avatar-lid" x="18.5" y="28" width="11" height="7" rx="3" fill="#02050E"/></g><g class="skin-eye avatar-eye avatar-eye-right"><rect x="35" y="29" width="10" height="9" rx="4.5" fill="#02050E" stroke="#00F0FF" stroke-width="1.1"/><circle class="avatar-pupil skin-eye-shape" cx="40" cy="33.5" r="2.35" fill="#00F0FF"/><circle class="skin-eye-shine" cx="40.8" cy="32.7" r="0.72" fill="#FFFFFF" opacity="0.9"/><rect class="avatar-lid" x="34.5" y="28" width="11" height="7" rx="3" fill="#02050E"/></g>
+          <g class="avatar-cool-shades"><rect x="18" y="29" width="13" height="6" rx="2" fill="#02050E" stroke="#00F0FF" stroke-width="1.2"/><rect x="33" y="29" width="13" height="6" rx="2" fill="#02050E" stroke="#00F0FF" stroke-width="1.2"/><path d="M31,31.5 L33,31.5" stroke="#00F0FF" stroke-width="1.2"/></g><g class="avatar-dizzy-eye" fill="none" stroke="#00F0FF" stroke-width="1.25" stroke-linecap="round"><path d="M22.5,31.5 C26.5,31.5 26.5,37.5 22.5,37.5 C19.5,37.5 19.5,33.5 22.5,33.5 C24.6,33.5 24.6,35.8 22.5,35.8"/><path d="M36.5,31.5 C40.5,31.5 40.5,37.5 36.5,37.5 C33.5,37.5 33.5,33.5 36.5,33.5 C38.6,33.5 38.6,35.8 36.5,35.8"/></g><g class="avatar-dizzy-stars" fill="#00F0FF" opacity="0.92"><path d="M19,20.5 l0.65,1.7 1.7,0.65 -1.7,0.65 -0.65,1.7 -0.65,-1.7 -1.7,-0.65 1.7,-0.65 z"/><path d="M45,20.5 l0.65,1.7 1.7,0.65 -1.7,0.65 -0.65,1.7 -0.65,-1.7 -1.7,-0.65 1.7,-0.65 z"/><circle cx="32" cy="17" r="0.8"/></g>
+          <path class="skin-mouth" d="M28,40 Q32,42.60 36,40" fill="none" stroke="#00F0FF" stroke-width="1.8" stroke-linecap="round"/>
+          <ellipse class="skin-blush" cx="20.2" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185"/><ellipse class="skin-blush" cx="43.8" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185"/>
+          <g class="skin-expression-extra" data-expr="love"><path d="M32,19 C29,16 27,19 32,22 C37,19 35,16 32,19 Z" fill="#EC4899"/></g><g class="skin-expression-extra" data-expr="excited"><g fill="#FACC15"><circle cx="14" cy="22" r="1.2"/><circle cx="50" cy="20" r="1.2"/><path d="M11,42 l3,-2 M50,42 l3,-2" stroke="#34D399" stroke-width="1.3"/></g></g><g class="skin-expression-extra" data-expr="thinking"><g fill="none" stroke="#00F0FF" stroke-width="1.1"><circle cx="47" cy="18" r="2.2"/><circle cx="52" cy="13" r="1.4"/></g></g><g class="skin-expression-extra" data-expr="listening"><path d="M11,32 Q8,35 11,38 M53,32 Q56,35 53,38" fill="none" stroke="#00F0FF" stroke-width="1.2" stroke-linecap="round"/></g><g class="skin-expression-extra" data-expr="speaking"><path d="M11,30 L8,28 M11,35 L7,35 M53,30 L56,28 M53,35 L57,35" fill="none" stroke="#00F0FF" stroke-width="1.1" stroke-linecap="round"/></g><g class="skin-expression-extra" data-expr="surprised"><path d="M32,17 L32,20" stroke="#00F0FF" stroke-width="1.3" stroke-linecap="round"/><circle cx="32" cy="23" r="0.8" fill="#00F0FF"/></g><g class="skin-expression-extra" data-expr="sleepy"><text x="47" y="18" font-size="7" font-family="monospace" fill="#00F0FF">Z</text></g><g class="skin-expression-extra" data-expr="confused"><text x="48" y="23" font-size="9" font-family="monospace" fill="#00F0FF">?</text></g><g class="skin-expression-extra" data-expr="celebrating"><g fill="#FACC15"><circle cx="15" cy="20" r="1.2"/><circle cx="49" cy="18" r="1.2"/><circle cx="11" cy="34" r="0.9"/></g></g><g class="skin-expression-extra" data-expr="focused"><circle cx="32" cy="18" r="5.5" fill="none" stroke="#00F0FF" stroke-width="1.1" opacity="0.7"/></g><g class="skin-expression-extra" data-expr="sad"><path d="M44,37 Q46,40 44,42 Q42,40 44,37 Z" fill="#60A5FA" opacity="0.8"/></g>
+        </g>
+        <circle class="skin-antenna" cx="32" cy="12" r="2.5" fill="#00F0FF"/>
+      </g></g></g>
+    </svg>

@@ -14,7 +14,7 @@
     --text-main: #f8fafc;
     --text-dim: #94a3b8;
     --collapsed-h: 48px;
-    --expanded-h: 108px;
+    --expanded-h: 48px;
   }
 
   * {
@@ -96,24 +96,44 @@
     width: 36px;
     height: 36px;
     pointer-events: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
   }
+  #avatar-canvas svg { width: 100%; height: 100%; display: block; }
+  .skin-svg-bot[data-expression="listening"] { animation: legacyListen 1.25s ease-in-out infinite; }
+  .skin-svg-bot[data-expression="dizzy"] { animation: legacyDizzy 1.4s linear infinite; }
+  @keyframes legacyListen { 0%,100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+  @keyframes legacyDizzy { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
-  /* Music Cluster (HIDDEN when no song is playing) */
+  .legacy-clock-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: center;
+    flex-shrink: 0;
+    min-width: 82px;
+    line-height: 1.15;
+  }
+  .legacy-clock { font-size: 10.5px; font-weight: 800; color: var(--accent-2); letter-spacing: 0.4px; }
+  .legacy-date { font-size: 9px; color: var(--text-dim); letter-spacing: 0.2px; }
+
+  /* Minimal island: music/lyrics view is always present; clock/date sit at right. */
   #music-cluster {
-    display: none;
+    display: flex;
     align-items: center;
     gap: 10px;
     flex: 1;
     min-width: 0;
-    opacity: 0;
-    transform: translate3d(0, 4px, 0);
-    transition: opacity 0.22s ease, transform 0.22s ease;
+    opacity: 1;
+    transform: none;
   }
 
   #music-cluster.active {
     display: flex;
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: none;
   }
 
   /* Spinning Vinyl Disk */
@@ -332,10 +352,10 @@
 <body>
 
 <div id="island-shell">
-  <!-- TOP COLLAPSED BAR: Only Avatar + (Music Disk/Flow/Lyrics OR Ambient Strip) -->
+  <!-- MINIMAL ISLAND: avatar, spinning cover, flow bars, lyrics/song name, clock/date -->
   <div class="top-row">
     <div id="avatar-box" title="Poke Jarvis (5x for Dizzy!)">
-      <canvas id="avatar-canvas" width="72" height="72"></canvas>
+      <div id="avatar-canvas" class="avatar-svg-host" data-size="72" aria-hidden="true"></div>
     </div>
 
     <!-- MUSIC PLAYING VIEW -->
@@ -353,37 +373,14 @@
       </div>
     </div>
 
-    <!-- NO MUSIC AMBIENT VIEW -->
-    <div id="ambient-cluster">
-      <div class="ambient-left">
-        <span class="neural-dot"></span>
-        <span id="ambient-status">J.A.R.V.I.S. // Hybrid Mind Online</span>
-      </div>
-      <div class="ambient-pills">
-        <span class="telemetry-pill" id="ambient-widget" onclick="cycleAmbientMode(event)" title="Click to switch idle widget">
-          ⚡ GPU 28% · RAM 42%
-        </span>
-      </div>
-    </div>
-  </div>
-
-  <!-- UPGRADED HOVER HUD ROW -->
-  <div class="hud-row">
-    <div class="hud-group">
-      <button class="hud-btn icon-only" onclick="sendCmd('media_prev')" title="Previous">⏮</button>
-      <button class="hud-btn icon-only primary" id="btn-play-pause" onclick="sendCmd('media_toggle')" title="Play/Pause">⏯</button>
-      <button class="hud-btn icon-only" onclick="sendCmd('media_next')" title="Next">⏭</button>
-      <button class="hud-btn" id="btn-lyrics-toggle" onclick="toggleLyricsMode()">♪ Lyrics: ON</button>
-    </div>
-
-    <div class="hud-group">
-      <button class="hud-btn" onclick="cycleSkin()">🎭 Skin (<span id="skin-idx">1</span>/18)</button>
-      <button class="hud-btn" onclick="sendCmd('toggle_conversation')">🎙️ Conv Mode</button>
-      <button class="hud-btn primary" onclick="sendCmd('open_master_app')">⚙️ Master App</button>
+    <div class="legacy-clock-wrap">
+      <div id="legacy-clock" class="legacy-clock">--:--</div>
+      <div id="legacy-date" class="legacy-date">--</div>
     </div>
   </div>
 </div>
 
+<script src="../hud_app/jarvis-shared.js"></script>
 <script>
 /* =========================================================================
    1. ANTI-STUCK HOVER & PYQT WINDOW SYNC ENGINE
@@ -399,8 +396,8 @@ function setExpanded(expand) {
   isExpanded = expand;
   shell.classList.toggle('is-expanded', expand);
 
-  // Notify PyQt6 QWebEngineView wrapper to resize native window synchronously
-  const targetHeight = expand ? 116 : 56;
+  // Minimal pill has no control row, so expanded and collapsed heights match.
+  const targetHeight = 56;
   if (window.pybridge && window.pybridge.resize_island) {
     window.pybridge.resize_island(targetHeight);
   } else {
@@ -439,36 +436,27 @@ let state = {
   songTitle: '',
   artist: '',
   currentLyric: '',
-  audioPeak: 0.0,
-  ambientMode: 0,
-  gpuLoad: 28,
-  ramLoad: 42,
-  activeBotTask: 'Idle · All Systems Nominal',
-  nextEvent: 'No upcoming events'
+  coverUrl: '',
+  audioPeak: 0.0
 };
 
 const musicCluster = document.getElementById('music-cluster');
-const ambientCluster = document.getElementById('ambient-cluster');
 const trackText = document.getElementById('track-text');
+const vinylArt = document.getElementById('vinyl-art');
+const legacyClock = document.getElementById('legacy-clock');
+const legacyDate = document.getElementById('legacy-date');
 const flowBars = document.querySelectorAll('.flow-bar');
 let displayedText = '';
 
 function updateTrackDisplay() {
-  if (!state.isPlaying) {
-    musicCluster.classList.remove('active');
-    ambientCluster.classList.remove('hidden');
-    return;
-  }
-
   musicCluster.classList.add('active');
-  ambientCluster.classList.add('hidden');
-
-  // If lyrics are open/enabled and a lyric line exists, show lyric; otherwise show Song Name
-  const targetStr = (state.lyricsEnabled && state.currentLyric && state.currentLyric.trim().length > 0)
-    ? `♪ ${state.currentLyric.trim()}`
-    : `${state.songTitle || 'Unknown Track'}${state.artist ? ' — ' + state.artist : ''}`;
-
-  // Only touch DOM if text actually changed -> eliminates flicker completely
+  const hasLyric = state.lyricsEnabled && state.currentLyric && state.currentLyric.trim().length > 0;
+  const targetStr = state.isPlaying
+    ? (hasLyric ? `♪ ${state.currentLyric.trim()}` : `${state.songTitle || 'Unknown Track'}${state.artist ? ' — ' + state.artist : ''}`)
+    : 'No track playing';
+  if (vinylArt) {
+    vinylArt.style.backgroundImage = state.isPlaying && state.coverUrl ? `url("${state.coverUrl}")` : '';
+  }
   if (targetStr !== displayedText) {
     displayedText = targetStr;
     trackText.classList.add('lyric-swap');
@@ -479,62 +467,33 @@ function updateTrackDisplay() {
   }
 }
 
+function updateLegacyClock() {
+  const now = new Date();
+  if (legacyClock) legacyClock.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (legacyDate) legacyDate.textContent = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+}
+updateLegacyClock();
+setInterval(updateLegacyClock, 1000);
+
+// Kept for compatibility with any legacy wrapper that still calls these.
 function toggleLyricsMode() {
   state.lyricsEnabled = !state.lyricsEnabled;
-  document.getElementById('btn-lyrics-toggle').textContent = `♪ Lyrics: ${state.lyricsEnabled ? 'ON' : 'OFF'}`;
   updateTrackDisplay();
 }
-
-function cycleAmbientMode(e) {
-  e.stopPropagation();
-  state.ambientMode = (state.ambientMode + 1) % 4;
-  renderAmbientWidget();
-}
-
-function renderAmbientWidget() {
-  const w = document.getElementById('ambient-widget');
-  const now = new Date();
-  const timeStr = now.toTimeString().slice(0, 5);
-  if (state.ambientMode === 0) {
-    w.textContent = `⚡ GPU ${state.gpuLoad}% · RAM ${state.ramLoad}%`;
-  } else if (state.ambientMode === 1) {
-    w.textContent = `🤖 ${state.activeBotTask}`;
-  } else if (state.ambientMode === 2) {
-    w.textContent = `📅 ${state.nextEvent}`;
-  } else {
-    w.textContent = `🕒 ${timeStr} · Hybrid Ready`;
-  }
-}
+function cycleAmbientMode(e) { if (e && e.stopPropagation) e.stopPropagation(); }
 
 /* =========================================================================
-   3. AVATAR ENGINE: 18 UPGRADED SKINS, SMOOTH GROOVE, POKE & DIZZY PHYSICS
+   3. SHARED 24-SKIN AVATAR ENGINE + ANIMATED FLOWS
+   The legacy island now uses the exact same gallery SVGs as the live HUD.
    ========================================================================= */
-const canvas = document.getElementById('avatar-canvas');
-const ctx = canvas.getContext('2d');
-
-const SKINS = [
-  { name: "Mark LXXXV Core", primary: "#00f0ff", secondary: "#0284c7",visor: "ironman" },
-  { name: "Cyber Ronin", primary: "#f43f5e", secondary: "#881337", visor: "samurai" },
-  { name: "Shadow Shinobi", primary: "#a855f7", secondary: "#3b0764", visor: "ninja" },
-  { name: "Arcane Chronomancer", primary: "#c084fc", secondary: "#fbbf24", visor: "wizard" },
-  { name: "Orbital Explorer", primary: "#38bdf8", secondary: "#f8fafc", visor: "astro" },
-  { name: "Neon Bass DJ", primary: "#22d3ee", secondary: "#ec4899", visor: "dj" },
-  { name: "Sovereign Monarch", primary: "#facc15", secondary: "#b45309", visor: "crown" },
-  { name: "Matrix Netrunner", primary: "#10b981", secondary: "#064e3b", visor: "matrix" },
-  { name: "Cipher Operative", primary: "#94a3b8", secondary: "#0f172a", visor: "shades" },
-  { name: "Corsair Captain", primary: "#ef4444", secondary: "#fbbf24", visor: "pirate" },
-  { name: "Valhalla Vanguard", primary: "#f97316", secondary: "#7c2d12", visor: "viking" },
-  { name: "Le Chef Suprême", primary: "#ffffff", secondary: "#38bdf8", visor: "chef" },
-  { name: "Noir Investigator", primary: "#d97706", secondary: "#451a03", visor: "detective" },
-  { name: "Bio-Med Surgeon", primary: "#2dd4bf", secondary: "#115e59", visor: "doctor" },
-  { name: "Crimson Oni", primary: "#dc2626", secondary: "#18181b", visor: "oni" },
-  { name: "Seraphim Halo", primary: "#fde047", secondary: "#fef08a", visor: "halo" },
-  { name: "Evangelion Mecha", primary: "#a3e635", secondary: "#7e22ce", visor: "mecha" },
-  { name: "Quantum Zero", primary: "#e879f9", secondary: "#6366f1", visor: "quantum" }
-];
+const SHARED = window.JarvisShared || {
+  SKINS: [], SKIN_BY_ID: {}, skinColor: () => '#00F0FF', avatarSvg: () => ''
+};
+const SKINS = SHARED.SKINS;
+const avatarHost = document.getElementById('avatar-canvas');
 
 let avatar = {
-  skinIndex: 0,
+  skinId: 'classic',
   pokeTimestamps: [],
   pokeRecoil: 0,
   dizzyUntil: 0,
@@ -548,211 +507,62 @@ document.getElementById('avatar-box').addEventListener('click', (e) => {
   avatar.pokeTimestamps = avatar.pokeTimestamps.filter(t => now - t < 4000);
   avatar.pokeTimestamps.push(now);
   avatar.pokeRecoil = 1.0;
-
   if (avatar.pokeTimestamps.length >= 5) {
     avatar.dizzyUntil = now + 4500;
     avatar.pokeTimestamps = [];
   }
+  renderAvatar(true);
 });
 
 function cycleSkin() {
-  avatar.skinIndex = (avatar.skinIndex + 1) % SKINS.length;
-  document.getElementById('skin-idx').textContent = avatar.skinIndex + 1;
-  localStorage.setItem('jarvis_skin', avatar.skinIndex);
+  if (!SKINS.length) return;
+  const idx = SKINS.findIndex(s => s.id === avatar.skinId);
+  avatar.skinId = SKINS[(idx + 1 + SKINS.length) % SKINS.length].id;
+  localStorage.setItem('jarvis_skin_id', avatar.skinId);
+  const label = document.getElementById('skin-idx');
+  if (label) label.textContent = String(SKINS.findIndex(s => s.id === avatar.skinId) + 1);
+  renderAvatar(true);
 }
 
-// Restore saved skin
-const savedSkin = parseInt(localStorage.getItem('jarvis_skin') || '0', 10);
-if (!isNaN(savedSkin) && savedSkin >= 0 && savedSkin < SKINS.length) {
-  avatar.skinIndex = savedSkin;
-  document.getElementById('skin-idx').textContent = avatar.skinIndex + 1;
+// Restore a saved skin id, or migrate an old numeric index from the 18-skin era.
+const savedSkinId = localStorage.getItem('jarvis_skin_id');
+const savedSkinIndex = parseInt(localStorage.getItem('jarvis_skin') || '-1', 10);
+if (savedSkinId && SHARED.SKIN_BY_ID[savedSkinId]) {
+  avatar.skinId = savedSkinId;
+} else if (!isNaN(savedSkinIndex) && savedSkinIndex >= 0 && savedSkinIndex < SKINS.length) {
+  avatar.skinId = SKINS[savedSkinIndex].id;
+} else {
+  avatar.skinId = SKINS[0] ? SKINS[0].id : 'classic';
 }
+const skinIdxLabel = document.getElementById('skin-idx');
+if (skinIdxLabel) skinIdxLabel.textContent = String(SKINS.findIndex(s => s.id === avatar.skinId) + 1);
 
-function drawAvatar(ts) {
-  ctx.clearRect(0, 0, 72, 72);
-  const skin = SKINS[avatar.skinIndex];
-  const isDizzy = ts < avatar.dizzyUntil;
-  avatar.phase += state.isPlaying ? 0.08 : 0.035;
+let lastLegacyAvatarSig = '';
+function renderAvatar(force) {
+  if (!avatarHost) return;
+  const skin = SHARED.SKIN_BY_ID[avatar.skinId] || SKINS[0];
+  if (!skin) return;
+  const expr = performance.now() < avatar.dizzyUntil ? 'dizzy' : (state.isPlaying ? 'speaking' : 'neutral');
+  const sig = `${skin.id}|${expr}`;
+  if (!force && sig === lastLegacyAvatarSig) return;
+  lastLegacyAvatarSig = sig;
+  avatarHost.innerHTML = SHARED.avatarSvg(skin.id, SHARED.skinColor(skin.id), 72, {
+    expr, uid: 'legacy_island'
+  });
+}
+renderAvatar(true);
+setInterval(() => renderAvatar(false), 500);
 
-  // Smooth, controlled groove when music plays (max 2.2px vertical, 4deg tilt)
-  let offsetY = state.isPlaying
-    ? Math.sin(avatar.phase * 2) * 2.2
-    : Math.sin(avatar.phase) * 1.1;
-  let tilt = state.isPlaying
-    ? Math.sin(avatar.phase) * 0.07
-    : 0;
-
-  // Poke squash-and-stretch recoil
-  let scaleX = 1.0, scaleY = 1.0;
-  if (avatar.pokeRecoil > 0.01) {
-    scaleX = 1 + Math.sin(avatar.pokeRecoil * Math.PI * 3) * 0.22 * avatar.pokeRecoil;
-    scaleY = 1 - Math.sin(avatar.pokeRecoil * Math.PI * 3) * 0.18 * avatar.pokeRecoil;
-    avatar.pokeRecoil *= 0.88;
-  }
-
-  if (isDizzy) {
-    tilt = Math.sin(ts * 0.015) * 0.22;
-    offsetY = Math.cos(ts * 0.015) * 2.5;
-  }
-
-  ctx.save();
-  ctx.translate(36, 38 + offsetY);
-  ctx.rotate(tilt);
-  ctx.scale(scaleX, scaleY);
-
-  // Outer Aura Glow
-  const grad = ctx.createRadialGradient(0, 0, 10, 0, 0, 28);
-  grad.addColorStop(0, skin.primary + '55');
-  grad.addColorStop(1, 'transparent');
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(0, 0, 28, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Head Chassis
-  ctx.fillStyle = '#0b1324';
-  ctx.strokeStyle = skin.primary;
-  ctx.lineWidth = 2.2;
-  ctx.beginPath();
-  ctx.roundRect(-18, -16, 36, 30, 13);
-  ctx.fill();
-  ctx.stroke();
-
-  // Visor Screen
-  ctx.fillStyle = '#020617';
-  ctx.beginPath();
-  ctx.roundRect(-14, -11, 28, 18, 8);
-  ctx.fill();
-
-  // Eyes: Dizzy Spirals vs Poke Wince vs Normal / Groove
-  ctx.strokeStyle = skin.primary;
-  ctx.fillStyle = skin.primary;
-  ctx.shadowColor = skin.primary;
-  ctx.shadowBlur = 8;
-
-  if (isDizzy) {
-    // Spinning Spiral Eyes
-    [-6, 6].forEach((ex, i) => {
-      ctx.save();
-      ctx.translate(ex, -2);
-      ctx.rotate((ts * 0.012) * (i === 0 ? 1 : -1));
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      for (let a = 0; a < Math.PI * 3; a += 0.3) {
-        const r = a * 0.55;
-        const px = Math.cos(a) * r;
-        const py = Math.sin(a) * r;
-        if (a === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.stroke();
-      ctx.restore();
-    });
-  } else if (avatar.pokeRecoil > 0.25) {
-    // >< Poked Wince Eyes
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.moveTo(-9, -5); ctx.lineTo(-4, -2); ctx.lineTo(-9, 1);
-    ctx.moveTo(9, -5);  ctx.lineTo(4, -2);  ctx.lineTo(9, 1);
-    ctx.stroke();
-  } else {
-    // Expressive Glowing Eyes
-    const blink = (Math.sin(ts * 0.002) > 0.985) ? 0.15 : 1.0;
-    ctx.beginPath();
-    ctx.ellipse(-6, -2, 3.2, 4.2 * blink, 0, 0, Math.PI * 2);
-    ctx.ellipse(6, -2, 3.2, 4.2 * blink, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Skin-Specific Headgear & Accessories
-  ctx.shadowBlur = 4;
-  drawSkinAccessory(ctx, skin, ts);
-
-  // Orbiting Stars when Dizzy
-  if (isDizzy) {
-    for (let i = 0; i < 3; i++) {
-      const ang = (ts * 0.006) + (i * Math.PI * 2 / 3);
-      const sx = Math.cos(ang) * 18;
-      const sy = -20 + Math.sin(ang) * 5;
-      ctx.fillStyle = '#fde047';
-      ctx.beginPath();
-      ctx.arc(sx, sy, 2.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  ctx.restore();
-
-  // Animate audio flow bars smoothly at 60fps
+function animateFlowBars(ts) {
   if (state.isPlaying) {
     flowBars.forEach((bar, i) => {
       const wave = Math.abs(Math.sin(ts * 0.008 + i * 1.1)) * 12 + 4;
       bar.style.height = `${Math.min(18, wave)}px`;
     });
   }
-
-  requestAnimationFrame(drawAvatar);
+  requestAnimationFrame(animateFlowBars);
 }
-
-function drawSkinAccessory(ctx, skin, ts) {
-  ctx.fillStyle = skin.secondary;
-  ctx.strokeStyle = skin.primary;
-  ctx.lineWidth = 1.8;
-
-  switch (skin.visor) {
-    case 'crown':
-      ctx.fillStyle = '#facc15';
-      ctx.beginPath();
-      ctx.moveTo(-11, -16); ctx.lineTo(-13, -25); ctx.lineTo(-5, -20);
-      ctx.lineTo(0, -27); ctx.lineTo(5, -20); ctx.lineTo(13, -25); ctx.lineTo(11, -16);
-      ctx.closePath(); ctx.fill();
-      break;
-    case 'samurai':
-    case 'oni':
-      // Glowing Cyber Horns / Crest
-      ctx.beginPath();
-      ctx.moveTo(-12, -15); ctx.lineTo(-19, -26); ctx.lineTo(-6, -16);
-      ctx.moveTo(12, -15);  ctx.lineTo(19, -26);  ctx.lineTo(6, -16);
-      ctx.fill(); ctx.stroke();
-      break;
-    case 'dj':
-      // Neon Over-Ear Headphones
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(0, -4, 20, Math.PI, 0);
-      ctx.stroke();
-      ctx.fillRect(-22, -8, 5, 12);
-      ctx.fillRect(17, -8, 5, 12);
-      break;
-    case 'halo':
-      ctx.strokeStyle = '#fde047';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.ellipse(0, -22 + Math.sin(ts * 0.005) * 1.5, 12, 3.5, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      break;
-    case 'wizard':
-      ctx.beginPath();
-      ctx.moveTo(-16, -15); ctx.lineTo(16, -15); ctx.lineTo(0, -30);
-      ctx.closePath(); ctx.fill(); ctx.stroke();
-      break;
-    case 'shades':
-      ctx.fillStyle = '#000';
-      ctx.fillRect(-13, -6, 11, 6);
-      ctx.fillRect(2, -6, 11, 6);
-      ctx.strokeRect(-13, -6, 11, 6);
-      ctx.strokeRect(2, -6, 11, 6);
-      break;
-    default:
-      // Sleek Forehead Neural Antenna / Crest
-      ctx.beginPath();
-      ctx.moveTo(-6, -16); ctx.lineTo(0, -22); ctx.lineTo(6, -16);
-      ctx.stroke();
-      break;
-  }
-}
-
-requestAnimationFrame(drawAvatar);
+requestAnimationFrame(animateFlowBars);
 
 /* =========================================================================
    4. LIVE POLLING BRIDGE TO JARVIS BACKEND
@@ -763,15 +573,11 @@ async function pollStatus() {
     if (res.ok) {
       const data = await res.json();
       state.isPlaying = Boolean(data.spotify?.is_playing);
-      state.songTitle = data.spotify?.title || '';
+      state.songTitle = data.spotify?.title || data.spotify?.track || '';
       state.artist = data.spotify?.artist || '';
-      state.currentLyric = data.spotify?.current_lyric || '';
-      state.gpuLoad = data.system?.gpu ?? state.gpuLoad;
-      state.ramLoad = data.system?.ram ?? state.ramLoad;
-      state.activeBotTask = data.bots?.active_summary || 'Idle · All Systems Nominal';
-      state.nextEvent = data.planner?.next_event || 'All tasks clear';
+      state.currentLyric = data.spotify?.current_lyric || data.spotify?.currentLyric || '';
+      state.coverUrl = data.spotify?.cover_url || data.spotify?.coverUrl || '';
       updateTrackDisplay();
-      renderAmbientWidget();
     }
   } catch (_) {}
 }

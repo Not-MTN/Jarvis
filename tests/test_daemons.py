@@ -73,6 +73,9 @@ def test_run_job_notifies_once_then_respects_cooldown(dam, monkeypatch):
 def test_quiet_hours_defer_instead_of_notifying(dam, monkeypatch):
     captured = []
     dam._RUNTIME["notify"] = lambda payload: captured.append(payload)
+    # Freeze local hour inside the configured window; the old test depended on
+    # the wall-clock hour and failed after 23:00.
+    monkeypatch.setattr(dam.time, "localtime", lambda *_args, **_kwargs: _hour(12))
     dam.save_config({"quietStart": 0, "quietEnd": 23, "cooldownHours": 0})
     monkeypatch.setitem(dam.JOBS["disk"], "run",
                         lambda: {"level": "info", "title": "Disk low", "message": "9 GB"})

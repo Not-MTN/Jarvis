@@ -4,7 +4,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const ALLOWED_INVOKE = new Set([
-  'get-ui-settings', 'save-ui-settings', 'jarvis-chat', 'relink-spotify'
+  'get-ui-settings', 'save-ui-settings', 'jarvis-chat', 'relink-spotify', 'get-spotify-status'
 ]);
 
 const ALLOWED_SEND = new Set([

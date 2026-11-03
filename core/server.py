@@ -181,6 +181,107 @@ def write_json(path, data):
         return False
 
 
+# ---------------------------------------------------------------------------
+# Canonical Spotify bridge. The daemon, /api/status, /ws and /api/media/status
+# all use this one shape. Legacy daemon files that only have `track`/`playing`
+# are accepted; stale files never leave a ghost cover or song on the island.
+# ---------------------------------------------------------------------------
+_SPOTIFY_CACHE = {"payload": {}, "at": 0.0}
+_SPOTIFY_CACHE_LOCK = threading.Lock()
+
+
+def _to_float(value, default=0.0):
+    try:
+        number = float(value)
+        return number if math.isfinite(number) else default
+    except Exception:
+        return default
+
+
+def read_spotify_status(force: bool = False) -> dict:
+    now = time.time()
+    with _SPOTIFY_CACHE_LOCK:
+        if not force and now - _SPOTIFY_CACHE["at"] < 0.18:
+            return dict(_SPOTIFY_CACHE["payload"])
+    raw = read_json(SPOTIFY_STATUS, None)
+    try:
+        mtime_ms = int(os.path.getmtime(SPOTIFY_STATUS) * 1000)
+    except Exception:
+        mtime_ms = 0
+    if not isinstance(raw, dict):
+        payload = {
+            "connected": False, "daemonFresh": False, "state": "offline", "stale": True,
+            "active": False, "playing": False, "is_playing": False,
+            "title": "", "artist": "", "track": "", "cover_url": "",
+            "position": 0, "duration": 0, "volume": 75,
+            "shuffle": False, "repeat": "off", "liked": False, "bpm": 0,
+            "lyrics": [], "current_lyric": "", "currentLyric": "", "hasLyrics": False,
+            "currentLyricIndex": -1, "updatedAtMs": mtime_ms, "fileMtimeMs": mtime_ms,
+            "source": "spotify-daemon", "reason": "daemon_not_running", "platform": "",
+        }
+    else:
+        updated = int(_to_float(raw.get("updatedAtMs") or raw.get("updated_at_ms") or mtime_ms))
+        fresh = bool(updated and (time.time() * 1000 - updated) < 9000)
+        title = str(raw.get("title") or raw.get("track") or raw.get("song") or "").strip()
+        artist = str(raw.get("artist") or "").strip()
+        playing = bool(raw.get("is_playing", raw.get("playing", False)))
+        has_session = bool(raw.get("active", raw.get("session_active", title and title.lower() != "spotify ready")))
+        connected = bool(raw.get("connected", raw.get("link_connected", fresh and (has_session or raw.get("reason")))))
+        raw_lyrics = raw.get("lyrics") or []
+        lyrics = []
+        for idx, line in enumerate(raw_lyrics if isinstance(raw_lyrics, list) else []):
+            if isinstance(line, dict):
+                t = _to_float(line.get("time", line.get("t", idx * 5)))
+                text = str(line.get("text") or line.get("line") or "").strip()
+            else:
+                t, text = idx * 5.0, str(line).strip()
+            if text and not text.startswith("♫"):
+                lyrics.append({"time": t, "t": t, "text": text})
+        current = str(raw.get("current_lyric") or raw.get("currentLyric") or raw.get("lyric") or "").strip()
+        if current.startswith("♫"):
+            current = ""
+        position = _to_float(raw.get("position", raw.get("position_sec")))
+        idx = -1
+        if lyrics:
+            idx = 0
+            for i, line in enumerate(lyrics):
+                if position + 0.15 >= line["t"]:
+                    idx = i
+            current = current or lyrics[idx]["text"]
+        if not fresh:
+            state = "offline"
+        elif playing and title:
+            state = "playing"
+        elif has_session and title:
+            state = "paused"
+        else:
+            state = "waiting"
+        reason = str(raw.get("reason") or raw.get("error") or "").strip()
+        payload = {
+            "connected": connected, "daemonFresh": fresh, "state": state, "stale": not fresh,
+            "active": has_session, "playing": playing, "is_playing": playing,
+            "title": title, "artist": artist, "track": title,
+            "cover_url": str(raw.get("cover_url") or raw.get("coverUrl") or raw.get("art") or "").strip() if fresh else "",
+            "position": round(position, 2),
+            "duration": int(_to_float(raw.get("duration", raw.get("duration_sec")))),
+            "volume": int(_to_float(raw.get("volume"), 75)),
+            "shuffle": bool(raw.get("shuffle", raw.get("shuffle_state", False))),
+            "repeat": str(raw.get("repeat", raw.get("repeat_state", "off"))).lower(),
+            "liked": bool(raw.get("liked", raw.get("is_liked", False))),
+            "bpm": int(_to_float(raw.get("bpm", raw.get("tempo")), 0)),
+            "lyrics": lyrics, "current_lyric": current, "currentLyric": current,
+            "hasLyrics": bool(lyrics), "currentLyricIndex": idx,
+            "updatedAtMs": updated, "fileMtimeMs": mtime_ms,
+            "source": str(raw.get("source") or "spotify-daemon"),
+            "reason": reason or ("daemon_not_running" if not fresh else "waiting_for_spotify" if state == "waiting" else ""),
+            "platform": str(raw.get("platform") or ""),
+        }
+    with _SPOTIFY_CACHE_LOCK:
+        _SPOTIFY_CACHE["payload"] = dict(payload)
+        _SPOTIFY_CACHE["at"] = now
+    return dict(payload)
+
+
 def run_powershell(script: str, timeout: int = 25):
     """Run a PowerShell command without a console window, swallowing failures."""
     if not HAS_WIN32:
@@ -344,7 +445,8 @@ DEFAULT_AI_CONFIG = {
     "ollama_embed_model": "nomic-embed-text",
     "ai_provider_order": "openrouter,groq,gemini,nvidia_nim,openai,ollama",
     "focus_autostart_minutes": "",
-    "wake_enabled": False,
+    "voice_setup_version": 2,
+    "wake_enabled": True,
     "wake_phrase": "jarvis",
     "wake_sensitivity": 0.5,
     "tts_voice": "en-GB-RyanNeural",
@@ -443,6 +545,8 @@ STATE = {
     "botHandoff": {},
     "conversationMode": False,
     "continuousSession": False,
+    "wakeEnabled": True,
+    "wakeListenerRunning": False,
     "notificationsDnd": False,
     "mutedSuppressedCount": 0,
     "focus": {},
@@ -4197,8 +4301,16 @@ def get_doctor():
 @api.get("/api/status")
 def get_status():
     STATE["focus"] = dict(FOCUS_STATE)
-    return JSONResponse({"ok": True, "state": STATE, "focus": FOCUS_STATE,
-                         "telegramAuth": TG_AUTH_STATE, "progress": BOT_PROGRESS})
+    spotify = read_spotify_status(force=True)
+    STATE["spotify"] = spotify
+    return JSONResponse({
+        "ok": True, "state": STATE, "spotify": spotify, "focus": FOCUS_STATE,
+        "telegramAuth": TG_AUTH_STATE, "progress": BOT_PROGRESS,
+        # Legacy ui/island.html reads these top-level fields.
+        "system": {"ram": 0, "gpu": 0},
+        "bots": {"active_summary": STATE.get("activeBotLink") or "Idle · All Systems Nominal"},
+        "planner": {"next_event": "All tasks clear"},
+    })
 
 
 @api.get("/", response_class=HTMLResponse)
@@ -4671,8 +4783,17 @@ def get_wake():
     except Exception as e:
         status = {"state": "unavailable", "error": str(e), "running": False}
     cfg = load_ai_config()
+    inv = voice_engine_inventory()
+    deps = status.get("dependencies") or {}
+    deps_ready = all(v is True for v in deps.values()) if deps else False
     status["enabled"] = bool(cfg.get("wake_enabled"))
+    status["dependenciesReady"] = deps_ready
+    status["sttReady"] = inv["sttReady"]
+    status["canHear"] = bool(status.get("running") and status.get("available")
+                             and deps_ready and not status.get("error") and inv["sttReady"])
     status["ok"] = True
+    STATE["wakeEnabled"] = status["enabled"]
+    STATE["wakeListenerRunning"] = bool(status.get("running"))
     return JSONResponse(status)
 
 
@@ -4707,6 +4828,8 @@ def post_wake(payload: dict = None):
           {"phrase": cfg["wake_phrase"], "sensitivity": cfg["wake_sensitivity"]})
     result["status"] = listener.status()
     result["status"]["enabled"] = bool(cfg["wake_enabled"])
+    STATE["wakeEnabled"] = bool(cfg["wake_enabled"])
+    STATE["wakeListenerRunning"] = bool(result["status"].get("running"))
     return JSONResponse(result)
 
 
@@ -5944,37 +6067,55 @@ def post_audio_phrase(payload: dict):
     return JSONResponse({"ok": True})
 
 
-@api.get("/api/voice/status")
-def get_voice_status():
+def voice_engine_inventory() -> dict:
+    """One source of truth for /api/voice/status and /api/voice/diagnose."""
     cfg = load_ai_config()
-    stt_engines = []
     try:
         import faster_whisper  # noqa: F401
-        stt_engines.append({"id": "faster_whisper", "label": "Local Faster-Whisper", "available": True})
+        whisper_ready = True
     except Exception:
-        stt_engines.append({"id": "faster_whisper", "label": "Local Faster-Whisper", "available": False})
-    stt_engines.append({"id": "groq_whisper", "label": "Cloud Groq Whisper v3 Turbo", "available": bool(cfg.get("groq_api_key"))})
-    stt_engines.append({"id": "openai_whisper", "label": "Cloud OpenAI Whisper-1", "available": bool(cfg.get("openai_api_key"))})
-    stt_engines.append({"id": "windows_sapi", "label": "Offline Windows SAPI", "available": bool(HAS_WIN32)})
-
-    tts_engines = []
+        whisper_ready = False
     try:
         import edge_tts  # noqa: F401
-        tts_engines.append({"id": "edge_tts", "label": "Microsoft Edge Neural TTS", "available": True})
+        edge_ready = True
     except Exception:
-        tts_engines.append({"id": "edge_tts", "label": "Microsoft Edge Neural TTS", "available": False})
-    tts_engines.append({"id": "kokoro", "label": "Offline Kokoro ONNX", "available": bool(_kokoro_engine() is not None)})
-    tts_engines.append({"id": "windows_sapi", "label": "Offline Windows SAPI Voice", "available": bool(HAS_WIN32)})
-
-    mic_devices = []
+        edge_ready = False
     try:
-        import sounddevice as sd
-        for idx, dev in enumerate(sd.query_devices()):
-            if int(dev.get("max_input_channels") or 0) > 0:
-                mic_devices.append({"index": idx, "name": str(dev.get("name", ""))[:80]})
+        import sounddevice  # noqa: F401
+        sounddevice_ready = True
     except Exception:
-        pass
+        sounddevice_ready = False
+    stt_engines = [
+        {"id": "faster_whisper", "label": "Local Faster-Whisper", "available": whisper_ready},
+        {"id": "groq_whisper", "label": "Cloud Groq Whisper v3 Turbo", "available": bool(cfg.get("groq_api_key"))},
+        {"id": "openai_whisper", "label": "Cloud OpenAI Whisper-1", "available": bool(cfg.get("openai_api_key"))},
+        {"id": "windows_sapi", "label": "Offline Windows SAPI", "available": bool(HAS_WIN32)},
+    ]
+    tts_engines = [
+        {"id": "edge_tts", "label": "Microsoft Edge Neural TTS", "available": edge_ready},
+        {"id": "kokoro", "label": "Offline Kokoro ONNX", "available": bool(_kokoro_engine() is not None)},
+        {"id": "windows_sapi", "label": "Offline Windows SAPI Voice", "available": bool(HAS_WIN32)},
+    ]
+    mic_devices = []
+    if sounddevice_ready:
+        try:
+            import sounddevice as sd
+            for idx, dev in enumerate(sd.query_devices()):
+                if int(dev.get("max_input_channels") or 0) > 0:
+                    mic_devices.append({"index": idx, "name": str(dev.get("name", ""))[:80]})
+        except Exception:
+            pass
+    return {
+        "cfg": cfg, "sttEngines": stt_engines, "ttsEngines": tts_engines,
+        "micDevices": mic_devices, "whisperReady": whisper_ready,
+        "sounddeviceReady": sounddevice_ready, "sttReady": any(e["available"] for e in stt_engines),
+    }
 
+
+@api.get("/api/voice/status")
+def get_voice_status():
+    inv = voice_engine_inventory()
+    cfg = inv["cfg"]
     return JSONResponse({
         "ok": True,
         "mode": STATE.get("mode", "idle"),
@@ -5988,10 +6129,57 @@ def get_voice_status():
         "autoSpeakChat": bool(cfg.get("auto_speak_chat", False)),
         "bargeInEnabled": bool(cfg.get("barge_in_enabled", True)),
         "voices": TTS_VOICES,
-        "sttEngines": stt_engines,
-        "ttsEngines": tts_engines,
-        "micDevices": mic_devices,
+        "sttEngines": inv["sttEngines"],
+        "ttsEngines": inv["ttsEngines"],
+        "micDevices": inv["micDevices"],
         "lastStatus": STATE.get("voiceStatus", {}),
+    })
+
+
+@api.get("/api/voice/diagnose")
+def get_voice_diagnose():
+    """Actionable answer to 'why can't Jarvis hear me?' — no vague green ticks."""
+    inv = voice_engine_inventory()
+    cfg = inv["cfg"]
+    wake_status = {}
+    try:
+        wake_status = _wake_listener().status()
+    except Exception as e:
+        wake_status = {"error": str(e)}
+    wake_deps = wake_status.get("dependencies") or {}
+    wake_deps_ready = all(v is True for v in wake_deps.values()) if wake_deps else False
+    wake_can_hear = bool(wake_status.get("running") and wake_status.get("available")
+                         and wake_deps_ready and not wake_status.get("error") and inv["sttReady"])
+    problems, fixes = [], []
+    if not inv["sttReady"]:
+        problems.append("No speech-to-text engine is available; microphone audio cannot be transcribed.")
+        fixes.append("Install: pip install faster-whisper sounddevice soundfile — or add a Groq/OpenAI API key in Vault.")
+    if not inv["sounddeviceReady"] and not inv["micDevices"]:
+        problems.append("The core cannot enumerate a host microphone. The browser/HUD mic may still work.")
+        fixes.append("Install sounddevice, then in Windows: Settings → Privacy & security → Microphone → allow desktop apps.")
+    if not cfg.get("wake_enabled", False):
+        problems.append("Wake word is switched off in saved settings.")
+        fixes.append("Enable Control Center → Voice & Speech → Wake word, then click Fix microphone & wake word.")
+    elif not wake_can_hear:
+        problems.append("The Python wake-word listener is not able to hear (dependency or microphone unavailable).")
+        fixes.append("The HUD will use its browser speech / WebAudio fallback. Relaunch Jarvis after granting microphone access.")
+    if not any(e["available"] for e in inv["ttsEngines"]):
+        problems.append("No text-to-speech engine is available; Jarvis can answer in text but not speak.")
+        fixes.append("Install edge-tts or enable the Windows SAPI / Kokoro offline voice.")
+    return JSONResponse({
+        "ok": not problems,
+        "wakeEnabled": bool(cfg.get("wake_enabled", False)),
+        "wakePhrase": str(cfg.get("wake_phrase") or "jarvis"),
+        "conversationMode": bool(CONVERSATION_MODE_ACTIVE),
+        "sttReady": inv["sttReady"],
+        "ttsReady": any(e["available"] for e in inv["ttsEngines"]),
+        "sttEngines": inv["sttEngines"],
+        "ttsEngines": inv["ttsEngines"],
+        "micDevices": inv["micDevices"],
+        "wake": {**wake_status, "canHear": wake_can_hear, "dependenciesReady": wake_deps_ready},
+        "lastStatus": STATE.get("voiceStatus", {}),
+        "problems": problems,
+        "fixes": fixes,
     })
 
 
@@ -6054,7 +6242,8 @@ def post_voice_listen_once(payload: dict = None):
         rec = sd.rec(frames, samplerate=16000, channels=1, dtype="float32")
         sd.wait()
         audio_16k = rec.reshape(-1)
-        res = handle_pcm_utterance(audio_16k, force_execute=True)
+        force_execute = bool(p.get("force_execute", True))
+        res = handle_pcm_utterance(audio_16k, force_execute=force_execute)
         return JSONResponse(res)
     except Exception as e:
         STATE["mode"] = "listening" if CONVERSATION_MODE_ACTIVE else "idle"
@@ -6207,7 +6396,7 @@ def post_notifications_clear():
 OPTION_KEYS = (
     "tts_voice", "voice_speed_pct", "voice_offline", "mic_gain", "vad_threshold",
     "whisper_model_size", "wake_enabled", "wake_phrase", "wake_sensitivity",
-    "auto_speak_chat", "barge_in_enabled", "persona_address", "response_verbosity",
+    "voice_setup_version", "auto_speak_chat", "barge_in_enabled", "persona_address", "response_verbosity",
     "auto_handoff_bots", "auto_expressions", "default_expression",
     "notifications_dnd", "quiet_hours_enabled", "quiet_hours_start", "quiet_hours_end",
     "tg_respect_muted", "tg_mute_channels", "tg_mute_groups", "tg_mute_silent",
@@ -6235,13 +6424,15 @@ def post_options(payload: dict = None):
     patch = {k: src[k] for k in OPTION_KEYS if k in src}
     cfg = save_ai_config(patch)
     STATE["notificationsDnd"] = bool(cfg.get("notifications_dnd", False))
+    STATE["wakeEnabled"] = bool(cfg.get("wake_enabled", False))
     if "default_expression" in patch and STATE.get("mode") == "idle":
         set_jarvis_expression(str(cfg.get("default_expression") or "neutral"))
     if any(k in patch for k in ("wake_enabled", "wake_phrase", "wake_sensitivity")):
         try:
             lst = _wake_listener()
             if "wake_enabled" in patch:
-                lst.start() if cfg.get("wake_enabled") else lst.stop()
+                started = lst.start() if cfg.get("wake_enabled") else lst.stop()
+                STATE["wakeListenerRunning"] = bool(cfg.get("wake_enabled") and started.get("ok"))
         except Exception:
             pass
     audit("options.save", "options", "ok", {"keys": list(patch.keys())})
@@ -6687,6 +6878,20 @@ def post_media(payload: dict):
     return JSONResponse({"ok": True})
 
 
+@api.get("/api/media/status")
+def get_media_status():
+    sp = read_spotify_status(force=True)
+    return JSONResponse({"ok": True, "spotify": sp, "connected": sp["connected"], "state": sp["state"]})
+
+
+@api.post("/api/island/resize")
+def post_island_resize(payload: dict = None):
+    """Legacy PyQt island asks the core to resize its native window."""
+    p = payload or {}
+    return JSONResponse({"ok": True, "expanded": bool(p.get("expanded")),
+                         "height": int(_to_float(p.get("height"), 56))})
+
+
 @api.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
     supplied = ws.headers.get("x-jarvis-token") or ws.query_params.get("token") or ""
@@ -6700,6 +6905,7 @@ async def websocket_endpoint(ws: WebSocket):
     try:
         while True:
             STATE["focus"] = dict(FOCUS_STATE)
+            STATE["spotify"] = read_spotify_status()
             STATE["updatedAt"] = int(time.time() * 1000)
             payload = dict(STATE)
 
@@ -6886,10 +7092,19 @@ def _start_background_services():
     try:
         from core import wake_word  # noqa: F401
         cfg = load_ai_config()
-        if bool(cfg.get("wake_enabled")):
+        # One-time repair for installs whose saved config was written by the old
+        # "wake word off by default" build. Explicit later toggles are respected.
+        if int(cfg.get("voice_setup_version") or 0) < 2:
+            cfg = save_ai_config({"wake_enabled": True, "voice_setup_version": 2})
+            log_msg("Wake word: enabled by one-time voice setup repair.")
+        STATE["wakeEnabled"] = bool(cfg.get("wake_enabled"))
+        if STATE["wakeEnabled"]:
             started = _wake_listener().start()
+            STATE["wakeListenerRunning"] = bool(started.get("ok"))
             log_msg("Wake word: %s" % ("listening" if started.get("ok") else
                                        "not started (%s)" % started.get("reason")))
+        else:
+            STATE["wakeListenerRunning"] = False
     except Exception as e:
         log_msg("Wake word init failed: %s" % e)
     try:

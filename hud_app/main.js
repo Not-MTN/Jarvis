@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { exec, execSync, spawn } = require('node:child_process');
 const http = require('node:http');
+const Shared = require('./jarvis-shared.js');
 
 process.on('uncaughtException', () => {});
 process.on('unhandledRejection', () => {});
@@ -126,8 +127,8 @@ app.on('second-instance', (_event, commandLine) => {
 let uiSettings = {
   hudOpacity: 0.95,
   glowIntensity: 0.38,
-  pillHeight: 54,
-  lyricFontSize: 13.5,
+  pillHeight: 76,
+  lyricFontSize: 15,
   borderWidth: 1.5,
   vinylSpeed: 6.5,
   pillRadius: 999,
@@ -140,7 +141,9 @@ let uiSettings = {
   chameleonSync: false,
   themePreset: 'stark_cyan',
   customAccentHex: '#00F0FF',
-  avatarSkin: 'stark_mk85',
+  avatarSkin: 'classic',
+  skinSchemaVersion: 2,
+  emptySongFill: 'status',
   defaultExpression: 'neutral',
   autoExpressions: true,
   eyeTracking: true,
@@ -149,15 +152,41 @@ let uiSettings = {
   autoSpeakChat: false,
   fontScale: 1.0,
   floatingNotes: true,
-  hudVisible: true
+  hudVisible: true,
+  islandLyricsEnabled: true,
+  islandStableWidth: true,
+  islandMaxWidth: 1190,
+  islandMinWidth: 520,
+  expandedWidth: 1080,
+  avatarSize: 60,
+  deckAvatarSize: 210,
+  coverSize: 44,
+  flowHeight: 34,
+  flowCount: 7,
+  showIslandAvatar: true,
+  showIslandCover: true,
+  showIslandFlows: true,
+  showIslandClock: true,
+  showIslandDate: true,
+  showDeckAvatar: true,
+  islandBlur: 24,
+  islandGap: 10,
+  islandPadding: 10,
+  lyricAlign: 'left',
+  clock24Hour: false,
+  dateFormat: 'short',
+  rhythmSync: true,
+  rhythmBpm: 0,
+  flowSensitivity: 1,
+  dizzyPokes: 5
 };
 
 function sanitizeSettings(raw) {
   const s = { ...uiSettings, ...(raw || {}) };
   s.hudOpacity = Math.max(0.65, Math.min(1.0, Number(s.hudOpacity) || 0.95));
   s.glowIntensity = Math.max(0.08, Math.min(0.9, Number(s.glowIntensity) || 0.38));
-  s.pillHeight = Math.max(44, Math.min(68, Number(s.pillHeight) || 54));
-  s.lyricFontSize = Math.max(11, Math.min(18, Number(s.lyricFontSize) || 13.5));
+  s.pillHeight = Math.max(44, Math.min(90, Number(s.pillHeight) || 76));
+  s.lyricFontSize = Math.max(11, Math.min(18, Number(s.lyricFontSize) || 15));
   s.borderWidth = Math.max(1, Math.min(3.5, Number(s.borderWidth) || 1.5));
   s.vinylSpeed = Math.max(2, Math.min(14, Number(s.vinylSpeed) || 6.5));
   s.pillRadius = Number(s.pillRadius) || 999;
@@ -165,6 +194,9 @@ function sanitizeSettings(raw) {
   s.micGain = Math.max(0.25, Math.min(4.0, Number(s.micGain) || 1.25));
   s.fontScale = Math.max(0.85, Math.min(1.25, Number(s.fontScale) || 1.0));
   s.hudDisplay = Math.max(0, Math.floor(Number(s.hudDisplay) || 0));
+  s.avatarSkin = Shared.SKIN_BY_ID[s.avatarSkin] ? s.avatarSkin : 'classic';
+  s.emptySongFill = Shared.EMPTY_FILLS.some(f => f.id === s.emptySongFill) ? s.emptySongFill : 'status';
+  s.skinSchemaVersion = 2;
   s.highContrast = Boolean(s.highContrast);
   s.reducedMotion = Boolean(s.reducedMotion);
   s.chameleonSync = Boolean(s.chameleonSync);
@@ -173,13 +205,53 @@ function sanitizeSettings(raw) {
   s.dndMode = Boolean(s.dndMode);
   s.hideMutedChats = Boolean(s.hideMutedChats);
   s.autoSpeakChat = Boolean(s.autoSpeakChat);
+  const clamp = (v, lo, hi, fallback) => {
+    const n = Number(v);
+    return Math.max(lo, Math.min(hi, Number.isFinite(n) ? n : fallback));
+  };
+  s.islandLyricsEnabled = s.islandLyricsEnabled !== false;
+  s.islandStableWidth = s.islandStableWidth !== false;
+  s.islandMaxWidth = clamp(s.islandMaxWidth, 560, 1400, 1190);
+  s.islandMinWidth = clamp(s.islandMinWidth, 320, 900, 520);
+  s.expandedWidth = clamp(s.expandedWidth, 820, 1400, 1080);
+  s.avatarSize = clamp(s.avatarSize, 36, 96, 60);
+  s.deckAvatarSize = clamp(s.deckAvatarSize, 120, 320, 210);
+  s.coverSize = clamp(s.coverSize, 24, 84, 44);
+  s.flowHeight = clamp(s.flowHeight, 18, 64, 34);
+  s.flowCount = Math.round(clamp(s.flowCount, 3, 9, 7));
+  s.islandBlur = clamp(s.islandBlur, 0, 48, 24);
+  s.islandGap = clamp(s.islandGap, 2, 24, 10);
+  s.islandPadding = clamp(s.islandPadding, 2, 28, 10);
+  s.flowSensitivity = clamp(s.flowSensitivity, 0.2, 2, 1);
+  s.rhythmBpm = clamp(s.rhythmBpm, 0, 200, 0);
+  s.dizzyPokes = Math.round(clamp(s.dizzyPokes, 2, 12, 5));
+  s.showIslandAvatar = s.showIslandAvatar !== false;
+  s.showIslandCover = s.showIslandCover !== false;
+  s.showIslandFlows = s.showIslandFlows !== false;
+  s.showIslandClock = s.showIslandClock !== false;
+  s.showIslandDate = s.showIslandDate !== false;
+  s.showDeckAvatar = s.showDeckAvatar !== false;
+  s.rhythmSync = s.rhythmSync !== false;
+  s.clock24Hour = Boolean(s.clock24Hour);
+  s.lyricAlign = ['left', 'center', 'right'].includes(s.lyricAlign) ? s.lyricAlign : 'left';
+  s.dateFormat = ['short', 'numeric', 'weekday', 'none'].includes(s.dateFormat) ? s.dateFormat : 'short';
   return s;
 }
 
 function loadUiSettings() {
   try {
     if (fs.existsSync(UI_SETTINGS_FILE)) {
-      uiSettings = sanitizeSettings(JSON.parse(fs.readFileSync(UI_SETTINGS_FILE, 'utf-8')));
+      const raw = JSON.parse(fs.readFileSync(UI_SETTINGS_FILE, 'utf-8'));
+      // One-time restore: the previous build replaced the classic reactor with
+      // the Mark LXXXV gallery default. Later explicit selections are preserved.
+      if (Number(raw && raw.skinSchemaVersion) < 2) {
+        raw.avatarSkin = 'classic';
+        raw.skinSchemaVersion = 2;
+        try {
+          fs.writeFileSync(UI_SETTINGS_FILE, JSON.stringify(raw, null, 2), 'utf-8');
+        } catch {}
+      }
+      uiSettings = sanitizeSettings(raw);
     }
   } catch {}
   uiSettings.hudVisible = true;
@@ -221,6 +293,7 @@ function moveHudToNextDisplay() {
 }
 
 function saveUiSettings(patch) {
+  const previousHudVisible = uiSettings.hudVisible;
   uiSettings = sanitizeSettings({ ...uiSettings, ...patch });
   try {
     fs.mkdirSync(STORAGE_DIR, { recursive: true });
@@ -243,7 +316,7 @@ function saveUiSettings(patch) {
   updateEffectiveThemeAccent();
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('ui-settings-update', uiSettings);
-    if (patch && patch.hudVisible !== undefined) {
+    if (patch && patch.hudVisible !== undefined && Boolean(patch.hudVisible) !== Boolean(previousHudVisible)) {
       if (uiSettings.hudVisible) mainWindow.showInactive();
       else mainWindow.hide();
     }
@@ -294,25 +367,51 @@ function spawnSpotifyDaemonNow() {
   try {
     const spDaemon = path.join(JARVIS_HOME, 'services', 'spotify', 'spotify_daemon.py');
     if (fs.existsSync(spDaemon)) {
-      spawn(getPythonwPath(), [spDaemon], { detached: true, stdio: 'ignore', windowsHide: true });
+      spawn(getPythonwPath(), [spDaemon], {
+        cwd: JARVIS_HOME,
+        env: { ...process.env, JARVIS_HOME },
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true
+      });
     }
   } catch {}
 }
 
+let lastSpotifySig = '';
+let lastSpotifyEmit = 0;
+
+async function readSpotifyStatus() {
+  try {
+    const [raw, stat] = await Promise.all([
+      fs.promises.readFile(SPOTIFY_STATUS_FILE, 'utf-8'),
+      fs.promises.stat(SPOTIFY_STATUS_FILE)
+    ]);
+    const parsed = JSON.parse(raw);
+    return Shared.normalizeSpotify(parsed, { mtimeMs: stat.mtimeMs });
+  } catch {
+    return Shared.normalizeSpotify(null, { fresh: false });
+  }
+}
+
+function sendSpotifyTick(payload) {
+  const sig = [payload.state, payload.title, payload.artist, payload.current_lyric,
+               payload.cover_url, payload.reason, payload.updatedAtMs].join('|');
+  const now = Date.now();
+  if (sig === lastSpotifySig && now - lastSpotifyEmit < 1000) return;
+  lastSpotifySig = sig;
+  lastSpotifyEmit = now;
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('spotify-tick', payload);
+  if (controlWindow && !controlWindow.isDestroyed()) controlWindow.webContents.send('spotify-tick', payload);
+}
+
 async function pollSpotifyFileAsync() {
   if (isQuittingApp) return;
-  try {
-    const raw = await fs.promises.readFile(SPOTIFY_STATUS_FILE, 'utf-8');
-    if (raw && raw.trim().startsWith('{')) {
-      const parsed = JSON.parse(raw);
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('spotify-tick', parsed);
-      }
-      if (controlWindow && !controlWindow.isDestroyed()) {
-        controlWindow.webContents.send('spotify-tick', parsed);
-      }
-    }
-  } catch {}
+  const payload = await readSpotifyStatus();
+  sendSpotifyTick(payload);
+  if (!payload.daemonFresh && Date.now() - lastSpotifySpawnTs > 6000) {
+    spawnSpotifyDaemonNow();
+  }
 }
 
 function ensureBackendDaemons() {
@@ -333,7 +432,13 @@ function ensureBackendDaemons() {
     if (isQuittingApp) return;
     try {
       const core = getCoreLaunch();
-      spawn(core.cmd, core.args, { detached: true, stdio: 'ignore', windowsHide: true });
+      spawn(core.cmd, core.args, {
+        cwd: JARVIS_HOME,
+        env: { ...process.env, JARVIS_HOME },
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true
+      });
     } catch {}
   });
 }
@@ -564,10 +669,21 @@ ipcMain.on('control-window-act', (_event, act) => {
 ipcMain.handle('get-ui-settings', async () => uiSettings);
 ipcMain.handle('save-ui-settings', async (_event, patch) => saveUiSettings(patch));
 
+ipcMain.handle('get-spotify-status', async () => readSpotifyStatus());
+
 ipcMain.handle('relink-spotify', async () => {
   spawnSpotifyDaemonNow();
   try { if (process.platform === 'win32') exec('start spotify:'); } catch {}
-  return { ok: true, message: 'Spotify Daemon restarted and linked!' };
+  await new Promise(resolve => setTimeout(resolve, 1200));
+  const spotify = await readSpotifyStatus();
+  const label = Shared.spotifyLabel(spotify);
+  return {
+    ok: spotify.connected,
+    spotify,
+    connected: spotify.connected,
+    state: spotify.state,
+    message: label.text + (label.detail ? ' — ' + label.detail : '')
+  };
 });
 
 function safePostRequest(pathStr, payload, callback) {
@@ -653,6 +769,9 @@ app.whenReady().then(async () => {
   installMediaPermissions();
   installApiTokenInjector();
   refreshApiToken(true);
+  if (process.platform === 'darwin') {
+    try { await systemPreferences.askForMediaAccess('microphone'); } catch {}
+  }
   createHudWindow();
   if (process.argv.includes('--control-center')) {
     setTimeout(() => openControlCenterApp(), 400);

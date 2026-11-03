@@ -1,4 +1,5 @@
 venv/
+.venv/
 _archived_legacy/
 repo/
 **/node_modules/
@@ -16,6 +17,7 @@ __pycache__/
 *.jfif
 *.log
 *.lock
+package-lock.json
 .env
 **/.env
 core/voices.json

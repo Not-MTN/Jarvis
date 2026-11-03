@@ -23,6 +23,7 @@ def restore_cfg(server):
         "notifications_dnd", "quiet_hours_enabled", "tg_respect_muted", "tg_mute_channels",
         "tg_mute_groups", "telegram_notify_only_important", "persona_address",
         "response_verbosity", "default_expression", "auto_expressions", "friends",
+        "wake_enabled", "wake_phrase", "wake_sensitivity", "voice_setup_version",
     )
     before = server.load_ai_config()
     snap = {k: before.get(k) for k in keys if k in before}

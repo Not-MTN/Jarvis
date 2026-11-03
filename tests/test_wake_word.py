@@ -20,6 +20,18 @@ def wake():
     return wake_word
 
 
+@pytest.fixture()
+def restore_wake_config():
+    """The endpoint tests toggle wake settings; never leave them disabled."""
+    import core.server as server
+    keys = ("wake_enabled", "wake_phrase", "wake_sensitivity", "voice_setup_version")
+    before = server.load_ai_config()
+    snapshot = {k: before[k] for k in keys if k in before}
+    yield
+    if snapshot:
+        server.save_ai_config(snapshot)
+
+
 def test_match_exact_and_case_insensitive(wake):
     assert wake.match_transcript("Jarvis, check the disk")["matched"] is True
     assert wake.match_transcript("hey jarvis open spotify")["command"] == "open spotify"
@@ -108,7 +120,7 @@ def test_simulate_uses_the_singleton(wake):
     assert result["command"] == "status report"
 
 
-def test_wake_endpoints(client, auth):
+def test_wake_endpoints(client, auth, restore_wake_config):
     client.post("/api/wake", json={"enabled": False, "phrase": "jarvis"}, headers=auth)
     status = client.get("/api/wake", headers=auth).json()
     assert status["ok"] is True and "running" in status

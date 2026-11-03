@@ -40,7 +40,7 @@ def test_preload_exposes_narrow_bridge():
     preload = read("preload.js")
     assert "contextBridge.exposeInMainWorld" in preload
     assert "nodeIntegration" not in preload
-    for channel in ("get-ui-settings", "save-ui-settings", "jarvis-chat", "relink-spotify"):
+    for channel in ("get-ui-settings", "save-ui-settings", "jarvis-chat", "relink-spotify", "get-spotify-status"):
         assert channel in preload
     assert "require('fs')" not in preload
 
