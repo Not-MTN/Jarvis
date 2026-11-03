@@ -35,13 +35,36 @@ function includes(haystack, needle, message) {
 function testPureModules() {
   const Shared = require(path.join(HUD, 'jarvis-shared.js'));
   const Voice = require(path.join(HUD, 'voice-engine.js'));
+  const { hudBounds } = require(path.join(HUD, 'hud-geometry.js'));
+
+  check(Shared.normalizeHex('#f00') === '#FF0000' && Shared.hexToRgb('#f00').join(',') === '255,0,0', 'Accent parsing supports shorthand red and preserves zero channels');
+  check(Shared.normalizeHex('#000000') === '#000000' && Shared.hexToRgb('#000000').join(',') === '0,0,0', 'Black remains black instead of acquiring cyan channels');
+  check(Shared.normalizeHex('not-a-color', '#38BDF8') === '#38BDF8' && Shared.normalizeHex('url(evil)') === '#00F0FF', 'Invalid theme colors safely fall back to the preset');
+  const displays = [
+    { workArea: { x: 0, y: 0, width: 1920, height: 1040 } },
+    { workArea: { x: 0, y: 0, width: 1280, height: 720 } }, // e.g. 1920×1080 at 150% scaling
+    { workArea: { x: -1280, y: 30, width: 800, height: 480 } },
+    { bounds: { x: 2000, y: -200, width: 1024, height: 768 }, workAreaSize: { width: 1024, height: 728 } }
+  ];
+  for (const display of displays) {
+    const a = display.workArea || { ...display.bounds, ...display.workAreaSize };
+    for (const position of ['top-center', 'top-left', 'top-right', 'bottom-center']) {
+      const b = hudBounds(display, position);
+      check(b.x >= a.x && b.y >= a.y && b.x + b.width <= a.x + a.width && b.y + b.height <= a.y + a.height,
+        `HUD window fits logical work area ${a.width}×${a.height} at ${position}`);
+      if (position === 'bottom-center') check(b.y + b.height === a.y + a.height, 'Bottom HUD window anchors to the work-area bottom');
+    }
+  }
+  check(hudBounds(displays[1], 'top-center').width === 1280 && hudBounds(displays[2], 'top-center').height === 480,
+    'High-DPI and short displays resize the window instead of overflowing');
 
   check(Shared.SKINS.length === 24, 'Shared exposes 24 avatar skins');
   check(Shared.EXPRESSIONS.length === 17, 'Shared exposes 17 expressions');
-  check(Shared.EMPTY_FILLS.length === 6, 'Shared exposes 6 empty-song fillers');
+  check(Shared.EMPTY_FILLS.length === 7, 'Shared exposes 7 empty-song fillers');
   check(Shared.EMPTY_FILLS.some((f) => f.id === 'clock'), 'Clock/date is an empty-song filler option');
   check(Boolean(Shared.SKIN_BY_ID.classic), 'Classic avatar is available');
   check(Shared.skinColor('classic') === '#00F0FF', 'Classic avatar keeps its cyan visor');
+  check(Shared.skinColor('__proto__') === '#00F0FF' && Shared.avatarSvg('constructor', null, 68, { uid: 'unknown' }).includes('data-skin="classic"'), 'Unknown or prototype-like skin IDs safely fall back to classic');
   includes(Shared.skinSvg('classic', '#00F0FF', 66), '<svg', 'Shared renders classic avatar SVG');
   const exactAvatar = Shared.avatarSvg('classic', '#00F0FF', 76, { expr: 'listening', uid: 'test' });
   includes(exactAvatar, 'data-skin="classic"', 'Shared avatar SVG identifies the equipped skin');
@@ -68,6 +91,111 @@ function testPureModules() {
   check(new Set(allExprSvgs).size === Shared.EXPRESSIONS.length, 'All 17 expressions render visibly distinct SVG faces');
   check(allExprSvgs.every(svg => svg.includes('skin-eye') && svg.includes('skin-mouth')), 'Every expression keeps addressable eyes and mouth');
   check(dizzyAvatar.includes('data-expression="dizzy"') && dizzyAvatar.includes('avatar-dizzy-eye'), 'Dizzy expression hides normal eyes behind spirals');
+
+  // Each catalogue item must be a complete robot, not just a recoloured face.
+  const anatomy = ['.robot-helmet', '.robot-crest', '.skin-antenna', '.robot-ear-pods',
+    '.robot-visor', '.robot-torso', '.robot-waist', '.robot-chest', '.avatar-arm-left',
+    '.avatar-arm-right', '.avatar-face-rig'];
+  const robots = Shared.SKINS.map((skin) => {
+    const svg = Shared.avatarSvg(skin.id, skin.color, 96, { uid: `contract_${skin.id}` });
+    const dom = new JSDOM(svg, { contentType: 'image/svg+xml' });
+    return { skin, svg, dom, document: dom.window.document };
+  });
+  check(robots.every(({ skin, document }) => {
+    const root = document.documentElement;
+    return root.getAttribute('data-skin') === skin.id && root.getAttribute('viewBox') === '0 0 64 68' &&
+      anatomy.every((selector) => document.querySelector(selector)) && document.querySelectorAll('.avatar-face-rig').length === 1;
+  }), 'All 24 skins retain the full helmet, visor, fins, pods, floating torso, chest and two arms');
+  const shellPalettes = robots.map(({ document }) => [...document.querySelector('radialGradient[id^="shell_"]').children]
+    .map((stop) => stop.getAttribute('stop-color')).join(','));
+  const glassPalettes = robots.map(({ document }) => [...document.querySelector('radialGradient[id^="glass_"]').children]
+    .map((stop) => stop.getAttribute('stop-color')).join(','));
+  check(new Set(shellPalettes).size === 24 && new Set(glassPalettes).size === 24, 'Every skin has its own shaded shell and visor materials');
+  check(robots.every(({ document }) => document.querySelectorAll('radialGradient, linearGradient').length >= 8 &&
+    document.querySelector('.skin-visor-shine') && document.querySelector('.avatar-pupil')), 'Every skin has layered lighting, glass reflection and illuminated eyes');
+  check(robots.every(({ document }) =>
+    document.querySelector('.avatar-arm-left > .avatar-arm-motion') &&
+    document.querySelector('.avatar-arm-right > .avatar-arm-motion') &&
+    document.querySelector('.avatar-head > .avatar-expression-head > .avatar-head-motion') &&
+    document.querySelector('.avatar-reaction > .avatar-expression-body > .avatar-body-motion')),
+  'Every skin has independent hand gestures, expression poses and gaze-compatible head/body groups');
+  check(robots.every(({ document }) => document.documentElement.dataset.motion === 'auto'), 'Live avatars run companion motion by default');
+  robots.forEach(({ dom }) => dom.window.close());
+  const hoverAvatar = Shared.avatarSvg('classic', null, 96, { motion: 'hover' });
+  const offAvatar = Shared.avatarSvg('classic', null, 96, { motion: 'off' });
+  const invalidMotion = Shared.avatarSvg('classic', null, 96, { motion: 'hover\" onload=\"alert(1)' });
+  check(hoverAvatar.includes('data-motion=\"hover\"') && offAvatar.includes('data-motion=\"off\"') &&
+    invalidMotion.includes('data-motion=\"auto\"') && !invalidMotion.includes('onload='), 'Motion mode is explicit and rejects unsafe values');
+
+  // Inspect the parsed stylesheet as well as the model: every expression must
+  // have a pose, and gallery/reduced-motion rules must not regress silently.
+  const motionCss = fs.readFileSync(path.join(HUD, 'avatar-motion.css'), 'utf8');
+  const cssDom = new JSDOM(`<style>${motionCss}</style>`);
+  const cssRules = [...cssDom.window.document.styleSheets[0].cssRules];
+  const expressionRules = new Map(cssRules.filter((r) => /^\.skin-svg-bot\[data-expression=\"[a-z]+\"\]$/.test(r.selectorText || ''))
+    .map((r) => [r.selectorText.match(/data-expression=\"([^\"]+)\"/)[1], r]));
+  check(Shared.EXPRESSIONS.every((e) => expressionRules.has(e.id)), 'All 17 expressions define a dedicated companion pose');
+  check(new Set([...expressionRules.values()].map((r) => r.style.getPropertyValue('--pose-right-arm'))).size >= 15,
+    'Expression poses give the hands a variety of silhouettes');
+  check(expressionRules.get('speaking').style.getPropertyValue('--motion-mouth').includes('companionMouthTalk') &&
+    expressionRules.get('speaking').style.getPropertyValue('--motion-right-arm').includes('companionRightTalk') &&
+    expressionRules.get('celebrating').style.getPropertyValue('--motion-body').includes('companionJoyBounce'),
+  'Speaking gestures and moves its mouth; celebration bounces');
+  const playRule = cssRules.find((r) => r.selectorText === '.skin-svg-bot, .skin-svg-bot *');
+  check(playRule && playRule.style.getPropertyPriority('animation-play-state') === 'important' &&
+    motionCss.includes('.skin-card:focus-visible') && motionCss.includes('.expr-card:focus-visible'),
+  'Gallery animations stay paused until hover or keyboard focus despite animation shorthands');
+  const reduceMedia = cssRules.find((r) => r.conditionText && r.conditionText.includes('prefers-reduced-motion'));
+  check(reduceMedia && [...reduceMedia.cssRules].some((r) => r.style && r.style.getPropertyValue('animation') === 'none' && r.style.getPropertyPriority('animation') === 'important') &&
+    motionCss.includes('body.reduce-motion .skin-svg-bot') && motionCss.includes('[data-motion=\"off\"]'),
+  'OS, in-app and explicit motion-off preferences stop avatar animations');
+  cssDom.window.close();
+  const sharedOpts = { uid: 'same_contract', expr: 'wink' };
+  check(Shared.avatarSvg('neko', null, 96, sharedOpts) === Shared.skinSvg('neko', null, 96, sharedOpts) &&
+    Shared.skinSvg('neko', null, 96, sharedOpts) === Shared.faceRigSvg('neko', null, 96, sharedOpts), 'All avatar entry points render the same model and expression');
+  const faceless = Shared.skinSvg('classic', null, 96, { uid: 'faceless', face: false });
+  check(faceless.includes('robot-torso') && faceless.includes('robot-visor') && !faceless.includes('class="avatar-face-rig"'), 'Face-free canvas base still contains the complete 3D-styled robot');
+  check(Shared.skinSvg('classic', null, 96, { uid: 'legacy_dizzy', eyes: 'dizzy' }).includes('data-expression="dizzy"'), 'Legacy dizzy-eye option remains compatible with the shared robot');
+  const firstAutoId = Shared.avatarSvg('classic', null, 96).match(/id="shell_([^"]+)"/)[1];
+  const secondAutoId = Shared.avatarSvg('classic', null, 96).match(/id="shell_([^"]+)"/)[1];
+  check(firstAutoId !== secondAutoId, 'Automatically generated SVG paint-server IDs are unique across avatars');
+  const parameterStyles = Shared.EXPRESSIONS.map((e) => Shared.avatarSvg('classic', null, 96, { expr: e.id, uid: 'same_expr' }).match(/style="overflow:visible;([^"]+)/)[1]);
+  check(new Set(parameterStyles).size === Shared.EXPRESSIONS.length, 'All 17 expressions have distinct facial parameters even with the same SVG ID');
+  const sleepySvg = Shared.avatarSvg('classic', null, 96, { expr: 'sleepy', uid: 'sleepy_lids' });
+  const sleepyDoc = new JSDOM(sleepySvg, { contentType: 'image/svg+xml' });
+  const sleepyLids = [...sleepyDoc.window.document.querySelectorAll('.avatar-lid')];
+  check(sleepyLids.length === 2 && sleepyLids.every((lid) => Number(lid.getAttribute('opacity')) === Shared.FACE_PARAMS.sleepy.lid), 'Sleepy expression animates both visor eyelids');
+  sleepyDoc.window.close();
+  check(Shared.faceMouthPath(2.6, 0) === 'M31.4,31 Q34.2,31.83 37,31' && Shared.faceMouthPath(0, 1).startsWith('M32.5,31'), 'Shared mouth paths stay within the new visor');
+  const staticAvatar = Shared.avatarSvg('classic', Shared.skinColor('classic'), 240, { uid: 'static' });
+  const inlineFallback = Shared.avatarSvg('classic', Shared.skinColor('classic'), 60, { uid: 'static_compact' });
+  check(fs.readFileSync(path.join(HUD, 'avatar-classic.svg'), 'utf8').trim() === staticAvatar &&
+    fs.readFileSync(path.join(HUD, 'index.html'), 'utf8').includes(inlineFallback), 'Offline SVG and inline HUD fallbacks match the shared classic model');
+  const expectedHeadFallback = Shared.avatarSvg('classic', Shared.skinColor('classic'), 240, { uid: 'static_head' })
+    .replace('<g class="robot-arms">', '<g class="robot-arms" display="none">')
+    .replace('<g class="robot-torso">', '<g class="robot-torso" display="none">');
+  const headFallback = fs.readFileSync(path.join(HUD, 'avatar-classic-head.svg'), 'utf8').trim();
+  check(headFallback === expectedHeadFallback, 'Head-only image fallback is generated from the current classic model');
+  const headFallbackDoc = new JSDOM(headFallback, { contentType: 'image/svg+xml' });
+  check(['.robot-arms', '.robot-torso'].every((sel) => headFallbackDoc.window.document.querySelector(sel).getAttribute('display') === 'none') &&
+    Boolean(headFallbackDoc.window.document.querySelector('.avatar-face-rig')), 'Head-only image fallback hides both body groups but keeps the expressive face');
+  headFallbackDoc.window.close();
+
+  const previousImage = global.Image;
+  const loadedSvgs = [], drawCalls = [];
+  try {
+    global.Image = class TestImage {
+      constructor() { this.complete = true; this.naturalWidth = 136; }
+      set src(value) { loadedSvgs.push(decodeURIComponent(value.split(',').slice(1).join(','))); }
+    };
+    const ctx = makeCtx({});
+    ctx.drawImage = (...args) => drawCalls.push(args.slice(1));
+    Shared.SKINS.forEach((skin) => Shared.drawAvatar(ctx, { skin: skin.id, width: 96, height: 96, expr: 'wink', reducedMotion: true }));
+    check(loadedSvgs.length === 24 && loadedSvgs.every((svg) => svg.includes('robot-torso') && svg.includes('robot-chest') && !svg.includes('class="avatar-face-rig"') && svg.includes('data-motion="off"')), 'Canvas avatars decode the same static face-free robot model for all 24 skins');
+    check(drawCalls.length === 24 && drawCalls.every((args) => args.join(',') === '-2,0,68,68'), 'Canvas avatars align the face with the letterboxed SVG model');
+  } finally {
+    if (previousImage === undefined) delete global.Image; else global.Image = previousImage;
+  }
   const canonicalRepeat = Shared.normalizeSpotify({ repeat: 'all', active: true, updatedAtMs: Date.now() });
   check(canonicalRepeat.repeat === 'context', 'normalizeSpotify canonicalizes repeat-all state');
   check(Shared.normalizeSpotify({ repeat: 'one', active: true, updatedAtMs: Date.now() }).repeat === 'track', 'normalizeSpotify canonicalizes repeat-one state');
@@ -92,6 +220,51 @@ function testPureModules() {
   check(engine.status().mode === 'off', 'A fresh voice engine starts off');
   engine.stop();
   check(true, 'Voice engine can be stopped without a microphone');
+}
+
+// The voice pipeline is exercised with deterministic PCM and mocked responses,
+// not a physical microphone or a real speech-to-text service.
+async function testVoiceErrorSignals() {
+  const Voice = require(path.join(HUD, 'voice-engine.js'));
+  const statuses = [], results = [];
+  const engine = new Voice.Engine({ onStatus: (message, tone) => statuses.push({ message, tone }), onResult: result => results.push(result) });
+  engine.active = true;
+  engine.mode = 'handsfree';
+  engine.json = async () => ({ ok: true, heard: false, engine: 'no_engine' });
+  await engine._shipPcm(new Float32Array(6000), true);
+  check(statuses.some(s => s.tone === 'err' && /speech-to-text/i.test(s.message)), 'A no-engine PCM response emits a real voice error cue');
+  check(results.length === 1 && results[0].engine === 'no_engine', 'Voice diagnostics still receive the no-engine result');
+  engine.lastShipAt = 0;
+  engine.json = async () => { throw new Error('network down'); };
+  await engine._shipPcm(new Float32Array(6000), true);
+  check(statuses.some(s => s.tone === 'err' && /upload failed/i.test(s.message)), 'A failed PCM upload emits a voice error');
+  engine.json = async () => ({ ok: false, error: 'cannot answer' });
+  await engine._routeTranscript('test command', 'mock recognition');
+  check(statuses.some(s => s.tone === 'err' && /cannot answer/i.test(s.message)), 'An explicit transcript routing failure is not reported as a successful result');
+  check(results.length === 1, 'Failed transcript routing does not emit a false successful result');
+  engine.stop();
+
+  let finishHost;
+  const hostEvents = [];
+  const host = new Voice.Engine({ onStatus: (message, tone) => hostEvents.push({ message, tone }) });
+  host.active = true; host.mode = 'handsfree';
+  host.json = () => new Promise(resolve => { finishHost = resolve; });
+  host._startHostLoop('handsfree');
+  check(host.status().active && !host.status().captureConfirmed, 'A host-mic request is not treated as confirmed capture before it succeeds');
+  finishHost({ ok: true, heard: false, engine: 'silence' });
+  await sleep(10);
+  check(host.status().captureConfirmed && hostEvents.some(e => e.tone === 'ok'), 'A successful host-mic recording confirms listening');
+  host.stop();
+
+  const cancelled = new Voice.Engine({ onStatus: (message, tone) => hostEvents.push({ message, tone }) });
+  cancelled.active = true; cancelled.mode = 'wake';
+  cancelled.json = () => new Promise(resolve => { finishHost = resolve; });
+  cancelled._startHostLoop('wake');
+  cancelled.stop();
+  const countBeforeLateResult = hostEvents.length;
+  finishHost({ ok: true, heard: false, engine: 'silence' });
+  await sleep(10);
+  check(!cancelled.status().captureConfirmed && hostEvents.length === countBeforeLateResult, 'A late host response cannot revive a stopped voice session');
 }
 
 // --------------------------------------------------------------------- jsdom rig
@@ -148,6 +321,11 @@ class AudioContextStub {
 class LocalLoader extends ResourceLoader {
   fetch(url, options) {
     if (/^(file|data):/i.test(url)) return super.fetch(url, options);
+    if (url.startsWith('http://jarvis.test/')) {
+      const file = path.resolve(ROOT, '.' + decodeURIComponent(new URL(url).pathname));
+      if (!file.startsWith(ROOT + path.sep)) return null;
+      try { return Promise.resolve(fs.readFileSync(file)); } catch (_) { return null; }
+    }
     // Never touch the network in tests; external CDN scripts are irrelevant here.
     return Promise.resolve(Buffer.from('/* external script skipped in offline DOM test */\n'));
   }
@@ -189,14 +367,11 @@ function prepare(window, state) {
   window.Element.prototype.scrollTo = function scrollTo() {};
   window.HTMLElement.prototype.scrollTo = function scrollTo() {};
 
-  let rafs = 0;
-  window.requestAnimationFrame = (cb) => {
-    setTimeout(() => cb(window.performance.now()), 0);
-    return ++rafs;
-  };
-  window.cancelAnimationFrame = () => {};
-  window.requestIdleCallback = (cb) => setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 10 }), 0);
-  window.cancelIdleCallback = () => {};
+  // Timers belong to the jsdom window so close() also stops recurring RAFs.
+  window.requestAnimationFrame = (cb) => window.setTimeout(() => cb(window.performance.now()), 0);
+  window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+  window.requestIdleCallback = (cb) => window.setTimeout(() => cb({ didTimeout: false, timeRemaining: () => 10 }), 0);
+  window.cancelIdleCallback = (id) => window.clearTimeout(id);
   window.matchMedia = (q) => ({ matches: false, media: q, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
   window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
   window.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
@@ -288,6 +463,7 @@ function prepare(window, state) {
     if (u.includes('/api/conversation_mode')) return jsonResponse({ ok: true, conversationMode: Boolean(body.enable) });
     if (u.includes('/api/options')) return jsonResponse({ ok: true, options: { ...body, persona_address: 'sir', response_verbosity: 'balanced' } });
     if (u.includes('/api/expressions')) return jsonResponse({ ok: true, expressions: [{ id: 'neutral', label: 'Calm Standby', icon: '◉', color: '#00F0FF', description: 'Attentive visor.' }] });
+    if (u.includes('/api/reminders')) return jsonResponse({ ok: true, reminders: state.reminders || [] });
     if (u.includes('/api/lyrics')) return jsonResponse({ ok: true, lyrics: [] });
     if (u.includes('/api/audio_phrase')) return jsonResponse({ ok: true, text: '', reply: '', heard: false });
     if (u.includes('/api/voice/transcribe_text')) return jsonResponse({ ok: true, reply: 'At your service.' });
@@ -341,7 +517,10 @@ function prepare(window, state) {
         state.voiceStarts.push(mode);
         return { ok: true, path: 'test_browser', mode, reason: 'test' };
       };
-      proto.status = function status() { return { mode: 'idle', path: null, active: false }; };
+      proto.status = function status() {
+        state.voiceInstance = this;
+        return state.voiceStatus || { mode: 'idle', path: null, active: false };
+      };
       proto.stop = function countedStop(...args) {
         state.voiceStops += 1;
         return originalStop.apply(this, args);
@@ -372,7 +551,8 @@ async function loadPage(relativePath) {
     resources: new LocalLoader(),
     runScripts: 'dangerously',
     pretendToBeVisual: true,
-    url: 'file://' + file,
+    // Legacy pages need a non-opaque origin for their shared localStorage.
+    url: relativePath.startsWith('ui/') ? 'http://jarvis.test/' + relativePath : 'file://' + file,
     virtualConsole,
     beforeParse(window) { prepare(window, state); }
   });
@@ -474,9 +654,40 @@ async function testHud() {
   check(!$('deckAvatarBtn') && !$('deckAvatarArt') && !$('deckAvatarLive'), 'Expanded HUD does not create a second avatar');
   check(document.querySelectorAll('.avatar-svg-host').length === 1, 'Exactly one avatar SVG host exists in the HUD');
   includes($('avatarArtImg').getAttribute('src'), 'avatar-classic.svg', 'Morphing avatar fallback points at the local SVG');
-  check(Boolean($('avatarLive').querySelector('svg')), 'Morphing avatar upgrades the static fallback to an inline gallery SVG');
+  includes($('avatarHeadImg').getAttribute('src'), 'avatar-classic-head.svg', 'Compact image fallback uses the head-only model');
+  const persistentAvatar = $('avatarLive').querySelector('svg');
+  check(Boolean(persistentAvatar), 'Morphing avatar upgrades the static fallback to an inline gallery SVG');
+  const avatarPartOpacity = (part) => window.getComputedStyle($('avatarLive').querySelector(part)).opacity;
+  check(avatarPartOpacity('.robot-arms') === '0' && avatarPartOpacity('.robot-torso') === '0', 'Compact island hides the avatar arms and torso');
+  includes(window.getComputedStyle(persistentAvatar).transform, 'translateY(24%) scale(1.12)', 'Compact island frames and centers the complete head');
+  // Exercise the static and image-only recovery paths without replacing the rig.
+  const savedAvatarNodes = [...$('avatarLive').childNodes];
+  const wasAvatarReady = $('avatarArt').classList.contains('avatar-ready');
+  $('avatarArt').classList.remove('avatar-ready');
+  check(window.getComputedStyle($('avatarHeadImg')).display === 'none' && window.getComputedStyle($('avatarArtImg')).display === 'none', 'Inline fallback does not double-paint the image fallbacks before JavaScript upgrades it');
+  $('avatarLive').replaceChildren();
+  check(window.getComputedStyle($('avatarHeadImg')).display === 'block' && window.getComputedStyle($('avatarArtImg')).display === 'none', 'Image-only compact fallback shows the head');
+  $('islandShell').classList.add('expanded');
+  check(window.getComputedStyle($('avatarHeadImg')).display === 'none' && window.getComputedStyle($('avatarArtImg')).display === 'block', 'Image-only expanded fallback shows the full body');
+  $('islandShell').classList.remove('expanded');
+  $('avatarLive').replaceChildren(...savedAvatarNodes);
+  $('avatarArt').classList.toggle('avatar-ready', wasAvatarReady);
   check($('avatarLive').querySelector('svg').getAttribute('data-skin') === 'classic', 'HUD opens with Sentinel Prime as the default avatar');
+  check($('avatarLive').querySelector('svg').dataset.motion === 'auto', 'HUD companion uses automatic expression gestures');
   check(Boolean($('avatarLive').querySelector('.skin-blush')) && Boolean($('avatarLive').querySelector('.skin-eye')), 'Live HUD avatar keeps addressable face details');
+  const shellMaterial = persistentAvatar.querySelector('radialGradient[id^="shell_"] stop').getAttribute('stop-color');
+  for (const [input, normalized, rgb] of [['#ff0000', '#FF0000', '255, 0, 0'], ['#000', '#000000', '0, 0, 0'], ['#f0a', '#FF00AA', '255, 0, 170']]) {
+    window.dispatchIpc('ui-settings-update', { customAccentHex: input });
+    check(document.documentElement.style.getPropertyValue('--accent') === normalized && document.documentElement.style.getPropertyValue('--accent-rgb') === rgb,
+      `HUD applies the exact ${normalized} theme and RGB channels`);
+    check($('avatarLive').querySelector('svg') === persistentAvatar && persistentAvatar.style.getPropertyValue('--skin-glow') === normalized,
+      `HUD recolors the live LEDs for ${normalized} without replacing the rig`);
+    check(persistentAvatar.querySelector('radialGradient[id^="shell_"] stop').getAttribute('stop-color') === shellMaterial,
+      `HUD preserves the skin's material palette for ${normalized}`);
+  }
+  window.dispatchIpc('ui-settings-update', { themePreset: 'ocean_deep', customAccentHex: 'invalid' });
+  check(document.documentElement.style.getPropertyValue('--accent') === '#38BDF8' && persistentAvatar.style.getPropertyValue('--skin-glow') === '#38BDF8', 'Invalid custom accent falls back to the selected theme in the HUD');
+  window.dispatchIpc('ui-settings-update', { themePreset: 'stark_cyan', customAccentHex: '#00F0FF' });
   check(!$('hudAmbient') && !$('avatarMoodBubble') && !$('hudPulseLine'), 'Expanded HUD strips ambient effects, mood bubble and living cards');
   check(!$('avatarStage') && Boolean(document.querySelector('.avatar-head')), 'Expanded HUD has no stage but keeps a trackable head group');
   check(!document.querySelector('.companion-ribbon') && !document.querySelector('.lyrics-visualizer'), 'Expanded HUD removes companion ribbon and lyric waveform');
@@ -516,19 +727,33 @@ async function testHud() {
   $('islandBar').click();
   await sleep(10);
   check($('islandShell').classList.contains('expanded'), 'Clicking the compact island opens the HUD');
+  check($('avatarLive').querySelector('svg') === persistentAvatar && avatarPartOpacity('.robot-arms') === '1' && avatarPartOpacity('.robot-torso') === '1', 'Opening reveals the full body on the same live avatar');
+  check(window.getComputedStyle(persistentAvatar).transform === 'none', 'Expanded HUD returns to full-body framing');
   $('islandBar').click();
   await sleep(10);
   check(!$('islandShell').classList.contains('expanded'), 'Clicking the compact island again collapses the HUD');
+  check($('avatarLive').querySelector('svg') === persistentAvatar && avatarPartOpacity('.robot-arms') === '0' && avatarPartOpacity('.robot-torso') === '0', 'Collapsing returns the same avatar to head-only mode');
 
   $('drawerToggleBtn').click();
   await sleep(20);
   check($('islandShell').classList.contains('expanded'), 'HUD can open its command deck');
   check(window.getComputedStyle($('deckDrawer')).display === 'grid', 'Open HUD uses the two-column avatar/deck layout');
-  includes(window.getComputedStyle($('deckDrawer')).gridTemplateColumns, '170px', 'Slightly larger single avatar rail replaces the duplicate layout');
-  check(Boolean($('avatarArt').querySelector('img')) && window.getComputedStyle($('avatarOrbBtn')).width === '128px', 'One avatar morphs to 128px when the HUD opens');
+  includes(window.getComputedStyle($('deckDrawer')).gridTemplateColumns, 'var(--deck-avatar-col)', 'Single avatar rail adapts to the expanded-avatar setting');
+  const expandedWidth = window.getComputedStyle($('avatarOrbBtn')).width;
+  const expandedLeft = window.getComputedStyle($('avatarOrbBtn')).left;
+  check(Boolean($('avatarArt').querySelector('img')) && expandedWidth === 'var(--deck-rig-size)', 'One avatar morphs to the adjustable expanded size');
+  $('islandShell').classList.add('fit-compact');
+  check(window.getComputedStyle($('avatarOrbBtn')).left === expandedLeft && window.getComputedStyle($('avatarOrbBtn')).width === expandedWidth && !window.getComputedStyle($('avatarOrbBtn')).transform.includes('0.78'), 'Narrow island scaling does not shrink or misplace the expanded avatar');
+  $('islandShell').classList.remove('fit-compact');
+  window.dispatchIpc('ui-settings-update', { showDeckAvatar: false });
+  check(window.getComputedStyle($('avatarOrbBtn')).display === 'none' && window.getComputedStyle(document.querySelector('.deck-nav')).gridColumn === '1', `Hiding the deck avatar removes it without covering the expanded controls (display=${window.getComputedStyle($('avatarOrbBtn')).display}, column=${window.getComputedStyle(document.querySelector('.deck-nav')).gridColumn})`);
+  window.dispatchIpc('ui-settings-update', { showDeckAvatar: true, showIslandAvatar: false });
+  check(window.getComputedStyle($('avatarOrbBtn')).display !== 'none', 'Expanded avatar visibility is independent of the compact avatar setting');
+  window.dispatchIpc('ui-settings-update', { showIslandAvatar: true });
   window.dispatchIpc('ui-settings-update', { avatarSkin: 'stark_mk85' });
   await sleep(20);
   check($('avatarLive').querySelector('svg').getAttribute('data-skin') === 'stark_mk85', 'Equipped gallery skin updates the single morphing avatar');
+  check(avatarPartOpacity('.robot-arms') === '1' && avatarPartOpacity('.robot-torso') === '1', 'Changing skins while expanded keeps the full body visible');
   window.dispatchIpc('ui-settings-update', { avatarSkin: 'classic' });
   await sleep(20);
 
@@ -543,7 +768,18 @@ async function testHud() {
   });
   await sleep(30);
   includes(text('lyricOrTitleText'), 'Second line', 'Dynamic Island shows the active real-time lyric');
+  const lyricTextNode = $('lyricOrTitleText').firstChild;
+  await sleep(260);
+  check($('lyricOrTitleText').firstChild === lyricTextNode, 'Identical playback ticks do not restart or blank the lyric marquee');
   includes(text('deckTrack'), 'Sunflower', 'Music deck shows the song name');
+  check(text('islandTrackName') === 'Sunflower' && text('islandTailLabel') === 'NOW PLAYING' && text('islandTailTitle').includes('remaining'), 'The track replaces the clock/date; the right readout shows playback without repeating the name');
+  check(text('islandExtraLabel') === 'ARTIST' && text('islandExtraText') === 'Post Malone', 'The wide middle readout uses the artist when there is no next lyric');
+  check(!$('islandTailProgress').hidden && parseFloat($('islandTailProgressFill').style.width) > 0 && text('islandTailTime').includes('2:38'), 'The compact readout shows real playback progress');
+  window.dispatchIpc('ui-settings-update', { islandShowProgress: false, marqueeSpeed: 21 });
+  check($('islandTailProgress').hidden && document.documentElement.style.getPropertyValue('--marquee-speed') === '21s', 'Progress visibility and text scroll duration are customizable');
+  window.dispatchIpc('ui-settings-update', { islandShowProgress: true, marqueeSpeed: 13, islandRightContent: 'activity' });
+  check(text('islandTailLabel') === 'JARVIS' && text('islandTailTitle') === text('assistantState'), `Right-side readout can show assistant activity instead of music (${text('islandTailTitle')})`);
+  window.dispatchIpc('ui-settings-update', { islandRightContent: 'smart' });
   includes(text('spLinkState'), 'Spotify connected', 'Music deck shows a connected Spotify link');
   check($('islandShell').classList.contains('lyrics-active'), 'Dynamic Island enters lyrics-active mode');
   check($('miniVinyl').classList.contains('playing'), 'Song cover becomes a spinning disk');
@@ -569,7 +805,7 @@ async function testHud() {
   await sleep(30);
   includes($('deckLyricsBox').textContent, 'Second line', 'Expanded music deck renders all synced lyric lines');
 
-  // No lyrics -> song name; empty track -> chosen filler.
+  // No lyrics -> song once in the header plus a truthful message; empty track -> chosen filler.
   window.dispatchIpc('spotify-tick', {
     connected: true, state: 'playing', active: true, playing: true, is_playing: true,
     title: 'No Lyrics Track', track: 'No Lyrics Track', artist: 'Test Artist',
@@ -577,15 +813,58 @@ async function testHud() {
     lyrics: [], hasLyrics: false, updatedAtMs: Date.now(), source: 'test'
   });
   await sleep(30);
-  includes(text('lyricOrTitleText'), 'No Lyrics Track', 'Without lyrics the Island shows the song name');
+  check(text('islandTrackName') === 'No Lyrics Track' && text('lyricOrTitleText') === 'No synced lyrics available' && !text('islandTailTitle').includes('No Lyrics Track'), 'Without lyrics the Island shows the song only once');
+  window.dispatchIpc('ui-settings-update', { islandHeaderContent: 'clock' });
+  check($('islandTrackName').hidden && text('islandTailTitle').includes('No Lyrics Track') && text('lyricOrTitleText') === 'No synced lyrics available', 'Clock-header mode moves the song title to the right without duplication');
+  window.dispatchIpc('ui-settings-update', { islandRightContent: 'off' });
+  check(text('lyricOrTitleText').includes('No Lyrics Track'), 'The song remains visible if both its header and right readout are hidden');
+  window.dispatchIpc('ui-settings-update', { islandHeaderContent: 'track', islandRightContent: 'smart', islandCenterContent: 'activity' });
+  check(text('islandExtraLabel') === 'JARVIS' && text('islandExtraText') === text('assistantState'), 'The extra middle context can show assistant activity');
+  window.dispatchIpc('ui-settings-update', { islandCenterContent: 'smart' });
   check(!$('islandShell').classList.contains('lyrics-active'), 'Island leaves lyrics-active mode when no lyrics exist');
 
+  // A delayed lyric response must not replace the next track, and rendering
+  // the music deck must not re-fetch the same lyric on every Spotify tick.
+  const normalFetch = window.fetch;
+  let finishOldLyrics;
+  let newLyricsRequests = 0;
+  window.fetch = (url, opts) => {
+    if (String(url).includes('track_name=RaceOld')) return new Promise(resolve => { finishOldLyrics = resolve; });
+    if (String(url).includes('track_name=RaceNew')) { newLyricsRequests++; return Promise.resolve(jsonResponse({ syncedLyrics: '[00:00.00] Correct new line\n[00:10.00] Next new line' })); }
+    return normalFetch(url, opts);
+  };
+  const raceTrack = title => ({ connected: true, active: true, playing: true, title, artist: 'Test', position: 1, duration: 90, lyrics: [], updatedAtMs: Date.now() });
+  window.dispatchIpc('spotify-tick', raceTrack('RaceOld'));
+  window.dispatchIpc('spotify-tick', raceTrack('RaceNew'));
+  await sleep(160);
+  finishOldLyrics(jsonResponse({ syncedLyrics: '[00:00.00] Stale old song line' }));
+  window.dispatchIpc('spotify-tick', raceTrack('RaceNew'));
+  window.dispatchIpc('spotify-tick', raceTrack('RaceNew'));
+  await sleep(160);
+  check(text('lyricOrTitleText').includes('Correct new line') && !text('lyricOrTitleText').includes('Stale old song line'), 'A late old-track lyric response cannot overwrite the current song');
+  check(text('islandExtraLabel') === 'UP NEXT' && text('islandExtraText') === 'Next new line', 'The wide middle area previews the actual next synchronized lyric');
+  check(newLyricsRequests === 1, 'Rendering the expanded music deck does not repeatedly fetch lyrics for the same track');
+  window.fetch = normalFetch;
+
+  state.sockets[0].emit({ mode: 'idle', wakeEnabled: true, conversationMode: false });
   window.dispatchIpc('spotify-tick', { connected: false, state: 'offline', reason: 'daemon_not_running', updatedAtMs: Date.now() });
   window.dispatchIpc('ui-settings-update', { emptySongFill: 'clock', reducedMotion: true });
   await sleep(30);
   check(document.body.classList.contains('reduce-motion'), 'Reduced-motion setting applies to the HUD');
-  includes(text('lyricOrTitleText'), 'core listening', 'Clock/date/system-pulse filler fills the empty song space');
+  includes(text('lyricOrTitleText'), 'Standby', 'Clock/date/system-pulse filler uses the real assistant state, not the wake setting');
   includes(text('spLinkState'), 'Spotify not connected', 'Offline Spotify link is reported honestly');
+  check(text('islandTailLabel') === 'JARVIS' && text('islandTailTitle') === 'Standby' && $('islandTailProgress').hidden, 'No song switches the smart readout to real assistant activity');
+  window.dispatchIpc('ui-settings-update', { emptySongFill: 'custom', emptySongText: 'Take a breath and keep going.' });
+  check(text('lyricOrTitleText') === 'Take a breath and keep going.', 'A custom no-song message appears immediately');
+  window.dispatchIpc('ui-settings-update', { emptySongFill: 'none' });
+  check(text('lyricOrTitleText') === '', 'Minimal no-song mode truly clears the message');
+  state.reminders = [{ text: 'Review the plan', dueAt: Date.now() + 60000, done: false }];
+  window.dispatchIpc('ui-settings-update', { emptySongFill: 'agenda' });
+  await sleep(20);
+  includes(text('lyricOrTitleText'), 'Review the plan', 'The no-song reminder option reads real reminder data instead of a hard-coded empty agenda');
+  window.dispatchIpc('spotify-tick', { connected: true, active: true, title: 'Paused Song', artist: 'Artist', playing: false, position: 10, duration: 80, updatedAtMs: Date.now() });
+  check(text('islandTailLabel') === 'PAUSED' && text('islandTailTitle') === 'Playback paused' && text('islandTrackName') === 'Paused Song', 'Paused music is labeled as paused without repeating the song title');
+  window.dispatchIpc('ui-settings-update', { emptySongFill: 'clock' });
 
   const clockChip = document.querySelector('.chip[data-fill="clock"]');
   check(Boolean(clockChip), 'Clock empty-song filler chip exists');
@@ -593,7 +872,7 @@ async function testHud() {
   await sleep(20);
   check(state.ipcCalls.some((c) => c.channel === 'save-ui-settings' && c.payload && c.payload.emptySongFill === 'clock'), 'Clicking a filler chip saves that choice');
   check(clockChip.classList.contains('active'), 'Selected filler chip is highlighted');
-  check(document.querySelectorAll('.chip[data-fill]').length === 6, 'HUD offers all six filler choices once');
+  check(document.querySelectorAll('.chip[data-fill]').length === 7, 'HUD offers all seven filler choices once');
 
   const mediaButton = document.querySelector('[data-media="toggle"]');
   check(Boolean(mediaButton), 'Play/pause media button exists');
@@ -626,7 +905,7 @@ async function testHud() {
   lyricsBtn.click();
   await sleep(20);
   check(state.ipcCalls.slice(beforeLyricsOff).some((c) => c.channel === 'save-ui-settings' && c.payload && c.payload.islandLyricsEnabled === false), 'Lyrics toggle persists its setting');
-  includes(text('lyricOrTitleText'), 'Sunflower', 'Lyrics toggle OFF falls back to the song name');
+  check(text('islandTrackName') === 'Sunflower' && text('lyricOrTitleText') === 'Lyrics hidden', 'Lyrics toggle OFF keeps one song title and explains that lyrics are hidden');
   check(!$('islandShell').classList.contains('lyrics-active'), 'Lyrics toggle OFF leaves lyrics-active mode');
   lyricsBtn.click();
   await sleep(20);
@@ -673,8 +952,8 @@ async function testHud() {
   await sleep(80);
   const fitW = parseInt($('islandShell').style.getPropertyValue('--island-fit-w'), 10);
   check(fitW <= 420 - 16, 'Compact island width stays inside a narrow viewport (' + fitW + 'px)');
-  check($('islandShell').classList.contains('fit-hide-date'), 'Narrow island hides the date before higher-priority content');
-  check($('islandShell').classList.contains('fit-hide-clock'), 'Narrow island hides the clock before higher-priority content');
+  check(window.getComputedStyle($('islandDate')).display === 'none', 'Narrow playing island hides the date before higher-priority content');
+  check(window.getComputedStyle($('islandClock')).display === 'none', 'Narrow playing island hides the clock before higher-priority content');
   check($('islandShell').classList.contains('fit-hide-flows'), 'Narrow island hides flow bars before cover');
   check($('islandShell').classList.contains('fit-compact'), 'Narrow island shrinks the cover before hiding it');
   check(!$('islandShell').classList.contains('fit-hide-cover') && !$('islandShell').classList.contains('fit-hide-avatar'), 'Narrow island keeps cover and morphing avatar visible');
@@ -717,6 +996,67 @@ async function testHud() {
   const firstFlow = $('islandFlows').querySelector('.flow-bar');
   check(Boolean(firstFlow.style.getPropertyValue('--flow-level')), 'Rhythm sync writes live per-bar flow levels');
   check($('islandFlows').classList.contains('rhythm'), 'Rhythm sync disables the generic CSS animation');
+
+  // Emulate a timed studio selection while an automatic track reaction is
+  // still active; a fresh explicit selection should take effect immediately.
+  const realMatchMedia = window.matchMedia;
+  try {
+    const socket = state.sockets[0];
+    const avatarNode = $('avatarLive').querySelector('svg');
+    socket.emit({ mode: 'idle', conversationMode: false, expression: 'surprised', expressionUntil: window.Date.now() + 8000 });
+    check(avatarNode.dataset.expression === 'surprised', 'A new timed studio expression immediately interrupts an older track reaction');
+    socket.emit({ notificationsDnd: true });
+    check(avatarNode.dataset.expression === 'cool', 'DND activation still triggers a fresh reaction');
+    const selectedUntil = window.Date.now() + 8000;
+    socket.emit({ notificationsDnd: true, expression: 'wink', expressionUntil: selectedUntil });
+    socket.emit({ notificationsDnd: true, expression: 'wink', expressionUntil: selectedUntil });
+    check(avatarNode.dataset.expression === 'wink', 'Repeated DND state heartbeats do not restart old reactions over a selected expression');
+    socket.emit({ notificationsDnd: false });
+    socket.emit({ expression: 'neutral', expressionUntil: window.Date.now() + 8000 });
+    check(avatarNode.dataset.expression === 'neutral', 'Timed neutral is respected even during playback');
+    socket.emit({ mode: 'speaking', conversationMode: true });
+    check(avatarNode.dataset.expression === 'speaking' && $('islandShell').dataset.assistantState === 'speaking', 'Hands-free replies use the speaking pose and cue, not listening');
+    socket.emit({ mode: 'thinking', conversationMode: true });
+    check(avatarNode.dataset.expression === 'thinking' && $('islandShell').dataset.assistantState === 'thinking', 'Hands-free thinking uses its own pose and cue');
+    socket.emit({ mode: 'listening', conversationMode: true });
+    check($('islandShell').dataset.assistantState === 'idle' && text('assistantState') === 'Hands-free enabled', 'A mode toggle without an open capture path does not claim the microphone is listening');
+    state.voiceStatus = { active: true, mode: 'handsfree', path: 'test microphone' };
+    socket.emit({ mode: 'idle', conversationMode: true });
+    check(avatarNode.dataset.expression === 'listening' && $('islandShell').dataset.assistantState === 'listening', 'An open hands-free capture path returns to listening when idle');
+    state.voiceStatus = null;
+    socket.emit({ mode: 'idle', conversationMode: false, expression: 'sad', expressionUntil: window.Date.now() - 1 });
+    check(avatarNode.dataset.expression === 'happy', 'Expired timed expressions return to the music-derived mood');
+
+    // A disconnected core must not leave a timed expression stuck when the
+    // music is paused; use the configured default until a new state arrives.
+    window.dispatchIpc('ui-settings-update', { defaultExpression: 'cool' });
+    window.dispatchIpc('spotify-tick', { connected: true, is_playing: false, title: 'Sunflower', artist: 'Post Malone', volume: 75 });
+    socket.emit({ expression: 'sad', expressionUntil: window.Date.now() + 8000 });
+    socket.emit({ expression: 'sad', expressionUntil: window.Date.now() - 1 });
+    check(avatarNode.dataset.expression === 'cool', 'Expired timed expressions fall back to the configured mood without music');
+    window.dispatchIpc('ui-settings-update', { defaultExpression: 'neutral' });
+    window.dispatchIpc('spotify-tick', { connected: true, state: 'playing', active: true, playing: true, is_playing: true, title: 'Sunflower', artist: 'Post Malone', volume: 75, bpm: 118 });
+    socket.emit({ expression: 'neutral', expressionUntil: window.Date.now() + 8000 });
+
+    window.matchMedia = (q) => ({ matches: q.includes('prefers-reduced-motion'), media: q, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+    socket.emit({ expression: 'sleepy', expressionUntil: window.Date.now() + 8000 });
+    check([...avatarNode.querySelectorAll('.avatar-lid')].every((lid) => Number(lid.getAttribute('opacity')) === window.JarvisShared.FACE_PARAMS.sleepy.lid),
+      'OS reduced motion applies facial changes immediately without JS interpolation');
+    const oldGaze = $('avatarArt').style.getPropertyValue('--eye-x');
+    window.dispatchEvent(new window.MouseEvent('mousemove', { clientX: 700, clientY: 300 }));
+    window.dispatchIpc('fast-tick', { lookX: 1, lookY: 1 });
+    socket.emit({ expression: 'wink', expressionUntil: window.Date.now() + 8000 });
+    await sleep(20);
+    check($('avatarArt').style.getPropertyValue('--eye-x') === oldGaze, 'OS reduced motion also stops pointer and IPC gaze movement');
+    window.matchMedia = realMatchMedia;
+    window.dispatchEvent(new window.MouseEvent('mousemove', { clientX: 950, clientY: 500 }));
+    window.matchMedia = (q) => ({ matches: q.includes('prefers-reduced-motion'), media: q, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+    await sleep(20);
+    check($('avatarArt').style.getPropertyValue('--eye-x') === oldGaze, 'Enabling reduced motion cancels a queued gaze update');
+    socket.emit({ expression: 'neutral', expressionUntil: 0 });
+  } finally {
+    window.matchMedia = realMatchMedia;
+  }
 
   const gazeEvent = new window.MouseEvent('mousemove', { clientX: 900, clientY: 500 });
   window.dispatchEvent(gazeEvent);
@@ -761,6 +1101,51 @@ async function testHud() {
   }
 }
 
+// ---------------------------------------------------------------- activity cues
+async function testHudActivityCues() {
+  const { dom, state } = await loadPage('hud_app/index.html');
+  const { window } = dom;
+  const $ = (id) => window.document.getElementById(id);
+  try {
+    const socket = state.sockets[0];
+    socket.emit({ mode: 'idle', wakeEnabled: false, conversationMode: false, expression: 'neutral', expressionUntil: Date.now() + 10000 });
+    check($('islandShell').dataset.assistantState === 'idle' && $('assistantState').textContent === 'Standby', 'A connected, inactive core shows Standby');
+    check($('assistantState').getAttribute('aria-live') === 'polite' && !$('islandBar').contains($('assistantState')), 'Activity is announced accessibly in the expanded deck without cluttering the island');
+    check(state.voiceInstance && typeof state.voiceInstance.opts.onStatus === 'function', 'Mock voice engine exposes the real status callback');
+    state.voiceStatus = { active: true, mode: 'handsfree', path: 'Host microphone (server)', captureConfirmed: false };
+    socket.emit({ mode: 'listening', wakeEnabled: false, conversationMode: true });
+    check($('assistantState').textContent === 'Hands-free enabled', 'A host capture attempt does not claim listening before the microphone succeeds');
+    state.voiceStatus.captureConfirmed = true;
+    socket.emit({ mode: 'listening', conversationMode: true });
+    check($('assistantState').textContent === 'Listening', 'A confirmed host capture shows listening');
+    state.voiceStatus = { active: true, mode: 'wake', path: 'test capture' };
+    socket.emit({ mode: 'idle', wakeEnabled: true, conversationMode: false });
+    check($('islandShell').dataset.assistantState === 'listening' && $('assistantState').textContent === 'Wake listening', 'An active wake capture is identified as wake listening');
+    check($('avatarLive').querySelector('svg').dataset.expression === 'neutral', 'Wake-word standby does not hide a deliberately selected mood');
+    socket.emit({ mode: 'thinking', conversationMode: true });
+    check($('islandShell').dataset.assistantState === 'thinking' && $('avatarOrbBtn').getAttribute('aria-label').includes('Thinking'), 'Thinking overrides an active capture in both visual and accessible cues');
+    socket.emit({ mode: 'speaking' });
+    check($('islandShell').dataset.assistantState === 'speaking' && $('assistantState').textContent === 'Speaking', 'Speaking overrides an active capture');
+    state.voiceInstance.opts.onStatus('Voice upload failed', 'err');
+    check($('islandShell').dataset.assistantState === 'error' && $('assistantState').textContent === 'Needs attention', 'A real voice error callback takes priority over speaking');
+    state.voiceInstance.opts.onStatus('Continuous listening stopped.', 'info');
+    check($('islandShell').dataset.assistantState === 'error', 'A subsequent informational callback does not erase an error');
+    state.voiceInstance.opts.onStatus('Microphone recovered', 'ok');
+    check($('islandShell').dataset.assistantState === 'speaking', 'A successful voice callback clears the error and restores the current state');
+    socket.onclose();
+    check($('islandShell').dataset.assistantState === 'offline' && $('assistantState').textContent === 'Core offline', 'Disconnect overrides stale speaking/listening state');
+    check($('avatarLive').querySelector('svg').dataset.expression === 'confused', 'Offline core uses the existing concerned expression');
+    state.voiceStatus = null;
+    await sleep(1700);
+    const reconnected = state.sockets[state.sockets.length - 1];
+    check(reconnected !== socket && $('islandShell').dataset.assistantState === 'connecting', 'Reconnection does not claim an old mode before receiving state');
+    reconnected.emit({ mode: 'idle', wakeEnabled: false, conversationMode: false });
+    check($('islandShell').dataset.assistantState === 'idle' && $('assistantState').textContent === 'Standby', 'Fresh state restores Standby after reconnection');
+  } finally {
+    dom.window.close();
+  }
+}
+
 // ---------------------------------------------------------------- Control Center
 async function testControlCenter() {
   const { dom, state } = await loadPage('hud_app/control.html');
@@ -782,6 +1167,19 @@ async function testControlCenter() {
   check(document.querySelectorAll('#exprGrid .expr-card').length === 17, 'Expression Studio lists all 17 Shared expressions');
   check(document.querySelectorAll('#exprGrid .expr-card .avatar-face-rig').length === 17, 'Every expression card uses the persistent face rig');
   check([...document.querySelectorAll('#exprGrid .expr-card')].every(c => c.querySelector('svg').getAttribute('data-expression') === c.dataset.id), 'Each expression card starts on its own facial parameters');
+  check([...document.querySelectorAll('#exprGrid .expr-card svg')].every((svg) => svg.dataset.motion === 'hover') &&
+    $('exprPreview').querySelector('svg').dataset.motion === 'auto', 'Expression thumbnails pause until interaction while the large preview moves');
+  const unchangedCard = document.querySelector('#exprGrid .expr-card[data-id="happy"] svg');
+  window.ccPreviewExpr('speaking');
+  check(document.querySelector('#exprGrid .expr-card[data-id="happy"] svg') === unchangedCard &&
+    $('exprPreview').querySelector('svg').dataset.expression === 'speaking', 'Preview changes preserve unchanged thumbnail DOM and its animation state');
+  window.ccOnState({ mode: 'thinking', expression: 'neutral' }); window.ccRenderFaces(false);
+  check($('miniReactor').querySelector('svg').dataset.expression === 'thinking', 'Control Center live avatar responds to thinking mode');
+  window.ccOnState({ mode: 'speaking', conversationMode: true }); window.ccRenderFaces(false);
+  check($('miniReactor').querySelector('svg').dataset.expression === 'speaking' && $('sbExprTxt').textContent === 'speaking', 'Control Center displays speaking gestures during hands-free replies');
+  window.ccOnState({ mode: 'idle', conversationMode: false, expression: 'sad', expressionUntil: window.Date.now() - 1 }); window.ccRenderFaces(false);
+  check($('miniReactor').querySelector('svg').dataset.expression === 'neutral' && $('sbExprTxt').textContent === 'neutral', 'Control Center drops expired expressions even if the core is offline');
+  window.ccOnState({ mode: 'idle', expression: 'neutral', expressionUntil: 0 }); window.ccRenderFaces(false);
   check($('miniReactor').querySelector('svg').getAttribute('data-skin') === 'classic', 'Control Center opens with Sentinel Prime');
 
   const inlineScript = [...document.querySelectorAll('script:not([src])')].map((s) => s.textContent).join('\n');
@@ -790,20 +1188,44 @@ async function testControlCenter() {
   cssContainmentChecks(window, document, 'control.html');
 
   check(typeof window.switchTab === 'function', 'Control Center exposes tab switching');
+  window.setTgAuthUI({ qr_url: 'tg://login?token=preview_test_value', connected: true, authorized: false });
+  const qr = $('appTgQrImg');
+  check(qr.src.startsWith('data:image/gif;base64,') && !qr.classList.contains('hidden'), 'Telegram login QR is generated locally rather than sent to a third-party service');
+  window.setTgAuthUI({ authorized: true });
+  check(!qr.hasAttribute('src') && qr.classList.contains('hidden'), 'Successful Telegram authorization clears the transient QR');
   window.switchTab('ui');
   await sleep(30);
   const cards = document.querySelectorAll('#skinGalleryGrid .skin-card');
   check(cards.length === 24, 'HUD Studio lists all 24 Shared skins');
   check(document.querySelectorAll('#skinGalleryGrid .skin-card svg').length === 24, 'Every settings avatar is the exact gallery SVG');
+  check([...cards].every((card) => card.querySelector('svg').dataset.motion === 'hover'), 'All 24 skin gallery avatars animate only on interaction');
+  const paintIds = [...document.querySelectorAll('svg [id]')].map((element) => element.id);
+  check(new Set(paintIds).size === paintIds.length, 'Simultaneous gallery and expression avatars do not collide in SVG paint-server IDs');
   check([...cards].map((c) => c.dataset.skin).join(',') === window.JarvisShared.SKINS.map((s) => s.id).join(','), 'Settings gallery order matches the single Shared catalog');
   check(document.querySelector('#skinGalleryGrid .skin-card.active'), 'Equipped avatar is highlighted');
   check(cards[0].dataset.skin === 'classic', 'Classic avatar is first and available to restore');
   includes(text('equippedSkinLbl'), 'classic', 'HUD Studio shows the equipped classic avatar');
 
-  cards[1].click();
+  const ccLive = $('miniReactor').querySelector('svg');
+  const ccCard = document.querySelector('#exprGrid .expr-card[data-id="happy"] svg');
+  const ccMaterial = cards[1].querySelector('radialGradient[id^="shell_"] stop').getAttribute('stop-color');
+  window.dispatchIpc('ui-settings-update', { customAccentHex: '#ff0000' });
+  check(document.documentElement.style.getPropertyValue('--accent-rgb') === '255, 0, 0', 'Control Center keeps zero RGB channels for a red accent');
+  check($('miniReactor').querySelector('svg') === ccLive && document.querySelector('#exprGrid .expr-card[data-id="happy"] svg') === ccCard,
+    'A color-only theme change preserves live and expression-preview rigs');
+  check([...document.querySelectorAll('#skinGalleryGrid .skin-svg-bot, #miniReactor .skin-svg-bot, #exprGrid .skin-svg-bot')].every(svg => svg.style.getPropertyValue('--skin-glow') === '#FF0000'),
+    'All Control Center skin and expression previews match the active theme');
+  check(cards[1].querySelector('radialGradient[id^="shell_"] stop').getAttribute('stop-color') === ccMaterial, 'Theme changes leave the skin material palette intact');
+  window.dispatchIpc('ui-settings-update', { customAccentHex: '#000000' });
+  check(document.documentElement.style.getPropertyValue('--accent-rgb') === '0, 0, 0' && ccLive.style.getPropertyValue('--skin-glow') === '#000000', 'Control Center preserves a black theme');
+  window.dispatchIpc('ui-settings-update', { customAccentHex: '#00F0FF' });
+
+  check([...cards].every((card) => card.getAttribute('role') === 'button' && card.getAttribute('tabindex') === '0'), 'Every gallery skin is keyboard accessible');
+  cards[1].dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
   await sleep(30);
   check(state.ipcCalls.some((c) => c.channel === 'save-ui-settings' && c.payload && c.payload.avatarSkin === cards[1].dataset.skin), 'Equipping a skin saves it through Electron settings');
   includes(text('equippedSkinLbl'), cards[1].dataset.skin, 'Equipped skin label updates immediately');
+  check(cards[1].getAttribute('aria-pressed') === 'true' && cards[0].getAttribute('aria-pressed') === 'false', 'Gallery exposes its equipped skin to assistive technology');
 
   const restore = document.querySelector('button[onclick="ccRestoreClassicAvatar()"]');
   check(Boolean(restore), 'Restore classic avatar button exists');
@@ -815,7 +1237,7 @@ async function testControlCenter() {
   const fillSelect = $('emptyFillSelect');
   check(Boolean(fillSelect), 'Control Center has one empty-song filler selector');
   check(document.querySelectorAll('#emptyFillSelect').length === 1, 'Empty-song filler setting is not duplicated');
-  check([...fillSelect.options].map((o) => o.value).join(',') === 'status,quote,focus,agenda,clock,none', 'Settings expose all six empty-song fillers');
+  check([...fillSelect.options].map((o) => o.value).join(',') === 'status,quote,focus,agenda,clock,custom,none', 'Settings expose all seven empty-song fillers');
   const clockOption = [...fillSelect.options].find((o) => o.value === 'clock');
   check(Boolean(clockOption), 'Control Center offers the clock/date filler');
   fillSelect.value = 'clock';
@@ -827,7 +1249,7 @@ async function testControlCenter() {
 
   const studioGrid = $('islandStudioGrid');
   check(Boolean(studioGrid) && studioGrid.dataset.built === 'true', 'Control Center builds the full Dynamic Island/HUD studio');
-  for (const key of ['islandLyricsEnabled', 'islandStableWidth', 'islandMaxWidth', 'expandedWidth', 'deckAvatarSize', 'rhythmBpm', 'flowCount', 'eyeTracking', 'dizzyPokes', 'showDeckAvatar']) {
+  for (const key of ['islandLyricsEnabled', 'islandStableWidth', 'islandHeaderContent', 'islandCenterContent', 'islandRightContent', 'islandShowProgress', 'marqueeSpeed', 'islandMaxWidth', 'expandedWidth', 'deckAvatarSize', 'rhythmBpm', 'flowCount', 'eyeTracking', 'dizzyPokes', 'showDeckAvatar']) {
     check(Boolean($('studio_' + key)), `Island Studio exposes ${key}`);
   }
   check(!$('opNotes') && !$('chkNotes') && !$('chkChameleon'), 'Dead particle and wallpaper-sync toggles are removed from Control Center');
@@ -839,11 +1261,25 @@ async function testControlCenter() {
   $('studio_islandLyricsEnabled').dispatchEvent(new window.Event('change'));
   $('studio_lyricAlign').value = 'center';
   $('studio_lyricAlign').dispatchEvent(new window.Event('change'));
+  $('studio_islandHeaderContent').value = 'clock';
+  $('studio_islandHeaderContent').dispatchEvent(new window.Event('change'));
+  $('studio_islandCenterContent').value = 'artist';
+  $('studio_islandCenterContent').dispatchEvent(new window.Event('change'));
+  $('studio_islandRightContent').value = 'activity';
+  $('studio_islandRightContent').dispatchEvent(new window.Event('change'));
+  $('studio_islandShowProgress').checked = false;
+  $('studio_islandShowProgress').dispatchEvent(new window.Event('change'));
+  $('studio_marqueeSpeed').value = '21';
+  $('studio_marqueeSpeed').dispatchEvent(new window.Event('input'));
+  $('emptySongText').value = 'Build something wonderful.';
+  $('emptySongText').dispatchEvent(new window.Event('input'));
+  fillSelect.value = 'custom';
+  fillSelect.dispatchEvent(new window.Event('change'));
   await sleep(140);
   const studioPatch = state.ipcCalls.slice(beforeStudioPatch)
     .filter((c) => c.channel === 'save-ui-settings')
     .map((c) => c.payload || {})
-    .find((p) => p.islandMaxWidth === 980 && p.islandLyricsEnabled === false && p.lyricAlign === 'center');
+    .find((p) => p.islandMaxWidth === 980 && p.islandLyricsEnabled === false && p.lyricAlign === 'center' && p.islandHeaderContent === 'clock' && p.islandCenterContent === 'artist' && p.islandRightContent === 'activity' && p.islandShowProgress === false && p.marqueeSpeed === 21 && p.emptySongFill === 'custom' && p.emptySongText === 'Build something wonderful.');
   check(Boolean(studioPatch), 'Island Studio controls persist multiple live settings together');
   check($('studio_val_islandMaxWidth').textContent === '980px', 'Island Studio labels follow the live value');
 
@@ -885,6 +1321,40 @@ async function testControlCenter() {
   }
 }
 
+// ------------------------------------------------------------- legacy skin views
+async function testLegacySkinViews() {
+  const galleryPage = await loadPage('ui/index.html');
+  const islandPage = await loadPage('ui/island.html');
+  const gallery = galleryPage.dom.window;
+  const island = islandPage.dom.window;
+  try {
+    check(galleryPage.state.errors.length === 0 && islandPage.state.errors.length === 0, 'Legacy gallery and island load without script errors');
+    const cards = [...gallery.document.querySelectorAll('#skins-grid > [data-skin]')];
+    check(cards.length === 24 && cards.every((card) => card.querySelector('.robot-torso') && card.querySelector('.robot-visor')), 'Legacy gallery displays all 24 complete shared robot skins');
+    check(cards.every((card) => card.querySelector('svg').dataset.motion === 'hover') &&
+      island.document.querySelector('#avatar-canvas svg').dataset.motion === 'auto',
+    'Legacy gallery limits animation to interaction while its island stays lively');
+    const legacyAvatar = island.document.querySelector('#avatar-canvas svg');
+    check(['.robot-arms', '.robot-torso'].every((sel) => island.getComputedStyle(legacyAvatar.querySelector(sel)).display === 'none') &&
+      island.getComputedStyle(legacyAvatar).transform.includes('translateY(24%)'), 'Legacy compact island also frames only the head');
+    const nova = cards.find((card) => card.dataset.skin === 'nova');
+    nova.dispatchEvent(new gallery.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await sleep(20);
+    check(gallery.localStorage.getItem('jarvis_skin_id') === 'nova' && nova.getAttribute('aria-pressed') === 'true', 'Legacy gallery equips a skin by keyboard and saves its stable ID');
+    check(galleryPage.state.fetches.some((f) => f.url === '/api/skin' && f.body.skinId === 'nova'), 'Legacy gallery sends the selected skin to the same-origin API');
+    island.dispatchEvent(new island.StorageEvent('storage', { key: 'jarvis_skin_id', newValue: 'nova' }));
+    check(island.document.querySelector('#avatar-canvas svg').dataset.skin === 'nova', 'An open legacy island updates when the gallery selection changes');
+    island.cycleSkin();
+    const cycled = island.localStorage.getItem('jarvis_skin_id');
+    check(island.localStorage.getItem('jarvis_skin') === String(island.JarvisShared.SKINS.findIndex(s => s.id === cycled)), 'Cycling a legacy skin keeps the numeric compatibility index in sync');
+    gallery.dispatchEvent(new gallery.StorageEvent('storage', { key: 'jarvis_skin_id', newValue: cycled }));
+    check(gallery.document.querySelector(`#skins-grid > [data-skin="${cycled}"]`).getAttribute('aria-pressed') === 'true', 'Legacy gallery reflects skins cycled from the island');
+  } finally {
+    gallery.close();
+    island.close();
+  }
+}
+
 // ------------------------------------------------------------ static IPC contract
 function testStaticIpcContract() {
   const preload = fs.readFileSync(path.join(HUD, 'preload.js'), 'utf8');
@@ -902,8 +1372,11 @@ function testStaticIpcContract() {
   try {
     testPureModules();
     testStaticIpcContract();
+    await testVoiceErrorSignals();
     await testHud();
+    await testHudActivityCues();
     await testControlCenter();
+    await testLegacySkinViews();
     console.log(`frontend smoke: ${results.length} checks passed`);
     for (const line of results) console.log('  ✓ ' + line);
   } catch (err) {

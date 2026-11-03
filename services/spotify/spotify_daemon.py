@@ -17,6 +17,7 @@ import json
 import os
 import platform
 import re
+import socket
 import ssl
 import sys
 import threading
@@ -606,5 +607,30 @@ async def main():
         await asyncio.sleep(0.22)
 
 
+def acquire_daemon_lock(port=17776):
+    """Hold a loopback socket while the daemon runs; duplicate launches exit.
+
+    The HUD, the batch launcher and the VBScript can all request the daemon at
+    once. A process-owned socket is released by the OS even after a crash, unlike
+    a stale PID file. This port is separate from core / planner / studio ports.
+    """
+    lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            lock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        lock.bind(("127.0.0.1", int(port)))
+    except OSError:
+        lock.close()
+        return None
+    return lock
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    instance_lock = acquire_daemon_lock()
+    if instance_lock is None:
+        log("Another Spotify link daemon is already running; exiting.")
+        sys.exit(0)
+    try:
+        asyncio.run(main())
+    finally:
+        instance_lock.close()

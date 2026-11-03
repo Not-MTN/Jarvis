@@ -4,6 +4,7 @@
 <meta charset="UTF-8" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' http://127.0.0.1:* http://localhost:*; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http://127.0.0.1:*; media-src 'self' data: blob: http://127.0.0.1:*; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* https://lrclib.net; font-src 'self' data:;" />
 <title>J.A.R.V.I.S. // Dynamic Island HUD v19.7</title>
+<link rel="stylesheet" href="avatar-motion.css" />
 <style>
   :root {
     --accent: #00F0FF;
@@ -24,6 +25,7 @@
     --border-w: 1.5px;
     --glow-alpha: 0.38;
     --lyric-size: 15px;
+    --marquee-speed: 13s;
     --vinyl-speed: 6.5s;
     --font-scale: 1;
     --island-max-w: 1190px;
@@ -80,9 +82,18 @@
     position: relative;
     overflow: hidden;
   }
+  #hudRoot.position-top-left { align-items: flex-start; padding-left: 16px; }
+  #hudRoot.position-top-right { align-items: flex-end; padding-right: 16px; }
+  #hudRoot.position-bottom-center {
+    height: 100%; justify-content: flex-end; padding-top: 0; padding-bottom: 8px;
+  }
 
   /* ==================== DYNAMIC ISLAND PILL ==================== */
   #islandShell {
+    --activity-rgb: var(--accent-rgb);
+    --activity-text: #D3DFED;
+    --deck-avatar-col: clamp(132px, calc(var(--deck-avatar-size) * .81), 220px);
+    --deck-rig-size: clamp(108px, calc(var(--deck-avatar-size) * .7), calc(var(--deck-avatar-col) - 20px));
     pointer-events: auto;
     position: relative;
     display: flex;
@@ -138,14 +149,16 @@
   }
   #islandShell.lyrics-active.expanded { width: min(var(--expanded-w), calc(100vw - 32px)); max-width: calc(100vw - 32px); }
 
-  #islandShell.listening-glow {
-    border-color: rgba(16, 185, 129, 0.85);
-    box-shadow: 0 14px 42px rgba(0, 0, 0, 0.75), 0 0 32px rgba(16, 185, 129, 0.45);
-  }
-
-  #islandShell.speaking-glow {
-    border-color: rgba(var(--accent-rgb), 0.92);
-    box-shadow: 0 14px 42px rgba(0, 0, 0, 0.75), 0 0 36px rgba(var(--accent-rgb), 0.58);
+  /* One mutually exclusive state drives both the compact aura and the deck
+     label. These are cues, not new decorations on the small island. */
+  #islandShell[data-assistant-state="listening"] { --activity-rgb: 52, 211, 153; --activity-text: #A7F3D0; }
+  #islandShell[data-assistant-state="thinking"] { --activity-rgb: 167, 139, 250; --activity-text: #DDD6FE; }
+  #islandShell[data-assistant-state="speaking"] { --activity-text: #E0F2FE; }
+  #islandShell[data-assistant-state="error"] { --activity-rgb: 248, 113, 113; --activity-text: #FECACA; }
+  #islandShell[data-assistant-state="offline"] { --activity-rgb: 251, 146, 60; --activity-text: #FED7AA; }
+  #islandShell:is([data-assistant-state="listening"], [data-assistant-state="thinking"], [data-assistant-state="speaking"], [data-assistant-state="error"], [data-assistant-state="offline"]) {
+    border-color: rgba(var(--activity-rgb), 0.72);
+    box-shadow: 0 14px 42px rgba(0, 0, 0, 0.75), 0 0 26px rgba(var(--activity-rgb), 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   }
 
   #islandBar {
@@ -188,7 +201,7 @@
     position: absolute;
     inset: -18%;
     border-radius: 50%;
-    background: radial-gradient(circle, rgba(var(--accent-rgb), 0.3) 0%, rgba(var(--accent-rgb), 0.12) 38%, transparent 72%);
+    background: radial-gradient(circle, rgba(var(--activity-rgb), 0.3) 0%, rgba(var(--activity-rgb), 0.12) 38%, transparent 72%);
     filter: blur(11px);
     opacity: 0.72;
     z-index: 0;
@@ -197,14 +210,19 @@
   }
   .avatar-wrap > .avatar-svg-host { position: relative; z-index: 1; }
   #avatarOrbBtn {
-    position: absolute; left: 10px; top: 9px; z-index: 8;
+    /* The head is shorter than the square rig, but must still fit a short pill. */
+    --compact-avatar-size: min(var(--avatar-size), calc(var(--pill-h) * 1.25));
+    position: absolute; left: 10px; top: calc((var(--pill-h) - var(--compact-avatar-size)) / 2); z-index: 8;
+    width: var(--compact-avatar-size); height: var(--compact-avatar-size);
     pointer-events: auto; transform-origin: center center;
     transition: left 0.42s cubic-bezier(0.16, 1, 0.3, 1), top 0.42s cubic-bezier(0.16, 1, 0.3, 1),
                 width 0.42s cubic-bezier(0.16, 1, 0.3, 1), height 0.42s cubic-bezier(0.16, 1, 0.3, 1),
                 transform 0.18s ease, box-shadow 0.25s ease;
   }
   #islandShell.expanded #avatarOrbBtn {
-    left: 21px; top: 156px; width: 128px; height: 128px;
+    left: calc(14px + (var(--deck-avatar-col) - var(--deck-rig-size)) / 2);
+    top: calc(var(--pill-h) + 120px);
+    width: var(--deck-rig-size); height: var(--deck-rig-size);
   }
   #avatarOrbBtn .avatar-svg-host { width: 100%; height: 100%; }
   #avatarOrbBtn:hover { transform: scale(1.06); }
@@ -212,8 +230,8 @@
   #avatarOrbBtn:active { transform: scale(0.94); }
   #islandShell.expanded .island-center { padding-left: 8px; }
   #islandShell.expanded #miniVinyl { display: none !important; }
-  #islandShell.fit-compact #avatarOrbBtn { transform: scale(0.78); left: 3px; }
-  #islandShell.fit-hide-avatar #avatarOrbBtn { display: none !important; }
+  #islandShell.fit-compact:not(.expanded) #avatarOrbBtn { transform: scale(0.78); left: 3px; }
+  #islandShell.fit-hide-avatar:not(.expanded) #avatarOrbBtn { display: none !important; }
   .avatar-svg-host {
     position: relative;
     width: calc(var(--avatar-size) - 4px); height: calc(var(--avatar-size) - 4px);
@@ -224,25 +242,47 @@
   #avatarOrbBtn > .avatar-svg-host > img, #avatarOrbBtn > .avatar-svg-host > .avatar-live {
     position: absolute; inset: 0; width: 100%; height: 100%;
   }
-  .avatar-svg-host img { display: block; object-fit: contain; filter: drop-shadow(0 0 7px rgba(var(--accent-rgb), 0.9)); }
+  .avatar-svg-host img { display: block; object-fit: contain; filter: drop-shadow(0 3px 5px rgba(0, 5, 20, 0.45)) drop-shadow(0 0 3px rgba(var(--accent-rgb), 0.22)); }
   .avatar-live { display: flex; align-items: center; justify-content: center; }
-  .avatar-live svg { width: 100%; height: 100%; display: block; overflow: visible; filter: drop-shadow(0 0 8px rgba(var(--accent-rgb), 0.86)); }
-  .avatar-ready > img { display: none; }
+  .avatar-live svg { width: 100%; height: 100%; display: block; overflow: visible; filter: drop-shadow(0 3px 5px rgba(0, 5, 20, 0.45)) drop-shadow(0 0 3px rgba(var(--accent-rgb), 0.22)); }
+
+  /* Keep one live rig: frame its head in the pill and reveal its body as the
+     same avatar moves into the open deck. Headwear and face stay together. */
+  #avatarLive svg, #avatarHeadImg {
+    transform: translateY(24%) scale(1.12);
+    transform-origin: center;
+    transition: transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #islandShell.expanded #avatarLive svg { transform: none; }
+  #avatarLive .robot-arms, #avatarLive .robot-torso {
+    opacity: 0;
+    transition: opacity 0.30s ease;
+  }
+  #islandShell.expanded #avatarLive .robot-arms,
+  #islandShell.expanded #avatarLive .robot-torso { opacity: 1; }
+
+  /* If the inline rig is unavailable, use a head-only image in the pill and
+     the full classic image in the deck. Never double-paint over a live rig. */
+  #avatarArtImg { display: none; }
+  #islandShell.expanded #avatarArtImg { display: block; }
+  #islandShell.expanded #avatarHeadImg { display: none; }
+  #avatarArt.avatar-ready > img,
+  #avatarLive:not(:empty) ~ img { display: none !important; }
+
   .avatar-live .skin-eye {
     transform-box: fill-box; transform-origin: center;
-    transform: translate(var(--eye-x, 0px), var(--eye-y, 0px));
     transition: transform 0.08s linear;
   }
-  .avatar-body { transform-box: view-box; transform-origin: 32px 35px; animation: avatarSoftBreathe 6.2s ease-in-out infinite; }
+  .avatar-body { transform-box: view-box; transform-origin: 32px 50px; animation: avatarSoftBreathe 6.2s ease-in-out infinite; }
   .skin-eye-shape, .skin-eye-shine { transform-box: fill-box; transform-origin: center; animation: avatarBlink 5.4s ease-in-out infinite; }
   .skin-blush { transition: opacity 0.3s ease; }
   .skin-mouth { transition: d 0.25s ease; }
   .avatar-reaction {
-    transform-box: view-box; transform-origin: 32px 35px;
+    transform-box: view-box; transform-origin: 32px 46px;
     transform: translate(var(--body-x, 0px), 0px) rotate(var(--body-rot, 0deg));
     transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
   }
-  .avatar-face-rig { transform-box: view-box; transform-origin: 32px 34px; }
+  .avatar-face-rig { transform-box: view-box; transform-origin: 34px 26px; }
   @keyframes avatarAura { 0%,100% { transform: scale(0.99); opacity: 0.56; } 50% { transform: scale(1.03); opacity: 0.72; } }
   @keyframes expressionAnticipation { 0% { transform: translateY(2px) scale(0.96, 0.9); } 28% { transform: translateY(-2px) scale(1.04, 1.08); } 68% { transform: translateY(1px) scale(0.98, 1.02); } 100% { transform: none; } }
   @keyframes expressionWeight { 0% { transform: translateY(2px) rotate(-1.5deg) scale(1.03, 0.94); } 45% { transform: translateY(-4px) rotate(2deg) scale(0.96, 1.06); } 100% { transform: translate(var(--body-x, 0px), 0px) rotate(var(--body-rot, 0deg)); } }
@@ -258,11 +298,11 @@
   @keyframes microLean { 0%,100% { transform: scale(1) translateY(0); } 50% { transform: scale(1.015, 0.98) translateY(-2px) rotate(1.2deg); } }
   .skin-svg-bot[data-expression="dizzy"] { animation: none; }
   .skin-svg-bot[data-expression="dizzy"] .avatar-body { animation: none; }
-  .avatar-dizzy-eye {
+  .skin-svg-bot[data-expression="dizzy"] .avatar-dizzy-eye {
     transform-box: fill-box; transform-origin: center;
     animation: dizzyEyeSpin 1.15s linear infinite;
   }
-  .avatar-dizzy-stars { transform-box: view-box; transform-origin: 32px 20px; animation: dizzyStars 1.15s ease-in-out infinite; }
+  .skin-svg-bot[data-expression="dizzy"] .avatar-dizzy-stars { transform-box: view-box; transform-origin: 34px 19px; animation: dizzyStars 1.15s ease-in-out infinite; }
   .skin-svg-bot[data-expression="love"] { filter: drop-shadow(0 0 8px rgba(236,72,153,0.85)); }
   .skin-svg-bot[data-expression="angry"] { filter: drop-shadow(0 0 8px rgba(239,68,68,0.85)); }
   @keyframes avatarListen { 0%,100% { transform: scale(1); } 50% { transform: scale(1.055); filter: drop-shadow(0 0 9px rgba(var(--accent-rgb),0.7)); } }
@@ -275,6 +315,8 @@
   .reduce-motion .avatar-head, .reduce-motion .avatar-body, .reduce-motion .avatar-reaction, .reduce-motion .avatar-face-rig,
   .reduce-motion .skin-eye-shape, .reduce-motion .skin-eye-shine, .reduce-motion .skin-blush,
   .reduce-motion .avatar-dizzy-eye, .reduce-motion .avatar-dizzy-stars, .reduce-motion .skin-svg-bot { animation: none; transition: none; }
+  .reduce-motion .skin-svg-bot[data-expression="dizzy"] .avatar-dizzy-eye,
+  .reduce-motion .skin-svg-bot[data-expression="dizzy"] .avatar-dizzy-stars { animation: none; transition: none; }
 
   .expr-dot {
     position: absolute;
@@ -294,7 +336,7 @@
 
   /* Center Teleprompter / Music / Reply */
   .island-center {
-    flex: 0 1 auto;
+    flex: 1 1 auto;
     min-width: 0;
     display: flex;
     align-items: center;
@@ -371,6 +413,30 @@
     50% { transform: scaleY(0.95); opacity: 1; }
   }
 
+  /* Context occupies the stable-width reserve only when there is enough room.
+     It is informational, so the compact bar remains a single expand target. */
+  .island-tail {
+    display: none;
+    flex: 0 0 190px;
+    min-width: 0;
+    margin-left: auto;
+    padding: 2px 10px 2px 15px;
+    border-left: 1px solid rgba(255, 255, 255, 0.11);
+    flex-direction: column;
+    gap: 5px;
+    pointer-events: none;
+  }
+  #islandShell.has-tail:not(.expanded) .island-tail { display: flex; }
+  .island-tail-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .island-tail-dot { width: 5px; height: 5px; border-radius: 50%; background: rgb(var(--activity-rgb)); box-shadow: 0 0 8px rgba(var(--activity-rgb), 0.7); flex: 0 0 auto; }
+  .island-tail-label { color: var(--text-dim); font-size: 9px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; }
+  .island-tail-time { margin-left: auto; color: var(--text-muted); font-size: 9px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .island-tail-title { color: var(--text-main); font-size: 11.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .island-tail-progress { height: 3px; border-radius: 99px; overflow: hidden; background: rgba(255, 255, 255, 0.1); }
+  .island-tail-progress > span { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--accent); }
+  .island-tail-progress[hidden] { display: none; }
+  @media (max-width: 699px) { #islandShell.has-tail:not(.expanded) .island-tail { display: none; } }
+
   /* Clock / Date in the island bar */
   .island-clock {
     font-size: 10.5px; font-weight: 800; color: var(--text-dim);
@@ -391,14 +457,11 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
   }
   .island-line > span { display: inline-block; will-change: transform, opacity; }
-  .island-line.marquee > span {
-    padding-left: 100%;
-    animation: islandMarquee 13s linear infinite;
-  }
+  .island-line.marquee > span { animation: islandMarquee var(--marquee-speed) ease-in-out infinite alternate; }
   .island-line.lyric-pop > span { animation: lyricPop 0.42s cubic-bezier(0.16, 1, 0.3, 1); }
   @keyframes islandMarquee {
-    0% { transform: translateX(0); }
-    100% { transform: translateX(-100%); }
+    0%, 12% { transform: translateX(0); }
+    88%, 100% { transform: translateX(calc(-1 * var(--marquee-distance, 0px))); }
   }
   @keyframes lyricPop {
     0% { opacity: 0; transform: translateY(8px) scale(0.98); filter: blur(3px); }
@@ -411,7 +474,8 @@
   }
   .island-line.align-center { text-align: center; }
   .island-line.align-right { text-align: right; }
-  #islandShell.hide-avatar .avatar-wrap,
+  #islandShell.hide-avatar:not(.expanded) .avatar-wrap,
+  #islandShell.hide-deck-avatar.expanded #avatarOrbBtn,
   #islandShell.hide-clock #islandClock,
   #islandShell.hide-date #islandDate,
   #islandShell.hide-deck-avatar #deckAvatarPanel { display: none !important; }
@@ -424,23 +488,32 @@
   #islandShell.fit-hide-clock #islandClock,
   #islandShell.fit-hide-flows #islandFlows,
   #islandShell.fit-hide-cover #miniVinyl,
-  #islandShell.fit-hide-clock.fit-hide-date .status-top-row { display: none; }
-  #islandShell.fit-hide-clock.fit-hide-date .status-top-row { display: none; }
-  #islandShell.fit-compact #islandBar { padding: 0 5px; gap: 5px; }
-  #islandShell.fit-compact .island-center { gap: 5px; padding: 0 3px 0 calc(var(--avatar-size) * 0.78 + 5px); }
-  #islandShell.fit-compact #miniVinyl { transform: scale(0.72); margin: 0 -5px; }
-  #islandShell.fit-compact .island-line { font-size: calc(var(--lyric-size) * 0.78); }
-  #islandShell.fit-compact .island-clock, #islandShell.fit-compact .island-date { font-size: 9px; }
+  #islandShell.fit-hide-clock.fit-hide-date:not(.track-header) .status-top-row { display: none; }
+  #islandShell.fit-compact:not(.expanded) #islandBar { padding: 0 5px; gap: 5px; }
+  #islandShell.fit-compact:not(.expanded) .island-center { gap: 5px; padding: 0 3px 0 calc(var(--avatar-size) * 0.78 + 5px); }
+  #islandShell.fit-compact:not(.expanded) #miniVinyl { transform: scale(0.72); margin: 0 -5px; }
+  #islandShell.fit-compact:not(.expanded) .island-line { font-size: calc(var(--lyric-size) * 0.78); }
+  #islandShell.fit-compact:not(.expanded) .island-clock, #islandShell.fit-compact:not(.expanded) .island-date { font-size: 9px; }
 
   .status-col {
-    flex: 0 1 auto;
+    flex: 1 1 auto;
     min-width: 0;
-    max-width: 440px;
     display: flex;
     flex-direction: column;
     justify-content: center;
     gap: 3px;
   }
+  .island-track-name {
+    min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--accent); font-size: 10.5px; font-weight: 800; letter-spacing: .025em;
+  }
+  .island-track-name[hidden],
+  #islandShell.track-header #islandClock, #islandShell.track-header #islandDate { display: none !important; }
+  /* Use the stable-width reserve for real context, rather than an empty gap. */
+  .island-extra { display:none; flex:0 1 200px; min-width:0; padding:2px 8px 2px 14px; border-left:1px solid rgba(255,255,255,.09); }
+  #islandShell.has-extra:not(.expanded) .island-extra { display:flex; flex-direction:column; gap:5px; }
+  .island-extra-label { color:var(--accent); font-size:9px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; white-space:nowrap; }
+  .island-extra-text { color:var(--text-dim); font-size:11.5px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .status-top-row {
     display: flex;
     align-items: center;
@@ -512,7 +585,23 @@
     width: 100%;
     min-width: 0;
   }
-  .deck-status-row #statusToast { flex: 1; font-size: 10.5px; }
+  .deck-status-row #statusToast { flex: 1 1 150px; font-size: 11px; color: #B9C8DA; }
+  #assistantState {
+    display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+    color: var(--activity-text); background: rgba(var(--activity-rgb), 0.10);
+    border: 1px solid rgba(var(--activity-rgb), 0.32); border-radius: 99px;
+    padding: 3px 8px; font-size: 10.5px; font-weight: 700; line-height: 1.1;
+    white-space: nowrap;
+  }
+  #assistantState::before {
+    content: ''; width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%;
+    background: rgb(var(--activity-rgb)); box-shadow: 0 0 7px rgba(var(--activity-rgb), 0.65);
+  }
+  #islandShell:is([data-assistant-state="listening"], [data-assistant-state="thinking"], [data-assistant-state="speaking"]) #assistantState::before {
+    animation: activityPulse 2.4s ease-in-out infinite;
+  }
+  @keyframes activityPulse { 0%, 100% { opacity: .65; } 50% { opacity: 1; } }
+  body.reduce-motion #assistantState::before { animation: none !important; }
 
   .pill-btn {
     height: 31px;
@@ -580,31 +669,34 @@
   /* ==================== EXPANDED COMMAND DECK ==================== */
   #deckDrawer {
     display: none;
-    flex-direction: column;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
-    padding: 10px 14px 14px;
-    gap: 10px;
-    max-height: 470px;
+    border-top: 1px solid rgba(255, 255, 255, 0.10);
+    padding: 12px 14px 14px;
+    gap: 12px 14px;
+    min-height: 0;
+    max-height: min(470px, calc(100vh - var(--pill-h) - 22px));
+    overflow-x: hidden; overflow-y: auto;
   }
   #islandShell.expanded #deckDrawer {
     display: grid;
-    grid-template-columns: 170px minmax(0, 1fr);
+    grid-template-columns: var(--deck-avatar-col) minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
     align-items: stretch;
   }
 
-  /* The equipped gallery avatar grows to cover the left side of the open HUD. */
+  /* A quiet material rail gives the one full-body avatar room to breathe. */
   #deckAvatarPanel {
     grid-column: 1; grid-row: 1 / span 2;
     min-width: 0; min-height: 0; overflow: hidden;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 8px; padding: 150px 10px 14px; justify-content: flex-start;
-    border-radius: 14px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    background: rgba(255, 255, 255, 0.025);
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, 0.11);
+    background: linear-gradient(160deg, rgba(255, 255, 255, 0.045), rgba(3, 7, 18, 0.44));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  }
+  #deckDrawer :is(button, input):focus-visible, #avatarOrbBtn:focus-visible {
+    outline: 2px solid #D5F8FF; outline-offset: 2px;
   }
   #avatarOrbBtn .skin-antenna { transform-box: fill-box; transform-origin: center; }
-  #avatarOrbBtn .skin-visor-shine { opacity: 0.2; }
+  #avatarOrbBtn .skin-visor-shine { opacity: 0.8; }
   #avatarOrbBtn .skin-expression-extra { transform-box: fill-box; transform-origin: center; }
   #avatarOrbBtn.music-live .avatar-head { animation: avatarSoftMusic 1.5s ease-in-out infinite; }
   #avatarOrbBtn.react .avatar-head { animation: avatarSoftReact 0.38s ease-out 1; }
@@ -614,7 +706,7 @@
   #avatarOrbBtn .skin-svg-bot[data-expression="sad"] { filter: saturate(0.86); }
   #avatarOrbBtn .skin-svg-bot[data-expression="cool"] { filter: drop-shadow(0 0 6px rgba(6,182,212,0.42)); }
   .avatar-head {
-    transform-box: view-box; transform-origin: 32px 35px;
+    transform-box: view-box; transform-origin: 32px 37px;
     transform: translate(var(--head-x, 0px), var(--head-y, 0px)) rotate(var(--head-rot, 0deg));
     transition: transform 0.14s ease-out;
   }
@@ -624,7 +716,7 @@
   @keyframes faceSettle { 0% { transform: translate(var(--head-x, 0px), calc(var(--head-y, 0px) + 1px)) rotate(var(--head-rot, 0deg)) scale(1.01, 0.98); } 55% { transform: translate(var(--head-x, 0px), calc(var(--head-y, 0px) - 1px)) rotate(calc(var(--head-rot, 0deg) + 0.7deg)) scale(0.99, 1.01); } 100% { transform: translate(var(--head-x, 0px), var(--head-y, 0px)) rotate(var(--head-rot, 0deg)); } }
   body.reduce-motion #avatarOrbBtn, body.reduce-motion #avatarOrbBtn .skin-svg-bot,
   body.reduce-motion #avatarOrbBtn .skin-antenna, body.reduce-motion #avatarOrbBtn .skin-visor-shine,
-  body.reduce-motion #avatarOrbBtn .skin-expression-extra, body.reduce-motion .avatar-head,
+  body.reduce-motion #avatarOrbBtn .skin-expression-extra, body.reduce-motion #avatarOrbBtn .avatar-arm-right, body.reduce-motion .avatar-head,
   body.reduce-motion .avatar-reaction, body.reduce-motion .avatar-face-rig,
   body.reduce-motion .avatar-wrap::before { animation: none; transition: none; }
 
@@ -644,8 +736,10 @@
     flex-wrap: wrap;
     min-width: 0;
   }
+  .deck-window-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
   .deck-tab {
     padding: 5px 12px;
+    white-space: nowrap;
     border-radius: 99px;
     border: 1px solid rgba(255, 255, 255, 0.09);
     background: rgba(15, 23, 42, 0.55);
@@ -668,10 +762,12 @@
     display: none; flex-direction: column; gap: 10px;
     grid-column: 2; grid-row: 2;
     min-height: 290px; max-height: 410px;
-    min-width: 0; overflow: hidden;
+    min-width: 0; overflow: hidden; overflow-y: auto;
     animation: deckIn 0.26s cubic-bezier(0.16, 1, 0.3, 1);
   }
   .deck-pane.active { display: flex; }
+  #islandShell.hide-deck-avatar .deck-nav,
+  #islandShell.hide-deck-avatar .deck-pane { grid-column: 1; }
   @keyframes deckIn { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: translateY(0); } }
 
   /* Pane 1: Comms (Live Chat & Voice) */
@@ -791,18 +887,18 @@
     background: linear-gradient(160deg, rgba(var(--accent-rgb), 0.08), rgba(3, 7, 18, 0.82));
     border: 1px solid rgba(var(--accent-rgb), 0.18);
     border-radius: 18px;
-    padding: 12px;
+    padding: 9px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: flex-start;
-    gap: 8px;
+    gap: 5px;
     text-align: center;
-    min-width: 0;
+    min-width: 0; min-height: 0; overflow-y: auto;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
   #deckArt {
-    width: min(124px, 72%); aspect-ratio: 1 / 1; flex-shrink: 0;
+    width: min(96px, 68%); aspect-ratio: 1 / 1; flex-shrink: 0;
     border-radius: 50%;
     background: linear-gradient(135deg, #0F172A, #1E293B);
     border: 2px solid rgba(var(--accent-rgb), 0.55);
@@ -824,7 +920,7 @@
     display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; width: 100%; margin-top: 2px;
   }
   .player-btn {
-    min-width: 0; height: 29px; padding: 0 3px; border-radius: 10px;
+    min-width: 0; height: 27px; padding: 0 3px; border-radius: 10px;
     border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(3, 7, 18, 0.78);
     color: var(--text-main); font: inherit; font-size: 10.5px; font-weight: 700;
     cursor: pointer; transition: border-color 0.16s ease, background 0.16s ease, transform 0.16s ease;
@@ -1016,6 +1112,33 @@
   }
   #notifBanner.show { display: flex; }
 
+  /* Keep every control reachable on smaller logical displays (e.g. Windows
+     at high DPI); the deck itself scrolls instead of clipping its contents. */
+  @media (max-width: 760px) {
+    #islandShell { --deck-avatar-col: 112px; --deck-rig-size: 96px; }
+    #deckDrawer { gap: 10px; }
+    .deck-tabs { flex: 0 0 100%; }
+    .deck-tab { padding: 5px 9px; font-size: 10.5px; }
+    .music-grid { grid-template-columns: minmax(135px, 0.9fr) minmax(0, 1fr); }
+    .tg-deck-grid { grid-template-columns: minmax(125px, 0.9fr) minmax(0, 1fr); }
+  }
+  @media (max-width: 480px) {
+    #islandShell { --deck-avatar-col: 72px; --deck-rig-size: 64px; }
+    #islandShell.expanded #avatarOrbBtn { top: calc(var(--pill-h) + 80px); }
+    #deckDrawer { padding: 10px; gap: 8px; }
+    #islandShell.expanded #avatarOrbBtn { left: 14px; }
+    .music-grid, .tg-deck-grid { display: flex; flex-direction: column; overflow-y: auto; }
+    .music-card, .lyrics-box, .tg-side, .tg-main { flex-shrink: 0; }
+    .lyrics-box, .tg-main { min-height: 150px; }
+    .tg-side { min-height: 110px; }
+    .focus-deck-grid { grid-template-columns: 1fr; overflow-y: auto; }
+  }
+  @media (max-height: 500px) {
+    .deck-pane { min-height: 220px; }
+    #hudChatFeed { min-height: 110px; }
+    #islandShell.expanded #avatarOrbBtn { top: calc(var(--pill-h) + 65px); }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
       animation-duration: 0.01ms !important;
@@ -1032,19 +1155,124 @@
     <div id="islandBar" title="Click to toggle Command Deck">
       <button id="avatarOrbBtn" class="avatar-wrap soft-aura" type="button" title="Poke Jarvis — five pokes make him dizzy" aria-label="Jarvis avatar">
         <div id="avatarArt" class="avatar-svg-host" aria-hidden="true">
-          <img id="avatarArtImg" class="avatar-img" src="avatar-classic.svg?v=5" data-skin="classic" alt="" />
-          <div id="avatarLive" class="avatar-live"><svg data-skin="classic" data-expression="neutral" xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" width="60" height="60" viewBox="0 0 64 60" style="overflow:visible;" aria-hidden="true">
-      <defs><radialGradient id="g_static_compact" cx="35%" cy="30%" r="70%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="50%" stop-color="#CBD5E1"/><stop offset="100%" stop-color="#0F172A"/></radialGradient></defs>
-      <g class="avatar-body">
-        <g class="avatar-head">
-          <circle cx="32" cy="35" r="20" fill="url(#g_static_compact)" stroke="#00F0FF" stroke-width="2.2"/>
-          <rect x="16" y="25" width="32" height="19" rx="9" fill="#02050E" stroke="#00F0FF" stroke-width="1.6"/>
-          <path class="skin-visor-shine" d="M19,28 Q32,24 45,28" fill="none" stroke="#FFFFFF" stroke-width="1.1" stroke-linecap="round" opacity="0.28"/>
-          <g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="22.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="23.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><g class="skin-eye" style="transform:translate(var(--eye-x,0px),var(--eye-y,0px));"><rect class="skin-eye-shape" x="36.5" y="30" width="5" height="7" rx="2.5" fill="#00F0FF"/><circle class="skin-eye-shine" cx="37.85" cy="31.45" r="0.85" fill="#FFFFFF" opacity="0.9"/></g><path class="skin-mouth" d="M29,40 Q32,42.5 35,40" fill="none" stroke="#00F0FF" stroke-width="1.8" stroke-linecap="round"/><ellipse class="skin-blush" cx="20.2" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/><ellipse class="skin-blush" cx="43.8" cy="38.4" rx="3.1" ry="1.55" fill="#FB7185" opacity="0.42"/>
-          <circle class="skin-antenna" cx="32" cy="12" r="2.5" fill="#00F0FF"/>
+          <!-- STATIC_AVATAR_START -->
+          <div id="avatarLive" class="avatar-live"><svg data-skin="classic" xmlns="http://www.w3.org/2000/svg" class="skin-svg-bot" data-expression="neutral" data-motion="auto" width="60" height="60" viewBox="0 0 64 68" style="overflow:visible;--skin-glow:#00F0FF;--left-eye:1;--right-eye:1;--pupil:1;--brow-y:0px;--brow-left:0deg;--brow-right:0deg;--lid:0;--blush:0.3;" aria-hidden="true">
+      <defs>
+      <radialGradient id="shell_static_compact" cx="34%" cy="20%" r="83%"><stop stop-color="#F4F4F5"/><stop offset=".55" stop-color="#C8C9D0"/><stop offset="1" stop-color="#7180A9"/></radialGradient>
+      <radialGradient id="body_static_compact" cx="37%" cy="13%" r="91%"><stop stop-color="#F0F1F2"/><stop offset=".53" stop-color="#C4C6D0"/><stop offset="1" stop-color="#5B70B4"/></radialGradient>
+      <radialGradient id="arm_static_compact" cx="33%" cy="18%" r="91%"><stop stop-color="#F4F4F5"/><stop offset=".53" stop-color="#C8C9D0"/><stop offset="1" stop-color="#7180A9"/></radialGradient>
+      <linearGradient id="ear_static_compact" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#F4F4F5"/><stop offset=".55" stop-color="#C8C9D0"/><stop offset="1" stop-color="#7180A9"/></linearGradient>
+      <linearGradient id="trim_static_compact" x1=".1" y1="0" x2=".8" y2="1"><stop stop-color="#3BD1D1"/><stop offset=".48" stop-color="#0D9DAB"/><stop offset="1" stop-color="#075A78"/></linearGradient>
+      <linearGradient id="dark_static_compact" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#275BD2"/><stop offset=".45" stop-color="#0738B8"/><stop offset="1" stop-color="#061C70"/></linearGradient>
+      <radialGradient id="glass_static_compact" cx="45%" cy="34%" r="72%"><stop stop-color="#275BD2"/><stop offset=".58" stop-color="#0738B8"/><stop offset="1" stop-color="#061C70"/></radialGradient>
+      <linearGradient id="shine_static_compact" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#FFFFFF" stop-opacity=".48"/><stop offset="1" stop-color="#BFE9FF" stop-opacity=".05"/></linearGradient>
+      <linearGradient id="bezel_static_compact" x1="0" y1="0" x2=".2" y2="1"><stop stop-color="#FFFFFF" stop-opacity=".65"/><stop offset=".52" stop-color="#7180A9"/><stop offset="1" stop-color="#7180A9"/></linearGradient>
+      <filter id="led_static_compact" x="-80%" y="-150%" width="260%" height="400%"><feGaussianBlur stdDeviation=".9"/></filter>
+    </defs><style><![CDATA[
+      .avatar-eye-left,.avatar-eye-right,.avatar-brow-left,.avatar-brow-right,.avatar-pupil,.avatar-lid,.skin-mouth,.skin-blush,.skin-expression-extra,.avatar-cool-shades,.avatar-dizzy-eye,.avatar-dizzy-stars,.avatar-love-eyes,.avatar-excited-eyes{transform-box:fill-box;transform-origin:center;transition:transform .42s cubic-bezier(.16,1,.3,1),opacity .28s ease}
+      .avatar-eye-left{transform:translate(var(--eye-x,0px),var(--eye-y,0px)) scale(1,var(--left-eye,1))}
+      .avatar-eye-right{transform:translate(var(--eye-x,0px),var(--eye-y,0px)) scale(1,var(--right-eye,1))}
+      .avatar-brow-left{transform:translateY(var(--brow-y,0px)) rotate(var(--brow-left,0deg))}
+      .avatar-brow-right{transform:translateY(var(--brow-y,0px)) rotate(var(--brow-right,0deg))}
+      /* The LEDs follow the host theme; paint-server materials and headwear
+         stay skin-specific. Presentation attributes remain offline fallbacks. */
+      .skin-svg-bot .robot-visor,.skin-svg-bot .avatar-pupil,.skin-svg-bot .avatar-brow path,
+      .skin-svg-bot .avatar-cool-shades path,.skin-svg-bot .skin-expression-extra [stroke]:not([stroke="none"]){stroke:var(--skin-glow)}
+      .skin-svg-bot .avatar-dizzy-stars,.skin-svg-bot .skin-expression-extra text{fill:var(--skin-glow)}
+      .skin-svg-bot[data-expression="angry"] .avatar-brow,.skin-svg-bot[data-expression="sad"] .avatar-brow,
+      .skin-svg-bot[data-expression="thinking"] .avatar-brow,.skin-svg-bot[data-expression="confused"] .avatar-brow{opacity:.8}
+      .skin-svg-bot[data-expression="angry"] .avatar-brow path{stroke:#FF8C8C}
+      .avatar-pupil{transform:scale(var(--pupil,1))}
+      .avatar-lid{transform:scaleY(var(--lid,0));transform-origin:top center}
+      .skin-blush{opacity:var(--blush,.3)}
+      .skin-expression-extra{opacity:0;transform:translateY(2px) scale(.9)}
+      .skin-svg-bot[data-expression="thinking"] .skin-expression-extra[data-expr="thinking"]{opacity:.95;transform:none}
+.skin-svg-bot[data-expression="listening"] .skin-expression-extra[data-expr="listening"]{opacity:.95;transform:none}
+.skin-svg-bot[data-expression="speaking"] .skin-expression-extra[data-expr="speaking"]{opacity:.95;transform:none}
+.skin-svg-bot[data-expression="surprised"] .skin-expression-extra[data-expr="surprised"]{opacity:.95;transform:none}
+.skin-svg-bot[data-expression="sleepy"] .skin-expression-extra[data-expr="sleepy"]{opacity:.95;transform:none}
+.skin-svg-bot[data-expression="confused"] .skin-expression-extra[data-expr="confused"]{opacity:.95;transform:none}
+.skin-svg-bot[data-expression="celebrating"] .skin-expression-extra[data-expr="celebrating"]{opacity:.95;transform:none}
+.skin-svg-bot[data-expression="focused"] .skin-expression-extra[data-expr="focused"]{opacity:.95;transform:none}
+.skin-svg-bot[data-expression="sad"] .skin-expression-extra[data-expr="sad"]{opacity:.95;transform:none}
+      .avatar-cool-shades,.avatar-dizzy-eye,.avatar-dizzy-stars,.avatar-love-eyes,.avatar-excited-eyes{opacity:0}
+      .skin-svg-bot[data-expression="cool"] .avatar-cool-shades{opacity:1}
+      .skin-svg-bot[data-expression="cool"] .avatar-eye,
+      .skin-svg-bot[data-expression="dizzy"] .avatar-eye,
+      .skin-svg-bot[data-expression="love"] .avatar-eye,
+      .skin-svg-bot[data-expression="excited"] .avatar-eye{opacity:0}
+      .skin-svg-bot[data-expression="dizzy"] .avatar-dizzy-eye,.skin-svg-bot[data-expression="dizzy"] .avatar-dizzy-stars,
+      .skin-svg-bot[data-expression="love"] .avatar-love-eyes,.skin-svg-bot[data-expression="excited"] .avatar-excited-eyes{opacity:1}
+      @media (prefers-reduced-motion:reduce){.skin-svg-bot *{transition:none!important;animation:none!important}}
+    ]]></style>
+      <g class="avatar-body"><g class="avatar-reaction"><g class="avatar-expression-body"><g class="avatar-body-motion">
+        <g class="robot-arms">
+          <g class="avatar-arm-left"><g class="avatar-arm-motion">
+            <path d="M19.3 37.2 C15.4 37.5 11.6 41.5 9 46.2 C6.8 50.2 5.5 54.8 6.7 56.7 C7.7 58.5 10.1 58.8 12.5 57.4 C15.7 55.5 18.1 51.4 19.4 47.5 C20.6 43.9 20.8 39.1 19.3 37.2 Z" fill="url(#arm_static_compact)"/>
+            <path d="M7.1 52 Q8.2 45.7 12.5 41.5" fill="none" stroke="#FFFFFF" stroke-opacity=".34" stroke-width=".7" stroke-linecap="round"/>
+
+          </g></g>
+          <g class="avatar-arm-right"><g class="avatar-arm-motion">
+            <path d="M44.6 40.9 C46.7 37.4 49.4 34.4 52.4 32.8 C55.5 31.1 58.6 31.6 59.8 33.4 C61.3 35.7 60.3 39.1 57.3 42.1 C54.3 45.3 50.8 47.9 46.3 48.9 C44.1 47.5 43.1 43.8 44.6 40.9 Z" fill="url(#arm_static_compact)"/>
+            <path d="M53.2 33.7 Q56.3 32.1 58.4 33.6" fill="none" stroke="#FFFFFF" stroke-opacity=".34" stroke-width=".7" stroke-linecap="round"/>
+
+          </g></g>
         </g>
-      </g>
+        <g class="robot-torso">
+          <path d="M19.1 36.6 C17.2 39.5 17 45.9 18.9 51.6 C21 58.2 25.2 63.2 32 63.4 C38.6 63.7 43.6 59.7 46.1 53.7 C48.3 48.6 49.1 42.5 47.1 38.8 C45.4 35.5 39.4 34.5 32.9 34.4 C26.6 34.3 21.1 34.9 19.1 36.6 Z" fill="url(#body_static_compact)"/>
+          <path d="M20.1 40.4 Q19.4 44.2 20.3 48" fill="none" stroke="#FFFFFF" stroke-opacity=".27" stroke-width=".8" stroke-linecap="round"/>
+          <ellipse cx="33" cy="38.2" rx="13.6" ry="2.6" fill="#07152E" opacity=".15"/>
+
+          <path class="robot-waist" d="M18.9 51.3 Q32.2 48.7 46.6 51" fill="none" stroke="#061C70" stroke-width="1.15"/>
+          <path d="M19.3 51.8 Q32.4 49.2 46.4 51.5" fill="none" stroke="#FFFFFF" stroke-opacity=".18" stroke-width=".38"/>
+          <path d="M25.3 45.1 C26.2 43.4 29.2 43 33.9 43 C38.8 43 42.9 43.7 43.8 45.1 C44.2 47.9 42.7 52.5 39.8 55.4 C37.7 57.4 35.6 58.2 33.7 58 C29.8 57.6 26.5 54.4 25.5 50.8 C24.8 48.6 24.7 46.6 25.3 45.1 Z" fill="#051D36" opacity=".22" transform="translate(0 .65)"/>
+          <path class="robot-chest" d="M25.3 45.1 C26.2 43.4 29.2 43 33.9 43 C38.8 43 42.9 43.7 43.8 45.1 C44.2 47.9 42.7 52.5 39.8 55.4 C37.7 57.4 35.6 58.2 33.7 58 C29.8 57.6 26.5 54.4 25.5 50.8 C24.8 48.6 24.7 46.6 25.3 45.1 Z" fill="url(#trim_static_compact)"/>
+          <path d="M26.6 45.3 Q32.7 43.4 41.7 45" fill="none" stroke="#FFFFFF" stroke-opacity=".27" stroke-width=".6" stroke-linecap="round"/>
+
+        </g>
+        <g class="avatar-head"><g class="avatar-expression-head"><g class="avatar-head-motion">
+          <g class="skin-antenna">
+            <path d="M5.6 20.2 L6.7 10.7 L8.6 9 L11.3 9 L11.8 20.6 Z M50.4 20.4 L50.9 9.2 L53.1 9.2 L55 10.8 L56.2 20.4 Z" fill="url(#trim_static_compact)"/>
+            <path d="M6.7 10.7 L8.6 9 L8.1 19.6 L5.6 20.2 Z M53.1 9.2 L55 10.8 L56.2 20.4 L54.2 19.8 Z" fill="#075A78" opacity=".55"/>
+            <path d="M9 9.6 L10.5 9.6 M51.7 9.7 L52.7 9.7" stroke="#FFFFFF" stroke-opacity=".42" stroke-width=".5" stroke-linecap="round"/>
+          </g>
+          <g class="robot-ear-pods">
+            <path d="M13.7 20.1 C11.7 19.2 9.6 19 7.7 19.6 C5.1 20.4 3.4 22.8 3.4 26.2 C3.4 29.7 4.9 32.3 7.4 33 C9 33.5 11 33.5 14.5 33.1 Z" fill="url(#ear_static_compact)"/>
+            <path d="M51.4 19.9 C54.2 19.1 56.7 20.5 57.1 24.7 C57.5 28 56.7 31.9 54.6 33 C53.7 33.5 52.1 33.5 50.2 33 Z" fill="url(#ear_static_compact)"/>
+            <ellipse cx="4.9" cy="26.3" rx="1.55" ry="3.2" fill="#17213F" stroke="#E7F4FF" stroke-opacity=".6" stroke-width=".4"/>
+            <ellipse cx="4.8" cy="26.1" rx=".9" ry="2.35" fill="#030C27"/>
+            <path d="M7.3 20.9 Q5 22 4.5 24" fill="none" stroke="#FFFFFF" stroke-opacity=".5" stroke-width=".6" stroke-linecap="round"/>
+          </g>
+          <path class="robot-crest" d="M24.2 9.5 C24.3 6.5 24.8 4 26.8 3.4 C30.1 2.5 36.5 3 39.1 4.3 C40.9 5.2 41.4 7.3 41.1 10.2 L37.7 12.1 L27.2 11.9 Z" fill="url(#shell_static_compact)"/>
+          <path d="M25.7 4.7 Q28.4 3.4 33.4 3.7" fill="none" stroke="#FFFFFF" stroke-opacity=".3" stroke-width=".65" stroke-linecap="round"/>
+          <path class="robot-helmet" d="M13.1 21.1 C13.2 14.5 18.9 9.3 26.8 8 C33 7 40.2 7.2 45 9.2 C50.2 11.4 52.8 16.6 53.2 22.2 L53.2 29.1 C53 35.9 50.7 38.2 45.4 39.1 C39.4 40.1 27 39.6 21.3 38.6 C15.5 37.7 13.1 34.8 12.8 29.1 Z" fill="url(#shell_static_compact)"/>
+          <path d="M15.2 18 C17.6 12.5 22.8 9.8 28.1 9.1" fill="none" stroke="#FFFFFF" stroke-opacity=".18" stroke-width=".65" stroke-linecap="round"/>
+          <path d="M15.7 33.1 Q17.1 37.1 22.8 38.1 Q34 40 45.7 38.3" fill="none" stroke="#061C70" stroke-opacity=".06" stroke-width=".7" stroke-linecap="round"/>
+
+          <path d="M17.2 24.8 C17.2 18.3 22.6 14.3 30.6 13.5 C38.4 12.7 46.2 13.6 49.4 17 C52.1 19.8 52.5 24.6 51 29.1 C49.7 33 46.5 35.4 42.2 35.4 C38.9 35.4 36.6 34.4 34.1 35 C30.3 35.8 26.7 35.5 23.5 34.4 C19.1 32.9 17.1 29.9 17.2 24.8 Z" fill="url(#bezel_static_compact)"/>
+          <path class="robot-visor" d="M17.9 24.8 C18 18.8 22.9 15 30.7 14.2 C38.5 13.5 45.8 14.3 48.8 17.5 C51.3 20.2 51.6 24.8 50.2 28.8 C49 32.4 46.1 34.7 42.1 34.7 C39.1 34.7 36.6 33.7 34 34.3 C30.6 35 26.8 34.7 23.8 33.7 C19.7 32.3 17.8 29.5 17.9 24.8 Z" fill="url(#glass_static_compact)" stroke="#00F0FF" stroke-opacity=".52" stroke-width=".45"/>
+          <path class="skin-visor-shine" d="M34.1 16.7 C36.3 14.5 41.4 14.6 45.7 16.2 C48.7 17.4 49.3 20.1 48.5 23.2 C48.2 24.3 47.2 24.7 45.8 24.3 C42.8 23.6 40.5 22.6 38.9 20.9 C36.7 18.7 33 18.4 34.1 16.7 Z" fill="url(#shine_static_compact)"/>
+          <path d="M20.3 20.1 Q24.2 15.6 31.7 15.1" fill="none" stroke="#B9EFFF" stroke-opacity=".23" stroke-width=".65" stroke-linecap="round"/>
+          <g class="avatar-face-rig" data-active="true">
+      <g class="avatar-brow avatar-brow-left" opacity=".13"><path d="M22.6 21.6 Q26.1 20.6 29.5 21.6" fill="none" stroke="#00F0FF" stroke-width=".65" stroke-linecap="round"/></g>
+      <g class="avatar-brow avatar-brow-right" opacity=".13"><path d="M38.6 21.6 Q42.1 20.6 45.5 21.6" fill="none" stroke="#00F0FF" stroke-width=".65" stroke-linecap="round"/></g>
+      <g class="avatar-eye avatar-eye-left" transform="translate(0 0.00) scale(1 1)"><g class="skin-eye"><path class="avatar-pupil" d="M23.1 26.1 Q26.1 22.2 29.1 26.1" fill="none" stroke="#00F0FF" stroke-width="4.6" stroke-linecap="round" opacity=".9" filter="url(#led_static_compact)"/><path class="skin-eye-shape" d="M23.1 26.1 Q26.1 22.2 29.1 26.1" fill="none" stroke="#DDFFFF" stroke-width="2.15" stroke-linecap="round"/><path class="skin-eye-shine" d="M23.9 25.2 Q26.1 23 26.9 23.8" fill="none" stroke="#FFFFFF" stroke-width=".55" stroke-linecap="round" opacity=".9"/><path class="avatar-lid" d="M22.1 22.8 Q26.1 22.1 30.1 22.8 L30.1 25.2 Q26.1 23.9 22.1 25.2 Z" fill="#0738B8" opacity="0"/></g></g><g class="avatar-eye avatar-eye-right" transform="translate(0 0.00) scale(1 1)"><g class="skin-eye"><path class="avatar-pupil" d="M39.1 26.1 Q42.1 22.2 45.1 26.1" fill="none" stroke="#00F0FF" stroke-width="4.6" stroke-linecap="round" opacity=".9" filter="url(#led_static_compact)"/><path class="skin-eye-shape" d="M39.1 26.1 Q42.1 22.2 45.1 26.1" fill="none" stroke="#DDFFFF" stroke-width="2.15" stroke-linecap="round"/><path class="skin-eye-shine" d="M39.9 25.2 Q42.1 23 42.9 23.8" fill="none" stroke="#FFFFFF" stroke-width=".55" stroke-linecap="round" opacity=".9"/><path class="avatar-lid" d="M38.1 22.8 Q42.1 22.1 46.1 22.8 L46.1 25.2 Q42.1 23.9 38.1 25.2 Z" fill="#0738B8" opacity="0"/></g></g>
+      <g class="avatar-cool-shades" opacity="0"><path d="M21.7 22.9 h8.8 l-.8 4.5 q-3.5 1.5 -7.2 0 Z M37.7 22.9 h8.8 l-.8 4.5 q-3.5 1.5 -7.2 0 Z" fill="#08152C" stroke="#00F0FF" stroke-width=".7"/><path d="M30.5 24 h7.2" stroke="#00F0FF" stroke-width=".7"/></g>
+      <g fill="none" stroke="#DEFFFF" stroke-width="1" stroke-linecap="round"><path class="avatar-dizzy-eye" opacity="0" d="M25 23.5 C29 23.5 29 28.3 25.4 28.3 C22.4 28.3 22.4 24.8 25.4 24.8 C27.1 24.8 27.1 26.8 25.4 26.8"/><path class="avatar-dizzy-eye" opacity="0" d="M41 23.5 C45 23.5 45 28.3 41.4 28.3 C38.4 28.3 38.4 24.8 41.4 24.8 C43.1 24.8 43.1 26.8 41.4 26.8"/></g>
+      <g class="avatar-dizzy-stars" fill="#00F0FF" opacity="0"><path d="M21 17.7 l.6 1.4 1.4 .6 -1.4 .6 -.6 1.4 -.6 -1.4 -1.4 -.6 1.4 -.6 Z M47 17.7 l.6 1.4 1.4 .6 -1.4 .6 -.6 1.4 -.6 -1.4 -1.4 -.6 1.4 -.6 Z"/></g>
+      <g class="avatar-love-eyes" fill="#FFD6F1" stroke="#FB77CA" stroke-width=".45" opacity="0"><path d="M26.1 27.6 C21.1 24.3 23.200000000000003 21.4 26.1 23.5 C29 21.4 31.1 24.3 26.1 27.6 Z"/><path d="M42.1 27.6 C37.1 24.3 39.2 21.4 42.1 23.5 C45 21.4 47.1 24.3 42.1 27.6 Z"/></g>
+      <g class="avatar-excited-eyes" fill="#FFF4AD" stroke="#FFD158" stroke-width=".4" opacity="0"><path d="M26.1 21.9 l.95 2.2 2.3 .2 -1.75 1.5 .5 2.3 -2 -1.2 -2 1.2 .5 -2.3 -1.75 -1.5 2.3 -.2 Z"/><path d="M42.1 21.9 l.95 2.2 2.3 .2 -1.75 1.5 .5 2.3 -2 -1.2 -2 1.2 .5 -2.3 -1.75 -1.5 2.3 -.2 Z"/></g>
+      <path class="skin-mouth" d="M31.4,31 Q34.2,31.83 37,31" fill="none" stroke="#CFFFFF" stroke-opacity=".52" stroke-width=".7" stroke-linecap="round" stroke-linejoin="round"/>
+      <ellipse class="skin-blush" cx="20.8" cy="29.3" rx="2.5" ry="1" fill="#FF98BC" fill-opacity=".10"/><ellipse class="skin-blush" cx="47.1" cy="29.3" rx="2.5" ry="1" fill="#FF98BC" fill-opacity=".10"/>
+      <g class="skin-expression-extra" data-expr="thinking" opacity="0"><circle cx="48.6" cy="15.3" r="1.45" fill="none" stroke="#00F0FF" stroke-width=".7"/><circle cx="51.6" cy="12.1" r=".9" fill="none" stroke="#00F0FF" stroke-width=".7"/></g><g class="skin-expression-extra" data-expr="listening" opacity="0"><path d="M10 23 Q7.5 26 10 29 M55.5 23 Q58 26 55.5 29" fill="none" stroke="#00F0FF" stroke-width=".9" stroke-linecap="round"/></g><g class="skin-expression-extra" data-expr="speaking" opacity="0"><path d="M9.8 22 L7.8 20.8 M9.3 26 L6.8 26 M55.5 22 L57.5 20.8 M56 26 L58.5 26" fill="none" stroke="#00F0FF" stroke-width=".8" stroke-linecap="round"/></g><g class="skin-expression-extra" data-expr="surprised" opacity="0"><path d="M34.2 18.3 V20.3 M34.2 21.8 v.1" stroke="#00F0FF" stroke-width="1" stroke-linecap="round"/></g><g class="skin-expression-extra" data-expr="sleepy" opacity="0"><text x="50" y="13" font-size="5.5" font-family="sans-serif" font-weight="bold" fill="#00F0FF">z</text></g><g class="skin-expression-extra" data-expr="confused" opacity="0"><text x="48.7" y="18" font-size="6" font-family="sans-serif" font-weight="bold" fill="#00F0FF">?</text></g><g class="skin-expression-extra" data-expr="celebrating" opacity="0"><path d="M11 15 l1.1 -2.4 1.1 2.4 2.4 1 -2.4 1 -1.1 2.3 -1.1 -2.3 -2.4 -1 Z M51 13 l.8 -1.8 .8 1.8 1.8 .8 -1.8 .8 -.8 1.8 -.8 -1.8 -1.8 -.8 Z" fill="#FFE88D"/></g><g class="skin-expression-extra" data-expr="focused" opacity="0"><path d="M32 19 h4 M34 17 v4" fill="none" stroke="#00F0FF" stroke-width=".65" opacity=".8"/></g><g class="skin-expression-extra" data-expr="sad" opacity="0"><path d="M47.1 29 Q48.6 31 47.1 32 Q45.6 31 47.1 29 Z" fill="#86DBFF" opacity=".9"/></g>
+    </g>
+
+        </g></g></g>
+      </g></g></g></g>
     </svg></div>
+          <!-- STATIC_AVATAR_END -->
+          <img id="avatarArtImg" class="avatar-img" src="avatar-classic.svg?v=5" data-skin="classic" alt="" />
+          <img id="avatarHeadImg" class="avatar-img" src="avatar-classic-head.svg?v=1" alt="" />
         </div>
       </button>
       <div class="island-center" id="islandExpandArea">
@@ -1062,9 +1290,19 @@
           <div class="status-top-row">
             <div id="islandClock" class="island-clock">--:--</div>
             <div id="islandDate" class="island-date">--</div>
+            <div id="islandTrackName" class="island-track-name" hidden></div>
           </div>
-          <div id="lyricOrTitle" class="island-line" aria-live="polite"><span id="lyricOrTitleText">All systems online and standing by, sir.</span></div>
+          <div id="lyricOrTitle" class="island-line" aria-live="polite"><span id="lyricOrTitleText">Connecting to Jarvis…</span></div>
         </div>
+        <div class="island-extra" id="islandExtra" aria-label="Additional context">
+          <div class="island-extra-label" id="islandExtraLabel"></div>
+          <div class="island-extra-text" id="islandExtraText"></div>
+        </div>
+      </div>
+      <div class="island-tail" id="islandTail" aria-label="Jarvis activity">
+        <div class="island-tail-top"><span class="island-tail-dot" aria-hidden="true"></span><span class="island-tail-label" id="islandTailLabel">JARVIS</span><span class="island-tail-time" id="islandTailTime"></span></div>
+        <div class="island-tail-title" id="islandTailTitle">Connecting</div>
+        <div class="island-tail-progress" id="islandTailProgress" hidden aria-hidden="true"><span id="islandTailProgressFill"></span></div>
       </div>
     </div>
 
@@ -1074,6 +1312,7 @@
       <div class="deck-nav">
         <div class="deck-status-row">
           <span class="persona-tag" id="personaTag">JARVIS</span>
+          <span id="assistantState" role="status" aria-live="polite" aria-atomic="true">Connecting</span>
           <div id="statusToast" aria-live="polite">Voice and app controls are in the open HUD.</div>
           <div class="mic-eq" id="micEqBars" title="Live Microphone Input">
             <span id="eq0"></span><span id="eq1"></span><span id="eq2"></span><span id="eq3"></span><span id="eq4"></span>
@@ -1085,7 +1324,7 @@
           <button class="deck-tab" data-pane="telegram">Telegram</button>
           <button class="deck-tab" data-pane="focus">Focus &amp; Audio</button>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;">
+        <div class="deck-window-actions">
           <button class="pill-btn" id="stopVoiceBtn" title="Stop Jarvis speech immediately" style="height:27px;font-size:11px;">Quiet</button>
           <button class="pill-btn" id="openFullAppBtn" style="height:27px;font-size:11px;">Full Control Center</button>
         </div>
@@ -1165,8 +1404,9 @@
               <span class="chip" data-fill="status">Jarvis greeting &amp; status</span>
               <span class="chip" data-fill="quote">Daily quote</span>
               <span class="chip" data-fill="focus">Next focus reminder</span>
-              <span class="chip" data-fill="agenda">Today's agenda line</span>
+              <span class="chip" data-fill="agenda">Next saved reminder</span>
               <span class="chip" data-fill="clock">Clock, date &amp; system pulse</span>
+              <span class="chip" data-fill="custom">Your custom message</span>
               <span class="chip" data-fill="none">Minimal — nothing</span>
             </div>
             <div style="font-size:11px;color:var(--text-muted);">Your choice is saved in Settings → Skins &amp; HUD Studio.</div>
@@ -1277,12 +1517,9 @@
   const ipc = window.jarvisIpc || { invoke: async () => ({}), send: () => {}, on: () => () => {} };
 
   const THEME_PRESETS = {
-    stark_cyan: { accent: '#00F0FF', rgb: '0, 240, 255' },
-    arc_gold: { accent: '#FACC15', rgb: '250, 204, 21' },
-    crimson_mk: { accent: '#F43F5E', rgb: '244, 63, 94' },
-    emerald_matrix: { accent: '#10B981', rgb: '16, 185, 129' },
-    royal_nebula: { accent: '#A855F7', rgb: '168, 85, 247' },
-    minimal_frost: { accent: '#E2E8F0', rgb: '226, 232, 240' }
+    stark_cyan: '#00F0FF', arc_gold: '#FACC15', crimson_mk: '#F43F5E',
+    emerald_matrix: '#10B981', royal_nebula: '#A855F7', minimal_frost: '#E2E8F0',
+    ocean_deep: '#38BDF8', sunset_ember: '#FB923C', sakura_neon: '#F472B6'
   };
 
   const EXPRESSION_LIST = SHARED.EXPRESSIONS;
@@ -1293,6 +1530,7 @@
     borderWidth: 1.5, vinylSpeed: 6.5, pillRadius: 999, avatarSkin: 'classic',
     themePreset: 'stark_cyan', customAccentHex: '#00F0FF', dndMode: false,
     autoSpeakChat: false, micGain: 1.25, fontScale: 1, emptySongFill: 'status',
+    emptySongText: 'At your service.', islandHeaderContent: 'track', islandCenterContent: 'smart', islandRightContent: 'smart', islandShowProgress: true, marqueeSpeed: 13,
     reducedMotion: false, skinSchemaVersion: 2,
     islandLyricsEnabled: true, islandStableWidth: true, islandMaxWidth: 1190, islandMinWidth: 520,
     expandedWidth: 1080, avatarSize: 60, deckAvatarSize: 210, coverSize: 44,
@@ -1343,6 +1581,11 @@
   let micProcessor = null;
   let micReady = false;
   let pttRecording = false;
+  let pttFallbackListening = false;
+  let coreConnection = 'connecting';
+  let coreWakeCanHear = false;
+  let voiceAttentionUntil = 0;
+  let voiceAttentionTimer = null;
   let pttChunks = [];
   let vadSpeaking = false;
   let vadChunks = [];
@@ -1365,18 +1608,30 @@
   let stableIslandNarrowSince = 0;
   let lrcLines = [];
   let lastLyricsKey = '';
+  let lastLyricsRenderSig = '';
   let lastLyricsTrack = '';
   let lastLyricIdx = -1;
   let lastIslandLine = '';
+  let lyricPopTimer = null;
+  let marqueeResizeTimer = null;
+  let islandReminders = null;
+  let islandRemindersAt = 0;
+  let islandRemindersPending = false;
 
   // Continuous voice: Hands-Free and wake word share one cross-window lease.
   let voiceBootPending = false;
   let lastWakeSync = 0;
   let lastReplyShown = '';
   const voiceEngine = window.JarvisVoice ? new window.JarvisVoice.Engine({
-    onStatus: (msg, tone) => setStatusToast((tone === 'err' ? 'WARN ' : tone === 'warn' ? '• ' : '') + msg),
+    onStatus: (msg, tone) => {
+      setStatusToast((tone === 'err' ? 'WARN ' : tone === 'warn' ? '• ' : '') + msg);
+      if (tone === 'err') markVoiceAttention();
+      else if (tone === 'ok') clearVoiceAttention();
+      refreshAssistantState();
+    },
     onLevel: (rms) => updateMicEqualizer(rms),
     onResult: (d, source) => {
+      if (d && !d.error && (d.heard || d.reply)) clearVoiceAttention();
       if (d && d.reply) setStatusToast(d.reply);
       if (d && d.heard) loadMainSessionHistory();
       if (source) { const talk = document.getElementById('smartTalkBtn'); if (talk) talk.title = 'Talk to Jarvis — voice capture: ' + source; }
@@ -1401,6 +1656,63 @@
 
   const islandShell = document.getElementById('islandShell');
   const notifBanner = document.getElementById('notifBanner');
+
+  // A mode toggle alone is not proof that a microphone is open. Derive one
+  // state from the connection, real capture paths and the core's live mode.
+  function assistantActivity() {
+    if (coreConnection === 'connecting') return { state: 'connecting', label: 'Connecting to core' };
+    if (coreConnection === 'offline') return { state: 'offline', label: 'Core offline' };
+    if (voiceAttentionUntil > Date.now() || wsState.mode === 'error') return { state: 'error', label: 'Needs attention' };
+    if (wsState.mode === 'speaking') return { state: 'speaking', label: 'Speaking' };
+    if (wsState.mode === 'thinking') return { state: 'thinking', label: 'Thinking' };
+    if (pttRecording || pttFallbackListening) return { state: 'listening', label: 'Listening' };
+    const capture = voiceEngine && voiceEngine.status();
+    if (capture && capture.active && capture.captureConfirmed !== false && capture.path && capture.path !== 'off') {
+      return { state: 'listening', label: capture.mode === 'wake' ? 'Wake listening' : 'Listening' };
+    }
+    if (coreWakeCanHear && wsState.wakeEnabled) {
+      return { state: 'listening', label: wsState.conversationMode ? 'Listening' : 'Wake listening' };
+    }
+    // listen_once is a real host capture; conversation mode's "listening"
+    // state by itself only means the mode is enabled, not that a mic opened.
+    if (wsState.mode === 'listening' && !wsState.conversationMode) return { state: 'listening', label: 'Listening' };
+    if (wsState.conversationMode) return { state: 'idle', label: 'Hands-free enabled' };
+    return { state: 'idle', label: 'Standby' };
+  }
+  function refreshAssistantState() {
+    if (typeof document === 'undefined' || !document.getElementById) return;
+    const { state, label } = assistantActivity();
+    if (islandShell.dataset.assistantState !== state) islandShell.dataset.assistantState = state;
+    const indicator = document.getElementById('assistantState');
+    if (indicator && indicator.textContent !== label) indicator.textContent = label;
+    if (state !== 'listening') document.getElementById('micEqBars').classList.remove('on');
+    const orb = document.getElementById('avatarOrbBtn');
+    if (orb) {
+      const description = `Jarvis avatar. ${label}. Poke Jarvis.`;
+      if (orb.getAttribute('aria-label') !== description) orb.setAttribute('aria-label', description);
+      orb.title = `Jarvis: ${label} — poke to interact`;
+    }
+    renderAvatar(false);
+    renderIslandTail();
+    if (!spData.is_playing && (uiSettings.emptySongFill === 'status' || uiSettings.emptySongFill === 'clock')) setIslandLine(emptyFillText(), false);
+  }
+  function markVoiceAttention() {
+    voiceAttentionUntil = Date.now() + 6500;
+    clearTimeout(voiceAttentionTimer);
+    voiceAttentionTimer = setTimeout(() => {
+      voiceAttentionUntil = 0;
+      voiceAttentionTimer = null;
+      refreshAssistantState();
+    }, 6500);
+    refreshAssistantState();
+  }
+  function clearVoiceAttention() {
+    if (!voiceAttentionUntil) return;
+    clearTimeout(voiceAttentionTimer);
+    voiceAttentionTimer = null;
+    voiceAttentionUntil = 0;
+    refreshAssistantState();
+  }
 
   // ==================== MOUSE HIT-TEST PASS-THROUGH ====================
   let mouseOverInteractive = false;
@@ -1549,7 +1861,7 @@
 
   function updateMicEqualizer(rms) {
     const eq = document.getElementById('micEqBars');
-    const active = pttRecording || wsState.conversationMode;
+    const active = assistantActivity().state === 'listening';
     eq.classList.toggle('on', active);
     if (!active) return;
     const norm = Math.min(1, rms * 14);
@@ -1572,7 +1884,11 @@
         body: JSON.stringify({ pcm_b64: b64, force_execute: Boolean(forceExecute), wait: true })
       });
       const data = await resp.json();
-      if (data && data.heard && data.reply) {
+      if (data && (data.ok === false || data.engine === 'no_engine')) {
+        setStatusToast(data.engine === 'no_engine' ? 'No speech-to-text engine is available. Run Mic Check for setup steps.' : 'Voice transcription failed: ' + (data.error || 'unknown error'));
+        markVoiceAttention();
+      } else if (data && data.heard && data.reply) {
+        clearVoiceAttention();
         setStatusToast(data.reply);
         loadMainSessionHistory();
       } else if (data && data.heard && data.ignoredWake) {
@@ -1583,6 +1899,7 @@
       }
     } catch (err) {
       setStatusToast('Voice link retrying...');
+      markVoiceAttention();
     }
   }
 
@@ -1602,7 +1919,7 @@
       pttRecording = true;
       smartTalkBtn.classList.add('ptt-active');
       smartTalkLabel.textContent = 'Done';
-      islandShell.classList.add('listening-glow');
+      refreshAssistantState();
       setStatusToast('Listening... speak now, then click Done (or press F9).');
       return;
     }
@@ -1619,6 +1936,8 @@
         setStatusToast('Listening via browser speech engine...');
         webSpeechRec.onresult = async (e) => {
           const transcript = e.results[0][0].transcript;
+          pttFallbackListening = false;
+          refreshAssistantState();
           smartTalkBtn.classList.remove('ptt-active');
           smartTalkLabel.textContent = 'Speak';
           if (transcript) {
@@ -1631,15 +1950,25 @@
             loadMainSessionHistory();
           }
         };
-        webSpeechRec.onerror = () => {
+        webSpeechRec.onerror = (event) => {
+          pttFallbackListening = false;
+          if (event && event.error && event.error !== 'no-speech' && event.error !== 'aborted') {
+            setStatusToast('Browser speech error: ' + event.error);
+            markVoiceAttention();
+          }
+          refreshAssistantState();
           smartTalkBtn.classList.remove('ptt-active');
           smartTalkLabel.textContent = 'Speak';
         };
         webSpeechRec.onend = () => {
+          pttFallbackListening = false;
+          refreshAssistantState();
           smartTalkBtn.classList.remove('ptt-active');
           smartTalkLabel.textContent = 'Speak';
         };
         webSpeechRec.start();
+        pttFallbackListening = true;
+        refreshAssistantState();
         return;
       } catch {}
     }
@@ -1647,6 +1976,8 @@
     // Fallback 2: Server-side host microphone capture
     smartTalkBtn.classList.add('ptt-active');
     smartTalkLabel.textContent = '4.5s...';
+    pttFallbackListening = true;
+    refreshAssistantState();
     setStatusToast('Listening on host microphone (4.5s)...');
     try {
       const r = await fetch(API + '/api/voice/listen_once', {
@@ -1659,10 +1990,14 @@
         loadMainSessionHistory();
       } else {
         setStatusToast(r && r.error ? ('Mic note: ' + r.error) : 'No speech heard.');
+        if (r && r.error) markVoiceAttention();
       }
     } catch {
       setStatusToast('Could not reach Jarvis voice core.');
+      markVoiceAttention();
     } finally {
+      pttFallbackListening = false;
+      refreshAssistantState();
       smartTalkBtn.classList.remove('ptt-active');
       smartTalkLabel.textContent = 'Speak';
     }
@@ -1674,7 +2009,7 @@
     pttRecording = false;
     smartTalkBtn.classList.remove('ptt-active');
     smartTalkLabel.textContent = 'Speak';
-    islandShell.classList.remove('listening-glow');
+    refreshAssistantState();
     updateMicEqualizer(0);
     if (!pttChunks.length) return;
     const phrase = mergeFloat32(pttChunks);
@@ -1689,10 +2024,11 @@
   async function toggleHandsFreeMode() {
     const next = !Boolean(wsState.conversationMode);
     if (next) {
-      if (!voiceEngine) { setStatusToast('Voice engine is unavailable in this window.'); return; }
+      if (!voiceEngine) { setStatusToast('Voice engine is unavailable in this window.'); markVoiceAttention(); return; }
       const started = await voiceEngine.start('handsfree');
       if (!started.ok) {
         setStatusToast(started.detail || 'Could not open a microphone for Hands-Free.');
+        if (started.reason !== 'another_window') markVoiceAttention();
         await runVoiceFix();
         return;
       }
@@ -1716,12 +2052,13 @@
     } catch (e) {
       if (next && voiceEngine) voiceEngine.stop();
       setStatusToast('Could not reach the Jarvis voice core.');
+      markVoiceAttention();
     }
     syncVoiceMode(true);
   }
 
   async function toggleSmartTalk() {
-    noteActivity('listening', 1800);
+    noteActivity();
     if (pttRecording) { await finishPushToTalk(); return; }
     await toggleHandsFreeMode();
   }
@@ -1731,8 +2068,7 @@
     const lbl = document.getElementById('smartTalkLabel');
     btn.classList.toggle('talk-active', Boolean(wsState.conversationMode));
     lbl.textContent = wsState.conversationMode ? 'Live' : 'Talk';
-    islandShell.classList.toggle('listening-glow', Boolean(wsState.conversationMode || pttRecording));
-    renderAvatar(false);
+    refreshAssistantState();
   }
 
   async function syncVoiceMode(force) {
@@ -1741,32 +2077,38 @@
     if (!force && now - lastWakeSync < 4000) return;
     lastWakeSync = now;
     const st = voiceEngine.status();
-    if (wsState.conversationMode) {
+    if (!wsState.wakeEnabled && !wsState.conversationMode) {
+      coreWakeCanHear = false;
       if (st.mode === 'wake') voiceEngine.stop();
+      refreshAssistantState();
       return;
     }
-    if (!wsState.wakeEnabled) {
-      if (st.mode === 'wake') voiceEngine.stop();
+    if (wsState.conversationMode && st.mode === 'wake') voiceEngine.stop();
+    if (!wsState.conversationMode && st.mode === 'wake' && st.active) {
+      coreWakeCanHear = false;
+      refreshAssistantState();
       return;
     }
-    if (st.mode === 'wake') return;
     voiceBootPending = true;
     try {
       // Prefer the core listener when it can actually hear; otherwise use the
       // renderer fallback so wake word works even without faster-whisper.
       const w = await fetch(API + '/api/wake').then(x => x.json()).catch(() => null);
-      if (w && w.canHear) return;
+      coreWakeCanHear = Boolean(w && w.canHear);
+      refreshAssistantState();
+      if (coreWakeCanHear || wsState.conversationMode) return;
       const started = await voiceEngine.start('wake');
       if (!started.ok && started.reason !== 'another_window') {
         setStatusToast(started.detail || 'Wake-word microphone fallback could not start.');
       }
+      refreshAssistantState();
     } finally {
       voiceBootPending = false;
     }
   }
 
   async function runVoiceFix() {
-    if (!voiceEngine) { setStatusToast('Voice engine unavailable.'); return; }
+    if (!voiceEngine) { setStatusToast('Voice engine unavailable.'); markVoiceAttention(); return; }
     setStatusToast('Checking microphone, wake word and speech engines…');
     const permission = await voiceEngine.requestPermission();
     await fetch(API + '/api/options', {
@@ -1775,6 +2117,8 @@
     }).catch(() => {});
     const diag = await fetch(API + '/api/voice/diagnose').then(x => x.json()).catch(() => null);
     const started = await voiceEngine.start(wsState.conversationMode ? 'handsfree' : 'wake');
+    if (started.ok) clearVoiceAttention();
+    else if (started.reason !== 'another_window') markVoiceAttention();
     wsState.wakeEnabled = true;
     syncTalkButtons();
     syncVoiceMode(true);
@@ -1805,9 +2149,20 @@
     const now = Date.now();
     if (now < dizzyUntil) return 'dizzy';
     if (now < autoExpressionUntil && autoExpression) return autoExpression;
-    if (pttRecording || wsState.conversationMode || wsState.mode === 'listening') return 'listening';
-    if (wsState.mode === 'speaking') return 'speaking';
-    if (wsState.mode === 'thinking') return 'thinking';
+    // Preserve intentional pokes and dizzy reactions, then follow the same
+    // truthful activity used by the halo and accessible status label.
+    const activity = assistantActivity();
+    if (activity.state === 'speaking' || activity.state === 'thinking') return activity.state;
+    // Wake-word monitoring is a standby capture, not an active conversation;
+    // keep selected/music moods visible while its status badge stays truthful.
+    if (activity.state === 'listening' && activity.label !== 'Wake listening') return 'listening';
+    if (activity.state === 'error' || activity.state === 'offline') return 'confused';
+    // A timed expression chosen in the studio must remain visible even while
+    // music is playing (including a deliberate return to neutral).
+    const serverExpr = String(wsState.expression || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    const validServerExpr = EXPRESSION_LIST.some(e => e.id === serverExpr);
+    const expressionUntil = Number(wsState.expressionUntil || 0);
+    if (validServerExpr && expressionUntil > now) return serverExpr;
     const bpm = Number(spData.bpm || 0);
     if (spData.is_playing) {
       if (spData.liked) return 'love';
@@ -1817,8 +2172,13 @@
     }
     if (wsState.notificationsDnd) return 'cool';
     if (now - lastActivityAt > 90000) return 'sleepy';
-    const serverExpr = String(wsState.expression || '').replace(/[^a-zA-Z0-9_-]/g, '');
-    if (serverExpr && serverExpr !== 'neutral' && EXPRESSION_LIST.some(e => e.id === serverExpr)) return serverExpr;
+    if (validServerExpr && !expressionUntil && serverExpr !== 'neutral') return serverExpr;
+    // The last state can outlive a disconnected core; do not hold a timed
+    // expression forever if its expiry update is delayed or lost.
+    if (expressionUntil && expressionUntil <= now) {
+      const fallback = String(uiSettings.defaultExpression || 'neutral');
+      if (EXPRESSION_LIST.some(e => e.id === fallback)) return fallback;
+    }
     return 'neutral';
   }
 
@@ -1835,27 +2195,33 @@
   let expressionShiftTimer = 0;
 
   function faceMouthPath(curve, open) {
-    if (open > 0.25) return `M29,40.5 Q32,${(40.5 + 2 + open * 1.8).toFixed(2)} 35,40.5 Q32,${(40.5 - 2 - open * 1.8).toFixed(2)} 29,40.5 Z`;
-    return `M28,40 Q32,${(40 + curve).toFixed(2)} 36,40`;
+    if (SHARED && SHARED.faceMouthPath) return SHARED.faceMouthPath(curve, open);
+    if (open > 0.25) return `M32.5,31 Q34.2,${(31 + 0.7 + open * 0.85).toFixed(2)} 35.9,31 Q34.2,${(31 - 0.7 - open * 0.85).toFixed(2)} 32.5,31 Z`;
+    return `M31.4,31 Q34.2,${(31 + curve * 0.32).toFixed(2)} 37,31`;
   }
   function renderFaceState(node) {
     if (!node) return;
     node.style.setProperty('--left-eye', Number(faceState.leftEye).toFixed(3));
     node.style.setProperty('--right-eye', Number(faceState.rightEye).toFixed(3));
     node.style.setProperty('--pupil', Number(faceState.pupil).toFixed(3));
-    node.style.setProperty('--brow-y', Number(faceState.browY).toFixed(2) + 'px');
+    node.style.setProperty('--brow-y', (Number(faceState.browY) * 0.5).toFixed(2) + 'px');
     node.style.setProperty('--brow-left', Number(faceState.browLeft).toFixed(2) + 'deg');
     node.style.setProperty('--brow-right', Number(faceState.browRight).toFixed(2) + 'deg');
     node.style.setProperty('--lid', Number(faceState.lid).toFixed(3));
+    node.querySelectorAll('.avatar-lid').forEach(lid => lid.setAttribute('opacity', Number(faceState.lid).toFixed(3)));
     node.style.setProperty('--blush', Number(faceState.blush).toFixed(3));
     const mouth = node.querySelector('.skin-mouth');
     if (mouth) mouth.setAttribute('d', faceMouthPath(faceState.mouthCurve, faceState.mouthOpen));
+  }
+  function prefersReducedAvatarMotion() {
+    return Boolean(uiSettings.reducedMotion ||
+      (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches));
   }
   function animateFaceTo(node, expr) {
     const params = SHARED && SHARED.faceParams ? SHARED.faceParams(expr) : DEFAULT_FACE;
     const target = { ...DEFAULT_FACE, ...params };
     if (faceFrame) { cancelAnimationFrame(faceFrame); faceFrame = 0; }
-    if (uiSettings.reducedMotion || typeof window === 'undefined') {
+    if (prefersReducedAvatarMotion()) {
       faceState = { ...target };
       renderFaceState(node);
       return;
@@ -1865,6 +2231,10 @@
     const raf = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : (cb) => setTimeout(() => cb(Date.now()), 16);
     const step = (now) => {
       if (typeof document === 'undefined' || !document.getElementById) return;
+      // Honor an OS or in-app preference even if it changes mid-transition.
+      if (prefersReducedAvatarMotion()) {
+        faceState = { ...target }; renderFaceState(node); faceFrame = 0; return;
+      }
       const stamp = Number(now) || ((window.performance && window.performance.now) ? window.performance.now() : Date.now());
       const t = Math.max(0, Math.min(1, (stamp - t0) / 420));
       const eased = 1 - Math.pow(1 - t, 3);
@@ -1881,6 +2251,7 @@
     const previous = node.getAttribute('data-expression');
     node.setAttribute('data-expression', expr);
     if (!animate || previous === expr) {
+      if (faceFrame) { cancelAnimationFrame(faceFrame); faceFrame = 0; }
       const params = SHARED && SHARED.faceParams ? SHARED.faceParams(expr) : DEFAULT_FACE;
       faceState = { ...DEFAULT_FACE, ...params };
       renderFaceState(node);
@@ -1903,6 +2274,7 @@
     if (!reuse) {
       live.innerHTML = svg;
       node = live.querySelector('svg');
+      if (!node) live.textContent = '';
       if (node) {
         node.dataset.avatarBase = baseSig;
         node.setAttribute('data-skin', skin);
@@ -1916,22 +2288,26 @@
       }
     }
     setActiveAvatarExpression(node, expr, reuse);
-    if (host) host.classList.add('avatar-ready');
+    if (host) host.classList.toggle('avatar-ready', Boolean(node));
     applyEyeOffset();
   }
   function renderAvatar(force) {
     if (!avatarArt || !SHARED) return;
     const skin = SHARED && SHARED.SKIN_BY_ID[uiSettings.avatarSkin] ? uiSettings.avatarSkin : 'classic';
     const expr = getActiveExpression();
-    const sig = `${skin}|${expr}|${uiSettings.customAccentHex || ''}|${Boolean(uiSettings.reducedMotion)}`;
+    const accent = document.documentElement.style.getPropertyValue('--accent').trim() || THEME_PRESETS.stark_cyan;
+    const sig = `${skin}|${expr}|${accent}|${Boolean(uiSettings.reducedMotion)}`;
     if (!force && sig === lastAvatarSig) return;
     lastAvatarSig = sig;
     const color = SHARED.skinColor(skin);
-    const baseSig = `${skin}|${color}|${uiSettings.customAccentHex || ''}|island`;
+    const baseSig = `${skin}|${color}|island`;
     const svg = SHARED.avatarSvg(skin, color, 128, { expr, uid: 'island' });
     paintAvatarLive(avatarArt, avatarLive, skin, expr, svg, baseSig);
+    const liveSvg = avatarLive && avatarLive.querySelector('.skin-svg-bot');
+    if (liveSvg) liveSvg.style.setProperty('--skin-glow', accent);
   }
   renderAvatar(true);
+  refreshAssistantState();
   setInterval(() => renderAvatar(false), 500);
 
   // ==================== MOUSE-FOLLOWING EYES ====================
@@ -1960,12 +2336,15 @@
   }
   function queueAvatarGaze(ev) {
     lastActivityAt = Date.now();
-    if (!uiSettings.eyeTracking || uiSettings.reducedMotion) return;
+    if (!uiSettings.eyeTracking || prefersReducedAvatarMotion()) return;
     pendingGaze = { x: Number(ev.clientX) || 0, y: Number(ev.clientY) || 0 };
     if (gazeFrame) return;
     gazeFrame = requestAnimationFrame(() => {
       gazeFrame = 0;
-      if (!pendingGaze) return;
+      if (!pendingGaze || !uiSettings.eyeTracking || prefersReducedAvatarMotion()) {
+        pendingGaze = null;
+        return;
+      }
       const rect = avatarArt.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
@@ -2003,6 +2382,7 @@
     isExpanded = Boolean(flag);
     islandShell.classList.toggle('expanded', isExpanded);
     if (!isExpanded) scheduleIslandFit();
+    scheduleMarqueeResize();
     document.getElementById('drawerToggleBtn').textContent = isExpanded ? '▴' : '▾';
     if (pane) switchDeckPane(pane);
     if (isExpanded && activePane === 'comms') {
@@ -2480,8 +2860,8 @@
       setStatusToast('Could not relink Spotify — check the daemon log.');
     }
   };
-  window.addEventListener('resize', scheduleIslandFit, { passive: true });
-  if (window.visualViewport) window.visualViewport.addEventListener('resize', scheduleIslandFit, { passive: true });
+  window.addEventListener('resize', () => { scheduleIslandFit(); scheduleMarqueeResize(); }, { passive: true });
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', () => { scheduleIslandFit(); scheduleMarqueeResize(); }, { passive: true });
   if (window.ResizeObserver) {
     const islandObserver = new ResizeObserver(scheduleIslandFit);
     islandObserver.observe(document.getElementById('islandBar'));
@@ -2499,6 +2879,7 @@
       uiSettings.emptySongFill = fill;
       ipc.invoke('save-ui-settings', { emptySongFill: fill }).catch(() => {});
       syncEmptyFillChips();
+      if (fill === 'agenda') refreshIslandReminders(true);
       updateSpotifyUi(spData);
       setStatusToast('Empty island fill set to: ' + fill);
     };
@@ -2513,6 +2894,9 @@
     try {
       const url = `https://lrclib.net/api/get?track_name=${encodeURIComponent(title)}&artist_name=${encodeURIComponent(artist)}`;
       const res = await fetch(url).then(x => x.json());
+      // A slow response for the previous song must not become the current
+      // track's lyrics (or its suggested next line).
+      if (lastLyricsTrack !== key || spData.hasLyrics) return;
       const synced = res && res.syncedLyrics ? res.syncedLyrics : '';
       if (synced) {
         lrcLines = synced.split('\n').map(line => {
@@ -2523,10 +2907,27 @@
     } catch {}
   }
 
+  async function refreshIslandReminders(force = false) {
+    if (islandRemindersPending || (!force && Date.now() - islandRemindersAt < 30000)) return;
+    islandRemindersPending = true;
+    islandRemindersAt = Date.now();
+    try {
+      const response = await fetch(API + '/api/reminders');
+      const data = await response.json();
+      islandReminders = response.ok && data.ok && Array.isArray(data.reminders) ? data.reminders : null;
+    } catch (_) { islandReminders = null; }
+    islandRemindersPending = false;
+    if (typeof document !== 'undefined' && document.getElementById && !spData.is_playing && uiSettings.emptySongFill === 'agenda') {
+      setIslandLine(emptyFillText(), false);
+    }
+  }
   function emptyFillText() {
     const fill = SHARED.EMPTY_FILLS.some(f => f.id === uiSettings.emptySongFill) ? uiSettings.emptySongFill : 'status';
-    const reply = wsState.reply || 'All systems online and standing by, sir.';
+    const reply = coreConnection === 'offline' ? 'Jarvis core is offline — reconnecting.'
+      : coreConnection !== 'online' ? 'Connecting to Jarvis…'
+      : (wsState.reply || 'At your service.');
     if (fill === 'status') return reply;
+    if (fill === 'custom') return String(uiSettings.emptySongText || '').slice(0, 160);
     if (fill === 'none') return '';
     const quotes = [
       "The only way to do great work is to love what you do.",
@@ -2535,7 +2936,7 @@
       "The future is created by what you do today, not tomorrow.",
       "Calm waters never made a skilled sailor.",
       "Efficiency is intelligent laziness.",
-      "Speak, sir — I am listening.",
+      "Small steps make remarkable journeys.",
       "A smooth sea never made a skilled mariner."
     ];
     if (fill === 'quote') return quotes[Math.floor(Date.now() / 86400000) % quotes.length];
@@ -2547,12 +2948,18 @@
       }
       return 'No focus session running — say “start focus for 25 minutes”.';
     }
-    if (fill === 'agenda') return 'No agenda items for today, sir. Everything is clear.';
+    if (fill === 'agenda') {
+      if (!Array.isArray(islandReminders)) return 'Reminders unavailable — open Notes & Reminders to check.';
+      const next = islandReminders.filter(r => r && !r.done && r.text).sort((a, b) => Number(a.dueAt || 0) - Number(b.dueAt || 0))[0];
+      if (!next) return 'No pending reminders.';
+      const when = Number(next.dueAt) ? new Date(Number(next.dueAt)).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'No time set';
+      return `Next reminder: ${next.text} · ${when}`;
+    }
     if (fill === 'clock') {
       const now = new Date();
-      const time = now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+      const time = now.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: !uiSettings.clock24Hour });
       const date = now.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-      return `${time} · ${date} · ${String(wsState.mode || 'idle').toUpperCase()} · core ${wsState.wakeEnabled ? 'listening' : 'standby'}`;
+      return `${time} · ${date} · ${assistantActivity().label}`;
     }
     return reply;
   }
@@ -2562,13 +2969,17 @@
     const inner = document.getElementById('lyricOrTitleText');
     if (!lineEl || !inner) return;
     const clean = String(text || '').replace(/\s+/g, ' ').trim();
-    const changed = clean !== lastIslandLine;
+    if (clean === lastIslandLine && inner.textContent === clean) return; // Playback ticks must not restart the marquee.
     lastIslandLine = clean;
     inner.textContent = clean;
     lineEl.classList.remove('marquee', 'lyric-pop');
+    clearTimeout(lyricPopTimer);
     // Force a reflow so consecutive lyric lines replay the entrance animation.
     void lineEl.offsetWidth;
-    if (animate && changed && clean) lineEl.classList.add('lyric-pop');
+    if (animate && clean) {
+      lineEl.classList.add('lyric-pop');
+      lyricPopTimer = setTimeout(() => lineEl.classList.remove('lyric-pop'), 430);
+    }
     if (measureMarquee(lineEl)) lineEl.classList.add('marquee');
     scheduleIslandFit();
   }
@@ -2577,7 +2988,19 @@
     if (!el) return false;
     const inner = el.firstElementChild;
     const avail = el.clientWidth || 300;
-    return Boolean(inner && inner.scrollWidth > avail + 8);
+    const distance = inner ? Math.max(0, inner.scrollWidth - avail) : 0;
+    el.style.setProperty('--marquee-distance', distance + 'px');
+    return distance > 8;
+  }
+  function scheduleMarqueeResize() {
+    clearTimeout(marqueeResizeTimer);
+    marqueeResizeTimer = setTimeout(() => {
+      if (typeof document === 'undefined' || !document.getElementById) return;
+      const line = document.getElementById('lyricOrTitle');
+      if (!line) return;
+      line.classList.remove('marquee');
+      if (measureMarquee(line)) line.classList.add('marquee');
+    }, 450);
   }
 
   const SP_REASONS = {
@@ -2612,6 +3035,81 @@
     const dur = Math.max(0, Number(spData.duration || 0));
     return dur > 0 ? Math.min(dur, pos) : pos;
   }
+  function islandHasTrack() {
+    return Boolean(spData.title && (spData.active || spData.is_playing) && spData.state !== 'offline');
+  }
+  function islandShowsTrackHeader() {
+    return islandHasTrack() && uiSettings.islandHeaderContent !== 'clock';
+  }
+  function islandShowsTrackTail() {
+    const mode = uiSettings.islandRightContent || 'smart';
+    const max = Math.min(numSetting('islandMaxWidth', 560, 1400, 1190), Math.max(280, window.innerWidth - 32));
+    return islandHasTrack() && (mode === 'smart' || mode === 'track') && max >= 700 && window.innerWidth >= 700;
+  }
+  function renderIslandHeader() {
+    const name = document.getElementById('islandTrackName');
+    if (!name) return;
+    const show = islandShowsTrackHeader();
+    islandShell.classList.toggle('track-header', show);
+    name.hidden = !show;
+    const text = show ? spData.title : '';
+    if (name.textContent !== text) name.textContent = text;
+    name.title = text;
+  }
+  function renderIslandExtra() {
+    const extra = document.getElementById('islandExtra');
+    if (!extra) return;
+    const mode = ['smart', 'next', 'artist', 'activity', 'off'].includes(uiSettings.islandCenterContent) ? uiSettings.islandCenterContent : 'smart';
+    const hasTrack = islandHasTrack();
+    const lyrics = activeLyrics();
+    const idx = activeLyricIndex(playbackPosition(), lyrics);
+    const next = spData.is_playing && uiSettings.islandLyricsEnabled !== false && idx >= 0 && lyrics[idx + 1] ? String(lyrics[idx + 1].text || '') : '';
+    let label, text;
+    if (mode === 'activity') { label = 'JARVIS'; text = assistantActivity().label; }
+    else if (mode === 'next') { label = 'UP NEXT'; text = next || 'No next lyric available'; }
+    else if (mode === 'artist' || (mode === 'smart' && hasTrack && !next)) { label = 'ARTIST'; text = hasTrack ? (spData.artist || 'Unknown artist') : 'Nothing playing'; }
+    else if (mode === 'smart' && next) { label = 'UP NEXT'; text = next; }
+    else {
+      const focus = wsState.focus || {};
+      label = 'FOCUS'; text = focus.active ? (focus.goal || 'Focus session active') : 'No focus session';
+    }
+    const labelEl = document.getElementById('islandExtraLabel');
+    const textEl = document.getElementById('islandExtraText');
+    if (labelEl.textContent !== label) labelEl.textContent = label;
+    if (textEl.textContent !== text) textEl.textContent = text;
+    extra.setAttribute('aria-label', `${label}: ${text}`);
+  }
+  function renderIslandTail() {
+    if (typeof document === 'undefined' || !document.getElementById) return;
+    const tail = document.getElementById('islandTail');
+    if (!tail) return;
+    const mode = ['smart', 'activity', 'track', 'off'].includes(uiSettings.islandRightContent) ? uiSettings.islandRightContent : 'smart';
+    const hasTrack = islandHasTrack();
+    const showTrack = mode === 'track' || (mode === 'smart' && hasTrack);
+    const label = showTrack ? (hasTrack ? (spData.is_playing ? 'NOW PLAYING' : 'PAUSED') : 'MUSIC') : 'JARVIS';
+    const duration = Math.max(0, Number(spData.duration || 0));
+    const position = hasTrack ? playbackPosition() : 0;
+    // The song title has moved into the former clock/date row by default. Do
+    // not repeat it here; use the space for actual playback information.
+    const title = showTrack
+      ? (hasTrack ? (islandShowsTrackHeader()
+        ? (spData.is_playing ? (duration ? `${formatTime(Math.max(0, duration - position))} remaining` : 'Playback active') : 'Playback paused')
+        : `${spData.title}${spData.artist ? ' · ' + spData.artist : ''}`)
+        : (spData.state === 'offline' ? 'Spotify offline' : 'Nothing playing'))
+      : assistantActivity().label;
+    const time = showTrack && hasTrack && duration ? `${formatTime(position)} / ${formatTime(duration)}` : '';
+    const showProgress = Boolean(showTrack && hasTrack && duration && uiSettings.islandShowProgress !== false);
+    const labelEl = document.getElementById('islandTailLabel');
+    const titleEl = document.getElementById('islandTailTitle');
+    const timeEl = document.getElementById('islandTailTime');
+    if (labelEl.textContent !== label) labelEl.textContent = label;
+    if (titleEl.textContent !== title) titleEl.textContent = title;
+    if (timeEl.textContent !== time) timeEl.textContent = time;
+    const progress = document.getElementById('islandTailProgress');
+    progress.hidden = !showProgress;
+    if (showProgress) document.getElementById('islandTailProgressFill').style.width = Math.max(0, Math.min(100, position / duration * 100)).toFixed(1) + '%';
+    tail.setAttribute('aria-label', `${label}: ${title}${time ? ', ' + time : ''}`);
+  }
   function activeLyrics() {
     return spData.hasLyrics ? (spData.lyrics || []) : lrcLines;
   }
@@ -2638,8 +3136,8 @@
     const state = document.getElementById('deckLyricsState');
     if (!lines) return;
     const sig = lyrics.map(l => String(l.text || '')).join('\u0001') + '|' + activeIdx;
-    if (sig !== lastLyricsKey) {
-      lastLyricsKey = sig;
+    if (sig !== lastLyricsRenderSig) {
+      lastLyricsRenderSig = sig;
       lines.innerHTML = lyrics.length
         ? lyrics.map((l, i) => `<div class="lyric-line ${i === activeIdx ? 'active' : ''}" data-idx="${i}">${escapeHtml(l.text || '')}</div>`).join('')
         : `<div class="lyric-line" style="color:var(--text-muted);">No synced lyrics for this track — song name shown instead.</div>`;
@@ -2685,6 +3183,9 @@
     });
   }
   function tickPlaybackProgress() {
+    renderIslandHeader();
+    renderIslandTail();
+    renderIslandExtra();
     if (!spData.title) return;
     const pos = playbackPosition();
     const dur = Math.max(0, Number(spData.duration || 0));
@@ -2703,10 +3204,13 @@
     const showIslandLyrics = Boolean(spData.is_playing && hasLyrics && uiSettings.islandLyricsEnabled !== false);
     islandShell.classList.toggle('lyrics-active', showIslandLyrics);
     if (spData.is_playing) {
-      let line = `${spData.title}${spData.artist ? ' — ' + spData.artist : ''}`;
+      const trackShownElsewhere = islandShowsTrackHeader() || islandShowsTrackTail();
+      let line = trackShownElsewhere
+        ? (uiSettings.islandLyricsEnabled === false ? 'Lyrics hidden' : 'No synced lyrics available')
+        : `${spData.title}${spData.artist ? ' — ' + spData.artist : ''}`;
       if (showIslandLyrics) line = `♪ ${spData.current_lyric || (activeIdx >= 0 ? lyrics[activeIdx].text : lyrics[0].text)}`;
       setIslandLine(line, showIslandLyrics);
-    }
+    } else setIslandLine(emptyFillText(), false);
     if (activePane === 'music' && spData.is_playing) renderDeckLyrics(lyrics, activeIdx);
     updateRhythm(pos);
   }
@@ -2741,6 +3245,8 @@
     else if (trackKey !== prevKey && spData.title) setAutoExpression('excited', 2200);
     const playing = Boolean(spData.is_playing && spData.title);
     const hasTrack = Boolean(spData.title);
+    renderIslandHeader();
+    renderIslandTail();
     const vinyl = document.getElementById('miniVinyl');
     const flows = document.getElementById('islandFlows');
     const deckArt = document.getElementById('deckArt');
@@ -2769,9 +3275,11 @@
     if (trackKey !== lastLyricsTrack) {
       lastLyricsTrack = trackKey;
       lastLyricsKey = '';
+      lastLyricsRenderSig = '';
       lastLyricIdx = -1;
       lrcLines = [];
     }
+    renderIslandExtra();
     // Prefer daemon lyrics (already timed and cover-matched). LRCLib is only a fallback.
     if (playing && !spData.hasLyrics) fetchSyncedLyrics(spData.title, spData.artist);
     if (playing) {
@@ -2807,6 +3315,7 @@
       da.textContent = dateText;
       da.style.display = dateText ? '' : 'none';
     }
+    if (!spData.is_playing && uiSettings.emptySongFill === 'clock') setIslandLine(emptyFillText(), false);
   }
   tickClock();
   setInterval(tickClock, 1000);
@@ -2906,6 +3415,14 @@
       needed = Math.ceil(islandFixedWidth() * (compact ? 0.72 : 1) + textW * (compact ? 0.78 : 1) + (compact ? 24 : lyricReserve));
     }
     let width = Math.ceil(Math.max(min, Math.min(max, Math.min(needed, max))));
+    const wantsTail = uiSettings.islandRightContent !== 'off' && max >= 700 && window.innerWidth >= 700;
+    // Give the contextual readout its own space rather than squeezing the lyric.
+    // On small displays the lyric wins and the readout is hidden automatically.
+    if (wantsTail) width = Math.min(max, Math.max(700, width + 190));
+    // A wide island has room for an actual next lyric, artist, or activity
+    // readout. On smaller displays the current line takes priority.
+    const wantsExtra = uiSettings.islandCenterContent !== 'off' && max >= 950 && window.innerWidth >= 950;
+    if (wantsExtra) width = Math.min(max, Math.max(950, width + 200));
     const now = Date.now();
     if (uiSettings.islandStableWidth !== false) {
       if (!stableIslandWidth || width > stableIslandWidth) {
@@ -2924,11 +3441,14 @@
       stableIslandWidth = 0;
       stableIslandNarrowSince = 0;
     }
-    islandShell.dataset.fitDebug = JSON.stringify({ textW: Math.round(textW), max, needed: Math.round(needed), hidden, compact, stable: Math.round(width), highWater: Math.round(stableIslandWidth) });
-    const sig = `${width}|${max}|${text}|${hidden.join(',')}|${compact}|${stableIslandWidth}`;
+    islandShell.classList.toggle('has-tail', wantsTail && width >= 700);
+    islandShell.classList.toggle('has-extra', wantsExtra && width >= 950);
+    islandShell.dataset.fitDebug = JSON.stringify({ textW: Math.round(textW), max, needed: Math.round(needed), hidden, compact, tail: wantsTail, extra: wantsExtra, stable: Math.round(width), highWater: Math.round(stableIslandWidth) });
+    const sig = `${width}|${max}|${text}|${hidden.join(',')}|${compact}|${stableIslandWidth}|${wantsTail}|${wantsExtra}`;
     if (sig !== lastIslandFitSig) {
       lastIslandFitSig = sig;
       islandShell.style.setProperty('--island-fit-w', width + 'px');
+      scheduleMarqueeResize();
     }
   }
   function scheduleIslandFit() {
@@ -2947,16 +3467,15 @@
     lastIslandFitSig = '';
     const r = document.documentElement;
     const preset = THEME_PRESETS[uiSettings.themePreset] || THEME_PRESETS.stark_cyan;
-    const hex = uiSettings.customAccentHex || preset.accent;
-    const clean = hex.replace('#', '');
-    const rgb = `${parseInt(clean.slice(0, 2), 16) || 0}, ${parseInt(clean.slice(2, 4), 16) || 240}, ${parseInt(clean.slice(4, 6), 16) || 255}`;
+    const hex = SHARED.normalizeHex(uiSettings.customAccentHex, preset);
     r.style.setProperty('--accent', hex);
-    r.style.setProperty('--accent-rgb', rgb);
+    r.style.setProperty('--accent-rgb', SHARED.hexToRgb(hex).join(', '));
     r.style.setProperty('--pill-h', numSetting('pillHeight', 44, 90, 76) + 'px');
     r.style.setProperty('--pill-r', numSetting('pillRadius', 8, 999, 999) + 'px');
     r.style.setProperty('--border-w', numSetting('borderWidth', 1, 3.5, 1.5) + 'px');
     r.style.setProperty('--glow-alpha', String(numSetting('glowIntensity', 0.08, 0.9, 0.38)));
     r.style.setProperty('--lyric-size', numSetting('lyricFontSize', 11, 18, 15) + 'px');
+    r.style.setProperty('--marquee-speed', numSetting('marqueeSpeed', 5, 30, 13) + 's');
     r.style.setProperty('--vinyl-speed', numSetting('vinylSpeed', 2, 14, 6.5) + 's');
     r.style.setProperty('--font-scale', String(numSetting('fontScale', 0.85, 1.25, 1)));
     r.style.setProperty('--hud-opacity', String(numSetting('hudOpacity', 0.65, 1, 0.95)));
@@ -2988,21 +3507,34 @@
     });
     document.body.classList.toggle('high-contrast', Boolean(uiSettings.highContrast));
     document.body.classList.toggle('reduce-motion', Boolean(uiSettings.reducedMotion));
+    const root = document.getElementById('hudRoot');
+    for (const position of ['top-left', 'top-right', 'bottom-center']) {
+      root.classList.toggle('position-' + position, uiSettings.hudPosition === position);
+    }
     syncEmptyFillChips();
     syncDndButton();
     syncLyricsToggle();
     tickClock();
     renderAvatar(true);
     scheduleIslandFit();
-    if (!spData.is_playing) setIslandLine(emptyFillText(), false);
+    scheduleMarqueeResize();
+    renderIslandHeader();
+    renderIslandTail();
+    renderIslandExtra();
+    if (uiSettings.emptySongFill === 'agenda') refreshIslandReminders();
+    if (spData.is_playing) tickPlaybackProgress();
+    else setIslandLine(emptyFillText(), false);
   }
 
+  setInterval(() => {
+    if (!spData.is_playing && uiSettings.emptySongFill === 'agenda') refreshIslandReminders();
+  }, 30000);
   ipc.invoke('get-ui-settings').then(applyUiSettings).catch(() => {});
   ipc.invoke('get-spotify-status').then(updateSpotifyUi).catch(() => {});
   ipc.on('ui-settings-update', (_e, s) => applyUiSettings(s));
   ipc.on('spotify-tick', (_e, sp) => updateSpotifyUi(sp));
   ipc.on('fast-tick', (_e, d) => {
-    if (!d) return;
+    if (!d || !uiSettings.eyeTracking || prefersReducedAvatarMotion()) return;
     lookTarget.x = Number(d.lookX || 0);
     lookTarget.y = Number(d.lookY || 0);
   });
@@ -3016,19 +3548,39 @@
     try {
       ws = new WebSocket('ws://127.0.0.1:17780/ws');
     } catch {
+      coreConnection = 'offline';
+      coreWakeCanHear = false;
+      refreshAssistantState();
       setTimeout(connectWebSocket, 1800);
       return;
     }
 
+    ws.onopen = () => {
+      coreConnection = 'connecting'; // Wait for an actual state, not a stale pre-disconnect mode.
+      wsState.mode = 'idle';
+      wsState.conversationMode = false;
+      syncTalkButtons();
+    };
     ws.onmessage = (ev) => {
       try {
         const d = JSON.parse(ev.data);
+        if (!d || typeof d !== 'object') return;
+        coreConnection = 'online';
+        const previousDnd = wsState.notificationsDnd;
+        const previousMode = wsState.mode;
+        // A newly selected timed mood should not wait behind an older music or
+        // notification reaction. New pokes/reactions can still interrupt it.
+        if (Number(d.expressionUntil) > Date.now() &&
+            (d.expressionUntil !== wsState.expressionUntil || d.expression !== wsState.expression)) {
+          autoExpressionUntil = 0;
+        }
         wsState = { ...wsState, ...d };
         if (d.telegramThreads) wsState.telegramThreads = d.telegramThreads;
 
-        islandShell.classList.toggle('speaking-glow', wsState.mode === 'speaking');
-        if (d.notificationsDnd === true && wsState.mode !== 'speaking') setAutoExpression('cool', 1800);
-        if (d.mode === 'error') setAutoExpression('angry', 2200);
+        // The core sends state roughly eight times a second. React only to
+        // changes, rather than restarting the gesture on every heartbeat.
+        if (d.notificationsDnd === true && !previousDnd && wsState.mode !== 'speaking') setAutoExpression('cool', 1800);
+        if (d.mode === 'error' && previousMode !== 'error') setAutoExpression('angry', 2200);
         if (d.telegramThreads && d.telegramThreads.length !== (wsState.telegramThreads || []).length) setAutoExpression('surprised', 1800);
         syncTalkButtons();
         syncDndButton();
@@ -3097,7 +3649,15 @@
       } catch {}
     };
 
+    ws.onerror = () => {
+      coreConnection = 'offline';
+      coreWakeCanHear = false;
+      refreshAssistantState();
+    };
     ws.onclose = () => {
+      coreConnection = 'offline';
+      coreWakeCanHear = false;
+      refreshAssistantState();
       setTimeout(connectWebSocket, 1600);
     };
   }

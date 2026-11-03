@@ -17,13 +17,15 @@ def test_jarvis_home_moves_paths(tmp_path, monkeypatch):
     # Default should not contain tmp_path
     assert str(tmp_path) not in paths.get_storage_dir()
 
-def test_default_path_unchanged():
+def test_default_path_unchanged(monkeypatch):
     from core import paths
-    import os
-    # Ensure env not set
-    if "JARVIS_HOME" in os.environ:
-        del os.environ["JARVIS_HOME"]
+    # Restore the caller's environment afterwards; other tests may be running
+    # against an isolated JARVIS_HOME and server paths are fixed at import.
+    with monkeypatch.context() as env:
+        env.delenv("JARVIS_HOME", raising=False)
+        env.delenv("JARVIS_PORTABLE_HOME", raising=False)
+        paths.refresh()
+        sd = paths.get_storage_dir()
+        assert "storage" in sd
+        assert paths.BASE_DIR.endswith("Jarvis") or "Jarvis" in paths.BASE_DIR or paths.BASE_DIR.endswith("core") is False
     paths.refresh()
-    sd = paths.get_storage_dir()
-    assert "storage" in sd
-    assert paths.BASE_DIR.endswith("Jarvis") or "Jarvis" in paths.BASE_DIR or paths.BASE_DIR.endswith("core") is False

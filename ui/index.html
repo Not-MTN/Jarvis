@@ -4,6 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>J.A.R.V.I.S. // Master Control Center</title>
+<link rel="stylesheet" href="../hud_app/avatar-motion.css" />
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <style>
   :root {
@@ -142,6 +143,13 @@
     font-size: 13px;
     margin-top: 4px;
   }
+
+  .skin-card-3d { cursor: pointer; text-align: center; }
+  .skin-card-3d:focus-visible, .skin-card-3d[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .legacy-skin-preview { height: 102px; display: flex; align-items: center; justify-content: center; }
+  .legacy-skin-preview svg { width: 96px; height: 96px; transition: transform .25s ease; }
+  .skin-card-3d:hover .legacy-skin-preview svg { transform: translateY(-4px) rotate(-3deg); }
+  @media (prefers-reduced-motion: reduce) { .legacy-skin-preview svg { transition: none; } .skin-card-3d:hover .legacy-skin-preview svg { transform: none; } }
 
   /* Cards & Grid */
   .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
@@ -392,7 +400,7 @@
   <button class="nav-btn active" onclick="switchTab('bots', this)">🤖 Bots & Live Teams</button>
   <button class="nav-btn" onclick="switchTab('workflow', this)">⚡ Hybrid Mind & Schema</button>
   <button class="nav-btn" onclick="switchTab('memory', this)">🌐 3D Memory Graph</button>
-  <button class="nav-btn" onclick="switchTab('skins', this)">🎭 Skins & UI Lab (18)</button>
+  <button class="nav-btn" onclick="switchTab('skins', this)">🎭 Skins & UI Lab (24)</button>
   <button class="nav-btn" onclick="switchTab('connections', this)">🔗 Connections & APIs</button>
   <button class="nav-btn" onclick="switchTab('piclab', this)">🎨 Holo Picture Lab</button>
   <button class="nav-btn" onclick="switchTab('voice', this)">🎙️ Voice & Biometrics</button>
@@ -583,11 +591,11 @@
     </div>
   </section>
 
-  <!-- TAB 4: 18 RECOGNIZABLE INTERACTIVE SKINS & UI LAB -->
+  <!-- TAB 4: SHARED 24-SKIN ROBOT GALLERY & UI LAB -->
   <section id="tab-skins" class="tab-pane">
     <div class="page-header">
       <div>
-        <h1 class="page-title">Skins & UI Customization Lab (18 Live Previews)</h1>
+        <h1 class="page-title">Skins & UI Customization Lab (24 Live Previews)</h1>
         <p class="page-sub">Hover over any skin card to see its live signature animation. Click to equip immediately on the Dynamic Island.</p>
       </div>
     </div>
@@ -656,6 +664,7 @@
 
 </main>
 
+<script src="../hud_app/jarvis-shared.js"></script>
 <script>
 /* =========================================================================
    TAB NAVIGATION
@@ -831,60 +840,50 @@ function reset3DCamera() {
 }
 
 /* =========================================================================
-   18 LIVE INTERACTIVE SKIN CARDS (HOVER TO ANIMATE)
+   SHARED ROBOT SKIN GALLERY
+   The legacy dashboard and island use the same model and stable skin IDs.
    ========================================================================= */
-const SKIN_CATALOG = [
-  ["Mark LXXXV Core", "#00f0ff", "Holo HUD Visor"],
-  ["Cyber Ronin", "#f43f5e", "Samurai Plasma Crest"],
-  ["Shadow Shinobi", "#a855f7", "Stealth Mask"],
-  ["Arcane Chronomancer", "#c084fc", "Starlight Spire Hat"],
-  ["Orbital Explorer", "#38bdf8", "Zero-G Dome"],
-  ["Neon Bass DJ", "#22d3ee", "Reactive Headphones"],
-  ["Sovereign Monarch", "#facc15", "Floating Gold Crown"],
-  ["Matrix Netrunner", "#10b981", "Digital Code Visor"],
-  ["Cipher Operative", "#94a3b8", "Tactical Dark Shades"],
-  ["Corsair Captain", "#ef4444", "Laser Eye-Patch"],
-  ["Valhalla Vanguard", "#f97316", "Cyber Viking Horns"],
-  ["Le Chef Suprême", "#ffffff", "Culinary Holo Toque"],
-  ["Noir Investigator", "#d97706", "Neon Detective Fedora"],
-  ["Bio-Med Surgeon", "#2dd4bf", "Medical Head-Mirror"],
-  ["Crimson Oni", "#dc2626", "Demon Fang Visor"],
-  ["Seraphim Halo", "#fde047", "Levitating Ring Halo"],
-  ["Evangelion Mecha", "#a3e635", "Sync Unit Crest"],
-  ["Quantum Zero", "#e879f9", "Singularity Core"]
-];
-
+const SKIN_CATALOG = window.JarvisShared ? window.JarvisShared.SKINS : [];
 const skinsGrid = document.getElementById('skins-grid');
-SKIN_CATALOG.forEach(([name, color, badge], idx) => {
+function markEquippedSkin(id) {
+  skinsGrid.querySelectorAll(':scope > [data-skin]').forEach(card => {
+    card.setAttribute('aria-pressed', String(card.dataset.skin === id));
+  });
+}
+SKIN_CATALOG.forEach((skin, idx) => {
   const card = document.createElement('div');
-  card.className = 'card';
-  card.style.cursor = 'pointer';
-  card.style.textAlign = 'center';
+  card.className = 'card skin-card-3d';
+  card.dataset.skin = skin.id;
+  card.setAttribute('role', 'button');
+  card.setAttribute('tabindex', '0');
+  card.setAttribute('aria-label', `Equip ${skin.name}`);
   card.innerHTML = `
-    <div style="height:74px;display:flex;align-items:center;justify-content:center">
-      <div class="skin-preview-orb" style="width:52px;height:44px;border-radius:16px;background:#091122;border:2px solid ${color};box-shadow:0 0 16px ${color}44;display:flex;align-items:center;justify-content:center;gap:8px;transition:transform 0.25s cubic-bezier(0.34,1.56,0.64,1)">
-        <span style="width:7px;height:10px;border-radius:50%;background:${color};box-shadow:0 0 8px ${color}"></span>
-        <span style="width:7px;height:10px;border-radius:50%;background:${color};box-shadow:0 0 8px ${color}"></span>
-      </div>
-    </div>
-    <h4 style="margin-top:8px">${idx + 1}. ${name}</h4>
-    <p style="font-size:11.5px;color:var(--text-muted);margin-top:3px">${badge}</p>
+    <div class="legacy-skin-preview">${window.JarvisShared.avatarSvg(skin.id, skin.color, 96, { uid: `legacy_gallery_${skin.id}`, motion: 'hover' })}</div>
+    <h4 style="margin-top:8px">${idx + 1}. ${skin.name}</h4>
+    <p style="font-size:11.5px;color:var(--text-muted);margin-top:3px">${skin.desc}</p>
   `;
-  card.addEventListener('mouseenter', () => {
-    card.querySelector('.skin-preview-orb').style.transform = 'scale(1.18) rotate(-5deg)';
-  });
-  card.addEventListener('mouseleave', () => {
-    card.querySelector('.skin-preview-orb').style.transform = 'scale(1) rotate(0deg)';
-  });
-  card.addEventListener('click', () => {
-    localStorage.setItem('jarvis_skin', idx);
-    fetch('http://127.0.0.1:17780/api/skin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ skinIndex: idx })
+  const equip = () => {
+    localStorage.setItem('jarvis_skin', String(idx));
+    localStorage.setItem('jarvis_skin_id', skin.id);
+    markEquippedSkin(skin.id);
+    // Same-origin when the legacy dashboard is served with the daemon.
+    fetch('/api/skin', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ skinIndex: idx, skinId: skin.id })
     }).catch(() => {});
+  };
+  card.addEventListener('click', equip);
+  card.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); equip(); }
   });
   skinsGrid.appendChild(card);
+});
+const savedGalleryId = localStorage.getItem('jarvis_skin_id');
+const savedGalleryIndex = parseInt(localStorage.getItem('jarvis_skin') || '-1', 10);
+markEquippedSkin(SKIN_CATALOG.some(skin => skin.id === savedGalleryId)
+  ? savedGalleryId : (SKIN_CATALOG[savedGalleryIndex] || SKIN_CATALOG[0] || { id: 'classic' }).id);
+window.addEventListener('storage', event => {
+  if (event.key === 'jarvis_skin_id') markEquippedSkin(event.newValue || 'classic');
 });
 
 /* =========================================================================

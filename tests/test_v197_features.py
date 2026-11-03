@@ -69,6 +69,54 @@ def test_expression_endpoints(client, auth):
     assert r["ok"] and r["expression"] == "celebrating"
 
 
+def test_timed_expression_expires_to_configured_default(client, auth, server, monkeypatch):
+    monkeypatch.setitem(server.STATE, "expression", "neutral")
+    monkeypatch.setitem(server.STATE, "expressionUntil", 0)
+    monkeypatch.setattr(server, "load_ai_config", lambda: {"default_expression": "happy"})
+
+    selected = client.post("/api/expression", json={"expression": "wink", "durationSec": 30}, headers=auth).json()
+    assert selected["expression"] == "wink" and selected["expressionUntil"] > 0
+    assert server.expire_jarvis_expression(selected["expressionUntil"] - 1) is False
+    assert server.set_jarvis_expression("thinking", preserve_timed=True) == "wink"
+    assert server.STATE["expression"] == "wink"
+
+    # The first API read after expiry restores the configured default and
+    # clears the deadline, rather than leaving the selected pose stuck.
+    server.STATE["expressionUntil"] = 1
+    assert client.get("/api/expressions", headers=auth).json()["current"] == "happy"
+    assert server.STATE["expressionUntil"] == 0
+    assert server.set_jarvis_expression("thinking", preserve_timed=True) == "thinking"
+
+    server.STATE.update(expression="sad", expressionUntil=1)
+    monkeypatch.setattr(server, "read_spotify_status", lambda **kwargs: {})
+    status = client.get("/api/status", headers=auth).json()
+    assert status["state"]["expression"] == "happy" and status["state"]["expressionUntil"] == 0
+
+
+def test_expiry_cannot_erase_a_newer_expression(server, monkeypatch):
+    monkeypatch.setitem(server.STATE, "expression", "sad")
+    monkeypatch.setitem(server.STATE, "expressionUntil", 1)
+
+    def choose_new_expression_during_config_read():
+        server.set_jarvis_expression("celebrating", duration_sec=30)
+        return {"default_expression": "neutral"}
+
+    monkeypatch.setattr(server, "load_ai_config", choose_new_expression_during_config_read)
+    assert server.expire_jarvis_expression(now_ms=2) is False
+    assert server.STATE["expression"] == "celebrating"
+    assert server.STATE["expressionUntil"] > 2
+
+
+def test_websocket_publishes_expired_expression_default(client, server, monkeypatch):
+    monkeypatch.setitem(server.STATE, "expression", "sad")
+    monkeypatch.setitem(server.STATE, "expressionUntil", 1)
+    monkeypatch.setattr(server, "load_ai_config", lambda: {"default_expression": "cool"})
+    monkeypatch.setattr(server, "read_spotify_status", lambda **kwargs: {})
+    with client.websocket_connect(f"/ws?token={server.API_TOKEN}") as socket:
+        state = socket.receive_json()
+    assert state["expression"] == "cool" and state["expressionUntil"] == 0
+
+
 # ----------------------------------------------------------------- notes & reminders
 def test_notes_crud_roundtrip(client, auth):
     r = client.post("/api/notes", json={"action": "add", "title": "Groceries", "content": "milk", "tags": "home, food"},

@@ -4,6 +4,7 @@ const path = require('node:path');
 const { exec, execSync, spawn } = require('node:child_process');
 const http = require('node:http');
 const Shared = require('./jarvis-shared.js');
+const { hudBounds } = require('./hud-geometry.js');
 
 process.on('uncaughtException', () => {});
 process.on('unhandledRejection', () => {});
@@ -144,6 +145,12 @@ let uiSettings = {
   avatarSkin: 'classic',
   skinSchemaVersion: 2,
   emptySongFill: 'status',
+  emptySongText: 'At your service.',
+  islandHeaderContent: 'track',
+  islandCenterContent: 'smart',
+  islandRightContent: 'smart',
+  islandShowProgress: true,
+  marqueeSpeed: 13,
   defaultExpression: 'neutral',
   autoExpressions: true,
   eyeTracking: true,
@@ -196,6 +203,11 @@ function sanitizeSettings(raw) {
   s.hudDisplay = Math.max(0, Math.floor(Number(s.hudDisplay) || 0));
   s.avatarSkin = Shared.SKIN_BY_ID[s.avatarSkin] ? s.avatarSkin : 'classic';
   s.emptySongFill = Shared.EMPTY_FILLS.some(f => f.id === s.emptySongFill) ? s.emptySongFill : 'status';
+  s.emptySongText = String(s.emptySongText == null ? 'At your service.' : s.emptySongText).replace(/[\r\n\t]+/g, ' ').slice(0, 160);
+  s.islandHeaderContent = ['track', 'clock'].includes(s.islandHeaderContent) ? s.islandHeaderContent : 'track';
+  s.islandCenterContent = ['smart', 'next', 'artist', 'activity', 'off'].includes(s.islandCenterContent) ? s.islandCenterContent : 'smart';
+  s.islandRightContent = ['smart', 'activity', 'track', 'off'].includes(s.islandRightContent) ? s.islandRightContent : 'smart';
+  s.islandShowProgress = s.islandShowProgress !== false;
   s.skinSchemaVersion = 2;
   s.highContrast = Boolean(s.highContrast);
   s.reducedMotion = Boolean(s.reducedMotion);
@@ -222,6 +234,7 @@ function sanitizeSettings(raw) {
   s.islandBlur = clamp(s.islandBlur, 0, 48, 24);
   s.islandGap = clamp(s.islandGap, 2, 24, 10);
   s.islandPadding = clamp(s.islandPadding, 2, 28, 10);
+  s.marqueeSpeed = clamp(s.marqueeSpeed, 5, 30, 13);
   s.flowSensitivity = clamp(s.flowSensitivity, 0.2, 2, 1);
   s.rhythmBpm = clamp(s.rhythmBpm, 0, 200, 0);
   s.dizzyPokes = Math.round(clamp(s.dizzyPokes, 2, 12, 5));
@@ -267,15 +280,7 @@ function hudDisplay() {
 
 function applyHudPosition(posMode) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  const display = hudDisplay();
-  const bounds = display.bounds || display.workArea || { x: 0, y: 0, width: 1920, height: 1080 };
-  const { width: screenW, height: screenH } = display.workAreaSize || { width: bounds.width, height: bounds.height };
-  let x = bounds.x + Math.round((screenW - WIN_W) / 2);
-  let y = bounds.y;
-  if (posMode === 'top-left') x = bounds.x + 16;
-  else if (posMode === 'top-right') x = bounds.x + Math.max(0, screenW - WIN_W - 16);
-  else if (posMode === 'bottom-center') y = bounds.y + Math.max(0, screenH - 125);
-  mainWindow.setPosition(x, y);
+  mainWindow.setBounds(hudBounds(hudDisplay(), posMode), false);
 }
 
 function moveHudToNextDisplay() {
@@ -299,7 +304,7 @@ function saveUiSettings(patch) {
     fs.mkdirSync(STORAGE_DIR, { recursive: true });
     fs.writeFileSync(UI_SETTINGS_FILE, JSON.stringify(uiSettings, null, 2), 'utf-8');
   } catch {}
-  if (patch && patch.hudPosition) {
+  if (patch && (patch.hudPosition !== undefined || patch.hudDisplay !== undefined)) {
     applyHudPosition(uiSettings.hudPosition);
   }
   const cfgSync = {};
@@ -444,11 +449,9 @@ function ensureBackendDaemons() {
 }
 
 function hexToRgbObj(hexStr) {
-  const h = (hexStr || '#00F0FF').replace('#', '');
-  const r = parseInt(h.slice(0, 2), 16) || 0;
-  const g = parseInt(h.slice(2, 4), 16) || 240;
-  const b = parseInt(h.slice(4, 6), 16) || 255;
-  return { r, g, b, hex: '#' + h.slice(0, 6) };
+  const hex = Shared.normalizeHex(hexStr);
+  const [r, g, b] = Shared.hexToRgb(hex);
+  return { r, g, b, hex };
 }
 
 function updateEffectiveThemeAccent() {
@@ -480,8 +483,6 @@ function updateEffectiveThemeAccent() {
 let mainWindow = null;
 let controlWindow = null;
 let tray = null;
-const WIN_W = 1440;
-const WIN_H = 620;
 
 function fullShutdownAndQuit() {
   isQuittingApp = true;
@@ -562,16 +563,11 @@ function openControlCenterApp(initialTab) {
 }
 
 function createHudWindow() {
-  const primaryDisplay = screen.getPrimaryDisplay();
-  const { width: screenW } = primaryDisplay.workAreaSize;
-  const winX = Math.round((screenW - WIN_W) / 2);
+  const bounds = hudBounds(hudDisplay(), uiSettings.hudPosition);
   const icoPath = path.join(JARVIS_HOME, 'jarvis.ico');
 
   mainWindow = new BrowserWindow({
-    x: winX,
-    y: 0,
-    width: WIN_W,
-    height: WIN_H,
+    ...bounds,
     show: true,
     frame: false,
     transparent: true,
@@ -773,6 +769,10 @@ app.whenReady().then(async () => {
     try { await systemPreferences.askForMediaAccess('microphone'); } catch {}
   }
   createHudWindow();
+  // Refit when a monitor's work area / DPI changes or a display disappears.
+  for (const event of ['display-metrics-changed', 'display-added', 'display-removed']) {
+    screen.on(event, () => applyHudPosition(uiSettings.hudPosition));
+  }
   if (process.argv.includes('--control-center')) {
     setTimeout(() => openControlCenterApp(), 400);
   }

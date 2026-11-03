@@ -1018,16 +1018,47 @@ def transcribe_pcm_16k(audio_16k) -> tuple:
     return "", "no_engine"
 
 
-def set_jarvis_expression(expr_name: str, duration_sec: float = 0):
-    """Update Jarvis's animated facial expression across all HUD surfaces."""
+# Timed expression updates may arrive from API, voice and worker threads.
+_EXPRESSION_LOCK = threading.RLock()
+
+
+def set_jarvis_expression(expr_name: str, duration_sec: float = 0, *, preserve_timed: bool = False):
+    """Update the shared expression, optionally retaining an unexpired choice."""
     try:
         from core.expressions import resolve_expression
         resolved = resolve_expression(expr_name) or "neutral"
     except Exception:
         resolved = str(expr_name or "neutral")
-    STATE["expression"] = resolved
-    STATE["expressionUntil"] = int((time.time() + float(duration_sec)) * 1000) if duration_sec > 0 else 0
+    now = time.time()
+    with _EXPRESSION_LOCK:
+        if preserve_timed and int(STATE.get("expressionUntil") or 0) > int(now * 1000):
+            return STATE.get("expression", "neutral")
+        STATE["expression"] = resolved
+        STATE["expressionUntil"] = int((now + float(duration_sec)) * 1000) if duration_sec > 0 else 0
     return resolved
+
+
+def expire_jarvis_expression(now_ms=None):
+    """Restore the configured default after a timed expression has elapsed.
+
+    Called when publishing state rather than by a timer thread, so the first
+    status request or WebSocket heartbeat after expiry updates every surface.
+    Recheck under the lock after loading config to avoid erasing a newer choice.
+    """
+    now = int(time.time() * 1000) if now_ms is None else int(now_ms)
+    with _EXPRESSION_LOCK:
+        deadline = int(STATE.get("expressionUntil") or 0)
+        if not deadline or deadline > now:
+            return False
+    try:
+        default = str(load_ai_config().get("default_expression") or "neutral")
+    except Exception:
+        default = "neutral"
+    with _EXPRESSION_LOCK:
+        if int(STATE.get("expressionUntil") or 0) != deadline:
+            return False
+        set_jarvis_expression(default)
+    return True
 
 
 def handle_pcm_utterance(audio_16k, force_execute: bool = False) -> dict:
@@ -2856,14 +2887,15 @@ CORE_MEMORY = {
 
 def load_memory_graph() -> dict:
     data = read_json(MEMORY_FILE, None)
-    if isinstance(data, dict):
-        clean_nodes = [n for n in data.get("nodes", [])
-                       if not re.match(r"^(Art|Build|Coding|Study|Research|Finance|Idea):", n.get("label", ""))]
-        if len(clean_nodes) >= 5:
-            valid_ids = {n["id"] for n in clean_nodes}
-            clean_links = [l for l in data.get("links", [])
-                           if l.get("source") in valid_ids and l.get("target") in valid_ids]
-            return {"nodes": clean_nodes, "links": clean_links}
+    if isinstance(data, dict) and isinstance(data.get("nodes"), list) and isinstance(data.get("links", []), list):
+        # A deliberately small/empty graph is valid. Previously it was silently
+        # replaced by the defaults, and labels such as "Research: ..." vanished.
+        clean_nodes = [n for n in data["nodes"] if isinstance(n, dict) and isinstance(n.get("id"), str) and n["id"]]
+        valid_ids = {n["id"] for n in clean_nodes}
+        clean_links = [l for l in data.get("links", []) if isinstance(l, dict)
+                       and isinstance(l.get("source"), str) and isinstance(l.get("target"), str)
+                       and l["source"] in valid_ids and l["target"] in valid_ids]
+        return {"nodes": clean_nodes, "links": clean_links}
     write_json(MEMORY_FILE, CORE_MEMORY)
     return json.loads(json.dumps(CORE_MEMORY))
 
@@ -3885,7 +3917,7 @@ def route_jarvis_command(user_input: str, media_fn=None) -> str:
     STATE["mode"] = "thinking"
     STATE["lastCommand"] = raw[:400]
     if cfg.get("auto_expressions", True):
-        STATE["expression"] = "thinking"
+        set_jarvis_expression("thinking", preserve_timed=True)
     reply_out = ""
     explicit_expr = ""
     try:
@@ -4080,7 +4112,10 @@ def route_jarvis_command(user_input: str, media_fn=None) -> str:
                 if int(STATE.get("expressionUntil") or 0) <= int(time.time() * 1000):
                     inferred = infer_expression(reply_out, mode=STATE.get("mode", "idle"),
                                                 focus_active=bool(FOCUS_STATE.get("active")))
-                    STATE["expression"] = inferred if inferred != "neutral" else str(cfg.get("default_expression") or "neutral")
+                    set_jarvis_expression(
+                        inferred if inferred != "neutral" else str(cfg.get("default_expression") or "neutral"),
+                        preserve_timed=True,
+                    )
             except Exception:
                 pass
 
@@ -4300,11 +4335,14 @@ def get_doctor():
 
 @api.get("/api/status")
 def get_status():
+    expire_jarvis_expression()
     STATE["focus"] = dict(FOCUS_STATE)
     spotify = read_spotify_status(force=True)
     STATE["spotify"] = spotify
+    with _EXPRESSION_LOCK:
+        state = dict(STATE)
     return JSONResponse({
-        "ok": True, "state": STATE, "spotify": spotify, "focus": FOCUS_STATE,
+        "ok": True, "state": state, "spotify": spotify, "focus": FOCUS_STATE,
         "telegramAuth": TG_AUTH_STATE, "progress": BOT_PROGRESS,
         # Legacy ui/island.html reads these top-level fields.
         "system": {"ram": 0, "gpu": 0},
@@ -6235,28 +6273,45 @@ def post_voice_listen_once(payload: dict = None):
         import sounddevice as sd
     except Exception as e:
         return JSONResponse({"ok": False, "error": "sounddevice_unavailable", "detail": str(e)}, status_code=400)
-    STATE["mode"] = "listening"
-    STATE["expression"] = "listening"
+    capture_started = False
     try:
         frames = int(16000 * dur)
         rec = sd.rec(frames, samplerate=16000, channels=1, dtype="float32")
+        # sounddevice.rec returning is the first confirmation that recording
+        # opened; a failed device must never briefly advertise "listening".
+        capture_started = True
+        STATE["mode"] = "listening"
+        set_jarvis_expression("listening", preserve_timed=True)
         sd.wait()
         audio_16k = rec.reshape(-1)
         force_execute = bool(p.get("force_execute", True))
         res = handle_pcm_utterance(audio_16k, force_execute=force_execute)
         return JSONResponse(res)
     except Exception as e:
-        STATE["mode"] = "listening" if CONVERSATION_MODE_ACTIVE else "idle"
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+    finally:
+        # A one-shot recording is over. Do not leave a stale listening state
+        # after silence or failure; don't override thinking/speaking replies.
+        if capture_started and STATE.get("mode") == "listening" and not CONVERSATION_MODE_ACTIVE:
+            STATE["mode"] = "idle"
+            if STATE.get("expression") == "listening" and not STATE.get("expressionUntil"):
+                try:
+                    default_expression = str(load_ai_config().get("default_expression") or "neutral")
+                except Exception:
+                    default_expression = "neutral"
+                set_jarvis_expression(default_expression)
 
 
 # ---------------------------------------------------------------- expressions / notes / reminders / options / telemetry
 @api.get("/api/expressions")
 def get_expressions():
     from core.expressions import list_expressions
+    expire_jarvis_expression()
+    with _EXPRESSION_LOCK:
+        current = STATE.get("expression", "neutral")
     return JSONResponse({
         "ok": True,
-        "current": STATE.get("expression", "neutral"),
+        "current": current,
         "expressions": list_expressions(),
     })
 
@@ -6269,8 +6324,10 @@ def post_expression(payload: dict = None):
         dur = max(0.0, min(3600.0, float(p.get("durationSec", 25) or 25)))
     except Exception:
         dur = 25.0
-    resolved = set_jarvis_expression(name, duration_sec=dur)
-    return JSONResponse({"ok": True, "expression": resolved})
+    with _EXPRESSION_LOCK:
+        resolved = set_jarvis_expression(name, duration_sec=dur)
+        deadline = STATE["expressionUntil"]
+    return JSONResponse({"ok": True, "expression": resolved, "expressionUntil": deadline})
 
 
 @api.get("/api/notes")
@@ -6904,10 +6961,12 @@ async def websocket_endpoint(ws: WebSocket):
     last_hist_sig = None
     try:
         while True:
+            expire_jarvis_expression()
             STATE["focus"] = dict(FOCUS_STATE)
             STATE["spotify"] = read_spotify_status()
             STATE["updatedAt"] = int(time.time() * 1000)
-            payload = dict(STATE)
+            with _EXPRESSION_LOCK:
+                payload = dict(STATE)
 
             # Chat lists and transcripts are heavy - only stream them when they change.
             sig = "|".join(

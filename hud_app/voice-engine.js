@@ -51,6 +51,8 @@
       this.mode = 'off';
       this.active = false;
       this.capturePath = 'off';
+      this.captureConfirmed = false;
+      this.sessionGeneration = 0;
       this.wakePhrase = 'jarvis';
       this.vadThreshold = 0.011;
       this.micGain = 1.25;
@@ -214,9 +216,11 @@
     }
 
     stop() {
+      this.sessionGeneration++;
       this.active = false;
       this.mode = 'off';
       this.capturePath = 'off';
+      this.captureConfirmed = false;
       clearInterval(this.leaseTimer); this.leaseTimer = null;
       clearTimeout(this.hostTimer); this.hostTimer = null;
       this.vad = { speaking: false, silence: 0, chunks: [] };
@@ -236,7 +240,7 @@
     }
 
     status() {
-      return { active: this.active, mode: this.mode, path: this.capturePath, ownerId: this.ownerId };
+      return { active: this.active, mode: this.mode, path: this.capturePath, captureConfirmed: this.captureConfirmed, ownerId: this.ownerId };
     }
 
     async _ensureMic() {
@@ -265,6 +269,7 @@
     _startWebAudio(mode) {
       const ctx = this.mic.ctx;
       this.capturePath = 'WebAudio → core STT';
+      this.captureConfirmed = true;
       this.mic.proc.onaudioprocess = (ev) => {
         if (!this.active) return;
         const raw = ev.inputBuffer.getChannelData(0);
@@ -312,6 +317,11 @@
         const d = await this.json('/api/audio_phrase', {
           pcm_b64: float32ToBase64(pcm), force_execute: Boolean(forceExecute), wait: true
         }, 90000);
+        if (d && (d.ok === false || d.engine === 'no_engine')) {
+          this._call('onStatus', d.engine === 'no_engine'
+            ? 'No speech-to-text engine is available. Run Mic Check for setup steps.'
+            : 'Voice transcription failed: ' + (d.error || 'unknown error'), 'err');
+        }
         this._call('onResult', d, this.capturePath);
         if (d && d.ignoredWake) this._call('onHeard', d.text || '', false);
       } catch (e) {
@@ -329,6 +339,13 @@
         rec.interimResults = false;
         rec.maxAlternatives = 1;
         let errors = 0;
+        rec.onstart = () => {
+          if (!this.active) return;
+          this.captureConfirmed = true;
+          this._call('onStatus', mode === 'handsfree'
+            ? 'Hands-Free listening via browser speech — speak freely.'
+            : `Wake word listening via browser speech — say “${this.wakePhrase}”.`, 'ok');
+        };
         rec.onresult = (ev) => {
           for (let i = ev.resultIndex; i < ev.results.length; i++) {
             const r = ev.results[i];
@@ -339,45 +356,67 @@
         };
         rec.onerror = (ev) => {
           errors++;
+          this.captureConfirmed = false;
           if (ev && (ev.error === 'not-allowed' || ev.error === 'service-not-allowed')) {
             this._call('onStatus', 'Browser speech permission denied. Allow the microphone in Windows Privacy settings.', 'err');
             this.stop();
             return;
           }
           if (this.active && errors < 4) setTimeout(() => { if (this.active) { try { rec.start(); } catch (_) {} } }, 700);
-          else if (this.active) this.stop();
+          else if (this.active) {
+            this._call('onStatus', 'Browser speech stopped after repeated errors. Check the microphone and try again.', 'err');
+            this.stop();
+          }
         };
         rec.onend = () => {
-          if (this.active) setTimeout(() => { try { rec.start(); } catch (_) {} }, 300);
+          this.captureConfirmed = false;
+          if (this.active) {
+            this._call('onStatus', 'Browser speech is restarting…', 'info');
+            setTimeout(() => { if (this.active) { try { rec.start(); } catch (_) {} } }, 300);
+          }
         };
-        rec.start();
         this.webSpeech = rec;
         this.capturePath = 'Browser Web Speech';
-        this._call('onStatus', mode === 'handsfree'
-          ? 'Hands-Free listening via browser speech — speak freely.'
-          : `Wake word listening via browser speech — say “${this.wakePhrase}”.`, 'ok');
+        this.captureConfirmed = false;
+        this._call('onStatus', 'Starting browser speech capture…', 'info');
+        rec.start();
         return true;
       } catch (_) { return false; }
     }
 
     _startHostLoop(mode) {
       this.capturePath = 'Host microphone (server)';
+      this.captureConfirmed = false;
+      const generation = this.sessionGeneration;
+      const stillCurrent = () => this.active && this.sessionGeneration === generation;
       const run = async () => {
-        if (!this.active) return;
+        if (!stillCurrent()) return;
         try {
           const d = await this.json('/api/voice/listen_once', {
             duration: 4.5, force_execute: mode === 'handsfree'
           }, 70000);
-          if (d && d.heard) this._call('onResult', d, this.capturePath);
-          else if (d && d.error) this._call('onStatus', 'Host mic note: ' + d.error, 'warn');
+          if (!stillCurrent()) return;
+          if (d && d.ok !== false && d.engine !== 'no_engine') {
+            const newlyConfirmed = !this.captureConfirmed;
+            this.captureConfirmed = true;
+            if (newlyConfirmed) this._call('onStatus', mode === 'handsfree'
+              ? 'Hands-Free listening through the PC microphone (4.5s windows).'
+              : `Wake word listening through the PC microphone — say “${this.wakePhrase}”.`, 'ok');
+            if (d.heard) this._call('onResult', d, this.capturePath);
+          } else {
+            this.captureConfirmed = false;
+            this._call('onStatus', d && d.engine === 'no_engine'
+              ? 'No speech-to-text engine is available. Run Mic Check for setup steps.'
+              : 'Host microphone is not available; retrying.', d && d.engine === 'no_engine' ? 'err' : 'warn');
+          }
         } catch (e) {
+          if (!stillCurrent()) return;
+          this.captureConfirmed = false;
           this._call('onStatus', 'Host microphone retrying…', 'warn');
         }
-        if (this.active) this.hostTimer = setTimeout(run, 350);
+        if (stillCurrent()) this.hostTimer = setTimeout(run, 350);
       };
-      this._call('onStatus', mode === 'handsfree'
-        ? 'Hands-Free listening through the PC microphone (4.5s windows).'
-        : `Wake word listening through the PC microphone — say “${this.wakePhrase}”.`, 'ok');
+      this._call('onStatus', 'Checking the PC microphone…', 'info');
       run();
     }
 
@@ -395,6 +434,10 @@
         const d = await this.json('/api/voice/transcribe_text', {
           text: command, sessionId: 'main', speak: true
         }, 60000);
+        if (d && d.ok === false) {
+          this._call('onStatus', 'Jarvis could not answer: ' + (d.error || 'unknown error'), 'err');
+          return;
+        }
         this._call('onResult', { ...d, heard: true, text: clean, engine: 'browser_web_speech' }, source);
       } catch (e) {
         this._call('onStatus', 'Jarvis could not answer: ' + (e && e.message ? e.message : 'core unreachable'), 'err');
