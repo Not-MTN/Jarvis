@@ -182,3 +182,20 @@ def test_windows_launcher_escapes_ampersands_in_messages():
         if line.lower().startswith(('echo ', 'title ')):
             import re
             assert not re.search(r'(?<!\^)&', line), line
+
+
+def test_cold_start_preflight_does_not_report_stopped_core_as_failure(monkeypatch):
+    from core import diagnostics
+    monkeypatch.setattr(diagnostics, '_port_state', lambda port: False)
+    preflight = diagnostics.check_ports(core_required=False)
+    core = next(item for item in preflight if item['name'] == 'port:17780')
+    assert core['ok'] and core['optional'] and 'before launch' in core['detail']
+    running_check = next(item for item in diagnostics.check_ports() if item['name'] == 'port:17780')
+    assert not running_check['ok'] and not running_check['optional']
+
+
+def test_launcher_uses_preflight_for_both_doctor_calls():
+    from pathlib import Path
+    lines = (Path(__file__).resolve().parents[1] / 'Start_Jarvis.bat').read_text(encoding='utf-8').splitlines()
+    calls = [line for line in lines if 'doctor.py" --' in line]
+    assert len(calls) == 2 and all('--preflight' in line for line in calls)

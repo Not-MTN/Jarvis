@@ -17,11 +17,11 @@ rem Jarvis core, HUD and Spotify daemon each use their own single-instance lock.
 rem Never kill every Python or Electron process: other applications may use them.
 
 echo [2/4] Running boot doctor (self-check)...
-"%JARVIS_PY%" "%JARVIS_ROOT%doctor.py" --quiet --fast
+"%JARVIS_PY%" "%JARVIS_ROOT%doctor.py" --quiet --fast --preflight
 if errorlevel 1 (
     if not exist "%JARVIS_ROOT%storage" mkdir "%JARVIS_ROOT%storage"
     echo      [!] Doctor found issues - writing "%JARVIS_ROOT%storage\doctor_last.json"
-    "%JARVIS_PY%" "%JARVIS_ROOT%doctor.py" --json --fast > "%JARVIS_ROOT%storage\doctor_last.json" 2>nul
+    "%JARVIS_PY%" "%JARVIS_ROOT%doctor.py" --json --fast --preflight > "%JARVIS_ROOT%storage\doctor_last.json" 2>nul
     echo      [!] Run "%JARVIS_PY%" "%JARVIS_ROOT%doctor.py" to see the full report.
 )
 

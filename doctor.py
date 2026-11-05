@@ -183,6 +183,7 @@ def main(argv=None):
     parser.add_argument("--yes", action="store_true", help="auto-approve fixes")
     parser.add_argument("--quiet", action="store_true", help="no output, exit code only")
     parser.add_argument("--fast", action="store_true", help="skip the slower network/deep probes")
+    parser.add_argument("--preflight", action="store_true", help="do not require the core to be running before launch")
     args = parser.parse_args(argv)
 
     auto_yes = bool(args.yes)
@@ -192,7 +193,7 @@ def main(argv=None):
         if created and not args.quiet and not args.json:
             print("  created: " + ", ".join(created))
         # Run self-healing for failing checks if --yes
-        initial = collect_report(deep=not args.fast)
+        initial = collect_report(deep=not args.fast, preflight=args.preflight)
         fixes = run_fixes(initial, auto_yes=auto_yes)
         if not args.quiet and not args.json:
             for f in fixes:
@@ -205,11 +206,11 @@ def main(argv=None):
                 append_jsonl(os.path.join(DIAG_ROOT, "storage", "audit.log"), {"at": int(time.time()*1000), "action": "doctor.fix", "target": f['name'], "result": f['fix'].get('status'), "detail": f['fix']})
         except Exception:
             pass
-        report = collect_report(deep=not args.fast)
+        report = collect_report(deep=not args.fast, preflight=args.preflight)
         # Add fix results to report for API
         report["fixes"] = fixes
     else:
-        report = collect_report(deep=not args.fast)
+        report = collect_report(deep=not args.fast, preflight=args.preflight)
 
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))

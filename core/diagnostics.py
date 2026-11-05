@@ -163,9 +163,9 @@ def _port_state(port):
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
-def check_ports():
+def check_ports(core_required=True):
     expect = [
-        (API_PORT, "Jarvis core API", True),
+        (API_PORT, "Jarvis core API", core_required),
         (17779, "Agent Studio", False),
         (17782, "Biometric Lab", False),
         (11434, "Ollama", False),
@@ -176,7 +176,8 @@ def check_ports():
         checks.append({
             "name": f"port:{port}",
             "ok": open_now if required else True,
-            "detail": f"{label} is {'listening' if open_now else 'not running'}",
+            "detail": (f"{label} is {'listening' if open_now else 'not running'}" +
+                       (" (preflight: checked before launch)" if port == API_PORT and not core_required else "")),
             "optional": not required,
             "fix": "" if open_now or not required else "Start Jarvis (Start_Jarvis.bat) or check server_debug.log.",
         })
@@ -333,14 +334,15 @@ def check_secrets():
     return checks
 
 
-def collect_report(deep=True):
+def collect_report(deep=True, preflight=False):
     checks = []
     checks.append(check_python())
     checks.extend(check_paths())
-    checks.extend(check_ports())
+    checks.extend(check_ports(core_required=not preflight))
     if deep:
         checks.extend(check_modules(include_optional=True))
-        checks.extend(check_server())
+        if not preflight:
+            checks.extend(check_server())
         checks.extend(check_ollama())
         checks.extend(check_telegram())
         checks.extend(check_electron())

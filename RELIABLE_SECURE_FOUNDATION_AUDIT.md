@@ -23,8 +23,8 @@ User-tested **old Windows checkout**, not these changes: the HUD and Control Cen
 
 Run in Linux with isolated test data, mocked external services and an externally installed headless Chromium:
 
-- **310 Python tests passed.**
-- **434 jsdom frontend smoke checks passed.**
+- **312 Python tests passed** after the cold-start preflight fix.
+- **435 jsdom frontend smoke checks passed.**
 - **176 Chromium browser smoke checks passed.**
 - **15 real-core/browser integration checks passed** using synthetic devices and IPC.
 - Ruff, Python compilation, JS syntax checks and `git diff --check` passed.
@@ -33,7 +33,7 @@ These include mocks; none verifies actual Windows DPAPI, real credentials, Teleg
 
 ### Windows test update
 
-On the user's Windows PC, the revised launcher reached all four steps without the previous batch ampersand errors. The user ran the isolated Phase 1/2 Python suite: **38 passed**, with a third-party Starlette deprecation warning. The mocked Chromium suite passed **176** checks. The frontend suite initially failed its SVG fallback comparison; reproducing with CRLF files showed that the test compared Windows checkout line endings against JavaScript template literals literally. The comparison now normalizes CRLF and retains exact content matching; it passes the full frontend suite in both LF and simulated CRLF checkouts. **The fix still needs a rerun on Windows.** These results do not confirm both app windows opened or exercise live services, DPAPI, hardware, or complete Windows acceptance.
+On the user's Windows PC, the revised launcher reached all four steps without the previous batch ampersand errors. The user ran the isolated Phase 1/2 Python suite: **38 passed**, with a third-party Starlette deprecation warning. The mocked Chromium suite passed **176** checks. The frontend suite initially failed its SVG fallback comparison; reproducing with CRLF files showed that the test compared Windows checkout line endings against JavaScript template literals literally. The comparison now normalizes CRLF and retains exact content matching; the Windows rerun passed **435** frontend checks. A real Windows DPAPI save/reload using a dummy key and isolated data passed; this does not test existing keys or restart under a different account. After gracefully stopping the existing Jarvis core, the real-core/browser integration suite passed **15** checks with simulated devices and IPC. The user also ran the fast doctor against the running installation: **24 checks, 0 failures**, including 7 encrypted and 0 plaintext secrets as counted by the doctor. The first cold-start launcher printed a warning before starting the core; its saved report has not yet been inspected. The launcher preflight has been corrected not to require the not-yet-started core, while ordinary doctor runs still require it; the correction still needs Windows verification. These results do not confirm both app windows opened or exercise live services, hardware, or complete Windows acceptance.
 
 ## Open findings / release blockers
 
