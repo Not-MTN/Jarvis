@@ -1,3 +1,7 @@
+# LEGACY / UNUSED: nothing in the live app imports this module. The real
+# hybrid provider cascade is query_smart_hybrid_llm in core/server.py
+# (vault-backed keys, circuit breaker, overall deadline). This file is kept
+# only because packaging metadata references it; do not build on it.
 import os, re, json, time, asyncio, threading, subprocess, urllib.parse
 from datetime import datetime
 import requests

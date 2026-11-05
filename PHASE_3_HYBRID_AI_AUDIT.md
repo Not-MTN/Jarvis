@@ -1,0 +1,45 @@
+# Phase 3 — Hybrid AI audit
+
+**Date:** 2026-11-05
+**Scope:** The hybrid (local + cloud) model routing used by chat, voice replies and the agent bridge. Phases 1–2 (reliability, security/privacy) were already complete and Windows-verified; Phase 4 (voice) was pulled forward and accepted on Windows, so Phase 3 was the next incomplete phase. These changes are on the Arena test branch only — not merged to `main`.
+
+## What "hybrid AI" actually is in this codebase
+
+Three components presented themselves as the hybrid brain; only one is live:
+
+| Component | Status |
+| --- | --- |
+| `query_smart_hybrid_llm` + `call_single_provider` in `core/server.py` | **Live.** Used by HUD chat, voice replies (`_fast_llm_reply`), specialist bots and the agent LLM bridge. Provider order from `ai_provider_order`, optional local-first (`ai_prefer_local`), per-provider circuit breaker with stats at `/api/ai_health`. |
+| `core/model_router.py` | Reporting/config only (`/api/router`). The agent loop read its table and did nothing with it. |
+| `core/hybrid_mind.py` | **Dead code.** Nothing in the live app imports it; it carried a divergent env-var cascade and a second web-reach implementation. Now clearly marked legacy at the top of the file (kept because packaging metadata references it). |
+
+## Findings and fixes
+
+1. **No overall deadline (main fix).** The cascade tried providers sequentially with per-request timeouts (OpenRouter alone attempted up to 6 models × 14 s), so one unlucky question could block a chat reply — or a spoken answer — for ~2–3 minutes. `query_smart_hybrid_llm` now takes `deadline_s` (default 45 s; conversational replies pass 30 s), passes the remaining budget to each attempt as `timeout_cap`, and every provider request (including the OpenRouter model loop) is clamped to that budget.
+2. **Unconfigured providers counted as failures.** A provider with no API key (or Ollama stopped) returned the same failure as a real outage, was written into the circuit-breaker stats, and could sit in cooldown — so `/api/ai_health` showed "failing" providers that were never configured. `call_single_provider` now returns an `unconfigured` sentinel for missing keys / stopped Ollama, and the cascade skips those silently without recording stats.
+3. **Dead `force_cloud` parameter.** It was accepted by `query_smart_hybrid_llm`, never used in the body, and never passed by any caller. Removed; the signature now advertises the real `deadline_s` knob.
+4. **Duplicate OpenRouter attempts.** The configured model was tried twice when it matched a built-in fallback entry. The model list is now de-duplicated.
+5. **Model router lied about Ollama.** `_has_key(cfg, "ollama")` always returned `True`, so routing tables claimed local models/embeddings were available with Ollama stopped (the user's own doctor run showed Ollama stopped). It now probes 127.0.0.1:11434 with a 5-second cache.
+6. **Dead agent-loop block removed.** `think()` fetched the model-router table and discarded it; the comment now states plainly that routing lives in the injected LLM callable.
+
+## Not changed (deliberately)
+
+- Provider credentials, vault/DPAPI handling and the Phase 2 context rules (memory/web opt-in, no unrelated Telegram snippets) are untouched.
+- `ai_prefer_local` remains a *preference*: if Ollama fails, the cascade may still use cloud. A strict local-only mode is a product decision, not a bug fix; it is noted here as an open option.
+- Specialist handoff rules (Phase 9) and agent tool routing (Phase 10) are out of scope for this phase.
+
+## Automated audit results
+
+Linux, isolated test data, mocked providers, headless Chromium:
+
+- **341 Python tests passed** (5 new Phase 3 regressions: unconfigured providers record no failures; the cascade honours the 45 s deadline with shrinking per-attempt caps; the dead parameter is gone from the signature; Ollama availability is probed; plus the pre-existing circuit-breaker/local-first tests).
+- **437 jsdom frontend checks passed.**
+- **176 Chromium browser smoke checks passed.**
+- **15 real-core/browser integration checks passed** (synthetic devices/IPC).
+- Ruff clean.
+
+## Not yet verified
+
+- **Real provider behaviour on Windows**: actual latency, which provider answers first with the user's real keys, and whether the 30 s conversational deadline feels right. Mocks cannot prove this.
+- Ollama itself: currently stopped on the user's PC, so local-first routing is untested live. Starting Ollama is optional; cloud remains the working path.
+- Cost/quality trade-offs of the provider order are unchanged and were not evaluated.

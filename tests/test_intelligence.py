@@ -93,3 +93,60 @@ def test_briefing_worker_delivers_once(server, monkeypatch):
     assert server.BRIEFING_STATE["lastSentDate"] == time.strftime("%Y-%m-%d")
     assert server.load_briefing_state()["lastSentDate"] == time.strftime("%Y-%m-%d")
     server.BRIEFING_STATE.update({"enabled": True, "time": "08:00", "lastSentDate": ""})
+
+
+def _reset_ai_stats(server):
+    for prov in server.AI_PROVIDER_NAMES:
+        server.AI_PROVIDER_STATS[prov].update(
+            {"calls": 0, "ok": 0, "fail": 0, "cooldownUntil": 0.0, "consecutiveFails": 0})
+
+
+def test_unconfigured_providers_are_not_recorded_as_failures(server, monkeypatch):
+    _reset_ai_stats(server)
+    monkeypatch.setattr(server, "load_ai_config", lambda: {})
+    monkeypatch.setattr(server, "is_ollama_port_open", lambda: False)
+    text, label = server.query_smart_hybrid_llm(
+        "deep architecture question about distributed storage", "sys",
+        [{"role": "user", "content": "question"}])
+    assert label == "HYBRID READY"  # honest fallback, not a fake answer
+    report = server.ai_provider_report()
+    assert all(p["calls"] == 0 for p in report.values()), report
+
+
+def test_cascade_respects_overall_deadline(server, monkeypatch):
+    _reset_ai_stats(server)
+    clock = {"t": 1000.0}
+    caps = []
+    monkeypatch.setattr(server.time, "time", lambda: clock["t"])
+    monkeypatch.setattr(server, "load_ai_config", lambda: {
+        "ai_prefer_local": False,
+        "ai_provider_order": "openrouter,groq,gemini,nvidia_nim,openai,ollama"})
+    monkeypatch.setattr(server, "is_ollama_port_open", lambda: False)
+
+    def fake(prov, *args, **kwargs):
+        caps.append(kwargs.get("timeout_cap"))
+        clock["t"] += 20.0
+        return False, "", ""
+
+    monkeypatch.setattr(server, "call_single_provider", fake)
+    server.query_smart_hybrid_llm(
+        "deep architecture question about distributed storage", "sys",
+        [{"role": "user", "content": "question"}], deadline_s=45.0)
+    assert len(caps) == 3, caps  # 45s budget, 20s per attempt -> 3 attempts max
+    assert caps[0] == 45.0 and caps[1] == 25.0 and caps[2] == 5.0
+    _reset_ai_stats(server)
+
+
+def test_hybrid_llm_signature_drops_dead_force_cloud(server):
+    import inspect
+    params = inspect.signature(server.query_smart_hybrid_llm).parameters
+    assert "deadline_s" in params
+    assert "force_cloud" not in params
+
+
+def test_model_router_ollama_availability_is_probed(server, monkeypatch):
+    from core import model_router
+    monkeypatch.setattr(model_router, "_ollama_reachable", lambda: False)
+    assert model_router._has_key({}, "ollama") is False
+    monkeypatch.setattr(model_router, "_ollama_reachable", lambda: True)
+    assert model_router._has_key({}, "ollama") is True

@@ -377,15 +377,8 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
 
     def think() -> str:
         nonlocal backend
-        # Task-aware routing (v19.5) - use model_router if configured
-        try:
-            from core import model_router
-            routing = model_router.get_routing_table()
-            # For tool_json tasks, prefer cheaper model
-            # We keep original llm but routing influences which llm callable is chosen
-            # If llm is provided, it already implements routing via server's _agent_llm_callable
-        except Exception:
-            pass
+        # Provider routing lives in the injected llm callable (the server's
+        # hybrid cascade). model_router only feeds /api/router reporting.
         if llm is not None and mode in ("auto", "cloud"):
             try:
                 text = llm(messages)

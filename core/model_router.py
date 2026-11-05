@@ -54,6 +54,25 @@ def _load_config():
 def _is_secret_key(k):
     return k.endswith(("_key", "_token")) or k == "telegram_api_hash"
 
+_ollama_probe = {"at": 0.0, "ok": False}
+
+
+def _ollama_reachable() -> bool:
+    """Probe the local Ollama port (cached briefly) instead of assuming it runs."""
+    now = time.time()
+    if now - _ollama_probe["at"] < 5.0:
+        return _ollama_probe["ok"]
+    ok = False
+    try:
+        import socket
+        with socket.create_connection(("127.0.0.1", 11434), timeout=0.15):
+            ok = True
+    except Exception:
+        ok = False
+    _ollama_probe.update({"at": now, "ok": ok})
+    return ok
+
+
 def _has_key(cfg: dict, provider: str) -> bool:
     # Check if provider has a key configured
     mapping = {
@@ -69,8 +88,7 @@ def _has_key(cfg: dict, provider: str) -> bool:
     if not key_name:
         return False
     if provider == "ollama":
-        # Check if ollama is reachable (we assume true for routing; actual check later)
-        return True
+        return _ollama_reachable()
     val = str(cfg.get(key_name) or "").strip()
     if val.startswith("dpapi:"):
         # If encrypted, we consider it present if non-empty

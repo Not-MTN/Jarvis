@@ -3080,31 +3080,56 @@ def is_ollama_port_open() -> bool:
         return False
 
 
+_PROVIDER_KEY_FIELDS = {
+    "openrouter": "openrouter_api_key", "groq": "groq_api_key",
+    "gemini": "gemini_api_key", "nvidia_nim": "nvidia_nim_key",
+    "openai": "openai_api_key",
+}
+
+
 def call_single_provider(prov: str, cfg: dict, full_msgs: list, system_prompt: str,
-                         messages: list, max_tokens=2400) -> tuple:
+                         messages: list, max_tokens=2400, timeout_cap=None) -> tuple:
+    """One provider attempt. Returns (ok, text, label); label 'unconfigured'
+    means the provider has no usable key (or Ollama is stopped), so callers
+    must not count it as a failure."""
     if requests is None:
         return False, "", ""
+    key_field = _PROVIDER_KEY_FIELDS.get(prov)
+    if key_field is not None:
+        if not clean_api_key(cfg.get(key_field, "")):
+            return False, "", "unconfigured"
+    elif prov == "ollama":
+        if not is_ollama_port_open():
+            return False, "", "unconfigured"
+    else:
+        return False, "", "unconfigured"
+
+    def _timeout(default):
+        if timeout_cap is None:
+            return default
+        return max(1.0, min(float(default), float(timeout_cap)))
+
     ua = {"User-Agent": "JarvisOS/19.0", "Content-Type": "application/json"}
     try:
         if prov == "openrouter" and cfg.get("openrouter_api_key"):
             key = clean_api_key(cfg["openrouter_api_key"])
             headers = {**ua, "Authorization": f"Bearer {key}",
                        "HTTP-Referer": f"http://127.0.0.1:{API_PORT}", "X-Title": "Jarvis"}
-            models_to_try = [
-                cfg.get("openrouter_model") or "deepseek/deepseek-chat",
-                "deepseek/deepseek-chat",
-                "google/gemini-2.5-flash",
-                "anthropic/claude-3.5-sonnet",
-                "meta-llama/llama-3.3-70b-instruct",
-                "openai/gpt-4o",
-            ]
+            models_to_try = []
+            for m_name in (cfg.get("openrouter_model") or "deepseek/deepseek-chat",
+                           "deepseek/deepseek-chat", "google/gemini-2.5-flash",
+                           "anthropic/claude-3.5-sonnet", "meta-llama/llama-3.3-70b-instruct",
+                           "openai/gpt-4o"):
+                if m_name and m_name not in models_to_try:
+                    models_to_try.append(m_name)
+            _or_started = time.time()
             for m_name in models_to_try:
-                if not m_name:
-                    continue
+                if timeout_cap is not None and (time.time() - _or_started) >= float(timeout_cap):
+                    break
                 try:
                     r = requests.post("https://openrouter.ai/api/v1/chat/completions", headers=headers,
                                       json={"model": m_name, "messages": full_msgs,
-                                            "temperature": 0.35, "max_tokens": max_tokens}, timeout=14.0)
+                                            "temperature": 0.35, "max_tokens": max_tokens}, timeout=_timeout(14.0))
                     if r.status_code == 200 and "choices" in r.json():
                         txt = re.sub(r"<think>.*?</think>", "", r.json()["choices"][0]["message"]["content"],
                                      flags=re.DOTALL).strip()
@@ -3118,7 +3143,7 @@ def call_single_provider(prov: str, cfg: dict, full_msgs: list, system_prompt: s
             r = requests.post("https://api.groq.com/openai/v1/chat/completions",
                               headers={**ua, "Authorization": f"Bearer {key}"},
                               json={"model": "llama-3.3-70b-versatile", "messages": full_msgs,
-                                    "temperature": 0.3, "max_tokens": max_tokens}, timeout=9.0)
+                                    "temperature": 0.3, "max_tokens": max_tokens}, timeout=_timeout(9.0))
             if r.status_code == 200 and "choices" in r.json():
                 return True, r.json()["choices"][0]["message"]["content"].strip(), "GROQ // LLAMA-3.3-70B"
 
@@ -3130,7 +3155,7 @@ def call_single_provider(prov: str, cfg: dict, full_msgs: list, system_prompt: s
                 try:
                     r = requests.post(
                         f"https://generativelanguage.googleapis.com/v1beta/models/{gm}:generateContent?key={key}",
-                        headers=ua, json={"contents": [{"parts": [{"text": gem_txt}]}]}, timeout=10.0)
+                        headers=ua, json={"contents": [{"parts": [{"text": gem_txt}]}]}, timeout=_timeout(10.0))
                     if r.status_code == 200 and "candidates" in r.json():
                         return (True, r.json()["candidates"][0]["content"]["parts"][0]["text"].strip(),
                                 f"GEMINI // {gm.upper()}")
@@ -3142,7 +3167,7 @@ def call_single_provider(prov: str, cfg: dict, full_msgs: list, system_prompt: s
             r = requests.post("https://integrate.api.nvidia.com/v1/chat/completions",
                               headers={**ua, "Authorization": f"Bearer {key}"},
                               json={"model": "nvidia/llama-3.1-nemotron-70b-instruct",
-                                    "messages": full_msgs, "temperature": 0.35, "max_tokens": max_tokens}, timeout=11.0)
+                                    "messages": full_msgs, "temperature": 0.35, "max_tokens": max_tokens}, timeout=_timeout(11.0))
             if r.status_code == 200 and "choices" in r.json():
                 return True, r.json()["choices"][0]["message"]["content"].strip(), "NVIDIA // NEMOTRON"
 
@@ -3151,14 +3176,14 @@ def call_single_provider(prov: str, cfg: dict, full_msgs: list, system_prompt: s
             r = requests.post("https://api.openai.com/v1/chat/completions",
                               headers={**ua, "Authorization": f"Bearer {key}"},
                               json={"model": "gpt-4o", "messages": full_msgs,
-                                    "temperature": 0.3, "max_tokens": max_tokens}, timeout=11.0)
+                                    "temperature": 0.3, "max_tokens": max_tokens}, timeout=_timeout(11.0))
             if r.status_code == 200 and "choices" in r.json():
                 return True, r.json()["choices"][0]["message"]["content"].strip(), "OPENAI // GPT-4O"
 
         elif prov == "ollama" and is_ollama_port_open():
             model_name = cfg.get("ollama_model") or "qwen2.5:7b"
             r = requests.post(OLLAMA_URL, json={"model": model_name, "messages": full_msgs,
-                                                "stream": False, "keep_alive": "24h"}, timeout=30.0)
+                                                "stream": False, "keep_alive": "24h"}, timeout=_timeout(30.0))
             if r.status_code == 200:
                 ans = re.sub(r"<think>.*?</think>", "", r.json().get("message", {}).get("content", ""),
                              flags=re.DOTALL).strip()
@@ -3275,7 +3300,7 @@ def universal_agent_reach(query_or_url: str) -> str:
 
 
 def query_smart_hybrid_llm(user_prompt: str, system_prompt: str, messages: list,
-                           force_cloud=True, mode_override="", max_tokens=2400) -> tuple:
+                           mode_override="", max_tokens=2400, deadline_s=45.0) -> tuple:
     cfg = load_ai_config()
     # Never attach unrelated Telegram messages. Memory is opt-in because the
     # same messages may be sent to a cloud provider after local fallback.
@@ -3315,19 +3340,29 @@ def query_smart_hybrid_llm(user_prompt: str, system_prompt: str, messages: list,
     if mode_override in ("cloud", "smart"):
         cascade = [p for p in cascade if p != "ollama"] + ["ollama"]
 
+    # One overall deadline for the whole cascade: without it, a bad day on
+    # every provider could keep a single reply (or a spoken answer) waiting
+    # for minutes. Unconfigured providers are skipped silently and never
+    # recorded as failures.
+    deadline = time.time() + max(5.0, float(deadline_s or 45.0))
     for prov in cascade:
         if not _ai_provider_ready(prov):
             continue
+        remaining = deadline - time.time()
+        if remaining <= 1.0:
+            break
         started = time.time()
         try:
             ok, text, label = call_single_provider(prov, cfg, full_msgs, full_sys, enriched,
-                                                   max_tokens=max_tokens)
+                                                   max_tokens=max_tokens, timeout_cap=remaining)
         except Exception as e:
             ok, text, label = False, "", ""
             _ai_record_result(prov, False, (time.time() - started) * 1000, str(e))
             continue
+        if label == "unconfigured":
+            continue
         _ai_record_result(prov, bool(ok and text), (time.time() - started) * 1000,
-                          "" if (ok and text) else "no response / missing key")
+                          "" if (ok and text) else "no response")
         if ok and text:
             STATE["aiProviderBadge"] = label
             STATE["aiLastProvider"] = prov
@@ -3917,7 +3952,7 @@ def _fast_llm_reply(prompt: str, session_id: str = "main") -> str:
         pass
     conv_msgs.append({"role": "user", "content": prompt})
     max_tok = 380 if verb == "concise" else (1400 if verb == "detailed" else 750)
-    out, _label = query_smart_hybrid_llm(prompt, sys_p, conv_msgs, max_tokens=max_tok)
+    out, _label = query_smart_hybrid_llm(prompt, sys_p, conv_msgs, max_tokens=max_tok, deadline_s=30.0)
     return out
 
 
