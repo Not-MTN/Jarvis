@@ -124,7 +124,7 @@ def _num(v, default=0):
 # Bump whenever daemon behaviour changes: the Electron shell restarts a
 # running daemon whose reported version differs, so updates never leave a
 # stale pre-update daemon holding the single-instance lock forever.
-DAEMON_VERSION = 3
+DAEMON_VERSION = 4
 
 
 def canonical_status(*, state="waiting", title="", artist="", playing=False,
@@ -412,6 +412,61 @@ async def get_spotify_session():
         return None
 
 
+async def _read_smtc_async():
+    """One SMTC snapshot dict, or None when Spotify has no media session."""
+    if not HAS_WINSDK or MediaManager is None:
+        return None
+    mgr = await MediaManager.request_async()
+    target = None
+    for s in mgr.get_sessions():
+        if "spotify" in str(s.source_app_user_model_id or "").lower():
+            target = s
+            break
+    if target is None:
+        return None
+    props = await target.try_get_media_properties_async()
+    if not props or not props.title:
+        return None
+    tl = target.get_timeline_properties()
+    pb = target.get_playback_info()
+    playing = (pb.playback_status == 4) if pb else True
+    dur = _num(tl.end_time.total_seconds()) if (tl and tl.end_time) else 0.0
+    pos = _num(tl.position.total_seconds()) if (tl and tl.position) else 0.0
+    if playing and tl and getattr(tl, "last_updated_time", None):
+        try:
+            elapsed = (datetime.now(timezone.utc) - tl.last_updated_time).total_seconds()
+            if 0.0 <= elapsed < 300.0:
+                pos = min(dur, pos + elapsed) if dur > 0 else pos + elapsed
+        except Exception:
+            pass
+    return {"title": str(props.title).strip(),
+            "artist": str(props.artist or "Spotify").strip(),
+            "playing": bool(playing), "position": pos, "duration": dur}
+
+
+def _read_smtc_sync():
+    """Run the SMTC query on this (worker) thread with its own event loop.
+
+    Awaiting WinRT operations on the daemon's main asyncio loop stalls
+    indefinitely on some Windows setups — the completions never fire there,
+    which froze the daemon at its "starting_up" write. A fresh STA thread
+    with its own loop is the reliable shape for winsdk calls.
+    """
+    try:
+        ctypes.windll.ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
+    except Exception:
+        pass
+    try:
+        return asyncio.run(_read_smtc_async())
+    except Exception:
+        return None
+    finally:
+        try:
+            ctypes.windll.ole32.CoUninitialize()
+        except Exception:
+            pass
+
+
 def set_spotify_internal_volume(target_pct):
     global spotify_vol_pct
     spotify_vol_pct = max(0, min(100, int(_num(target_pct, 75))))
@@ -535,42 +590,31 @@ async def poll_media():
             connected=True, state="waiting")
 
     win_title, is_paused = get_spotify_win32_title()
-    s = await get_spotify_session()
-
-    if s:
+    snap = None
+    if HAS_WINSDK:
         try:
-            props = await s.try_get_media_properties_async()
-            tl = s.get_timeline_properties()
-            pb = s.get_playback_info()
-            if props and props.title:
-                artist = str(props.artist or "Spotify").strip()
-                track = str(props.title or "").strip()
-                playing = (pb.playback_status == 4) if pb else True
-                dur = _num(tl.end_time.total_seconds()) if (tl and tl.end_time) else cached_duration
-                if dur <= 0:
-                    dur = cached_duration
-                track_changed(artist, track, dur)
-                smtc_pos = _num(tl.position.total_seconds()) if (tl and tl.position) else 0.0
-                if playing and tl and getattr(tl, "last_updated_time", None):
-                    try:
-                        elapsed = (datetime.now(timezone.utc) - tl.last_updated_time).total_seconds()
-                        if 0.0 <= elapsed < 300.0:
-                            smtc_pos = min(dur, smtc_pos + elapsed)
-                    except Exception:
-                        pass
-                if smtc_pos > 0 and abs(smtc_pos - fallback_pos) > 0.6:
-                    fallback_pos = smtc_pos
-                elif playing:
-                    fallback_pos = min(dur, fallback_pos + dt)
-                cur, idx = compute_current_lyric(fallback_pos)
-                return canonical_status(
-                    state="playing" if playing else "paused", title=track, artist=artist,
-                    playing=playing, active=True, cover=cached_cover_data_url,
-                    position=fallback_pos, duration=dur, lyrics=cached_lyrics,
-                    current_lyric=cur, lyric_index=idx,
-                    reason="" if HAS_WINSDK else "winsdk_unavailable_window_title_fallback")
+            snap = await asyncio.wait_for(asyncio.to_thread(_read_smtc_sync), timeout=8.0)
+        except asyncio.TimeoutError:
+            log("SMTC thread read timed out")
         except Exception as e:
             log(f"SMTC read failed: {e}")
+
+    if snap:
+        artist, track = snap["artist"], snap["title"]
+        playing = snap["playing"]
+        dur = snap["duration"] or cached_duration
+        track_changed(artist, track, dur)
+        smtc_pos = snap["position"]
+        if smtc_pos > 0 and abs(smtc_pos - fallback_pos) > 0.6:
+            fallback_pos = smtc_pos
+        elif playing:
+            fallback_pos = min(dur, fallback_pos + dt)
+        cur, idx = compute_current_lyric(fallback_pos)
+        return canonical_status(
+            state="playing" if playing else "paused", title=track, artist=artist,
+            playing=playing, active=True, cover=cached_cover_data_url,
+            position=fallback_pos, duration=dur, lyrics=cached_lyrics,
+            current_lyric=cur, lyric_index=idx, reason="")
 
     if win_title and " - " in win_title:
         artist, track = [p.strip() for p in win_title.split(" - ", 1)]
@@ -609,7 +653,7 @@ async def main():
                     with open(ACTION_FILE, "r", encoding="utf-8") as f:
                         act = json.load(f)
                     os.remove(ACTION_FILE)
-                    await execute_action(act)
+                    await asyncio.wait_for(execute_action(act), timeout=6.0)
                 except Exception as e:
                     log(f"action failed: {e}")
             try:

@@ -32,3 +32,11 @@ def test_session_lookup_needs_winsdk():
     if daemon.HAS_WINSDK:
         return  # Windows with winsdk: a real session manager is consulted.
     assert asyncio.run(daemon.get_spotify_session()) is None
+
+
+def test_smtc_thread_read_is_safe_without_winsdk():
+    daemon = _daemon()
+    if daemon.HAS_WINSDK:
+        return  # Windows with winsdk: reads a real media session instead.
+    # The STA-thread reader must degrade to None, never raise or hang.
+    assert daemon._read_smtc_sync() is None

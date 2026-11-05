@@ -108,3 +108,7 @@ Windows verification found the fixed daemon never started: a pre-update daemon h
 ### Phase 5 third catch: daemon poll hang and auto-collapse blockers
 
 Windows retest: the v2 daemon hung on its first SMTC await (status frozen at `starting_up`); polls are now bounded at 6 s with an `smtc_timeout` reason (daemon v3). Auto-collapse never fired because periodic hit-region refreshes counted a parked pointer as interaction every second — only real input counts now, and the default delay is 20 s (stored 45 s from the interim build migrates). The pin button now changes icon/toast so its state is visible. Stale-daemon restart now also covers hung daemons (stale file) and verifies the PID is still Python via `tasklist` before killing. Suites: 345 Python, 460 frontend, 176 browser, 15 integration.
+
+### Phase 5 fourth catch: SMTC reads moved to an STA thread
+
+On the user's Windows machine, winsdk awaits on the daemon's main asyncio loop never complete (every poll `smtc_timeout`, though the self-healing daemon restart works). The SMTC snapshot now runs on a dedicated STA worker thread with its own event loop (daemon v4; shell auto-restarts v3). Suites: 346 Python, 460 frontend, 176 browser, 15 integration. Windows verification of actual Spotify display is still pending.
