@@ -150,3 +150,19 @@ def test_model_router_ollama_availability_is_probed(server, monkeypatch):
     assert model_router._has_key({}, "ollama") is False
     monkeypatch.setattr(model_router, "_ollama_reachable", lambda: True)
     assert model_router._has_key({}, "ollama") is True
+
+
+def test_brain_router_defers_general_questions(server):
+    router = server._get_brain_router()
+    assert router is not None
+    # Unmatched general questions must NOT be answered by brain's old
+    # Ollama-only fallback; they belong to the hybrid cascade.
+    assert not router("explain what a black hole is")
+    assert not router("tell me something interesting about oceans")
+
+
+def test_general_question_reaches_hybrid_cascade(server, monkeypatch):
+    monkeypatch.setattr(server, "query_smart_hybrid_llm",
+                        lambda *a, **k: ("cascade answer", "TEST"))
+    reply = server.route_jarvis_command("explain what a black hole is")
+    assert reply == "cascade answer"

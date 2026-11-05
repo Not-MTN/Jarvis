@@ -1,4 +1,4 @@
-import os, sys, json, re, time, base64, difflib, ctypes, urllib.parse, webbrowser, subprocess, shutil
+import os, sys, json, re, time, base64, difflib, ctypes, urllib.parse, webbrowser, subprocess, shutil, tempfile
 from datetime import datetime, timedelta
 import requests, asyncio, psutil
 try:
@@ -22,8 +22,11 @@ except Exception:
 sys.path.insert(0, r"C:\Jarvis\core")
 import planner_engine
 
-pyautogui.FAILSAFE = False
-user32 = ctypes.windll.user32
+if pyautogui is not None:
+    pyautogui.FAILSAFE = False
+# Windows-only desktop APIs: stay importable elsewhere (tests, routing) and
+# fail only if a Windows-only action is actually attempted.
+user32 = ctypes.windll.user32 if sys.platform.startswith("win") else None
 
 if pygame is not None:
     try:
@@ -31,7 +34,10 @@ if pygame is not None:
     except Exception:
         pass
 
-STORAGE_DIR  = r"C:\Jarvis\storage"
+if sys.platform.startswith("win"):
+    STORAGE_DIR = r"C:\Jarvis\storage"
+else:
+    STORAGE_DIR = os.path.join(tempfile.gettempdir(), "jarvis_brain")
 os.makedirs(STORAGE_DIR, exist_ok=True)
 MEMORY_FILE  = os.path.join(STORAGE_DIR, "memory.json")
 VISION_PATH  = os.path.join(STORAGE_DIR, "vision_frame.jpg")
@@ -383,6 +389,8 @@ def analyze_screen(question):
         pass
     return call_jarvis_llm(f"User asked about their screen: {question}")
 
+# Local-only helper kept for screen analysis fallback. General questions do
+# NOT come here any more; route_intent defers them to the server cascade.
 def call_jarvis_llm(user_prompt, use_deep_reasoning=False):
     mem = load_memory()
     pl = planner_engine.CACHED_VIEW
@@ -416,6 +424,7 @@ def call_jarvis_llm(user_prompt, use_deep_reasoning=False):
             reply = re.sub(r"<think>.*?</think>", "", raw_reply, flags=re.DOTALL).strip()
             CONVERSATION_HISTORY.append({"role": "user", "content": user_prompt})
             CONVERSATION_HISTORY.append({"role": "assistant", "content": reply})
+            del CONVERSATION_HISTORY[:-12]  # keep only the recent context window
             return reply
     except Exception:
         pass
@@ -582,4 +591,9 @@ def route_intent(user_input, media_fn=None):
         if open_m:
             return open_system_target(open_m.group(1).strip())
 
-    return call_jarvis_llm(raw)
+    # No PC-control intent matched: defer to the server's hybrid cascade
+    # (query_smart_hybrid_llm), which has the provider order, circuit
+    # breaker, deadline and stats. This used to call a private Ollama-only
+    # fallback that shadowed the cascade and, with Ollama stopped, returned
+    # a canned non-answer that blocked cloud providers from ever trying.
+    return None

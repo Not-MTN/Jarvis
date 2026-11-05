@@ -38,6 +38,14 @@ Linux, isolated test data, mocked providers, headless Chromium:
 - **15 real-core/browser integration checks passed** (synthetic devices/IPC).
 - Ruff clean.
 
+## Windows verification catch: brain router shadowed the cascade
+
+First Windows check of this phase exposed a deeper defect. The user asked a general question via `POST /api/chat_sync`; it answered correctly in 6.4 s, yet `/api/ai_health` showed **zero calls on every provider** and no `lastProvider`. Root cause: `core/brain.py::route_intent` ended in a private Ollama-only fallback (`call_jarvis_llm`, 40 s timeout, own prompt/history, no stats, no breaker) that answered every unmatched question before `route_jarvis_command` could reach the hybrid cascade. With Ollama stopped it would have returned a canned *"At your service, sir. All local systems are operational"* non-answer and blocked cloud providers entirely. The user's Ollama was running, which masked the shadowing.
+
+Fix: `route_intent` now returns `None` for unmatched input, deferring general questions to `query_smart_hybrid_llm` (which also restores the Phase 2 context rules — the brain fallback injected planner tasks and memory facts into its prompt regardless of the opt-in settings). `call_jarvis_llm` remains only as the screen-analysis fallback, and its conversation history is capped. `brain.py` also could not import off Windows (unguarded `pyautogui.FAILSAFE`, `ctypes.windll`, hard-coded `C:\` storage), silently disabling the router in any non-Windows test environment; platform guards now keep it importable and only Windows actions require Windows. Two regression tests cover the deferral both directly and end-to-end through `route_jarvis_command`. Suites after the fix: **343 Python**, 437 frontend, 176 browser, 15 integration, Ruff clean.
+
+One behaviour change to re-verify on Windows: general questions now follow `ai_provider_order` (OpenRouter first by default) instead of always going to local Ollama. Users who prefer local answers can enable "prefer local" (`ai_prefer_local`) in the AI routing settings; trivial prompts still try Ollama first when it is running.
+
 ## Not yet verified
 
 - **Real provider behaviour on Windows**: actual latency, which provider answers first with the user's real keys, and whether the 30 s conversational deadline feels right. Mocks cannot prove this.
