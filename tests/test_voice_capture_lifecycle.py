@@ -175,3 +175,55 @@ def test_media_player_has_failure_and_open_deadline(server, monkeypatch):
     monkeypatch.setattr(server.subprocess, 'Popen', lambda args, **kwargs: seen.append(args[-1]) or Process())
     assert server._play_mp3('dummy.mp3', 0) is False
     assert 'mediaFailed' in seen[0] and '$guard -gt 50' in seen[0]
+
+
+def test_wake_model_defaults_to_tiny_on_cpu(server, monkeypatch):
+    calls = []
+    def model(size, **kwargs):
+        calls.append((size, kwargs))
+        return object()
+    monkeypatch.setitem(sys.modules, 'faster_whisper', SimpleNamespace(WhisperModel=model))
+    monkeypatch.setattr(server, 'load_ai_config', lambda: {})
+    monkeypatch.setattr(server, 'WAKE_WHISPER_MODEL', None)
+    monkeypatch.setattr(server, 'WAKE_WHISPER_MODEL_LOADED_SIZE', '')
+    server.load_wake_whisper_background()
+    assert calls == [('tiny', {'device': 'cpu', 'compute_type': 'int8'})]
+
+
+def test_wake_transcription_uses_wake_model_and_stays_local(server, monkeypatch):
+    class WakeModel:
+        def transcribe(self, audio, **kwargs):
+            return [SimpleNamespace(text='jarvis')], None
+    monkeypatch.setattr(server, 'WAKE_WHISPER_MODEL', WakeModel())
+    monkeypatch.setattr(server, 'WHISPER_MODEL', SimpleNamespace(
+        transcribe=lambda *a, **k: pytest.fail('wake path must not use the Talk model')))
+    monkeypatch.setattr(server, 'load_ai_config', lambda: {
+        'speech_language': 'en', 'groq_api_key': 'x', 'openai_api_key': 'y'})
+    monkeypatch.setattr(server, 'requests', SimpleNamespace(
+        post=lambda *a, **k: pytest.fail('wake path must not call cloud STT')))
+    monkeypatch.setattr(server, 'log_msg', lambda *a: None)
+    monkeypatch.setitem(server.STATE, 'voiceStatus', {})
+    result, engine = server.transcribe_pcm_16k(
+        server.np.full(16000, 0.1, dtype='float32'), wake_fast=True)
+    assert result == 'jarvis' and engine == 'faster_whisper_wake'
+
+
+def test_wake_transcription_never_falls_through_to_cloud(server, monkeypatch):
+    class SilentModel:
+        def transcribe(self, audio, **kwargs):
+            return [], None
+    monkeypatch.setattr(server, 'WAKE_WHISPER_MODEL', SilentModel())
+    monkeypatch.setattr(server, 'load_ai_config', lambda: {
+        'speech_language': 'en', 'groq_api_key': 'x', 'openai_api_key': 'y'})
+    monkeypatch.setattr(server, 'requests', SimpleNamespace(
+        post=lambda *a, **k: pytest.fail('wake path must not call cloud STT')))
+    monkeypatch.setattr(server, 'log_msg', lambda *a: None)
+    result, engine = server.transcribe_pcm_16k(
+        server.np.full(16000, 0.1, dtype='float32'), wake_fast=True)
+    assert result == '' and engine == 'faster_whisper_wake'
+
+
+def test_wake_model_size_options_are_validated(client, auth):
+    response = client.post('/api/options', headers=auth,
+                           json={'wake_whisper_model_size': 'huge'})
+    assert response.status_code == 400

@@ -455,6 +455,7 @@ DEFAULT_AI_CONFIG = {
     "mic_gain": 1.25,
     "vad_threshold": 0.005,
     "whisper_model_size": "small",
+    "wake_whisper_model_size": "tiny",
     "speech_language": "en",
     "auto_speak_chat": False,
     "barge_in_enabled": True,
@@ -859,6 +860,9 @@ def trigger_media(action: str, extra: dict = None):
 
 
 WHISPER_MODEL_LOADED_SIZE = ""
+WAKE_WHISPER_MODEL = None
+WAKE_WHISPER_MODEL_LOADED_SIZE = ""
+WAKE_WHISPER_LOCK = threading.Lock()
 WHISPER_HALLUCINATION_PHRASES = {
     "thank you", "thank you.", "thanks for watching", "thanks for watching!",
     "subtitles by", "amara.org", "you", ".", "bye", "bye.",
@@ -897,6 +901,42 @@ def load_whisper_background():
         log_msg(f"Whisper unavailable: {e}")
 
 
+def load_wake_whisper_background():
+    """Preload the small, CPU-only model used just for wake-phrase spotting.
+
+    Wake detection runs on every ambient utterance, so it must be fast and
+    bounded: a tiny/base English model on CPU/int8 transcribes a phrase-sized
+    snippet in well under a second, where the full Talk model takes seconds.
+    """
+    global WAKE_WHISPER_MODEL, WAKE_WHISPER_MODEL_LOADED_SIZE
+    cfg = load_ai_config()
+    wanted_size = str(cfg.get("wake_whisper_model_size") or "tiny").strip().lower()
+    if wanted_size not in ("tiny", "base", "small"):
+        wanted_size = "tiny"
+    if WAKE_WHISPER_MODEL is not None and WAKE_WHISPER_MODEL_LOADED_SIZE == wanted_size:
+        return
+    try:
+        from faster_whisper import WhisperModel
+        WAKE_WHISPER_MODEL = WhisperModel(wanted_size, device="cpu", compute_type="int8")
+        WAKE_WHISPER_MODEL_LOADED_SIZE = wanted_size
+        log_msg(f"Wake STT ({wanted_size}) armed on cpu.")
+    except Exception as e:
+        log_msg(f"Wake Whisper unavailable: {e}")
+
+
+def _run_local_whisper(model, arr, language_args) -> str:
+    """One local Faster-Whisper pass, retrying without VAD if VAD fails."""
+    try:
+        segments, _info = model.transcribe(
+            arr, beam_size=1, vad_filter=True,
+            vad_parameters=dict(min_silence_duration_ms=300), **language_args,
+        )
+        return " ".join(s.text for s in segments).strip()
+    except Exception:
+        segments, _info = model.transcribe(arr, beam_size=1, vad_filter=False, **language_args)
+        return " ".join(s.text for s in segments).strip()
+
+
 def _pcm_to_wav_bytes(audio_16k) -> bytes:
     """Encode 16 kHz mono float32 PCM samples into standard 16-bit WAV bytes."""
     import io
@@ -912,13 +952,17 @@ def _pcm_to_wav_bytes(audio_16k) -> bytes:
     return buf.getvalue()
 
 
-def transcribe_pcm_16k(audio_16k) -> tuple:
+def transcribe_pcm_16k(audio_16k, wake_fast: bool = False) -> tuple:
     """4-tier speech-to-text cascade:
     1) Local Faster-Whisper (with automatic vad_filter=False fallback if onnxruntime fails)
     2) Cloud Groq Whisper (whisper-large-v3-turbo)
     3) Cloud OpenAI Whisper (whisper-1)
     4) Offline Windows SAPI SpeechRecognitionEngine
     Returns (transcript_text, engine_name).
+
+    With ``wake_fast=True`` only the small local wake model is used: wake
+    listening transcribes every ambient utterance, so it must never wait on
+    cloud timeouts (or send ambient speech off the machine).
     """
     if np is None or audio_16k is None:
         return "", "unavailable"
@@ -949,30 +993,34 @@ def transcribe_pcm_16k(audio_16k) -> tuple:
     # Tier 1: Local Faster-Whisper
     try:
         log_msg(f"Voice STT thread {threading.get_ident()}: waiting for model")
-        with WHISPER_LOCK:
-            if WHISPER_MODEL is None:
-                load_whisper_background()
-            model = WHISPER_MODEL
+        if wake_fast:
+            with WAKE_WHISPER_LOCK:
+                if WAKE_WHISPER_MODEL is None:
+                    load_wake_whisper_background()
+                model = WAKE_WHISPER_MODEL
+        else:
+            with WHISPER_LOCK:
+                if WHISPER_MODEL is None:
+                    load_whisper_background()
+                model = WHISPER_MODEL
         if model is not None:
             log_msg(f"Voice STT thread {threading.get_ident()}: local inference started")
-            try:
-                segments, _info = model.transcribe(
-                    arr, beam_size=1, vad_filter=True,
-                    vad_parameters=dict(min_silence_duration_ms=300), **language_args,
-                )
-                txt = " ".join(s.text for s in segments).strip()
-            except Exception:
-                segments, _info = model.transcribe(arr, beam_size=1, vad_filter=False, **language_args)
-                txt = " ".join(s.text for s in segments).strip()
+            txt = _run_local_whisper(model, arr, language_args)
             log_msg(f"Voice STT thread {threading.get_ident()}: local inference finished")
             if txt and txt.lower().strip(".!? ") not in WHISPER_HALLUCINATION_PHRASES:
                 STATE["voiceStatus"] = {
-                    "lastEngine": "faster_whisper", "lastHeard": txt[:200],
+                    "lastEngine": "faster_whisper_wake" if wake_fast else "faster_whisper",
+                    "lastHeard": txt[:200],
                     "lastAt": int(time.time() * 1000), "lastError": "",
                 }
-                return txt, "faster_whisper"
+                return txt, "faster_whisper_wake" if wake_fast else "faster_whisper"
+        if wake_fast:
+            # Local-only by design: never fall through to cloud/SAPI tiers.
+            return "", "faster_whisper_wake" if model is not None else "unavailable"
     except Exception as e:
         last_err = str(e)
+        if wake_fast:
+            return "", "unavailable"
 
     # Tier 2: Groq Whisper API (ultra-fast cloud STT)
     groq_key = clean_api_key(cfg.get("groq_api_key", ""))
@@ -4740,7 +4788,7 @@ def _wake_transcribe(chunks):
         audio = np.asarray(flat, dtype=np.float32)
         if audio.size < 1200:
             return ""
-        txt, _eng = transcribe_pcm_16k(audio)
+        txt, _eng = transcribe_pcm_16k(audio, wake_fast=True)
         return txt
     except Exception as e:
         log_msg("Wake transcription failed: %s" % e)
@@ -6510,7 +6558,7 @@ def post_notifications_clear():
 
 OPTION_KEYS = (
     "tts_voice", "voice_speed_pct", "voice_offline", "mic_gain", "vad_threshold",
-    "whisper_model_size", "speech_language", "wake_enabled", "wake_phrase", "wake_sensitivity",
+    "whisper_model_size", "wake_whisper_model_size", "speech_language", "wake_enabled", "wake_phrase", "wake_sensitivity",
     "voice_setup_version", "auto_speak_chat", "barge_in_enabled", "persona_address", "response_verbosity",
     "auto_handoff_bots", "auto_expressions", "default_expression",
     "notifications_dnd", "quiet_hours_enabled", "quiet_hours_start", "quiet_hours_end",
@@ -6542,6 +6590,8 @@ def post_options(payload: dict = None):
             return JSONResponse({"ok": False, "error": f"{key} must be a boolean"}, status_code=400)
     if "speech_language" in patch and patch["speech_language"] not in ("en", "auto"):
         return JSONResponse({"ok": False, "error": "speech_language must be en or auto"}, status_code=400)
+    if "wake_whisper_model_size" in patch and patch["wake_whisper_model_size"] not in ("tiny", "base", "small"):
+        return JSONResponse({"ok": False, "error": "wake_whisper_model_size must be tiny, base or small"}, status_code=400)
     cfg = save_ai_config(patch)
     STATE["notificationsDnd"] = bool(cfg.get("notifications_dnd", False))
     STATE["wakeEnabled"] = bool(cfg.get("wake_enabled", False))
@@ -7247,6 +7297,7 @@ def _start_background_services():
     threading.Thread(target=_auto_backup_worker, daemon=True).start()
     threading.Thread(target=focus_schedule_worker, daemon=True).start()
     threading.Thread(target=load_whisper_background, daemon=True).start()
+    threading.Thread(target=load_wake_whisper_background, daemon=True).start()
     threading.Thread(target=focus_timer_worker, daemon=True).start()
     threading.Thread(target=bot_progress_worker, daemon=True).start()
     threading.Thread(target=start_telethon_background_loop, daemon=True).start()

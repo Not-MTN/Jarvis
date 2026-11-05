@@ -297,11 +297,15 @@ class Listener:
             self._stats["utterances"] += 1
         if not callable(self.transcribe):
             return
+        started = time.monotonic()
         try:
             text = self.transcribe(chunks)
         except Exception as e:
             self._set(error="transcribe failed: %s" % e)
             return
+        finally:
+            # Timing only, never content: lets users verify wake latency.
+            self._set(lastTranscribeMs=int((time.monotonic() - started) * 1000))
         if text:
             if generation is not None:
                 with self._lock:

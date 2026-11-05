@@ -205,3 +205,12 @@ def test_wake_capture_feed_dispatches_without_waiting(wake):
         release.set()
         assert listener._work_lock.acquire(timeout=3)
         listener._work_lock.release()
+
+
+def test_handle_utterance_records_transcribe_timing(wake):
+    listener = wake.Listener(transcribe=lambda chunks: "jarvis")
+    listener._handle_utterance([[0.1] * 800])
+    status = listener.status()
+    assert isinstance(status["lastTranscribeMs"], int)
+    assert status["lastTranscribeMs"] >= 0
+    assert status["wakes"] == 1
