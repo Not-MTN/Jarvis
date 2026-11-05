@@ -104,6 +104,14 @@ repeat_mode = "off"
 liked_track = False
 fetching_key = ""
 daemon_started_ms = int(time.time() * 1000)
+smtc_snapshot = None
+smtc_snapshot_ts = 0.0
+smtc_last_attempt_ts = 0.0
+smtc_last_completed_ts = 0.0
+smtc_last_phase = "not_started"
+smtc_last_error = ""
+smtc_worker_started = False
+smtc_lock = threading.Lock()
 
 
 def log(msg):
@@ -124,7 +132,7 @@ def _num(v, default=0):
 # Bump whenever daemon behaviour changes: the Electron shell restarts a
 # running daemon whose reported version differs, so updates never leave a
 # stale pre-update daemon holding the single-instance lock forever.
-DAEMON_VERSION = 4
+DAEMON_VERSION = 5
 
 
 def canonical_status(*, state="waiting", title="", artist="", playing=False,
@@ -154,6 +162,10 @@ def canonical_status(*, state="waiting", title="", artist="", playing=False,
         "updatedAtMs": int(time.time() * 1000), "startedAtMs": daemon_started_ms,
         "source": source, "platform": platform.system(),
         "smtc": HAS_WINSDK, "reason": str(reason or ""),
+        "smtcPhase": str(smtc_last_phase or ""),
+        "smtcLastError": str(smtc_last_error or ""),
+        "smtcSnapshotAgeMs": int(max(0.0, (time.time() - smtc_snapshot_ts) * 1000)) if smtc_snapshot_ts else -1,
+        "smtcReadAgeMs": int(max(0.0, (time.time() - smtc_last_completed_ts) * 1000)) if smtc_last_completed_ts else -1,
         "daemonPid": os.getpid(), "daemonVersion": DAEMON_VERSION,
     }
     return payload
@@ -414,9 +426,12 @@ async def get_spotify_session():
 
 async def _read_smtc_async():
     """One SMTC snapshot dict, or None when Spotify has no media session."""
+    global smtc_last_phase
     if not HAS_WINSDK or MediaManager is None:
         return None
+    smtc_last_phase = "request_async"
     mgr = await MediaManager.request_async()
+    smtc_last_phase = "sessions"
     target = None
     for s in mgr.get_sessions():
         if "spotify" in str(s.source_app_user_model_id or "").lower():
@@ -424,7 +439,9 @@ async def _read_smtc_async():
             break
     if target is None:
         return None
+    smtc_last_phase = "media_properties"
     props = await target.try_get_media_properties_async()
+    smtc_last_phase = "timeline"
     if not props or not props.title:
         return None
     tl = target.get_timeline_properties()
@@ -452,19 +469,79 @@ def _read_smtc_sync():
     which froze the daemon at its "starting_up" write. A fresh STA thread
     with its own loop is the reliable shape for winsdk calls.
     """
+    global smtc_last_error
     try:
         ctypes.windll.ole32.CoInitializeEx(None, 0x2)  # COINIT_APARTMENTTHREADED
     except Exception:
         pass
     try:
         return asyncio.run(_read_smtc_async())
-    except Exception:
+    except Exception as e:
+        smtc_last_error = str(e)[:160]
         return None
     finally:
         try:
             ctypes.windll.ole32.CoUninitialize()
         except Exception:
             pass
+
+
+def _fresh_smtc_snapshot(max_age=7.0):
+    """Latest completed SMTC snapshot, if it is still recent enough to use."""
+    with smtc_lock:
+        if smtc_snapshot is None or not smtc_snapshot_ts:
+            return None
+        if time.time() - smtc_snapshot_ts > max_age:
+            return None
+        return dict(smtc_snapshot)
+
+
+def _smtc_timed_out(threshold=12.0):
+    """True when the SMTC worker has not completed a read for too long.
+
+    Distinguishes "Spotify simply has no session" (worker completes reads
+    that return None) from "the Windows media service is not answering"
+    (the worker is stuck inside a call; see smtcPhase for which one).
+    """
+    if not HAS_WINSDK:
+        return False
+    now = time.time()
+    if smtc_last_completed_ts and now - smtc_last_completed_ts <= threshold:
+        return False
+    attempt = smtc_last_attempt_ts or (daemon_started_ms / 1000.0)
+    return now - attempt > threshold
+
+
+def _smtc_worker_loop():
+    global smtc_snapshot, smtc_snapshot_ts, smtc_last_attempt_ts
+    global smtc_last_completed_ts, smtc_last_phase
+    while True:
+        with smtc_lock:
+            smtc_last_attempt_ts = time.time()
+        result = _read_smtc_sync()
+        with smtc_lock:
+            smtc_last_completed_ts = time.time()
+            smtc_snapshot = result
+            smtc_snapshot_ts = smtc_last_completed_ts if result else 0.0
+            smtc_last_phase = "idle"
+        time.sleep(0.75)
+
+
+def ensure_smtc_worker():
+    """Start the single background SMTC reader (Windows + winsdk only).
+
+    The status loop must never await Windows media calls directly: one
+    wedged SMTC call used to freeze the daemon, and per-poll thread reads
+    could pile up and have their late results discarded. One worker thread
+    continuously caches the newest snapshot instead; if it wedges, exactly
+    one thread is stuck and the status file keeps updating.
+    """
+    global smtc_worker_started
+    if not IS_WINDOWS or not HAS_WINSDK or smtc_worker_started:
+        return
+    smtc_worker_started = True
+    threading.Thread(target=_smtc_worker_loop, daemon=True, name="jarvis-smtc").start()
+    log("SMTC worker started")
 
 
 def set_spotify_internal_volume(target_pct):
@@ -590,14 +667,8 @@ async def poll_media():
             connected=True, state="waiting")
 
     win_title, is_paused = get_spotify_win32_title()
-    snap = None
-    if HAS_WINSDK:
-        try:
-            snap = await asyncio.wait_for(asyncio.to_thread(_read_smtc_sync), timeout=8.0)
-        except asyncio.TimeoutError:
-            log("SMTC thread read timed out")
-        except Exception as e:
-            log(f"SMTC read failed: {e}")
+    ensure_smtc_worker()
+    snap = _fresh_smtc_snapshot()
 
     if snap:
         artist, track = snap["artist"], snap["title"]
@@ -637,8 +708,15 @@ async def poll_media():
 
     # Be honest about *why* nothing was seen: without winsdk there is no SMTC,
     # and modern Spotify builds do not put "Artist - Song" in the window
-    # title, so the title fallback usually sees nothing either.
-    reason = "waiting_for_spotify" if HAS_WINSDK else "winsdk_missing"
+    # title, so the title fallback usually sees nothing either. A wedged
+    # Windows media service is reported separately (smtcPhase names the call
+    # it is stuck in).
+    if not HAS_WINSDK:
+        reason = "winsdk_missing"
+    elif _smtc_timed_out():
+        reason = "smtc_timeout"
+    else:
+        reason = "waiting_for_spotify"
     return canonical_status(reason=reason, connected=True, state="waiting")
 
 
@@ -646,6 +724,7 @@ async def main():
     # Immediately replace any stale status from a previous session.
     safe_write_status(canonical_status(reason="starting_up", connected=True, state="waiting"))
     log(f"online; storage={STORAGE_DIR}; windows={IS_WINDOWS}; winsdk={HAS_WINSDK}")
+    ensure_smtc_worker()
     while True:
         try:
             if os.path.exists(ACTION_FILE):

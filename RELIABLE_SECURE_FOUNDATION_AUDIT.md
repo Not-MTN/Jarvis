@@ -112,3 +112,7 @@ Windows retest: the v2 daemon hung on its first SMTC await (status frozen at `st
 ### Phase 5 fourth catch: SMTC reads moved to an STA thread
 
 On the user's Windows machine, winsdk awaits on the daemon's main asyncio loop never complete (every poll `smtc_timeout`, though the self-healing daemon restart works). The SMTC snapshot now runs on a dedicated STA worker thread with its own event loop (daemon v4; shell auto-restarts v3). Suites: 346 Python, 460 frontend, 176 browser, 15 integration. Windows verification of actual Spotify display is still pending.
+
+### Phase 5 fifth catch: SMTC reads moved to a single background worker
+
+v4's per-poll STA reads were cancelled at 6 s by the main loop before their 8 s budget could ever succeed. Daemon v5 runs one background SMTC worker that caches snapshots; the status loop never waits on Windows media calls, and the status now reports `smtcPhase`/read ages so a wedged Windows media call is identifiable from one printout. Suites: 350 Python, 460 frontend, 176 browser, 15 integration. Spotify display on Windows still to verify.

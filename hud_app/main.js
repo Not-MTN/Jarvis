@@ -431,7 +431,7 @@ function sendSpotifyTick(payload) {
   if (controlWindow && !controlWindow.isDestroyed()) controlWindow.webContents.send('spotify-tick', payload);
 }
 
-const EXPECTED_SPOTIFY_DAEMON_VERSION = 4;
+const EXPECTED_SPOTIFY_DAEMON_VERSION = 5;
 let lastStaleDaemonKillPid = 0;
 
 function killStaleSpotifyDaemon(pid, version) {
