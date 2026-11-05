@@ -160,3 +160,48 @@ def test_wake_preroll_is_bounded_for_large_and_small_chunks(wake):
     for _ in range(100):
         listener.feed_audio([0.0] * 80)
     assert listener._preroll_samples == 4000
+
+
+def test_wake_processing_does_not_block_capture_or_queue_old_speech(wake):
+    import threading
+    entered, release = threading.Event(), threading.Event()
+    calls, hits = [], []
+    def transcribe(chunks):
+        calls.append(chunks)
+        entered.set()
+        assert release.wait(3)
+        return 'jarvis test'
+    listener = wake.Listener(transcribe=transcribe, on_wake=lambda text, cmd: hits.append(cmd))
+    try:
+        listener._submit_utterance([[0.1] * 800])
+        assert entered.wait(1)
+        listener._submit_utterance([[0.2] * 800])
+        assert len(calls) == 1 and listener.status()['droppedWhileBusy'] == 1
+        listener.stop()
+        release.set()
+        assert listener._work_lock.acquire(timeout=3)
+        listener._work_lock.release()
+        assert not hits, 'A transcription finishing after stop must not wake or execute a command'
+    finally:
+        release.set()
+
+
+def test_wake_capture_feed_dispatches_without_waiting(wake):
+    import threading
+    entered, release = threading.Event(), threading.Event()
+    def transcribe(chunks):
+        entered.set()
+        assert release.wait(3)
+        return ''
+    listener = wake.Listener(transcribe=transcribe)
+    try:
+        for _ in range(4):
+            listener.feed_audio(_tone(50), defer_processing=True)
+        for _ in range(14):
+            listener.feed_audio(_silence(50), defer_processing=True)
+        assert entered.wait(1)
+        assert listener._work_lock.locked()
+    finally:
+        release.set()
+        assert listener._work_lock.acquire(timeout=3)
+        listener._work_lock.release()

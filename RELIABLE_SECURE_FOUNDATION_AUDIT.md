@@ -23,7 +23,7 @@ User-tested **old Windows checkout**, not these changes: the HUD and Control Cen
 
 Run in Linux with isolated test data, mocked external services and an externally installed headless Chromium:
 
-- **318 Python tests passed** after voice and wake-listener changes.
+- **320 Python tests passed** after voice and wake-listener changes.
 - **437 jsdom frontend smoke checks passed.**
 - **176 Chromium browser smoke checks passed.**
 - **15 real-core/browser integration checks passed** using synthetic devices and IPC.
@@ -64,3 +64,7 @@ The user confirmed manual Talk works after the CPU-default update. Live logs sho
 ### Wake-word capture follow-up
 
 The user enabled wake listening on Windows. The listener reported four utterances and transcripts, but zero wake matches, so wake behavior is not yet accepted. The energy gate dropped the first 100–150 ms of speech; it now retains a bounded 250 ms pre-roll, with regression coverage. The old wake module's claim that transcription was local-only was incorrect: the shared cascade can fall back to cloud, which is now documented. This change may improve recognition but is not proven to fix the user's wake-word issue until tested on their microphone.
+
+### Wake listener responsiveness
+
+The user reported delayed or absent responses after wake matching; Windows status showed two wake matches, not proof of end-to-end response. Previously wake transcription and command handling blocked microphone reading. Live capture now dispatches work to one bounded background worker, discarding utterances received while busy rather than executing stale queued commands. Stopping invalidates a transcription that has not yet routed; it cannot cancel a command already in progress. This should avoid blocking capture, but may drop speech while busy and does not make CPU transcription or cloud replies instantaneous. Windows acceptance remains pending. Wake mode must keep listening for its phrase; this implementation transcribes ambient speech, can fall back to cloud, and keeps the latest transcript in runtime status. Hands-free Talk can respond without a wake word and should be turned off for wake-only behavior.

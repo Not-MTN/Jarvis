@@ -124,7 +124,11 @@ class Listener:
         self.is_conversation_mode = is_conversation_mode
         self._lock = threading.Lock()
         self._thread = None
-        self._stop = False
+        self._work_lock = threading.Lock()
+        self._generation = 0
+        with self._lock:
+            self._generation += 1
+            self._stop = False
         self._buffer = []
         self._preroll = []
         self._preroll_samples = 0
@@ -137,6 +141,7 @@ class Listener:
             "utterances": 0,
             "transcripts": 0,
             "wakes": 0,
+            "droppedWhileBusy": 0,
             "lastHeard": "",
             "lastCommand": "",
             "lastWakeAt": 0,
@@ -216,7 +221,7 @@ class Listener:
         return result
 
     # ------------------------------------------------------------------- audio
-    def feed_audio(self, chunk, sample_rate=SAMPLE_RATE) -> dict:
+    def feed_audio(self, chunk, sample_rate=SAMPLE_RATE, defer_processing=False) -> dict:
         """Push one float32 audio chunk through the energy gate (no mic needed)."""
         block_ms = 1000.0 * len(chunk) / float(sample_rate or SAMPLE_RATE)
         loud = _rms(chunk) > energy_threshold(self.sensitivity)
@@ -262,10 +267,32 @@ class Listener:
                 self._silence_ms = 0
                 if buffered_ms >= MIN_UTTERANCE_MS:
                     events["utterance"] = audio
-                    self._handle_utterance(audio)
+                    if defer_processing:
+                        self._submit_utterance(audio)
+                    else:
+                        self._handle_utterance(audio)
         return events
 
-    def _handle_utterance(self, chunks):
+    def _submit_utterance(self, chunks):
+        # One bounded worker; never queue old ambient speech for later execution.
+        if not self._work_lock.acquire(blocking=False):
+            with self._lock:
+                self._stats["droppedWhileBusy"] += 1
+            return
+        with self._lock:
+            generation = self._generation
+        def process():
+            try:
+                self._handle_utterance(chunks, generation=generation)
+            finally:
+                self._work_lock.release()
+        try:
+            threading.Thread(target=process, name="jarvis-wake-process", daemon=True).start()
+        except Exception:
+            self._work_lock.release()
+            raise
+
+    def _handle_utterance(self, chunks, generation=None):
         with self._lock:
             self._stats["utterances"] += 1
         if not callable(self.transcribe):
@@ -276,11 +303,17 @@ class Listener:
             self._set(error="transcribe failed: %s" % e)
             return
         if text:
+            if generation is not None:
+                with self._lock:
+                    if self._stop or generation != self._generation:
+                        return
             self.process_transcript(text)
 
     # ---------------------------------------------------------------- lifecycle
     def start(self) -> dict:
         if self._thread and self._thread.is_alive():
+            if self._stop:
+                return {"ok": False, "reason": "listener_stopping", "hint": "Wait a moment and try again."}
             return {"ok": True, "alreadyRunning": True}
         if not callable(self.transcribe):
             self._set(state="unavailable", error="no transcriber configured")
@@ -304,7 +337,9 @@ class Listener:
         return {"ok": True, "started": True}
 
     def stop(self) -> dict:
-        self._stop = True
+        with self._lock:
+            self._stop = True
+            self._generation += 1
         self._set(state="stopped")
         return {"ok": True, "stopped": True}
 
@@ -326,7 +361,7 @@ class Listener:
                                 continue
                         except Exception:
                             pass
-                    self.feed_audio([float(x[0]) for x in data])
+                    self.feed_audio([float(x[0]) for x in data], defer_processing=True)
         except Exception as e:
             self._set(state="error", error="microphone error: %s" % e)
 
