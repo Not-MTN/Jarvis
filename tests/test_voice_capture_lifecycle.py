@@ -309,3 +309,19 @@ def test_speak_worker_chunks_and_reuses_cache(server, monkeypatch, tmp_path):
     server._speak_worker(text, 'voice', 7)
     assert synthesised == [], 'cached chunks must be reused across calls'
     assert len(played) == 2 * len(server._speech_chunks(text))
+
+
+def test_chat_endpoint_toggles_conversation_mode(client, auth, server, monkeypatch):
+    monkeypatch.setattr(server, 'audit', lambda *a, **k: None)
+    try:
+        data = client.post('/api/chat_sync', headers=auth,
+                           json={'command': 'open conversation mode', 'speak': False}).json()
+        assert data['ok'] is True
+        assert 'Conversation mode on' in data['reply']
+        assert server.CONVERSATION_MODE_ACTIVE is True
+        data = client.post('/api/chat_sync', headers=auth,
+                           json={'command': 'stop conversation mode', 'speak': False}).json()
+        assert 'Conversation mode off' in data['reply']
+        assert server.CONVERSATION_MODE_ACTIVE is False
+    finally:
+        server.CONVERSATION_MODE_ACTIVE = False
