@@ -51,3 +51,7 @@ One behaviour change to re-verify on Windows: general questions now follow `ai_p
 - **Real provider behaviour on Windows**: actual latency, which provider answers first with the user's real keys, and whether the 30 s conversational deadline feels right. Mocks cannot prove this.
 - Ollama itself: currently stopped on the user's PC, so local-first routing is untested live. Starting Ollama is optional; cloud remains the working path.
 - Cost/quality trade-offs of the provider order are unchanged and were not evaluated.
+
+## Windows acceptance
+
+Accepted on the user's Windows PC at commit `3169fd2`. The same `POST /api/chat_sync` question ("Explain what a black hole is in two sentences") answered in **1.2 s** (6.4 s via the old shadow path), `/api/ai_health` reported `lastProvider: ollama` with `ollama: calls=2 ok=2` (the user's saved routing evidently prefers local), and `nvidia_nim` — never configured — remained at `calls=0` instead of accumulating fake failures. Phase 3 is complete; Phase 4 (voice) was already accepted earlier, so the roadmap continues at Phase 5 (HUD).
