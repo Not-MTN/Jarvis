@@ -31,6 +31,10 @@ Run in Linux with isolated test data, mocked external services and an externally
 
 These include mocks; none verifies actual Windows DPAPI, real credentials, Telegram delivery, Spotify, audio hardware, AI providers, full Electron/Windows process lifecycle, or installer behavior. Simulated browser and test dependencies are not packaged deliverables.
 
+### Windows test update
+
+On the user's Windows PC, the revised launcher reached all four steps without the previous batch ampersand errors. The user ran the isolated Phase 1/2 Python suite: **38 passed**, with a third-party Starlette deprecation warning. The mocked Chromium suite passed **176** checks. The frontend suite initially failed its SVG fallback comparison; reproducing with CRLF files showed that the test compared Windows checkout line endings against JavaScript template literals literally. The comparison now normalizes CRLF and retains exact content matching; it passes the full frontend suite in both LF and simulated CRLF checkouts. **The fix still needs a rerun on Windows.** These results do not confirm both app windows opened or exercise live services, DPAPI, hardware, or complete Windows acceptance.
+
 ## Open findings / release blockers
 
 - **Windows acceptance:** retest the updated branch on the user's PC using the Phase 1 checklist. Test startup/shutdown with an unrelated harmless Python process running, vault save/restart/removal with a dummy key, microphone, Spotify, Telegram drafts and send to a test chat, and focus restoration. Do not ask the user to send keys, tokens, session files, or unredacted private conversations.

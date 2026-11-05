@@ -169,12 +169,16 @@ function testPureModules() {
   check(Shared.faceMouthPath(2.6, 0) === 'M31.4,31 Q34.2,31.83 37,31' && Shared.faceMouthPath(0, 1).startsWith('M32.5,31'), 'Shared mouth paths stay within the new visor');
   const staticAvatar = Shared.avatarSvg('classic', Shared.skinColor('classic'), 240, { uid: 'static' });
   const inlineFallback = Shared.avatarSvg('classic', Shared.skinColor('classic'), 60, { uid: 'static_compact' });
-  check(fs.readFileSync(path.join(HUD, 'avatar-classic.svg'), 'utf8').trim() === staticAvatar &&
-    fs.readFileSync(path.join(HUD, 'index.html'), 'utf8').includes(inlineFallback), 'Offline SVG and inline HUD fallbacks match the shared classic model');
+  const normalizeLineEndings = (text) => text.replace(/\r\n/g, '\n');
+  const readNormalized = (file) => normalizeLineEndings(fs.readFileSync(file, 'utf8'));
+  check(normalizeLineEndings('first\r\nsecond') === 'first\nsecond',
+    'Fallback comparisons support Windows and Unix line endings');
+  check(readNormalized(path.join(HUD, 'avatar-classic.svg')).trim() === staticAvatar &&
+    readNormalized(path.join(HUD, 'index.html')).includes(inlineFallback), 'Offline SVG and inline HUD fallbacks match the shared classic model');
   const expectedHeadFallback = Shared.avatarSvg('classic', Shared.skinColor('classic'), 240, { uid: 'static_head' })
     .replace('<g class="robot-arms">', '<g class="robot-arms" display="none">')
     .replace('<g class="robot-torso">', '<g class="robot-torso" display="none">');
-  const headFallback = fs.readFileSync(path.join(HUD, 'avatar-classic-head.svg'), 'utf8').trim();
+  const headFallback = readNormalized(path.join(HUD, 'avatar-classic-head.svg')).trim();
   check(headFallback === expectedHeadFallback, 'Head-only image fallback is generated from the current classic model');
   const headFallbackDoc = new JSDOM(headFallback, { contentType: 'image/svg+xml' });
   check(['.robot-arms', '.robot-torso'].every((sel) => headFallbackDoc.window.document.querySelector(sel).getAttribute('display') === 'none') &&
