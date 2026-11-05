@@ -1546,7 +1546,7 @@
     showDeckAvatar: true, islandBlur: 24, islandGap: 10, islandPadding: 10,
     lyricAlign: 'left', clock24Hour: false, dateFormat: 'short',
     rhythmSync: true, rhythmBpm: 0, flowSensitivity: 1, dizzyPokes: 5,
-    eyeTracking: true, hudPinned: false, hudAutoCollapseSec: 45
+    eyeTracking: true, hudPinned: false, hudAutoCollapseSec: 20
   };
 
   let wsState = {
@@ -1738,7 +1738,11 @@
                 py >= r2.top - 6 && py <= r2.bottom + 6;
     }
     const inside = inIsland || inNotif;
-    if (inside) noteHudInteraction();
+    // Only genuine pointer movement is "interaction". This function is also
+    // re-run by a 1s timer/ResizeObserver with the last known position, and
+    // counting those refreshes kept the auto-collapse timer alive forever
+    // whenever the pointer happened to rest over the island.
+    if (ev && inside) noteHudInteraction();
     if (inside !== mouseOverInteractive) {
       mouseOverInteractive = inside;
       ipc.send('set-ignore-mouse', !inside);
@@ -2443,6 +2447,7 @@
     const pinned = Boolean(uiSettings.hudPinned);
     btn.classList.toggle('pinned', pinned);
     btn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+    btn.textContent = pinned ? '📍' : '📌';
     btn.title = pinned ? 'HUD pinned open — click to resume auto-collapse'
                        : 'Pin HUD open (stop auto-collapse)';
   }
@@ -2451,6 +2456,7 @@
     uiSettings.hudPinned = !uiSettings.hudPinned;
     syncPinButton();
     noteHudInteraction();
+    setStatusToast(uiSettings.hudPinned ? 'HUD pinned open' : 'HUD will auto-collapse when idle');
     ipc.invoke('save-ui-settings', { hudPinned: uiSettings.hudPinned }).catch(() => {});
   };
   function maybeAutoCollapse() {
@@ -3095,6 +3101,7 @@
   const SP_REASONS = {
     daemon_not_running: 'Start / relink the Spotify daemon',
     winsdk_missing: 'Install winsdk so Jarvis can read Spotify playback: pip install winsdk',
+    smtc_timeout: 'Spotify media session stopped responding — the link retries automatically',
     waiting_for_spotify: 'Open the desktop Spotify app and press play',
     desktop_spotify_smtc_requires_windows: 'Windows desktop app + SMTC required',
     winsdk_unavailable_window_title_fallback: 'Window-title mode — install winsdk for exact position',

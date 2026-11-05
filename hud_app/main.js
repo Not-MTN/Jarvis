@@ -164,7 +164,7 @@ let uiSettings = {
   autoExpressions: true,
   eyeTracking: true,
   hudPinned: false,
-  hudAutoCollapseSec: 45,
+  hudAutoCollapseSec: 20,
   dndMode: false,
   hideMutedChats: false,
   autoSpeakChat: false,
@@ -233,7 +233,10 @@ function sanitizeSettings(raw) {
     return Math.max(lo, Math.min(hi, Number.isFinite(n) ? n : fallback));
   };
   s.hudPinned = Boolean(s.hudPinned);
-  s.hudAutoCollapseSec = clamp(s.hudAutoCollapseSec, 10, 600, 45);
+  // 45s shipped as the default for one build and users found it far too
+  // long; migrate that exact stored value to the new 20s default.
+  if (s.hudAutoCollapseSec === 45) s.hudAutoCollapseSec = 20;
+  s.hudAutoCollapseSec = clamp(s.hudAutoCollapseSec, 10, 600, 20);
   s.islandLyricsEnabled = s.islandLyricsEnabled !== false;
   s.islandStableWidth = s.islandStableWidth !== false;
   s.islandMaxWidth = clamp(s.islandMaxWidth, 560, 1400, 1190);
@@ -428,8 +431,32 @@ function sendSpotifyTick(payload) {
   if (controlWindow && !controlWindow.isDestroyed()) controlWindow.webContents.send('spotify-tick', payload);
 }
 
-const EXPECTED_SPOTIFY_DAEMON_VERSION = 2;
+const EXPECTED_SPOTIFY_DAEMON_VERSION = 3;
 let lastStaleDaemonKillPid = 0;
+
+function killStaleSpotifyDaemon(pid, version) {
+  lastStaleDaemonKillPid = pid;
+  const doKill = () => {
+    try {
+      process.kill(pid);
+      logMainError('spotify-daemon-stale', new Error(
+        `restarting stale daemon pid=${pid} version=${version || 0}`));
+      lastSpotifySpawnTs = 0;
+    } catch (err) {
+      logMainError('spotify-daemon-stale-kill', err);
+    }
+  };
+  if (process.platform === 'win32') {
+    // The recorded PID may have been reused after a crash: only kill it when
+    // it is still actually a Python process.
+    exec(`tasklist /FI "PID eq ${Math.floor(pid)}" /FO CSV /NH`, { windowsHide: true }, (_err, stdout) => {
+      const image = String(stdout || '').split(',')[0].replace(/"/g, '').trim().toLowerCase();
+      if (/^pythonw?\.exe$/.test(image)) doKill();
+    });
+  } else {
+    doKill();
+  }
+}
 
 async function pollSpotifyFileAsync() {
   if (isQuittingApp) return;
@@ -437,20 +464,13 @@ async function pollSpotifyFileAsync() {
   sendSpotifyTick(payload);
   // A daemon left over from before an update holds the single-instance lock
   // and serves old behaviour forever (e.g. mislabelling browser media as
-  // Spotify). Restart it once when its build version is stale; the status
-  // file then goes stale and the normal spawn path starts the new build.
-  if (payload.daemonFresh && payload.daemonPid && payload.daemonPid !== process.pid
+  // Spotify), and a hung daemon leaves a stale file while still holding the
+  // lock. Restart it once when its build version is stale; the status file
+  // then goes stale and the normal spawn path starts the new build.
+  if (payload.daemonPid && payload.daemonPid !== process.pid
       && payload.daemonVersion !== EXPECTED_SPOTIFY_DAEMON_VERSION
       && lastStaleDaemonKillPid !== payload.daemonPid) {
-    lastStaleDaemonKillPid = payload.daemonPid;
-    try {
-      process.kill(payload.daemonPid);
-      logMainError('spotify-daemon-stale', new Error(
-        `restarting stale daemon pid=${payload.daemonPid} version=${payload.daemonVersion || 0}`));
-      lastSpotifySpawnTs = 0;
-    } catch (err) {
-      logMainError('spotify-daemon-stale-kill', err);
-    }
+    killStaleSpotifyDaemon(payload.daemonPid, payload.daemonVersion);
   }
   if (!payload.daemonFresh && Date.now() - lastSpotifySpawnTs > 6000) {
     spawnSpotifyDaemonNow();

@@ -1411,8 +1411,13 @@ function testHudHardening() {
     'hit region refreshes on resize and pointer leave');
   check(index.includes("winsdk_missing: 'Install winsdk"), 'HUD explains missing winsdk honestly');
   check(/spotify-daemon-spawn/.test(mainJs), 'main.js: Spotify daemon spawn errors are logged');
-  check(/EXPECTED_SPOTIFY_DAEMON_VERSION = 2/.test(mainJs) && /spotify-daemon-stale/.test(mainJs),
-    'main.js: stale pre-update Spotify daemon is restarted');
+  check(/EXPECTED_SPOTIFY_DAEMON_VERSION = 3/.test(mainJs) && /spotify-daemon-stale/.test(mainJs)
+    && /tasklist \/FI/.test(mainJs),
+    'main.js: stale pre-update Spotify daemon is restarted (identity-checked)');
+  check(/hudAutoCollapseSec: 20/.test(mainJs) && /hudAutoCollapseSec: 20/.test(index),
+    'auto-collapse default is 20s in shell and renderer');
+  check(/if \(ev && inside\) noteHudInteraction\(\)/.test(index),
+    'parked pointer does not count as HUD interaction');
   const shared = fs.readFileSync(path.join(HUD, 'jarvis-shared.js'), 'utf8');
   check(/daemonVersion: toNumber\(r\.daemonVersion/.test(shared),
     'jarvis-shared: daemon version is normalised for staleness checks');

@@ -104,3 +104,7 @@ User-reported during Phase 5 acceptance (details in `PHASE_5_HUD_AUDIT.md`): Spo
 ### Phase 5 catch: stale Spotify daemon survived the update
 
 Windows verification found the fixed daemon never started: a pre-update daemon held the single-instance lock and kept mislabelling a YouTube SMTC session as Spotify. The daemon now stamps `daemonVersion` in its status and the Electron shell restarts a stale-version daemon once per PID, so future updates self-heal. Manual unstick on the current build: kill the PID recorded in `spotify_status.json` and let the HUD respawn the daemon.
+
+### Phase 5 third catch: daemon poll hang and auto-collapse blockers
+
+Windows retest: the v2 daemon hung on its first SMTC await (status frozen at `starting_up`); polls are now bounded at 6 s with an `smtc_timeout` reason (daemon v3). Auto-collapse never fired because periodic hit-region refreshes counted a parked pointer as interaction every second — only real input counts now, and the default delay is 20 s (stored 45 s from the interim build migrates). The pin button now changes icon/toast so its state is visible. Stale-daemon restart now also covers hung daemons (stale file) and verifies the PID is still Python via `tasklist` before killing. Suites: 345 Python, 460 frontend, 176 browser, 15 integration.

@@ -124,7 +124,7 @@ def _num(v, default=0):
 # Bump whenever daemon behaviour changes: the Electron shell restarts a
 # running daemon whose reported version differs, so updates never leave a
 # stale pre-update daemon holding the single-instance lock forever.
-DAEMON_VERSION = 2
+DAEMON_VERSION = 3
 
 
 def canonical_status(*, state="waiting", title="", artist="", playing=False,
@@ -612,7 +612,14 @@ async def main():
                     await execute_action(act)
                 except Exception as e:
                     log(f"action failed: {e}")
-            safe_write_status(await poll_media())
+            try:
+                status = await asyncio.wait_for(poll_media(), timeout=6.0)
+            except asyncio.TimeoutError:
+                # A hung SMTC call must not freeze the daemon on its
+                # "starting_up" write forever (seen on Windows).
+                log("poll timed out; writing waiting status")
+                status = canonical_status(reason="smtc_timeout", connected=True, state="waiting")
+            safe_write_status(status)
         except Exception as e:
             log(f"poll failed: {e}")
             safe_write_status(canonical_status(reason=f"daemon_error:{str(e)[:120]}", connected=True, state="waiting"))
