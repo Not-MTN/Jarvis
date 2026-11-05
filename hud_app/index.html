@@ -642,6 +642,12 @@
     border-color: rgba(245, 158, 11, 0.65);
     color: #FCD34D;
   }
+  .pill-btn.pinned {
+    background: rgba(var(--accent-rgb), 0.28);
+    border-color: var(--accent);
+    color: #fff;
+    box-shadow: 0 0 12px rgba(var(--accent-rgb), 0.4);
+  }
 
   .badge-pill {
     display: none;
@@ -1336,6 +1342,7 @@
           </button>
           <button class="pill-btn icon-only" id="dndBtn" title="Toggle Do Not Disturb (Silence all notifications)">!</button>
           <button class="pill-btn icon-only" id="openStudioBtn" title="Open Master Control Center (Alt+J)">⊞</button>
+          <button class="pill-btn icon-only" id="hudPinBtn" title="Pin HUD open (stop auto-collapse)" aria-pressed="false">📌</button>
           <button class="pill-btn icon-only" id="drawerToggleBtn" title="Collapse Command Deck">▴</button>
         </div>
       </div>
@@ -1539,7 +1546,7 @@
     showDeckAvatar: true, islandBlur: 24, islandGap: 10, islandPadding: 10,
     lyricAlign: 'left', clock24Hour: false, dateFormat: 'short',
     rhythmSync: true, rhythmBpm: 0, flowSensitivity: 1, dizzyPokes: 5,
-    eyeTracking: true
+    eyeTracking: true, hudPinned: false, hudAutoCollapseSec: 45
   };
 
   let wsState = {
@@ -1716,23 +1723,45 @@
 
   // ==================== MOUSE HIT-TEST PASS-THROUGH ====================
   let mouseOverInteractive = false;
+  let lastPointer = null;
   function updateHitRegion(ev) {
+    if (ev) lastPointer = { x: ev.clientX, y: ev.clientY };
+    if (!lastPointer) return;
+    const px = lastPointer.x, py = lastPointer.y;
     const r1 = islandShell.getBoundingClientRect();
-    const inIsland = ev.clientX >= r1.left - 8 && ev.clientX <= r1.right + 8 &&
-                     ev.clientY >= r1.top - 8 && ev.clientY <= r1.bottom + 8;
+    const inIsland = px >= r1.left - 8 && px <= r1.right + 8 &&
+                     py >= r1.top - 8 && py <= r1.bottom + 8;
     let inNotif = false;
     if (notifBanner.classList.contains('show')) {
       const r2 = notifBanner.getBoundingClientRect();
-      inNotif = ev.clientX >= r2.left - 6 && ev.clientX <= r2.right + 6 &&
-                ev.clientY >= r2.top - 6 && ev.clientY <= r2.bottom + 6;
+      inNotif = px >= r2.left - 6 && px <= r2.right + 6 &&
+                py >= r2.top - 6 && py <= r2.bottom + 6;
     }
     const inside = inIsland || inNotif;
+    if (inside) noteHudInteraction();
     if (inside !== mouseOverInteractive) {
       mouseOverInteractive = inside;
       ipc.send('set-ignore-mouse', !inside);
     }
   }
   window.addEventListener('mousemove', updateHitRegion, { passive: true });
+  // The rect can change without the pointer moving (expand/collapse, panes,
+  // notifications, auto-fit): re-evaluate with the last known pointer so the
+  // window never stays click-blocking (or click-through) by mistake.
+  function refreshHitRegion() { if (lastPointer) updateHitRegion(null); }
+  if (window.ResizeObserver) {
+    const hitObserver = new ResizeObserver(() => refreshHitRegion());
+    hitObserver.observe(islandShell);
+    hitObserver.observe(notifBanner);
+  }
+  setInterval(refreshHitRegion, 1000);
+  document.addEventListener('mouseleave', () => {
+    lastPointer = null;
+    if (mouseOverInteractive) {
+      mouseOverInteractive = false;
+      ipc.send('set-ignore-mouse', true);
+    }
+  });
 
   // ==================== PURE-BROWSER FLOAT32 -> BASE64 (NO NODE BUFFER!) ====================
   function float32ToBase64(float32Arr) {
@@ -2380,6 +2409,7 @@
   // ==================== EXPAND / TABS / CHAT ====================
   function setExpanded(flag, pane) {
     isExpanded = Boolean(flag);
+    if (isExpanded) noteHudInteraction();
     islandShell.classList.toggle('expanded', isExpanded);
     if (!isExpanded) scheduleIslandFit();
     scheduleMarqueeResize();
@@ -2403,6 +2433,40 @@
     if (event && event.stopPropagation) event.stopPropagation();
     setExpanded(!isExpanded);
   };
+
+  // -------- auto-collapse: shrink back to the island when left alone --------
+  let hudLastInteractionAt = Date.now();
+  function noteHudInteraction() { hudLastInteractionAt = Date.now(); }
+  function syncPinButton() {
+    const btn = document.getElementById('hudPinBtn');
+    if (!btn) return;
+    const pinned = Boolean(uiSettings.hudPinned);
+    btn.classList.toggle('pinned', pinned);
+    btn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+    btn.title = pinned ? 'HUD pinned open — click to resume auto-collapse'
+                       : 'Pin HUD open (stop auto-collapse)';
+  }
+  document.getElementById('hudPinBtn').onclick = (event) => {
+    if (event && event.stopPropagation) event.stopPropagation();
+    uiSettings.hudPinned = !uiSettings.hudPinned;
+    syncPinButton();
+    noteHudInteraction();
+    ipc.invoke('save-ui-settings', { hudPinned: uiSettings.hudPinned }).catch(() => {});
+  };
+  function maybeAutoCollapse() {
+    if (!isExpanded || uiSettings.hudPinned) return;
+    if (typeof pttRecording !== 'undefined' && pttRecording) return;
+    if (wsState.mode === 'speaking' || wsState.mode === 'listening') return;
+    const input = document.getElementById('hudChatInput');
+    if (input && document.activeElement === input && input.value.trim()) return;
+    const sec = Number(uiSettings.hudAutoCollapseSec);
+    const delayMs = (Number.isFinite(sec) && sec >= 10 ? sec : 45) * 1000;
+    if (Date.now() - hudLastInteractionAt > delayMs) setExpanded(false);
+  }
+  setInterval(maybeAutoCollapse, 5000);
+  islandShell.addEventListener('pointerdown', noteHudInteraction);
+  islandShell.addEventListener('wheel', noteHudInteraction, { passive: true });
+  window.addEventListener('keydown', () => { if (isExpanded) noteHudInteraction(); });
   document.querySelectorAll('.deck-tab').forEach(btn => {
     btn.onclick = () => switchDeckPane(btn.dataset.pane);
   });
@@ -3030,6 +3094,7 @@
 
   const SP_REASONS = {
     daemon_not_running: 'Start / relink the Spotify daemon',
+    winsdk_missing: 'Install winsdk so Jarvis can read Spotify playback: pip install winsdk',
     waiting_for_spotify: 'Open the desktop Spotify app and press play',
     desktop_spotify_smtc_requires_windows: 'Windows desktop app + SMTC required',
     winsdk_unavailable_window_title_fallback: 'Window-title mode — install winsdk for exact position',
@@ -3487,6 +3552,7 @@
   function applyUiSettings(s) {
     if (!s) return;
     uiSettings = { ...uiSettings, ...s };
+    syncPinButton();
     stableIslandWidth = 0;
     stableIslandNarrowSince = 0;
     lastIslandFitSig = '';
@@ -3618,6 +3684,10 @@
         document.getElementById('personaTag').textContent = pMap[wsState.activePersona] || 'JARVIS';
 
         if (!spData.is_playing) setIslandLine(emptyFillText(), false);
+        if (d.mode === 'speaking' || d.mode === 'listening' ||
+            (d.reply && d.reply !== lastReplyShown)) {
+          noteHudInteraction();
+        }
         if (wsState.reply && wsState.reply !== lastReplyShown && !pttRecording) {
           lastReplyShown = wsState.reply;
           setStatusToast(wsState.reply);

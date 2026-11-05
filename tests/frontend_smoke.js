@@ -1398,6 +1398,19 @@ function testHudHardening() {
   check(encoded.includes("\\'") || encoded.includes('&#39;'), 'jsStr: quote is escaped for the JS string');
   check(jsStr('a\\b') .includes('\\\\'), 'jsStr: backslashes are doubled');
   check(!jsStr('<b>').includes('<'), 'jsStr: angle brackets cannot break out');
+
+  // Phase 5 follow-ups: Spotify honesty, auto-collapse + pin, hit-testing.
+  const index = fs.readFileSync(path.join(HUD, 'index.html'), 'utf8');
+  check(index.includes('id="hudPinBtn"'), 'index.html: pin button exists');
+  check(/hudPinned: false/.test(index) && /hudPinned = Boolean/.test(mainJs),
+    'pin setting defaults off and is sanitised in main');
+  check(/function maybeAutoCollapse\(\)/.test(index), 'index.html: auto-collapse check exists');
+  check(/uiSettings\.hudPinned\) return/.test(index), 'auto-collapse honours the pin');
+  check(/save-ui-settings', \{ hudPinned/.test(index), 'pin choice is persisted');
+  check(/ResizeObserver/.test(index) && /mouseleave/.test(index),
+    'hit region refreshes on resize and pointer leave');
+  check(index.includes("winsdk_missing: 'Install winsdk"), 'HUD explains missing winsdk honestly');
+  check(/spotify-daemon-spawn/.test(mainJs), 'main.js: Spotify daemon spawn errors are logged');
 }
 
 // ------------------------------------------------------------ static IPC contract

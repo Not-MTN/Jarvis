@@ -399,7 +399,9 @@ async def get_spotify_session():
         for s in mgr.get_sessions():
             if "spotify" in str(s.source_app_user_model_id or "").lower():
                 return s
-        return mgr.get_current_session()
+        # Do NOT fall back to the current session: that may be a browser or
+        # video app, and its track would be mislabelled as Spotify.
+        return None
     except Exception:
         return None
 
@@ -583,7 +585,11 @@ async def poll_media():
             cover=cached_cover_data_url, position=fallback_pos, duration=cached_duration,
             lyrics=cached_lyrics, current_lyric=cur, lyric_index=idx, reason="paused")
 
-    return canonical_status(reason="waiting_for_spotify", connected=True, state="waiting")
+    # Be honest about *why* nothing was seen: without winsdk there is no SMTC,
+    # and modern Spotify builds do not put "Artist - Song" in the window
+    # title, so the title fallback usually sees nothing either.
+    reason = "waiting_for_spotify" if HAS_WINSDK else "winsdk_missing"
+    return canonical_status(reason=reason, connected=True, state="waiting")
 
 
 async def main():

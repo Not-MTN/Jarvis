@@ -163,6 +163,8 @@ let uiSettings = {
   defaultExpression: 'neutral',
   autoExpressions: true,
   eyeTracking: true,
+  hudPinned: false,
+  hudAutoCollapseSec: 45,
   dndMode: false,
   hideMutedChats: false,
   autoSpeakChat: false,
@@ -230,6 +232,8 @@ function sanitizeSettings(raw) {
     const n = Number(v);
     return Math.max(lo, Math.min(hi, Number.isFinite(n) ? n : fallback));
   };
+  s.hudPinned = Boolean(s.hudPinned);
+  s.hudAutoCollapseSec = clamp(s.hudAutoCollapseSec, 10, 600, 45);
   s.islandLyricsEnabled = s.islandLyricsEnabled !== false;
   s.islandStableWidth = s.islandStableWidth !== false;
   s.islandMaxWidth = clamp(s.islandMaxWidth, 560, 1400, 1190);
@@ -381,13 +385,18 @@ function spawnSpotifyDaemonNow() {
   try {
     const spDaemon = path.join(JARVIS_HOME, 'services', 'spotify', 'spotify_daemon.py');
     if (fs.existsSync(spDaemon)) {
-      spawn(getPythonwPath(), [spDaemon], {
+      const child = spawn(getPythonwPath(), [spDaemon], {
         cwd: JARVIS_HOME,
         env: { ...process.env, JARVIS_HOME },
         detached: true,
         stdio: 'ignore',
         windowsHide: true
       });
+      // A missing pythonw/interpreter used to fail invisibly, leaving the
+      // HUD stuck on "Spotify not connected" with no trace anywhere.
+      if (child && typeof child.on === 'function') {
+        child.on('error', (err) => logMainError('spotify-daemon-spawn', err));
+      }
     }
   } catch {}
 }
