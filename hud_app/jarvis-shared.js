@@ -555,7 +555,9 @@
       updatedAtMs,
       source: String(r.source || r.provider || 'spotify-daemon'),
       reason: reason || (!daemonFresh ? 'daemon_not_running' : state === 'waiting' ? 'waiting_for_spotify' : ''),
-      platform: String(r.platform || '')
+      platform: String(r.platform || ''),
+      daemonPid: toNumber(r.daemonPid, 0),
+      daemonVersion: toNumber(r.daemonVersion, 0)
     };
     if (payload.hasLyrics) {
       let idx = 0;

@@ -121,6 +121,12 @@ def _num(v, default=0):
         return default
 
 
+# Bump whenever daemon behaviour changes: the Electron shell restarts a
+# running daemon whose reported version differs, so updates never leave a
+# stale pre-update daemon holding the single-instance lock forever.
+DAEMON_VERSION = 2
+
+
 def canonical_status(*, state="waiting", title="", artist="", playing=False,
                      active=False, cover="", position=0, duration=0, lyrics=None,
                      current_lyric="", lyric_index=-1, reason="", source="spotify-daemon",
@@ -148,7 +154,7 @@ def canonical_status(*, state="waiting", title="", artist="", playing=False,
         "updatedAtMs": int(time.time() * 1000), "startedAtMs": daemon_started_ms,
         "source": source, "platform": platform.system(),
         "smtc": HAS_WINSDK, "reason": str(reason or ""),
-        "daemonPid": os.getpid(),
+        "daemonPid": os.getpid(), "daemonVersion": DAEMON_VERSION,
     }
     return payload
 

@@ -428,10 +428,30 @@ function sendSpotifyTick(payload) {
   if (controlWindow && !controlWindow.isDestroyed()) controlWindow.webContents.send('spotify-tick', payload);
 }
 
+const EXPECTED_SPOTIFY_DAEMON_VERSION = 2;
+let lastStaleDaemonKillPid = 0;
+
 async function pollSpotifyFileAsync() {
   if (isQuittingApp) return;
   const payload = await readSpotifyStatus();
   sendSpotifyTick(payload);
+  // A daemon left over from before an update holds the single-instance lock
+  // and serves old behaviour forever (e.g. mislabelling browser media as
+  // Spotify). Restart it once when its build version is stale; the status
+  // file then goes stale and the normal spawn path starts the new build.
+  if (payload.daemonFresh && payload.daemonPid && payload.daemonPid !== process.pid
+      && payload.daemonVersion !== EXPECTED_SPOTIFY_DAEMON_VERSION
+      && lastStaleDaemonKillPid !== payload.daemonPid) {
+    lastStaleDaemonKillPid = payload.daemonPid;
+    try {
+      process.kill(payload.daemonPid);
+      logMainError('spotify-daemon-stale', new Error(
+        `restarting stale daemon pid=${payload.daemonPid} version=${payload.daemonVersion || 0}`));
+      lastSpotifySpawnTs = 0;
+    } catch (err) {
+      logMainError('spotify-daemon-stale-kill', err);
+    }
+  }
   if (!payload.daemonFresh && Date.now() - lastSpotifySpawnTs > 6000) {
     spawnSpotifyDaemonNow();
   }

@@ -1411,6 +1411,11 @@ function testHudHardening() {
     'hit region refreshes on resize and pointer leave');
   check(index.includes("winsdk_missing: 'Install winsdk"), 'HUD explains missing winsdk honestly');
   check(/spotify-daemon-spawn/.test(mainJs), 'main.js: Spotify daemon spawn errors are logged');
+  check(/EXPECTED_SPOTIFY_DAEMON_VERSION = 2/.test(mainJs) && /spotify-daemon-stale/.test(mainJs),
+    'main.js: stale pre-update Spotify daemon is restarted');
+  const shared = fs.readFileSync(path.join(HUD, 'jarvis-shared.js'), 'utf8');
+  check(/daemonVersion: toNumber\(r\.daemonVersion/.test(shared),
+    'jarvis-shared: daemon version is normalised for staleness checks');
 }
 
 // ------------------------------------------------------------ static IPC contract

@@ -100,3 +100,7 @@ Completed after Phase 3 Windows acceptance. Full details in `PHASE_5_HUD_AUDIT.m
 ### Phase 5 follow-up: Spotify display, auto-collapse, click-through
 
 User-reported during Phase 5 acceptance (details in `PHASE_5_HUD_AUDIT.md`): Spotify desktop playback never appeared in the HUD — root causes fixed include `winsdk` missing from requirements (SMTC unavailable, only the fragile window-title fallback), the daemon mislabelling the current non-Spotify media session, a misleading `waiting_for_spotify` reason (now honest `winsdk_missing` with an install hint in the HUD), and invisible daemon spawn failures in the shell (now logged). The expanded HUD auto-collapses to the island after 45 s idle with a persistent 📌 pin override, and click-through hit-testing no longer goes stale on resize/pointer-leave. A general per-section visual redesign remains open pending the user's specific list. Automated: 343 Python, 456 frontend, 176 browser, 15 integration, Ruff clean. Windows acceptance of these follow-ups is pending.
+
+### Phase 5 catch: stale Spotify daemon survived the update
+
+Windows verification found the fixed daemon never started: a pre-update daemon held the single-instance lock and kept mislabelling a YouTube SMTC session as Spotify. The daemon now stamps `daemonVersion` in its status and the Electron shell restarts a stale-version daemon once per PID, so future updates self-heal. Manual unstick on the current build: kill the PID recorded in `spotify_status.json` and let the HUD respawn the daemon.
