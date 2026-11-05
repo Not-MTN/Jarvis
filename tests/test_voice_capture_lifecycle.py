@@ -76,3 +76,20 @@ def test_host_capture_keeps_explicit_timed_expression(server, monkeypatch):
     server.post_voice_listen_once({"duration": 1.5})
     assert server.STATE["mode"] == "idle"
     assert server.STATE["expression"] == "love"
+
+
+def test_voice_stage_logs_do_not_include_spoken_text(server, monkeypatch):
+    events = []
+    monkeypatch.setattr(server, 'log_msg', events.append)
+    monkeypatch.setattr(server, 'transcribe_pcm_16k', lambda audio: ('private spoken phrase', 'fake'))
+    monkeypatch.setattr(server, 'load_ai_config', lambda: {})
+    monkeypatch.setattr(server, 'route_jarvis_command', lambda *a, **k: 'private reply')
+    monkeypatch.setattr(server, 'remember_turn', lambda *a, **k: {'history': []})
+    monkeypatch.setattr(server, 'speak_async', lambda *a, **k: None)
+    result = server.handle_pcm_utterance(None, force_execute=True)
+    assert result['heard']
+    assert any('transcription started' in x for x in events)
+    assert any('transcription finished' in x for x in events)
+    assert any('routing started' in x for x in events)
+    assert any('routing finished' in x for x in events)
+    assert 'private' not in ' '.join(events)

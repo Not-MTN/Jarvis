@@ -23,8 +23,8 @@ User-tested **old Windows checkout**, not these changes: the HUD and Control Cen
 
 Run in Linux with isolated test data, mocked external services and an externally installed headless Chromium:
 
-- **312 Python tests passed** after the cold-start preflight fix.
-- **435 jsdom frontend smoke checks passed.**
+- **313 Python tests passed** after voice diagnostic changes.
+- **437 jsdom frontend smoke checks passed.**
 - **176 Chromium browser smoke checks passed.**
 - **15 real-core/browser integration checks passed** using synthetic devices and IPC.
 - Ruff, Python compilation, JS syntax checks and `git diff --check` passed.
@@ -33,7 +33,7 @@ These include mocks; none verifies actual Windows DPAPI, real credentials, Teleg
 
 ### Windows test update
 
-On the user's Windows PC, the revised launcher reached all four steps without the previous batch ampersand errors. The user ran the isolated Phase 1/2 Python suite: **38 passed**, with a third-party Starlette deprecation warning. The mocked Chromium suite passed **176** checks. The frontend suite initially failed its SVG fallback comparison; reproducing with CRLF files showed that the test compared Windows checkout line endings against JavaScript template literals literally. The comparison now normalizes CRLF and retains exact content matching; the Windows rerun passed **435** frontend checks. A real Windows DPAPI save/reload using a dummy key and isolated data passed; this does not test existing keys or restart under a different account. After gracefully stopping the existing Jarvis core, the real-core/browser integration suite passed **15** checks with simulated devices and IPC. The user also ran the fast doctor against the running installation: **24 checks, 0 failures**, including 7 encrypted and 0 plaintext secrets as counted by the doctor. The first cold-start launcher printed a warning before starting the core; its saved report has not yet been inspected. The launcher preflight has been corrected not to require the not-yet-started core, while ordinary doctor runs still require it; the correction still needs Windows verification. These results do not confirm both app windows opened or exercise live services, hardware, or complete Windows acceptance.
+On the user's Windows PC, the revised launcher reached all four steps without the previous batch ampersand errors. The user ran the isolated Phase 1/2 Python suite: **38 passed**, with a third-party Starlette deprecation warning. The mocked Chromium suite passed **176** checks. The frontend suite initially failed its SVG fallback comparison; reproducing with CRLF files showed that the test compared Windows checkout line endings against JavaScript template literals literally. The comparison now normalizes CRLF and retains exact content matching; the Windows rerun passed **435** frontend checks. A real Windows DPAPI save/reload using a dummy key and isolated data passed; this does not test existing keys or restart under a different account. After gracefully stopping the existing Jarvis core, the real-core/browser integration suite passed **15** checks with simulated devices and IPC. The user also ran the fast doctor against the running installation: **24 checks, 0 failures**, including 7 encrypted and 0 plaintext secrets as counted by the doctor. The first cold-start launcher printed a warning before starting the core; its saved report confirmed the sole failure was the not-yet-started core. The launcher preflight was corrected while ordinary doctor runs still require the core. On Windows the updated Phase 1 suite passed 21 tests; a subsequent cold start produced no warning, and the fast doctor reported 24 checks with no failures. Live read-only API checks reported memory context and automatic web lookup disabled, Telegram remote execution disabled and unavailable, and no recognized secret fields exposed in the public configuration. The user subsequently ran the full doctor: **32 checks, 0 required failures, 2 optional warnings** (Ollama not running and default Telegram API credentials); the running core reported idle and Telegram linked. These results do not confirm both app windows opened or exercise live messaging, hardware, or complete Windows acceptance.
 
 ## Open findings / release blockers
 
@@ -48,3 +48,7 @@ On the user's Windows PC, the revised launcher reached all four steps without th
 ## Next decision before deployment
 
 Once the user wants to install these changes, inspect the full diff, agree how to publish it, back up `storage` and other personal data outside the repo, and stop the destructive auto-sync watcher before updating. Only publish/merge with the user's explicit approval. Then perform the Windows checklist and record actual results before considering the foundation accepted.
+
+## Voice issue under investigation
+
+The user reports manual Talk timing out and wake word not responding. Wake word was disabled in the live settings. The live app had a loaded small Whisper model; a separate synthetic CPU transcription completed in seconds, but that does not identify whether the running app stalls on transcription or command routing. Added privacy-conscious stage timing (no transcripts or responses), one in-flight renderer upload, and an honest timeout warning. The underlying timeout remains unresolved and needs Windows diagnostics; aborting the browser request does not cancel work already running on the server. Wake word should not be enabled without explaining its continuous microphone and possible cloud-transcription behavior.

@@ -57,6 +57,7 @@
       this.vadThreshold = 0.011;
       this.micGain = 1.25;
       this.lastShipAt = 0;
+      this.shipPending = false;
       this.mic = { ctx: null, stream: null, proc: null, sink: null };
       this.vad = { speaking: false, silence: 0, chunks: [] };
       this.webSpeech = null;
@@ -311,12 +312,15 @@
     }
 
     async _shipPcm(pcm, forceExecute) {
-      if (!this.active || Date.now() - this.lastShipAt < 700) return;
+      if (!this.active || this.shipPending || Date.now() - this.lastShipAt < 700) return;
       this.lastShipAt = Date.now();
+      this.shipPending = true;
+      const generation = this.sessionGeneration;
       try {
         const d = await this.json('/api/audio_phrase', {
           pcm_b64: float32ToBase64(pcm), force_execute: Boolean(forceExecute), wait: true
         }, 90000);
+        if (!this.active || generation !== this.sessionGeneration) return;
         if (d && (d.ok === false || d.engine === 'no_engine')) {
           this._call('onStatus', d.engine === 'no_engine'
             ? 'No speech-to-text engine is available. Run Mic Check for setup steps.'
@@ -325,7 +329,14 @@
         this._call('onResult', d, this.capturePath);
         if (d && d.ignoredWake) this._call('onHeard', d.text || '', false);
       } catch (e) {
-        this._call('onStatus', 'Voice upload failed: ' + (e && e.message ? e.message : 'core unreachable'), 'err');
+        if (this.active && generation === this.sessionGeneration) {
+          const timeout = e && e.name === 'AbortError';
+          this._call('onStatus', timeout
+            ? 'Voice response timed out. Processing may still finish; check before repeating a command.'
+            : 'Voice upload failed: ' + (e && e.message ? e.message : 'core unreachable'), 'err');
+        }
+      } finally {
+        this.shipPending = false;
       }
     }
 

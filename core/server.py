@@ -1072,7 +1072,15 @@ def expire_jarvis_expression(now_ms=None):
 
 def handle_pcm_utterance(audio_16k, force_execute: bool = False) -> dict:
     """Transcribe a 16 kHz float32 HUD microphone phrase, then route & speak it."""
-    text, engine = transcribe_pcm_16k(audio_16k)
+    trace = secrets.token_hex(4)
+    started = time.monotonic()
+    log_msg(f"Voice trace {trace}: transcription started")
+    try:
+        text, engine = transcribe_pcm_16k(audio_16k)
+    except Exception as e:
+        log_msg(f"Voice trace {trace}: transcription failed ({type(e).__name__}) after {time.monotonic() - started:.1f}s")
+        raise
+    log_msg(f"Voice trace {trace}: transcription finished in {time.monotonic() - started:.1f}s; heard={bool(text)}")
     if not text:
         return {"ok": True, "heard": False, "text": "", "reply": "", "engine": engine}
 
@@ -1100,7 +1108,14 @@ def handle_pcm_utterance(audio_16k, force_execute: bool = False) -> dict:
             return {"ok": True, "heard": True, "text": text, "reply": "", "engine": engine, "ignoredWake": True}
 
     clean_cmd = re.sub(r"^\s*(?:hey\s+|ok\s+|hi\s+)?(?:jarvis|جارویس)\s*[,.:!\-]?\s*", "", text, flags=re.I).strip() or text
-    reply = route_jarvis_command(clean_cmd, media_fn=trigger_media)
+    route_started = time.monotonic()
+    log_msg(f"Voice trace {trace}: routing started")
+    try:
+        reply = route_jarvis_command(clean_cmd, media_fn=trigger_media)
+    except Exception as e:
+        log_msg(f"Voice trace {trace}: routing failed ({type(e).__name__}) after {time.monotonic() - route_started:.1f}s")
+        raise
+    log_msg(f"Voice trace {trace}: routing finished in {time.monotonic() - route_started:.1f}s")
     STATE["reply"] = reply
     try:
         sess = remember_turn("main", clean_cmd, reply)

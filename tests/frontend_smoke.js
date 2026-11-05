@@ -242,10 +242,24 @@ async function testVoiceErrorSignals() {
   engine.json = async () => { throw new Error('network down'); };
   await engine._shipPcm(new Float32Array(6000), true);
   check(statuses.some(s => s.tone === 'err' && /upload failed/i.test(s.message)), 'A failed PCM upload emits a voice error');
+  engine.lastShipAt = 0;
+  let finishUpload, uploads = 0;
+  engine.json = () => { uploads++; return new Promise(resolve => { finishUpload = resolve; }); };
+  const pendingUpload = engine._shipPcm(new Float32Array(6000), true);
+  engine.lastShipAt = 0;
+  await engine._shipPcm(new Float32Array(6000), true);
+  check(uploads === 1, 'Only one voice utterance is in flight per voice engine');
+  finishUpload({ ok: true, heard: false, engine: 'silence' });
+  await pendingUpload;
+  engine.lastShipAt = 0;
+  engine.json = async () => { const e = new Error('aborted'); e.name = 'AbortError'; throw e; };
+  await engine._shipPcm(new Float32Array(6000), true);
+  check(statuses.some(s => /timed out.*may still finish/i.test(s.message)), 'A voice timeout warns that the server might still finish the command');
   engine.json = async () => ({ ok: false, error: 'cannot answer' });
+  const countBeforeRouteError = results.length;
   await engine._routeTranscript('test command', 'mock recognition');
   check(statuses.some(s => s.tone === 'err' && /cannot answer/i.test(s.message)), 'An explicit transcript routing failure is not reported as a successful result');
-  check(results.length === 1, 'Failed transcript routing does not emit a false successful result');
+  check(results.length === countBeforeRouteError, 'Failed transcript routing does not emit a false successful result');
   engine.stop();
 
   let finishHost;
