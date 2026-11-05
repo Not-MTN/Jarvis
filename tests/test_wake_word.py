@@ -133,3 +133,30 @@ def test_wake_endpoints(client, auth, restore_wake_config):
     assert disabled["ok"] is True and disabled["status"]["enabled"] is False
     assert disabled["status"]["phrase"] == "computer"
     client.post("/api/wake", json={"enabled": False, "phrase": "jarvis"}, headers=auth)
+
+
+def test_wake_gate_preserves_initial_speech_without_duplicating_trigger(wake):
+    captured = []
+    listener = wake.Listener(transcribe=lambda chunks: captured.append(chunks) or '')
+    silence = [0.0] * 800
+    speech = [[0.11] * 800, [0.12] * 800, [0.13] * 800, [0.14] * 800]
+    for _ in range(10):
+        listener.feed_audio(silence)
+    for chunk in speech:
+        listener.feed_audio(chunk)
+    for _ in range(14):
+        listener.feed_audio(silence)
+    assert len(captured) == 1
+    flattened = [sample for chunk in captured[0] for sample in chunk]
+    assert flattened[:1600] == [0.0] * 1600  # 100 ms before first speech
+    assert flattened[1600:4800] == sum(speech, [])
+    assert listener._preroll_samples <= 4000
+
+
+def test_wake_preroll_is_bounded_for_large_and_small_chunks(wake):
+    listener = wake.Listener(transcribe=lambda chunks: '')
+    listener.feed_audio([0.0] * 16000)
+    assert listener._preroll_samples == 4000
+    for _ in range(100):
+        listener.feed_audio([0.0] * 80)
+    assert listener._preroll_samples == 4000

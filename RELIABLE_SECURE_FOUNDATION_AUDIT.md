@@ -23,7 +23,7 @@ User-tested **old Windows checkout**, not these changes: the HUD and Control Cen
 
 Run in Linux with isolated test data, mocked external services and an externally installed headless Chromium:
 
-- **316 Python tests passed** after voice diagnostic and CPU-default changes.
+- **318 Python tests passed** after voice and wake-listener changes.
 - **437 jsdom frontend smoke checks passed.**
 - **176 Chromium browser smoke checks passed.**
 - **15 real-core/browser integration checks passed** using synthetic devices and IPC.
@@ -56,3 +56,11 @@ The user reports manual Talk timing out and wake word not responding. Wake word 
 ### Windows voice investigation update
 
 The live core logged transcription starts that did not finish, while synthetic silence returned. A separate Windows CPU test with locally generated speech loaded the small model in 1.5 seconds and transcribed speech in 3.5 seconds; an earlier tone-only test did not prove speech inference. The core now defaults to CPU (`int8`) instead of trying CUDA first, and logs non-content STT stages; CUDA remains an explicit configuration opt-in. Transcriptions taking over 75 seconds are discarded before command routing to reduce stale execution. This does not cancel work already in command routing, nor prove GPU was the root cause. Windows live voice and wake-word acceptance are still outstanding.
+
+### Windows manual Talk result
+
+The user confirmed manual Talk works after the CPU-default update. Live logs showed spoken utterances transcribed in about four seconds and routed in about one second. Wake word was previously disabled and remains to be enabled and verified; this does not establish other hardware or cloud acceptance.
+
+### Wake-word capture follow-up
+
+The user enabled wake listening on Windows. The listener reported four utterances and transcripts, but zero wake matches, so wake behavior is not yet accepted. The energy gate dropped the first 100–150 ms of speech; it now retains a bounded 250 ms pre-roll, with regression coverage. The old wake module's claim that transcription was local-only was incorrect: the shared cascade can fall back to cloud, which is now documented. This change may improve recognition but is not proven to fix the user's wake-word issue until tested on their microphone.

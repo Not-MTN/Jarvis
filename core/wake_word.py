@@ -10,7 +10,8 @@ transcript contains the wake phrase ("jarvis" by default).
 
 Design rules
 ------------
-* **Local only.** Audio never leaves the machine; transcription is Faster-Whisper.
+* **Privacy:** the configured transcriber may fall back to cloud services.
+  Keep wake listening disabled if ambient speech must not leave the machine.
 * **Cheap when idle.** 50 ms RMS windows; the model is touched only when someone
   actually speaks, so an idle listener costs ~0 % CPU.
 * **Fuzzy, not gullible.** One edit of tolerance per word ("jarvus", "jervis") but
@@ -25,6 +26,7 @@ import time
 
 SAMPLE_RATE = 16000
 BLOCK_MS = 50
+PRE_ROLL_MS = 250
 SPEECH_START_MS = 150
 SPEECH_END_MS = 650
 MIN_UTTERANCE_MS = 400
@@ -124,6 +126,8 @@ class Listener:
         self._thread = None
         self._stop = False
         self._buffer = []
+        self._preroll = []
+        self._preroll_samples = 0
         self._speech_ms = 0
         self._silence_ms = 0
         self._recording = False
@@ -217,18 +221,37 @@ class Listener:
         block_ms = 1000.0 * len(chunk) / float(sample_rate or SAMPLE_RATE)
         loud = _rms(chunk) > energy_threshold(self.sensitivity)
         events = {"speech": loud, "utterance": None}
+        # Keep a short rolling lead-in, including the initial speech frames.
+        # Otherwise the energy gate cuts the first 150 ms off the wake word.
+        was_recording = self._recording
+        if not was_recording:
+            self._preroll.append(chunk)
+            self._preroll_samples += len(chunk)
+            limit = max(1, int((sample_rate or SAMPLE_RATE) * PRE_ROLL_MS / 1000))
+            while self._preroll and self._preroll_samples > limit:
+                excess = self._preroll_samples - limit
+                first = self._preroll[0]
+                if len(first) <= excess:
+                    self._preroll_samples -= len(self._preroll.pop(0))
+                else:
+                    self._preroll[0] = first[excess:]
+                    self._preroll_samples -= excess
         if loud:
             self._speech_ms += block_ms
             self._silence_ms = 0
             if not self._recording and self._speech_ms >= SPEECH_START_MS:
                 self._recording = True
-                self._buffer = []
+                self._buffer = self._preroll
+                self._preroll = []
+                self._preroll_samples = 0
         else:
             self._silence_ms += block_ms
             if not self._recording:
                 self._speech_ms = 0
         if self._recording:
-            self._buffer.append(chunk)
+            # The trigger chunk is already included in the pre-roll.
+            if was_recording:
+                self._buffer.append(chunk)
             buffered_ms = 1000.0 * sum(len(c) for c in self._buffer) / float(sample_rate or SAMPLE_RATE)
             finished = (not loud and self._silence_ms >= SPEECH_END_MS) or buffered_ms >= MAX_UTTERANCE_MS
             if finished:
@@ -270,6 +293,11 @@ class Listener:
             return {"ok": False, "reason": "no_audio_input",
                     "hint": "pip install sounddevice (and check the microphone in Windows)."}
         self._stop = False
+        self._buffer = []
+        self._preroll = []
+        self._preroll_samples = 0
+        self._speech_ms = self._silence_ms = 0
+        self._recording = False
         self._thread = threading.Thread(target=self._capture_loop, name="jarvis-wake", daemon=True)
         self._thread.start()
         self._set(state="listening", error="")
