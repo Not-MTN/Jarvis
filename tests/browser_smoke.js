@@ -342,7 +342,47 @@ async function testControlNavigation(browser, base) {
       check(await page.locator('#view_' + tab).isVisible() && await page.locator('#nav_' + tab).getAttribute('aria-current') === 'page',
         `Control Center ${tab} workspace opens from its actual sidebar button`);
     }
+    await page.locator('#nav_bots').click();
+    await page.evaluate(() => {
+      botHistories[activeBotId] = [{ role: 'assistant', content: '<img src=x onerror=alert(1)>' }];
+      renderBotChatHistory();
+    });
+    check(await page.locator('#botChatFeed img').count() === 0 && (await page.locator('#botChatFeed').textContent()).includes('<img src=x'),
+      'Specialist output renders untrusted markup as text');
+    check(await page.locator('#botLiveIframe').getAttribute('sandbox') === 'allow-scripts',
+      'Generated specialist preview runs in an isolated sandbox');
+
+    await page.locator('#nav_image').click();
+    await page.evaluate(() => {
+      const realFetch = window.fetch;
+      window.fetch = (url, ...args) => String(url).includes('/api/team_dispatch')
+        ? Promise.resolve(new Response(JSON.stringify({ok: true, reply: 'Request prepared', imageUrl: 'https://image.pollinations.ai/test'}), {status: 200, headers: {'Content-Type': 'application/json'}}))
+        : realFetch(url, ...args);
+      document.querySelector('#imgPromptInp').value = 'test image';
+    });
+    await page.locator('#btnGenImg').click();
+    await page.waitForFunction(() => document.querySelector('#generatedImgView').getAttribute('src') === 'https://image.pollinations.ai/test');
+    await page.evaluate(() => document.querySelector('#generatedImgView').dispatchEvent(new Event('error')));
+    check((await page.locator('#imgPromptLog').textContent()).includes('failed to load') && await page.locator('#generatedImgView').isHidden(),
+      'Image load failure is visible instead of reporting success');
     await page.locator('#nav_apps').click();
+    const draftResult = await page.evaluate(async () => {
+      appSelectedThreadId = 'security-test';
+      const inp = document.querySelector('#tgMsgInp'); inp.value = '';
+      const previousFetch = window.fetch;
+      let sent = false;
+      window.fetch = (url, ...args) => {
+        if (String(url).endsWith('/api/telegram_ai_reply'))
+          return Promise.resolve(new Response(JSON.stringify({ ok: true, draft: 'Please review me', sent: false }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+        if (String(url).endsWith('/api/telegram')) sent = true;
+        return previousFetch(url, ...args);
+      };
+      await jarvisAutoReplyApp();
+      window.fetch = previousFetch;
+      return { text: inp.value, sent, label: document.querySelector('#tgAuthStatusLbl').textContent };
+    });
+    check(draftResult.text === 'Please review me' && !draftResult.sent && draftResult.label.includes('Review'),
+      'Telegram AI reply fills a draft without sending it');
     const outboundCredentials = [];
     page.on('request', request => { if (/fake-preview-qr-token/.test(request.url())) outboundCredentials.push(request.url()); });
     await page.evaluate(() => {

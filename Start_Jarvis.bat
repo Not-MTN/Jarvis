@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title J.A.R.V.I.S. // Bootloader & Dependency Sync
+title J.A.R.V.I.S. // Bootloader ^& Dependency Sync
 
 rem Portable launcher: resolve every path from this script's own folder.
 set "JARVIS_ROOT=%~dp0"
@@ -25,12 +25,13 @@ if errorlevel 1 (
     echo      [!] Run "%JARVIS_PY%" "%JARVIS_ROOT%doctor.py" to see the full report.
 )
 
-echo [3/4] Verifying Telethon MTProto library...
-"%JARVIS_PY%" -m pip install telethon --quiet
+echo [3/4] Checking Telethon MTProto library...
+"%JARVIS_PY%" -c "import telethon" >nul 2>&1
+if errorlevel 1 echo      [!] Telegram is unavailable. Install dependencies with: pip install -r requirements.txt
 start "" "%JARVIS_PYW%" "%JARVIS_ROOT%core\server.py"
 start "" "%JARVIS_PYW%" "%JARVIS_ROOT%services\spotify\spotify_daemon.py"
 
-echo [4/4] Launching J.A.R.V.I.S. HUD & Master Control Center...
+echo [4/4] Launching J.A.R.V.I.S. HUD ^& Master Control Center...
 timeout /t 2 /nobreak >nul
 cd /d "%JARVIS_ROOT%hud_app"
 if exist "%JARVIS_ROOT%hud_app\node_modules\electron\dist\electron.exe" (

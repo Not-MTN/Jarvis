@@ -419,7 +419,7 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
                 if spec is None:
                     replayed_ok = False
                     break
-                approved = tool_name in confirmed or spec.permission == "safe"
+                approved = tool_name in confirmed
                 result = execute(tool_name, args, ctx=ctx, confirmed=approved)
                 step = {"step": index + 1, "tool": tool_name, "args": args,
                         "thought": "remembered plan", "ok": _tool_ok(result),
@@ -509,7 +509,7 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
             break
 
         spec = tool_registry.get(tool_name)
-        approved = tool_name in confirmed or (spec is not None and spec.permission == "safe")
+        approved = tool_name in confirmed
         result = execute(tool_name, args, ctx=ctx, confirmed=approved)
         step = {"step": step_index + 1, "tool": tool_name, "args": args,
                 "thought": thought, "ok": _tool_ok(result),

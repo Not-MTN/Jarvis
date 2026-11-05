@@ -441,6 +441,8 @@ DEFAULT_AI_CONFIG = {
     "voice_speed_pct": "8",
     "ollama_model": "qwen2.5:7b",
     "ai_prefer_local": False,
+    "ai_include_memory_context": False,
+    "ai_auto_web": False,
     "voice_offline": False,
     "ollama_embed_model": "nomic-embed-text",
     "ai_provider_order": "openrouter,groq,gemini,nvidia_nim,openai,ollama",
@@ -507,8 +509,15 @@ def save_ai_config(new_cfg: dict) -> dict:
             cfg[k] = clean_api_key(val) if _is_secret_key(k) else val
     stored = {}
     for k, v in cfg.items():
-        stored[k] = dpapi_protect(str(v)) if (_is_secret_key(k) and str(v).strip()) else v
-    write_json(AI_CONFIG_FILE, stored)
+        if _is_secret_key(k) and str(v).strip():
+            protected = dpapi_protect(str(v))
+            if HAS_WIN32 and not protected.startswith(DPAPI_PREFIX):
+                raise RuntimeError("Could not encrypt a secret with Windows DPAPI; configuration was not saved.")
+            stored[k] = protected
+        else:
+            stored[k] = v
+    if not write_json(AI_CONFIG_FILE, stored):
+        raise RuntimeError("Could not write AI configuration; settings were not saved.")
     return cfg
 
 
@@ -1999,99 +2008,11 @@ async def _async_handle_incoming(event):
                 if focus_silenced:
                     return
 
-        # Remote agent bridge & direct /jarvis commands (only on incoming messages)
-        if not is_out and client is not None:
-            try:
-                cfg_br = load_ai_config()
-                if cfg_br.get("telegram_agent_enabled"):
-                    allowed_chats = str(cfg_br.get("telegram_agent_chats") or "").strip()
-                    allowed_tools_raw = str(cfg_br.get("telegram_agent_allow_tools") or "").strip()
-                    is_allowed_chat = False
-                    if not allowed_chats:
-                        is_allowed_chat = True
-                    else:
-                        lst = [x.strip().lower() for x in allowed_chats.split(",") if x.strip()]
-                        if cid.lower() in lst or chat_title.lower() in lst or sender_name.lower() in lst:
-                            is_allowed_chat = True
-                    if is_allowed_chat:
-                        yes_match = re.match(r"^yes\s+(\S+)", txt.strip(), re.I)
-                        if yes_match:
-                            run_id = yes_match.group(1).strip()
-                            pending_data = STATE.get("telegram_pending", {}).get(run_id)
-                            if pending_data:
-                                try:
-                                    original_goal = pending_data.get("goal", txt)
-                                    from core import agent_loop as _agent_loop2
-                                    result2 = _agent_loop2.run_agent(
-                                        original_goal, llm=_agent_llm_callable(), max_steps=8,
-                                        confirmed=[p.get("tool") for p in pending_data.get("steps", [])],
-                                        ctx={"audit": lambda a, t, r, d=None: audit(a, t, r, d), "source": "telegram", "chat_id": cid},
-                                        mode="auto",
-                                    )
-                                    ans2 = result2.get("answer") or "Approved and executed, sir."
-                                    summary2 = ", ".join(f"{s.get('tool')}" for s in result2.get("steps", [])[:4]) if result2.get("steps") else "done"
-                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans2}\n\n[confirmed steps: {summary2}]")
-                                    STATE["telegram_pending"].pop(run_id, None)
-                                    audit("agent.remote", original_goal[:200], "confirmed", {"runId": run_id})
-                                except Exception as e:
-                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: Confirm failed: {e}")
-                            else:
-                                await client.send_message(int(cid), "J.A.R.V.I.S.: No pending approval found for that ID. Send your command again.")
-                            return
-                        else:
-                            allow_tools = [x.strip() for x in allowed_tools_raw.split(",") if x.strip()] if allowed_tools_raw else []
-                            if not allow_tools:
-                                from core.tool_registry import _REGISTRY
-                                allow_tools = list(_REGISTRY.keys()) if "_REGISTRY" in dir(__import__("core.tool_registry", fromlist=["_REGISTRY"])) else [
-                                    "system_info", "disk_usage", "list_dir", "read_text_file", "search_files",
-                                    "web_search", "fetch_url", "browser_open", "browser_extract", "internet_status",
-                                    "list_processes", "launch_app", "write_text_file", "shell", "agent_run",
-                                ]
-                            is_wildcard = "*" in allow_tools
-                            from core import agent_loop as _agent_loop
-                            try:
-                                result = _agent_loop.run_agent(
-                                    txt, llm=_agent_llm_callable(), max_steps=8,
-                                    ctx={"audit": lambda a, t, r, d=None: audit(a, t, r, d), "source": "telegram", "chat_id": cid},
-                                    mode="auto",
-                                )
-                            except Exception as e:
-                                await client.send_message(int(cid), f"J.A.R.V.I.S.: Execution error: {e}")
-                                audit("agent.remote", txt[:200], "error", {"error": str(e), "chat": chat_title})
-                                return
-                            steps = result.get("steps") or []
-                            if result.get("needsConfirmation"):
-                                pending = result.get("needsConfirm") or result.get("pending") or []
-                                tool_names = ", ".join(p.get("tool", "unknown") for p in pending[:2]) if pending else "action"
-                                run_id = result.get("runId") or str(int(time.time()))
-                                try:
-                                    STATE.setdefault("telegram_pending", {})[run_id] = {"goal": txt, "steps": pending, "cid": cid, "ts": time.time()}
-                                except Exception:
-                                    pass
-                                await client.send_message(int(cid), f"J.A.R.V.I.S.: Needs approval for {tool_names}. Reply \"yes {run_id}\" to confirm, sir. Steps: {len(steps)} completed so far.")
-                                audit("agent.remote", txt[:200], "needs_confirm", {"tools": tool_names, "chat": chat_title})
-                                return
-                            if not is_wildcard and allow_tools:
-                                denied = [s for s in steps if s.get("tool") not in allow_tools]
-                                if denied:
-                                    await client.send_message(int(cid), f"J.A.R.V.I.S.: Tool '{denied[0].get('tool')}' not allowed. Blocked: {denied[0].get('tool')}")
-                                    audit("agent.remote", txt[:200], "blocked", {"tool": denied[0].get("tool"), "chat": chat_title})
-                                    return
-                            ans = result.get("answer") or result.get("reply") or "Done, sir."
-                            summary = ", ".join(f"{s.get('tool')}" for s in steps[:4]) if steps else "direct reply"
-                            if len(ans) > 800:
-                                ans = ans[:797] + "..."
-                            await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans}\n\n[steps: {summary} | {len(steps)} actions]")
-                            audit("agent.remote", txt[:200], "ok", {"steps": len(steps), "chat": chat_title, "answer": ans[:100]})
-                            return
-            except Exception as _e:
-                log_msg(f"Telegram agent bridge error: {_e}")
+        # Remote Telegram command execution is intentionally disabled. The old
+        # bridge checked tool permissions after execution and accepted commands
+        # from incoming chats without a reliable sender/approval boundary.
+        # Normal Telegram notifications and manual messaging remain available.
 
-            if re.match(r"^\s*(/?jarvis|!jarvis)\b", txt, re.I):
-                cmd_q = re.sub(r"^\s*(/jarvis|!jarvis|jarvis)\s*", "", txt, flags=re.I).strip()
-                if cmd_q:
-                    ans = route_jarvis_command(cmd_q, media_fn=trigger_media)
-                    await client.send_message(int(cid), f"J.A.R.V.I.S.: {ans}")
     except Exception as e:
         log_msg(f"Telegram incoming handler note: {e}")
 
@@ -3209,19 +3130,21 @@ def universal_agent_reach(query_or_url: str) -> str:
 def query_smart_hybrid_llm(user_prompt: str, system_prompt: str, messages: list,
                            force_cloud=True, mode_override="", max_tokens=2400) -> tuple:
     cfg = load_ai_config()
-    tg_summary = " | ".join([f"{t['name']}: {(t.get('messages') or [{}])[-1].get('text', '')}"
-                             for t in TELEGRAM_THREADS[:10] if t.get("messages")])
+    # Never attach unrelated Telegram messages. Memory is opt-in because the
+    # same messages may be sent to a cloud provider after local fallback.
+    memory_context = ""
+    if cfg.get("ai_include_memory_context") is True:
+        memory_context = f"User Memory: {get_memory_context_string(user_prompt)}\n"
     full_sys = (
         f"{system_prompt}\n"
-        f"User Memory: {get_memory_context_string(user_prompt)}\n"
-        f"Active Telegram Chats: {tg_summary}\n"
+        f"{memory_context}"
         "CRITICAL RULE: Never introduce yourself with a generic greeting when given a task - "
         "immediately execute the task, solve the problem, or answer the question with deep expert intelligence."
     )
     low = user_prompt.lower()
     enriched = [dict(m) for m in messages]
 
-    if any(w in low for w in ["latest", "news", "price", "score", "weather", "today",
+    if cfg.get("ai_auto_web") is True and any(w in low for w in ["latest", "news", "price", "score", "weather", "today",
                               "http://", "https://", "research", "who won"]):
         reach_ctx = universal_agent_reach(user_prompt)
         if reach_ctx and enriched:
@@ -3524,10 +3447,12 @@ def interact_with_active_bot(team_id: str, user_msg: str) -> str:
     if any(k in low for k in ["how much", "progress", "status", "are you done", "how far",
                               "what step", "report", "percentage", "percent"]):
         if prog.get("busy"):
-            rep = (f"{bot['shortName']}: {prog.get('pct', 0)}% complete - {prog.get('stage')} "
+            rep = (f"{bot['shortName']}: {prog.get('stage', 'Working')} "
                    f"({bot_elapsed(team_id)}s elapsed), sir.")
+        elif prog.get("stage") in ("Failed", "Cancelled"):
+            rep = f"{bot['shortName']}: The last mission was {prog['stage'].lower()}, sir."
         elif int(prog.get("pct", 0)) >= 100:
-            rep = f"{bot['shortName']}: Mission is 100% complete, sir. Ready for your next instruction."
+            rep = f"{bot['shortName']}: {prog.get('stage', 'Finished')}, sir. Ready for your next instruction."
         else:
             rep = f"{bot['shortName']} standing by, sir."
         STATE["reply"] = rep
@@ -3545,7 +3470,7 @@ def interact_with_active_bot(team_id: str, user_msg: str) -> str:
         TEAM_CHAT_HISTORIES.setdefault(team_id, []).append(
             {"role": "user", "content": f"[Live Steering]: {user_msg}"})
         STATE["botHistories"] = TEAM_CHAT_HISTORIES
-        rep = f"{bot['shortName']} copy that. Adapting work at {prog.get('pct', 0)}% to include: {user_msg}."
+        rep = f"{bot['shortName']} received your steering request: {user_msg}. It will be used if the current step supports it."
         STATE["reply"] = rep
         speak_async(rep, bot["voice"])
         return rep
@@ -3634,7 +3559,7 @@ def run_team_bot_mission(team_id: str, user_msg: str, exec_mode="smart", run_sub
     try:
         _check_cancel(team_id)
         if team_id == "image":
-            set_bot_progress(team_id, True, 40, "Crafting 4K Diffusion Prompt")
+            set_bot_progress(team_id, True, 40, "Preparing image prompt")
             alch_sys = (f"{bot['persona']} Output ONLY a vivid, comma-separated English prompt "
                         "(max 55 words) for Flux 4K.")
             _check_cancel(team_id)
@@ -3643,20 +3568,22 @@ def run_team_bot_mission(team_id: str, user_msg: str, exec_mode="smart", run_sub
                 [{"role": "user", "content": f"Style: {img_style}. Subject: {user_msg}"}])
             if ACTIVE_BOT_STEERING.get(team_id):
                 enhanced += ", " + ", ".join(ACTIVE_BOT_STEERING[team_id])
-            enhanced = re.sub(r'["\n\r]', " ", enhanced or f"{user_msg}, {img_style}, 8k masterpiece").strip()
-            set_bot_progress(team_id, True, 85, "Rendering 4K Artwork")
+            enhanced = re.sub(r'["\n\r]', " ", (enhanced if m_lbl != "HYBRID READY" else "") or f"{user_msg}, {img_style}").strip()
+            _check_cancel(team_id)
+            set_bot_progress(team_id, True, 85, "Preparing image URL")
             dims = {"draft": (512, 512), "hd": (1024, 1024), "ultra": (1536, 1536)}.get(img_quality, (1024, 1024))
             seed = int(time.time()) % 999999
             img_url = (f"https://image.pollinations.ai/prompt/{urllib.parse.quote(enhanced + ', ' + img_style)}"
                        f"?width={dims[0]}&height={dims[1]}&seed={seed}&nologo=true&model=flux")
-            reply_txt = f"Rendered {img_quality.upper()} ({dims[0]}x{dims[1]}) artwork.\nPrompt: {enhanced}"
+            reply_txt = (f"Image request prepared ({dims[0]}x{dims[1]}). "
+                         f"The external image service has not yet been verified.\nPrompt: {enhanced}")
             _push_agent_step("PRISM - Flux 4K Engine", m_lbl, reply_txt, img_url=img_url, team_id=team_id)
-            set_bot_progress(team_id, False, 100, "Complete")
-            STATE["reply"] = "PRISM: Artwork rendered, sir."
+            set_bot_progress(team_id, False, 100, "Image request prepared")
+            STATE["reply"] = "PRISM: Image request prepared; the image has not been verified yet."
             if speak_out:
                 speak_async(STATE["reply"], bot["voice"])
             return {"ok": True, "bot": bot, "reply": reply_txt, "imageUrl": img_url,
-                    "history": hist[-18:], "comms": AGENT_COMMS_LOG[-24:]}
+                    "imageVerified": False, "history": hist[-18:], "comms": AGENT_COMMS_LOG[-24:]}
 
         low_msg = user_msg.lower()
         wants_build = team_id == "coding" and any(
@@ -3682,7 +3609,8 @@ def run_team_bot_mission(team_id: str, user_msg: str, exec_mode="smart", run_sub
                 user_msg + steer_extra, build_sys,
                 [{"role": "user", "content": f"Build complete runnable HTML5 code now for: {user_msg}{steer_extra}"}],
                 max_tokens=3200)
-            set_bot_progress(team_id, True, 90, "Mounting Live Sandbox")
+            _check_cancel(team_id)
+            set_bot_progress(team_id, True, 90, "Preparing preview")
             html_code = extract_html_if_present(raw_out)
             saved_path = ""
             if html_code:
@@ -3692,19 +3620,26 @@ def run_team_bot_mission(team_id: str, user_msg: str, exec_mode="smart", run_sub
                 try:
                     with open(saved_path, "w", encoding="utf-8") as f:
                         f.write(html_code)
-                except Exception:
-                    pass
-                summary_txt = (f"Interactive 3D / Game Build Compiled ({len(html_code)} bytes) and mounted "
-                               f"in the live preview (http://127.0.0.1:{API_PORT}/studio).")
+                except Exception as e:
+                    saved_path = ""
+                    log_msg(f"ATLAS could not save generated HTML: {e}")
+                summary_txt = (f"Generated HTML ({len(html_code)} characters) available for preview. "
+                               "It has not been tested or verified.")
+                if not saved_path:
+                    summary_txt += " The file could not be saved."
                 _push_agent_step("ATLAS - Principal Engineer", m_used, summary_txt, html_prev=html_code, team_id=team_id)
             else:
                 _push_agent_step("ATLAS - Principal Engineer", m_used, raw_out, team_id=team_id)
-            set_bot_progress(team_id, False, 100, "Complete")
-            STATE["reply"] = "ATLAS: Interactive 3D build is live in the viewport, sir."
+                raise RuntimeError("No complete HTML document was generated; preview is unavailable.")
+            set_bot_progress(team_id, False, 100, "Preview prepared")
+            STATE["reply"] = "ATLAS: HTML preview prepared; it has not been tested."
+            if not saved_path:
+                STATE["reply"] += " The file could not be saved."
             if speak_out:
                 speak_async(STATE["reply"], bot["voice"])
             return {"ok": True, "bot": bot, "reply": raw_out, "htmlPreview": html_code,
-                    "savedPath": saved_path, "history": hist[-18:], "comms": AGENT_COMMS_LOG[-24:]}
+                    "savedPath": saved_path, "warning": "" if saved_path else "Preview available, but saving failed.",
+                    "history": hist[-18:], "comms": AGENT_COMMS_LOG[-24:]}
 
         set_bot_progress(team_id, True, 65, f"Synthesizing {bot['shortName']} Master Solution")
         steer_extra = ("\nLIVE USER STEERING: " + " | ".join(ACTIVE_BOT_STEERING[team_id])
@@ -3718,8 +3653,10 @@ def run_team_bot_mission(team_id: str, user_msg: str, exec_mode="smart", run_sub
             user_msg + steer_extra, sys_p,
             hist[-6:] + [{"role": "user", "content": user_msg + steer_extra}],
             mode_override=exec_mode)
-        out_txt = out_txt or "Task complete, sir."
-        set_bot_progress(team_id, True, 92, "Final verification & delivery")
+        _check_cancel(team_id)
+        if not out_txt or m_used == "HYBRID READY":
+            raise RuntimeError("No AI provider returned a response. Configure a provider or start Ollama.")
+        set_bot_progress(team_id, True, 92, "Preparing response")
         _push_agent_step(bot["shortName"], m_used, out_txt, team_id=team_id)
         set_bot_progress(team_id, False, 100, "Complete")
         short_spoken = re.sub(r"[*`#_\-]", "", out_txt).split("\n")[0][:180]
@@ -3730,8 +3667,7 @@ def run_team_bot_mission(team_id: str, user_msg: str, exec_mode="smart", run_sub
                 "comms": AGENT_COMMS_LOG[-24:]}
     except BotCancelled:
         cancel_msg = f"{bot['shortName']} mission cancelled, sir. No further tokens will be spent."
-        BOT_PROGRESS[team_id]["stage"] = "Cancelled"
-        BOT_PROGRESS[team_id]["target"] = 0
+        set_bot_progress(team_id, False, 0, "Cancelled")
         STATE["reply"] = cancel_msg
         log_msg(cancel_msg)
         audit("bots.cancel", team_id, "done")
@@ -3740,13 +3676,12 @@ def run_team_bot_mission(team_id: str, user_msg: str, exec_mode="smart", run_sub
                 "history": hist[-18:], "comms": AGENT_COMMS_LOG[-24:]}
     except Exception as e:
         log_msg(f"Bot mission error ({team_id}): {e}")
+        set_bot_progress(team_id, False, 0, "Failed")
         _push_agent_step(bot["shortName"], "ERROR", f"Mission interrupted: {e}", team_id=team_id)
         STATE["reply"] = f"{bot['shortName']} hit an error, sir: {e}"
         return {"ok": False, "error": str(e), "bot": bot, "history": hist[-18:]}
     finally:
         BOT_PROGRESS[team_id]["busy"] = False
-        BOT_PROGRESS[team_id]["target"] = 100
-        BOT_PROGRESS[team_id]["pct"] = 100
         BOT_PROGRESS[team_id]["startedAt"] = 0
         STATE["botProgress"] = dict(BOT_PROGRESS)
         save_bot_state()
@@ -3758,12 +3693,16 @@ def report_bot_progress() -> str:
         parts = []
         for tid in busy:
             b = BOT_PROGRESS[tid]
-            parts.append(f"{TEAM_BOTS[tid]['shortName']} {b['pct']}% - {b['stage']} ({bot_elapsed(tid)}s)")
+            parts.append(f"{TEAM_BOTS[tid]['shortName']}: {b['stage']} ({bot_elapsed(tid)}s)")
         return "Live bot progress, sir: " + " | ".join(parts)
+    interrupted = [tid for tid in TEAM_IDS if BOT_PROGRESS[tid].get("stage") in ("Failed", "Cancelled")]
+    if interrupted:
+        return "Mission status: " + ", ".join(
+            f"{TEAM_BOTS[t]['shortName']} {BOT_PROGRESS[t]['stage'].lower()}" for t in interrupted) + "."
     done = [tid for tid in TEAM_IDS if int(BOT_PROGRESS[tid].get("pct", 0)) >= 100]
     if done:
-        return ("All missions complete, sir: "
-                + ", ".join(f"{TEAM_BOTS[t]['shortName']} 100%" for t in done) + ".")
+        return ("Latest mission status, sir: "
+                + ", ".join(f"{TEAM_BOTS[t]['shortName']}: {BOT_PROGRESS[t].get('stage', 'Finished')}" for t in done) + ".")
     return "All six specialist bots are standing by, sir. No missions in flight."
 
 
@@ -4183,6 +4122,8 @@ def jarvis_auto_reply_telegram(thread_id: str, instruction: str = "") -> dict:
     try:
         reply_txt, _lbl = query_smart_hybrid_llm(prompt, sys_p,
                                                  [{"role": "user", "content": prompt}], max_tokens=400)
+        if _lbl == "HYBRID READY":
+            reply_txt = ""
     except Exception as e:
         log_msg(f"Auto-reply LLM failed: {e}")
         reply_txt = ""
@@ -4204,15 +4145,8 @@ def jarvis_auto_reply_telegram(thread_id: str, instruction: str = "") -> dict:
     if not reply_txt:
         return {"ok": False, "reply": "I could not compose a reply, sir. Check Vault for API keys or Ollama.", "threads": TELEGRAM_THREADS}
 
-    try:
-        ok, status = run_tg_coro(_async_send_tg_message(tid, reply_txt), timeout=25)
-    except Exception as e:
-        ok, status = False, str(e)
-
-    STATE["reply"] = (f"Replied to {th['name']}: {reply_txt[:90]}" if ok else f"Telegram reply failed: {status}")
-    if not ok:
-        return {"ok": False, "reply": status, "draft": reply_txt, "threads": TELEGRAM_THREADS}
-    return {"ok": True, "reply": reply_txt, "status": status,
+    STATE["reply"] = "Telegram reply drafted. Review it before sending."
+    return {"ok": True, "reply": reply_txt, "draft": reply_txt, "sent": False,
             "threadId": tid, "threads": TELEGRAM_THREADS}
 
 
@@ -4354,7 +4288,13 @@ def get_status():
 @api.get("/", response_class=HTMLResponse)
 @api.get("/studio", response_class=HTMLResponse)
 def get_studio_sandbox():
-    return HTMLResponse(LATEST_BUILD_HTML)
+    # Model-produced HTML must not run with the core API's origin or token access.
+    return HTMLResponse(LATEST_BUILD_HTML, headers={
+        "Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; "
+                                   "script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https:; "
+                                   "img-src data: blob: https:; font-src data: https:; connect-src 'none'",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @api.post("/api/shutdown")
@@ -5033,7 +4973,7 @@ def post_browser_action(payload: dict = None):
     if tool_registry.get(tool_name) is None:
         return JSONResponse({"ok": False, "error": "unknown_action", "action": action},
                             status_code=400)
-    confirmed = bool(p.get("confirm")) or action not in BROWSER_CONFIRM_ACTIONS
+    confirmed = p.get("confirm") is True
     result = tool_registry.execute(tool_name, dict(p.get("args") or {}),
                                    ctx={"audit": audit}, confirmed=confirmed)
     audit("browser.action", action, "ok" if result.get("ok") else "attention",
@@ -5083,6 +5023,46 @@ def run_agent_for_chat(goal: str, session_id: str = "main") -> dict:
     return result
 
 
+# Short-lived, single-use approvals bind the exact proposed tool and arguments.
+_AGENT_APPROVALS = {}
+_AGENT_APPROVAL_LOCK = threading.Lock()
+_AGENT_APPROVAL_TTL = 300
+
+
+def _store_agent_approval(step: dict) -> str:
+    now = time.time()
+    with _AGENT_APPROVAL_LOCK:
+        for key, value in list(_AGENT_APPROVALS.items()):
+            if value["expires"] <= now:
+                _AGENT_APPROVALS.pop(key, None)
+        if len(_AGENT_APPROVALS) >= 128:
+            _AGENT_APPROVALS.pop(next(iter(_AGENT_APPROVALS)))
+        token = secrets.token_urlsafe(24)
+        # JSON round-trip copies nested arguments; the model cannot change them.
+        _AGENT_APPROVALS[token] = {"step": json.loads(json.dumps(step)), "expires": now + _AGENT_APPROVAL_TTL}
+        return token
+
+
+@api.post("/api/agent/approve_step")
+def post_agent_approve_step(payload: dict = None):
+    from core import tool_registry
+    p = payload or {}
+    if p.get("confirm") != "APPROVE":
+        return JSONResponse({"ok": False, "error": "confirmation_required"}, status_code=400)
+    token = str(p.get("approvalId") or "")
+    with _AGENT_APPROVAL_LOCK:
+        item = _AGENT_APPROVALS.pop(token, None)
+    if not item or item["expires"] <= time.time():
+        return JSONResponse({"ok": False, "error": "approval_expired_or_invalid"}, status_code=400)
+    step = item["step"]
+    result = tool_registry.execute(step["tool"], step.get("args") or {}, ctx={"audit": audit}, confirmed=True)
+    inner = result.get("result")
+    ok = bool(result.get("ok")) and not (isinstance(inner, dict) and inner.get("ok") is False)
+    audit("agent.approve_step", step["tool"], "ok" if ok else "error")
+    return JSONResponse({"ok": ok, "result": result,
+                         "message": "Approved action executed. The agent has not resumed automatically."})
+
+
 @api.post("/api/agent/run")
 def post_agent_run(payload: dict = None):
     """Run one autonomous goal with tool calls, approvals and an audit trail."""
@@ -5095,13 +5075,10 @@ def post_agent_run(payload: dict = None):
         max_steps = max(1, min(12, int(p.get("maxSteps") or 6)))
     except Exception:
         max_steps = 6
-    confirmed = [str(x) for x in (p.get("confirmed") or [])]
-    allow_all = bool(p.get("allowConfirmation") or p.get("approveAll"))
-    if allow_all:
-        try:
-            confirmed = [t["name"] for t in agent_loop.list_tools()]
-        except Exception:
-            confirmed = []
+    if p.get("confirmed") or p.get("allowConfirmation") or p.get("approveAll"):
+        return JSONResponse({"ok": False, "error": "bulk_approval_disabled",
+                             "message": "Run the goal first, then approve the exact proposed action."}, status_code=400)
+    confirmed = []
     session_id = str(p.get("sessionId") or "main")
     mode = str(p.get("mode") or "auto").lower()
 
@@ -5128,6 +5105,9 @@ def post_agent_run(payload: dict = None):
         STATE["reply"] = str(result["answer"])[:1000]
         remember_turn(session_id, goal, result["answer"])
     result["sessionId"] = session_id
+    if result.get("needsConfirmation"):
+        result["approvalId"] = _store_agent_approval(result["needsConfirmation"][0])
+        result["message"] = "Review and approve this exact action. The agent will not resume automatically."
     return JSONResponse(result)
 
 
@@ -5329,23 +5309,23 @@ def post_forge_rollback(payload: dict = None):
 @api.get("/api/telegram/agent_config")
 def get_tg_agent_config():
     cfg = load_ai_config()
-    return JSONResponse({"ok": True, "enabled": bool(cfg.get("telegram_agent_enabled")), "chats": cfg.get("telegram_agent_chats") or "", "allowTools": cfg.get("telegram_agent_allow_tools") or ""})
+    return JSONResponse({"ok": True, "enabled": False, "available": False,
+                         "chats": cfg.get("telegram_agent_chats") or "",
+                         "allowTools": cfg.get("telegram_agent_allow_tools") or "",
+                         "message": "Remote Telegram command execution is disabled pending a security redesign."})
+
 
 @api.post("/api/telegram/agent_config")
 def post_tg_agent_config(payload: dict = None):
     p = payload or {}
-    updates = {}
-    if "enabled" in p:
-        updates["telegram_agent_enabled"] = bool(p["enabled"])
-    if "chats" in p or "telegram_agent_chats" in p:
-        updates["telegram_agent_chats"] = str(p.get("chats") or p.get("telegram_agent_chats") or "")
-    if "allowTools" in p or "allow_tools" in p or "telegram_agent_allow_tools" in p:
-        updates["telegram_agent_allow_tools"] = str(p.get("allowTools") or p.get("allow_tools") or p.get("telegram_agent_allow_tools") or "")
-    if updates:
-        save_ai_config(updates)
-        audit("telegram.agent_config", "updated", "ok", updates)
-    cfg = load_ai_config()
-    return JSONResponse({"ok": True, "config": {"enabled": bool(cfg.get("telegram_agent_enabled")), "chats": cfg.get("telegram_agent_chats"), "allowTools": cfg.get("telegram_agent_allow_tools")}})
+    if p.get("enabled") is True:
+        return JSONResponse({"ok": False, "enabled": False, "available": False,
+                             "error": "Remote Telegram command execution is disabled pending a security redesign."},
+                            status_code=409)
+    if p.get("enabled") is False:
+        save_ai_config({"telegram_agent_enabled": False})
+    return JSONResponse({"ok": True, "enabled": False, "available": False,
+                         "message": "Remote Telegram command execution is disabled."})
 
 # ---------------------------------------------------------------- doctor fix (v19.6)
 @api.post("/api/doctor/fix")
@@ -5692,16 +5672,27 @@ def get_conv_mode():
 
 
 # ---------------------------------------------------------------- config
+def public_ai_config(cfg: dict) -> dict:
+    """Return configuration without releasing stored secret values to a renderer."""
+    return {"config": {k: v for k, v in cfg.items() if not _is_secret_key(k)},
+            "secretConfigured": {k: bool(v) for k, v in cfg.items() if _is_secret_key(k)}}
+
+
 @api.get("/api/ai_config")
 def get_ai_cfg():
-    return JSONResponse({"ok": True, "config": load_ai_config()})
+    return JSONResponse({"ok": True, **public_ai_config(load_ai_config())})
 
 
 @api.post("/api/ai_config")
 def post_ai_cfg(payload: dict):
+    try:
+        cfg = save_ai_config(payload or {})
+    except Exception as e:
+        audit("config.save", "ai_config", "error")
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
     audit("config.save", "ai_config", "ok",
           {"keys": sorted([k for k in (payload or {}).keys() if not _is_secret_key(k)])})
-    return JSONResponse({"ok": True, "config": save_ai_config(payload or {})})
+    return JSONResponse({"ok": True, **public_ai_config(cfg)})
 
 
 # ---------------------------------------------------------------- team bots
@@ -5774,15 +5765,29 @@ def post_workflow_run(payload: dict):
     ctx = f"WORKFLOW GOAL: {goal}\n"
     out_steps = []
     last_html = ""
+    if not isinstance(steps, list) or not steps or any(not isinstance(st, str) or st not in TEAM_BOTS for st in steps):
+        return JSONResponse({"ok": False, "error": "Choose valid workflow steps.", "steps": []}, status_code=400)
     for st in steps:
         t0 = time.time()
-        if st in TEAM_BOTS:
+        if BOT_PROGRESS[st].get("busy"):
+            res = {"ok": False, "error": "Specialist is busy; try again when it is idle."}
+        else:
             res = run_team_bot_mission(st, ctx, exec_mode="smart", run_sub_swarm=False, speak_out=False)
-            if res.get("htmlPreview"):
-                last_html = res["htmlPreview"]
-            ctx += f"\n\n[{TEAM_BOTS[st]['botName']}]:\n{res.get('reply', '')}"
-            out_steps.append({"step": TEAM_BOTS[st]["botName"], "color": TEAM_BOTS[st]["color"],
-                              "ms": int((time.time() - t0) * 1000), "output": res.get("reply", "")})
+        if res.get("htmlPreview"):
+            last_html = res["htmlPreview"]
+        output = res.get("reply") or res.get("error") or ""
+        # A busy bot may accept steering instead of running this workflow step.
+        # That is not a completed workflow result.
+        step_ok = bool(res.get("ok")) and not res.get("steered")
+        if res.get("steered"):
+            output = "Specialist is busy; the workflow step did not run. Try again when it is idle."
+        out_steps.append({"step": TEAM_BOTS[st]["botName"], "color": TEAM_BOTS[st]["color"],
+                          "ms": int((time.time() - t0) * 1000), "output": output,
+                          "ok": step_ok})
+        if not step_ok:
+            return JSONResponse({"ok": False, "error": f"Workflow stopped at {TEAM_BOTS[st]['shortName']}.",
+                                 "steps": out_steps, "htmlPreview": last_html})
+        ctx += f"\n\n[{TEAM_BOTS[st]['botName']}]:\n{output}"
     return JSONResponse({"ok": True, "steps": out_steps, "htmlPreview": last_html})
 
 
@@ -5976,7 +5981,7 @@ def post_tg_test():
 def post_telegram(payload: dict):
     payload = payload or {}
     rec = str(payload.get("recipient", payload.get("threadId", "")) or "")
-    msg = (payload.get("message") or "").strip()
+    msg = str(payload.get("message") or payload.get("text") or "").strip()
     if not rec or not msg:
         return JSONResponse({"ok": False, "reply": "Select a chat and type a message first, sir.",
                              "threads": TELEGRAM_THREADS})
@@ -6458,7 +6463,7 @@ OPTION_KEYS = (
     "notifications_dnd", "quiet_hours_enabled", "quiet_hours_start", "quiet_hours_end",
     "tg_respect_muted", "tg_mute_channels", "tg_mute_groups", "tg_mute_silent",
     "telegram_notify_only_important", "tg_speak_alerts", "hide_muted_chats",
-    "preferred_provider", "ai_prefer_local", "openrouter_model", "ollama_model",
+    "preferred_provider", "ai_prefer_local", "ai_include_memory_context", "ai_auto_web", "openrouter_model", "ollama_model",
     "focus_autostart_minutes",
 )
 
@@ -6479,6 +6484,9 @@ def post_options(payload: dict = None):
     p = payload or {}
     src = p.get("options") if isinstance(p.get("options"), dict) else p
     patch = {k: src[k] for k in OPTION_KEYS if k in src}
+    for key in ("ai_include_memory_context", "ai_auto_web"):
+        if key in patch and not isinstance(patch[key], bool):
+            return JSONResponse({"ok": False, "error": f"{key} must be a boolean"}, status_code=400)
     cfg = save_ai_config(patch)
     STATE["notificationsDnd"] = bool(cfg.get("notifications_dnd", False))
     STATE["wakeEnabled"] = bool(cfg.get("wake_enabled", False))

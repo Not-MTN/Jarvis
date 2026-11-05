@@ -69,3 +69,7 @@ jobs:
           grep -q "prefers-reduced-motion" hud_app/index.html
           grep -q "prefers-reduced-motion" hud_app/control.html
           grep -q "aria-live" hud_app/index.html
+      - name: Install frontend test dependencies
+        run: npm install --ignore-scripts --no-package-lock --no-audit --no-fund
+      - name: Run frontend smoke tests
+        run: npm run test:frontend

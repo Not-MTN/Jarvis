@@ -22,7 +22,7 @@ Behaviour
     - path:   checked against any arg named path/file/target (glob via fnmatch)
     - domain: checked against any arg named url/domain/host (substring or fnmatch)
 * "deny" short-circuits before the handler runs.
-* "allow" bypasses the normal confirm gate.
+* "allow" permits the tool but does not bypass confirmation for non-safe tools.
 * "ask" forces a confirmation even for safe tools.
 """
 import json

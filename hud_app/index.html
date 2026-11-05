@@ -1430,7 +1430,7 @@
               <div id="hudTgActiveTitle" style="font-weight:700;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;">Select a conversation</div>
               <div style="display:flex;gap:5px;">
                 <button class="pill-btn" id="hudTgMuteActiveBtn" style="height:25px;font-size:10.5px;display:none;">Mute</button>
-                <button class="pill-btn" id="hudTgAiReplyBtn" style="height:25px;font-size:10.5px;">AI Reply</button>
+                <button class="pill-btn" id="hudTgAiReplyBtn" style="height:25px;font-size:10.5px;" title="Draft from this chat; history may be sent to an AI provider">Draft AI Reply</button>
                 <button class="pill-btn" id="hudTgOpenFullBtn" style="height:25px;font-size:10.5px;">Full View ↗</button>
               </div>
             </div>
@@ -2602,29 +2602,37 @@
     const inp = document.getElementById('hudTgInput');
     const text = inp.value.trim();
     if (!activeTgThreadId || !text) return;
+    const threadId = String(activeTgThreadId);
     inp.value = '';
     const r = await fetch(API + '/api/telegram', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ threadId: activeTgThreadId, text })
+      body: JSON.stringify({ threadId, message: text })
     }).then(x => x.json()).catch(() => null);
-    if (r && Array.isArray(r.threads)) {
-      wsState.telegramThreads = r.threads;
-      renderHudTelegram();
+    if (!r || !r.ok) {
+      if (String(activeTgThreadId) === threadId && !inp.value) inp.value = text;
+      setStatusToast((r && r.reply) || 'Send failed; check the chat before retrying.');
+      return;
     }
+    if (Array.isArray(r.threads)) { wsState.telegramThreads = r.threads; renderHudTelegram(); }
+    setStatusToast(r.reply || 'Message sent.');
   };
 
   document.getElementById('hudTgAiReplyBtn').onclick = async () => {
     if (!activeTgThreadId) return;
-    setStatusToast('Drafting & sending AI Telegram reply...');
+    const threadId = String(activeTgThreadId);
+    const inp = document.getElementById('hudTgInput');
+    const previous = inp.value;
+    setStatusToast('Drafting; chat history may be sent to an AI provider...');
     const r = await fetch(API + '/api/telegram_ai_reply', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ threadId: activeTgThreadId })
+      body: JSON.stringify({ threadId })
     }).then(x => x.json()).catch(() => null);
-    if (r && r.reply) setStatusToast(r.reply);
-    if (r && Array.isArray(r.threads)) {
-      wsState.telegramThreads = r.threads;
-      renderHudTelegram();
+    if (!r || !r.ok || !r.draft) { setStatusToast((r && r.reply) || 'Could not draft reply.'); return; }
+    if (String(activeTgThreadId) !== threadId || inp.value !== previous) {
+      setStatusToast('Chat or input changed; draft not inserted. Try again.'); return;
     }
+    inp.value = r.draft;
+    setStatusToast('Draft ready. Review it before pressing Send.');
   };
 
   document.getElementById('hudTgOpenFullBtn').onclick = () => ipc.send('open-control-app', 'telegram');
@@ -2762,20 +2770,37 @@
     const inp = document.getElementById('notifReplyInp');
     const txt = inp.value.trim();
     if (!activeNotifChatId || !txt) return;
+    const threadId = String(activeNotifChatId);
     inp.value = '';
-    await fetch(API + '/api/telegram', {
+    const r = await fetch(API + '/api/telegram', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ threadId: activeNotifChatId, text: txt })
-    }).catch(() => {});
+      body: JSON.stringify({ threadId, message: txt })
+    }).then(x => x.json()).catch(() => null);
+    if (!r || !r.ok) {
+      if (String(activeNotifChatId) === threadId && !inp.value) inp.value = txt;
+      setStatusToast((r && r.reply) || 'Reply failed; check the chat before retrying.');
+      return;
+    }
     notifBanner.classList.remove('show');
+    setStatusToast(r.reply || 'Reply sent.');
   };
+
   document.getElementById('notifAiBtn').onclick = async () => {
     if (!activeNotifChatId) return;
-    notifBanner.classList.remove('show');
-    await fetch(API + '/api/telegram_ai_reply', {
+    const threadId = String(activeNotifChatId);
+    const inp = document.getElementById('notifReplyInp');
+    const previous = inp.value;
+    setStatusToast('Drafting; chat history may be sent to an AI provider...');
+    const r = await fetch(API + '/api/telegram_ai_reply', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ threadId: activeNotifChatId })
-    }).catch(() => {});
+      body: JSON.stringify({ threadId })
+    }).then(x => x.json()).catch(() => null);
+    if (!r || !r.ok || !r.draft) { setStatusToast((r && r.reply) || 'Could not draft reply.'); return; }
+    if (String(activeNotifChatId) !== threadId || inp.value !== previous) {
+      setStatusToast('Chat or input changed; draft not inserted. Try again.'); return;
+    }
+    inp.value = r.draft;
+    setStatusToast('Draft ready. Review it before pressing Reply.');
   };
 
   // ==================== MEDIA & LYRICS ====================

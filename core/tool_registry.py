@@ -236,8 +236,9 @@ def execute(name: str, args: dict = None, ctx: dict = None, confirmed: bool = Fa
                     "policyBlocked": True, "rule": decision.get("rule", ""), "ms": ms,
                     "permission": spec.permission}
         elif action == "allow":
-            # Policy says always allow -> bypass permission gate
-            confirmed = True
+            # Safe tools may run; confirm/dangerous actions still require
+            # explicit per-run approval even when policy allows the tool.
+            pass
         elif action == "ask":
             # Policy forces confirmation
             if not confirmed:
@@ -252,7 +253,8 @@ def execute(name: str, args: dict = None, ctx: dict = None, confirmed: bool = Fa
                         "args": args, "policy": "ask"}
             # else confirmed -> proceed
     except Exception:
-        pass
+        return {"ok": False, "tool": spec.name, "error": "Tool policy unavailable; action blocked.",
+                "policyBlocked": True, "permission": spec.permission}
 
     if spec.permission != "safe" and not confirmed:
         if callable(audit):

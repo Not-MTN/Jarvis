@@ -1,7 +1,7 @@
 const { app, BrowserWindow, ipcMain, screen, shell, globalShortcut, Tray, Menu, session, systemPreferences } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
-const { exec, execSync, spawn } = require('node:child_process');
+const { exec, spawn } = require('node:child_process');
 const http = require('node:http');
 const Shared = require('./jarvis-shared.js');
 const { hudBounds } = require('./hud-geometry.js');
@@ -496,11 +496,9 @@ function fullShutdownAndQuit() {
     }
   } catch {}
   setTimeout(() => {
-    try {
-      if (process.platform === 'win32') {
-        execSync('taskkill /F /T /IM pythonw.exe /IM python.exe >nul 2>&1');
-      }
-    } catch {}
+    // Never kill by executable name: other applications may be using Python.
+    // The core is asked to shut down gracefully above. The independently locked
+    // Spotify daemon may outlive the HUD and can be reused on the next launch.
     try {
       if (controlWindow && !controlWindow.isDestroyed()) controlWindow.destroy();
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* https://t.me https://*.telegram.org https://*.cdn-telegram.org; media-src 'self' data: blob: http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; frame-src 'self' http://127.0.0.1:*;" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* https://t.me https://*.telegram.org https://*.cdn-telegram.org https://image.pollinations.ai; media-src 'self' data: blob: http://127.0.0.1:*; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; frame-src 'self' http://127.0.0.1:*;" />
 <title>J.A.R.V.I.S. // Master Control Center</title>
 <link rel="stylesheet" href="avatar-motion.css" />
 <script src="vendor/three.min.js"></script>
@@ -894,6 +894,8 @@
           <label class="tiny muted-txt" for="opProvider">Preferred provider</label>
           <select id="opProvider" class="inp" data-opt="preferred_provider"><option value="smart">Auto cascade (fastest available)</option><option value="groq">Groq</option><option value="openrouter">OpenRouter</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option><option value="nvidia_nim">NVIDIA NIM</option><option value="ollama">Local Ollama</option></select>
           <div class="opt-row"><div><div class="o-t">Prefer local model</div><div class="o-s">Use Ollama first for privacy</div></div><span class="switch"><input type="checkbox" data-opt="ai_prefer_local" /><span class="slider"></span></span></div>
+          <div class="opt-row"><div><div class="o-t">Include saved memory in AI requests</div><div class="o-s">Relevant memories may be sent to a cloud provider; off by default.</div></div><span class="switch"><input type="checkbox" data-opt="ai_include_memory_context" /><span class="slider"></span></span></div>
+          <div class="opt-row"><div><div class="o-t">Automatic web lookup</div><div class="o-s">Eligible prompts may be sent to web services; off by default.</div></div><span class="switch"><input type="checkbox" data-opt="ai_auto_web" /><span class="slider"></span></span></div>
           <label class="tiny muted-txt" for="opOllama">Ollama model</label>
           <input id="opOllama" class="inp" data-opt="ollama_model" placeholder="qwen2.5:7b" />
           <label class="tiny muted-txt" for="opOpenrouter">OpenRouter model</label>
@@ -958,13 +960,13 @@
             </div>
             <div style="display:flex;gap:6px;">
               <button id="btnToggle3DPreview" class="btn hidden" onclick="toggleBotPreviewPane()">Toggle 3D/Game Preview</button>
-              <button class="btn" onclick="ipcRenderer.send('system-action', 'studio')">Fullscreen Studio (Port 17779)</button>
+              <button class="btn" onclick="ipcRenderer.send('system-action', 'studio')">Open ATLAS Preview</button>
             </div>
           </div>
 
           <div style="flex:1;display:grid;grid-template-columns:1fr 300px;gap:12px;overflow:hidden;">
             <div style="display:flex;flex-direction:column;gap:8px;overflow:hidden;">
-              <iframe id="botLiveIframe" class="hidden" style="width:100%;height:300px;border-radius:14px;border:1.5px solid var(--accent-hex);background:#02050D;"></iframe>
+              <iframe sandbox="allow-scripts" id="botLiveIframe" class="hidden" style="width:100%;height:300px;border-radius:14px;border:1.5px solid var(--accent-hex);background:#02050D;"></iframe>
               <div id="botChatFeed" style="flex:1;background:#02050D;border:1px solid rgba(255,255,255,0.08);border-radius:14px;padding:12px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;font-size:12.5px;"></div>
             </div>
             <div style="background:#02050D;border:1px solid rgba(var(--accent-rgb),0.26);border-radius:14px;padding:10px;display:flex;flex-direction:column;overflow:hidden;">
@@ -1090,7 +1092,7 @@
           <div id="wfSchemaBox" style="height:175px;background:#02050D;border-radius:16px;border:1px solid rgba(var(--accent-rgb),0.28);position:relative;overflow:hidden;">
             <svg id="wfSchemaSvg" width="100%" height="100%" viewBox="0 0 760 175"></svg>
           </div>
-          <iframe id="wfLiveIframe" class="hidden" style="width:100%;height:250px;border-radius:12px;border:1px solid var(--accent-hex);background:#02050D;"></iframe>
+          <iframe sandbox="allow-scripts" id="wfLiveIframe" class="hidden" style="width:100%;height:250px;border-radius:12px;border:1px solid var(--accent-hex);background:#02050D;"></iframe>
           <div id="wfOutputBox" style="flex:1;background:#02050D;border-radius:14px;padding:14px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;min-height:240px;font-size:12px;"></div>
         </div>
       </div>
@@ -1194,7 +1196,7 @@
               </div>
               <div style="display:flex;gap:6px;align-items:center;">
                 <button id="tgActiveMuteBtn" class="btn bell" style="width:auto;padding:0 12px;height:34px;font-size:11.5px;" onclick="ccToggleActiveThreadMute()" title="Mute / unmute notifications from this chat">Alerts on</button>
-                <button class="btn btn-primary" onclick="jarvisAutoReplyApp()">Let Jarvis Read &amp; Reply</button>
+                <button class="btn btn-primary" onclick="jarvisAutoReplyApp()">Draft AI Reply</button>
               </div>
             </div>
 
@@ -1218,10 +1220,10 @@
       <!-- TAB 6: PRISM 4K PICTURE LAB -->
       <div id="view_image" class="tab-pane hidden" style="display:grid;grid-template-columns:360px 1fr;gap:14px;">
         <div class="card" style="display:flex;flex-direction:column;gap:10px;">
-          <div class="mono" style="font-size:12px;font-weight:800;color:var(--accent-hex);">PRISM // 4K DIFFUSION &amp; COLOR LAB</div>
+          <div class="mono" style="font-size:12px;font-weight:800;color:var(--accent-hex);">PRISM // IMAGE &amp; COLOR LAB</div>
           <textarea id="imgPromptInp" rows="3" class="inp" placeholder="Describe the artwork, UI mockup, or wallpaper to synthesize..."></textarea>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-            <select id="imgQuality" class="inp"><option value="draft">Fast (512x512)</option><option value="hd" selected>HD (1024x1024)</option><option value="ultra">Ultra 4K (1536x1536)</option></select>
+            <select id="imgQuality" class="inp"><option value="draft">Fast (512x512)</option><option value="hd" selected>HD (1024x1024)</option><option value="ultra">Ultra (1536x1536)</option></select>
             <select id="imgStyle" class="inp"><option value="Cyberpunk Neon">Cyberpunk Neon</option><option value="Photorealistic 8K">Photorealistic 8K</option><option value="Anime Studio Ghibli">Anime Masterpiece</option><option value="3D Octane Render">3D Octane Render</option></select>
           </div>
           <button id="btnGenImg" class="btn btn-primary" style="height:36px;" onclick="generateImageTeam()">Synthesize Artwork</button>
@@ -1286,6 +1288,8 @@
             <label>7. Local Ollama Model:</label>
             <input id="cfgOllamaModel" class="inp" value="qwen2.5:7b" />
           </div>
+          <div class="tiny muted-txt">Saved keys are never displayed. Leave a field blank to keep its current key; select Remove to delete it.</div>
+          <div id="vaultRemoveKeys" class="row" style="flex-wrap:wrap;gap:8px;"></div>
           <div style="display:flex;justify-content:flex-end;padding-top:8px;">
             <button class="btn btn-primary" onclick="saveVaultConfig()">Save Full Hybrid Cascade Vault</button>
           </div>
@@ -1406,7 +1410,7 @@ function renderBotSelector() {
       <div style="overflow:hidden;flex:1;">
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <span style="font-size:12.5px;font-weight:900;color:#FFF;">${b.shortName || b.botName.split(' ')[0]}</span>
-          <span class="mono" style="font-size:9.5px;color:${b.color};">${pr.busy ? pr.pct + '% BUSY' : 'READY'}</span>
+          <span class="mono" style="font-size:9.5px;color:${b.color};">${esc(pr.busy ? (pr.stage || 'Working') : (pr.stage || 'Ready'))}</span>
         </div>
         <div style="font-size:10.5px;color:#94A3B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${b.botName}</div>
       </div>`;
@@ -1460,7 +1464,8 @@ function updateBotProgressBar() {
   const b = botsSpec[activeBotId] || {};
   bar.style.width = (pr.pct || 0) + '%';
   bar.style.background = `linear-gradient(90deg, ${b.color || '#00F0FF'}, #38BDF8)`;
-  lbl.textContent = pr.busy ? `${pr.pct || 0}% \u2022 ${pr.stage || 'Working'}` : (pr.pct >= 100 ? 'COMPLETE' : 'READY');
+  lbl.textContent = pr.stage || (pr.busy ? 'Working' : 'Ready');
+  bar.title = 'Stage indicator; not measured completion';
 }
 
 async function returnToJarvis() {
@@ -1500,7 +1505,7 @@ function renderBotChatHistory() {
       d.textContent = m.content;
     } else {
       d.style.cssText = `align-self:flex-start;background:rgba(15,23,42,0.95);border-left:3px solid ${b.color};padding:10px 12px;border-radius:12px;max-width:92%;color:#E2E8F0;white-space:pre-wrap;line-height:1.45;`;
-      d.innerHTML = `<b style="color:${b.color};font-size:10.5px;display:block;margin-bottom:4px;">${m.agent || b.botName} <span class="mono" style="color:#34D399;font-size:9.5px;">[${m.model || 'CLOUD'}]</span></b>${m.content}` + (m.imageUrl ? `<img src="${m.imageUrl}" style="max-width:100%;border-radius:10px;margin-top:8px;" />` : '');
+      d.innerHTML = `<b style="color:${b.color};font-size:10.5px;display:block;margin-bottom:4px;">${esc(m.agent || b.botName)} <span class="mono" style="color:#34D399;font-size:9.5px;">[${esc(m.model || 'CLOUD')}]</span></b>${esc(m.content)}` + (m.imageUrl && /^https:\/\/image\.pollinations\.ai\//.test(m.imageUrl) ? `<img src="${esc(m.imageUrl)}" style="max-width:100%;border-radius:10px;margin-top:8px;" />` : '');
     }
     feed.appendChild(d);
     if (m.htmlPreview) {
@@ -1517,10 +1522,17 @@ async function sendToTeamBot() {
   const inp = document.getElementById('botChatInp');
   const prompt = inp.value.trim(); if (!prompt) return; inp.value = '';
   const mode = document.getElementById('botExecMode').value;
-  await fetch('http://127.0.0.1:17780/api/team_dispatch', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ team: activeBotId, prompt, mode, swarm: false, asyncStream: true })
-  });
+  try {
+    const response = await fetch('http://127.0.0.1:17780/api/team_dispatch', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ team: activeBotId, prompt, mode, swarm: false, asyncStream: true })
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.reply || data.error || 'Dispatch failed');
+  } catch (error) {
+    inp.value = prompt;
+    toast('Could not start mission: ' + (error.message || 'Core unavailable'), 'error');
+  }
 }
 
 function renderCommsFeed(comms) {
@@ -1529,7 +1541,7 @@ function renderCommsFeed(comms) {
   comms.forEach(c => {
     const d = document.createElement('div');
     d.style.cssText = `background:rgba(15,23,42,0.9);border-left:2.5px solid ${c.color || '#00F0FF'};border-radius:8px;padding:7px;`;
-    d.innerHTML = `<div style="display:flex;justify-content:space-between;font-size:9.5px;margin-bottom:3px;"><b style="color:${c.color || '#00F0FF'};">${c.agent}</b><span class="mono" style="color:#34D399;">${c.model}</span></div><div style="color:#CBD5E1;white-space:pre-wrap;">${c.text}</div>`;
+    d.innerHTML = `<div style="display:flex;justify-content:space-between;font-size:9.5px;margin-bottom:3px;"><b style="color:${c.color || '#00F0FF'};">${esc(c.agent)}</b><span class="mono" style="color:#34D399;">${esc(c.model)}</span></div><div style="color:#CBD5E1;white-space:pre-wrap;">${esc(c.text)}</div>`;
     feed.appendChild(d);
   });
   feed.scrollTop = feed.scrollHeight;
@@ -1729,8 +1741,8 @@ async function opsLoadAgent() {
     <div class="mono" style="font-size:10.5px;color:#7DD3FC;margin-bottom:6px;">needs approval: ${esc(((summary.confirmRequired) || []).join(', ') || 'none')} \u2022 dangerous: ${esc(((summary.dangerous) || []).join(', ') || 'none')}</div>
     <div style="display:flex;gap:8px;margin:10px 0;">
       <input id="agentGoalInp" class="inp mono" style="flex:1;height:30px;font-size:11px;" placeholder="goal, e.g. find large files in my downloads and report disk usage" aria-label="Agent goal" />
-      <button class="btn btn-primary" style="height:30px;" onclick="opsRunAgent(false)">Run</button>
-      <button class="btn" style="height:30px;border-color:#F59E0B;color:#FCD34D;" onclick="opsRunAgent(true)">Approve all + run</button>
+      <button class="btn btn-primary" style="height:30px;" onclick="opsRunAgent()">Run</button>
+      <button class="btn" id="agentApproveBtn" style="height:30px;border-color:#F59E0B;color:#FCD34D;" onclick="opsApproveStep()" disabled>Approve shown action</button>
     </div>
     <div id="agentOut" style="white-space:pre-wrap;word-break:break-word;color:#CBD5E1;font-size:10.5px;line-height:1.5;"></div>
     <div style="margin-top:16px;border-top:1px solid rgba(255,255,255,0.08);padding-top:12px;">
@@ -1841,34 +1853,58 @@ async function opsForgeInstall() {
   } catch (e) { opsForgeStatus('install failed: ' + e, '#FCA5A5'); }
 }
 
-async function opsRunAgent(approveAll) {
+let pendingAgentApproval = '';
+async function opsRunAgent() {
   const inp = document.getElementById('agentGoalInp');
   const out = document.getElementById('agentOut');
+  const btn = document.getElementById('agentApproveBtn');
   const goal = ((inp && inp.value) || '').trim();
   if (!goal) { opsStatus('type a goal first'); return; }
+  pendingAgentApproval = ''; if (btn) btn.disabled = true;
   if (out) out.textContent = 'Working...';
   opsStatus('agent running...');
   try {
     const res = await fetch('http://127.0.0.1:17780/api/agent/run', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ goal, allowConfirmation: !!approveAll, maxSteps: 6 })
+      body: JSON.stringify({ goal, maxSteps: 6 })
     });
     const d = await res.json();
     const steps = (d.steps || []).map((st, i) =>
-      `  ${i + 1}. ${st.tool}${st.ok ? '' : ' [failed]'} \u2192 ${String(st.observation || '').slice(0, 220)}`
+      `  ${i + 1}. ${st.tool}${st.ok ? '' : ' [not completed]'} → ${String(st.observation || '').slice(0, 220)}`
     ).join('\n');
     let text = (d.answer || d.message || d.error || 'no answer') + '\n';
     if (steps) text += '\nSTEPS\n' + steps + '\n';
-    if ((d.needsConfirmation || []).length) {
-      text += '\nNeeds approval: ' + d.needsConfirmation.map(x => x.tool).join(', ') +
-              ' — press "Approve all + run" to let Jarvis proceed.';
+    if ((d.needsConfirmation || []).length && d.approvalId) {
+      const action = d.needsConfirmation[0];
+      text += '\nREVIEW ACTION (approval expires in 5 minutes):\n' + action.tool + '\n' + JSON.stringify(action.args || {}, null, 2);
+      pendingAgentApproval = d.approvalId; if (btn) btn.disabled = false;
     }
-    if (d.backend) text += '\nbackend: ' + d.backend + ' \u2022 ' + Number(d.ms || 0) + ' ms';
+    if (d.backend) text += '\nbackend: ' + d.backend + ' • ' + Number(d.ms || 0) + ' ms';
     if (out) out.textContent = text;
-    opsStatus('agent done \u2022 ' + (d.backend || 'rules'));
+    opsStatus(d.needsConfirmation ? 'approval required' : (d.ok ? 'agent done' : 'agent needs attention'));
   } catch (e) {
     if (out) out.textContent = 'Agent failed: ' + e;
     opsStatus('agent error');
+  }
+}
+async function opsApproveStep() {
+  if (!pendingAgentApproval) return;
+  const approvalId = pendingAgentApproval;
+  pendingAgentApproval = '';
+  const btn = document.getElementById('agentApproveBtn'); if (btn) btn.disabled = true;
+  const out = document.getElementById('agentOut');
+  try {
+    const response = await fetch('http://127.0.0.1:17780/api/agent/approve_step', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ approvalId, confirm: 'APPROVE' })
+    });
+    const d = await response.json();
+    if (out) out.textContent += '\n\n' + (d.ok ? 'Action completed.' : 'Action failed or approval expired.') +
+      '\n' + JSON.stringify(d.result || d.error || '', null, 2) + '\nThe agent has not resumed automatically.';
+    opsStatus(d.ok ? 'approved action completed' : 'approved action failed');
+  } catch (e) {
+    if (out) out.textContent += '\nApproval request failed: ' + e + '. Check the result before trying again.';
+    opsStatus('approval request failed');
   }
 }
 
@@ -2740,39 +2776,48 @@ async function queueOrSendTg() {
   const inp = document.getElementById('tgMsgInp');
   const msg = inp.value.trim();
   if (!msg || !appSelectedThreadId) return;
+  const threadId = String(appSelectedThreadId);
   inp.value = '';
   const lbl = document.getElementById('tgAuthStatusLbl');
   try {
-    const payload = { recipient: String(appSelectedThreadId), message: msg };
+    const payload = { recipient: threadId, message: msg };
     if (tgReplyTo) payload.replyTo = tgReplyTo;
-    const d = await (await fetch('http://127.0.0.1:17780/api/telegram', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    })).json();
+    const response = await fetch('http://127.0.0.1:17780/api/telegram', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+    });
+    const d = await response.json();
+    if (!response.ok || !d.ok) throw new Error(d.reply || 'Send failed.');
     tgClearReply();
     if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
-    if (lbl) lbl.textContent = d.reply || (d.ok ? 'Sent.' : 'Send failed.');
+    if (lbl) lbl.textContent = d.reply || 'Sent.';
   } catch (e) {
-    if (lbl) lbl.textContent = 'Send failed: ' + e;
+    if (String(appSelectedThreadId) === threadId && !inp.value) inp.value = msg;
+    if (lbl) lbl.textContent = 'Send failed; check the chat before retrying: ' + e.message;
   }
 }
 
 async function jarvisAutoReplyApp() {
   if (!appSelectedThreadId) return;
+  const threadId = String(appSelectedThreadId);
   const inp = document.getElementById('tgMsgInp');
   const instr = inp.value.trim();
-  inp.value = '';
   const lbl = document.getElementById('tgAuthStatusLbl');
-  if (lbl) lbl.textContent = 'Jarvis is reading the chat and drafting a reply...';
+  if (lbl) lbl.textContent = 'Drafting; selected chat history may be sent to an AI provider...';
   try {
-    const d = await (await fetch('http://127.0.0.1:17780/api/telegram_ai_reply', {
+    const response = await fetch('http://127.0.0.1:17780/api/telegram_ai_reply', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ threadId: String(appSelectedThreadId), instruction: instr })
-    })).json();
-    if (d.threads) { appTgThreads = d.threads; renderAppTelegramUI(); }
-    if (lbl) lbl.textContent = d.ok ? 'Jarvis replied: ' + d.reply : (d.reply || d.status || 'Reply failed.');
+      body: JSON.stringify({ threadId, instruction: instr })
+    });
+    const d = await response.json();
+    if (!response.ok || !d.ok || !d.draft) throw new Error(d.reply || d.error || 'Draft failed.');
+    if (String(appSelectedThreadId) !== threadId || inp.value.trim() !== instr) {
+      if (lbl) lbl.textContent = 'Chat or input changed while drafting; draft not inserted. Please try again.';
+      return;
+    }
+    inp.value = d.draft;
+    if (lbl) lbl.textContent = 'Draft ready. Review it, then press Send Message.';
   } catch (e) {
-    if (lbl) lbl.textContent = 'Auto-reply failed: ' + e;
+    if (lbl) lbl.textContent = 'Draft failed: ' + e.message;
   }
 }
 
@@ -2891,10 +2936,11 @@ async function runWorkflowUI() {
     (data.steps || []).forEach((st, i) => {
       const d = document.createElement('div');
       d.style.cssText = `background:rgba(15,23,42,0.95);border-left:3px solid ${st.color || '#00F0FF'};padding:12px;border-radius:12px;white-space:pre-wrap;`;
-      d.innerHTML = `<b style="color:${st.color || '#00F0FF'};display:block;margin-bottom:4px;">STAGE ${i+1}: ${st.step} (${st.ms}ms)</b>${st.output}`;
+      d.innerHTML = `<b style="color:${st.color || '#00F0FF'};display:block;margin-bottom:4px;">STAGE ${i+1}: ${esc(st.step)} (${Number(st.ms) || 0}ms)${st.ok === false ? ' — FAILED' : ''}</b>${esc(st.output)}`;
       box.appendChild(d);
     });
-  } catch {}
+    if (!data.ok) { const error = document.createElement('div'); error.textContent = data.error || 'Workflow failed.'; box.appendChild(error); }
+  } catch (error) { box.textContent = 'Workflow failed: ' + (error.message || 'Core unavailable.'); }
 }
 
 function ccSyncSkinGallery() {
@@ -3176,15 +3222,26 @@ async function toggleHudVisibility() {
 async function generateImageTeam() {
   const prompt = document.getElementById('imgPromptInp').value.trim(); if (!prompt) return;
   const quality = document.getElementById('imgQuality').value, style = document.getElementById('imgStyle').value;
-  const btn = document.getElementById('btnGenImg'); btn.textContent = 'Synthesizing 4K...';
+  const btn = document.getElementById('btnGenImg');
+  const log = document.getElementById('imgPromptLog');
+  const img = document.getElementById('generatedImgView');
+  btn.disabled = true; btn.textContent = 'Preparing request...';
+  img.classList.add('hidden');
+  img.onload = null; img.onerror = null; img.removeAttribute('src');
+  log.textContent = 'Preparing image request...';
   try {
-    const data = await (await fetch('http://127.0.0.1:17780/api/team_dispatch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ team: 'image', prompt, quality, style }) })).json();
-    if (data.imageUrl) {
-      const img = document.getElementById('generatedImgView'); img.src = data.imageUrl; img.classList.remove('hidden');
-      document.getElementById('imgPromptLog').textContent = data.reply;
-    }
-  } catch {}
-  btn.textContent = 'Synthesize Artwork';
+    const response = await fetch('http://127.0.0.1:17780/api/team_dispatch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ team: 'image', prompt, quality, style }) });
+    const data = await response.json();
+    if (!response.ok || !data.ok || !data.imageUrl) throw new Error(data.reply || data.error || 'Image request failed.');
+    log.textContent = 'Waiting for the external image service...';
+    img.onload = () => { log.textContent = data.reply + '\nImage loaded.'; img.classList.remove('hidden'); };
+    img.onerror = () => { log.textContent = 'Image service failed to load the artwork. Please try again.'; img.classList.add('hidden'); };
+    img.src = data.imageUrl;
+  } catch (error) {
+    log.textContent = 'Could not prepare image: ' + (error.message || 'Core unavailable.');
+  } finally {
+    btn.disabled = false; btn.textContent = 'Synthesize Artwork';
+  }
 }
 function applyImgFilters() {
   const b = document.getElementById('fltBright').value, c = document.getElementById('fltContrast').value, s = document.getElementById('fltSat').value, h = document.getElementById('fltHue').value;
@@ -3507,32 +3564,46 @@ async function deleteMemoryNodeUI(id) {
   } catch (_) { inspector.textContent = 'Memory was not deleted. Check the core connection and try again.'; }
 }
 
+const vaultFields = [
+  ['cfgNvidiaNim', 'nvidia_nim_key', 'NVIDIA'], ['cfgOpenrouter', 'openrouter_api_key', 'OpenRouter'],
+  ['cfgGroq', 'groq_api_key', 'Groq'], ['cfgGemini', 'gemini_api_key', 'Gemini'],
+  ['cfgOpenai', 'openai_api_key', 'OpenAI'], ['cfgTgBotToken', 'telegram_bot_token', 'Telegram bot']
+];
 async function loadVaultConfig() {
-  const data = await (await fetch('http://127.0.0.1:17780/api/ai_config')).json();
-  if (data.config) {
-    document.getElementById('cfgNvidiaNim').value = data.config.nvidia_nim_key || '';
-    document.getElementById('cfgOpenrouter').value = data.config.openrouter_api_key || '';
-    document.getElementById('cfgGroq').value = data.config.groq_api_key || '';
-    document.getElementById('cfgGemini').value = data.config.gemini_api_key || '';
-    document.getElementById('cfgOpenai').value = data.config.openai_api_key || '';
-    document.getElementById('cfgTgBotToken').value = data.config.telegram_bot_token || '';
+  try {
+    const response = await fetch('http://127.0.0.1:17780/api/ai_config');
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Vault unavailable');
+    const remove = document.getElementById('vaultRemoveKeys');
+    remove.innerHTML = '';
+    vaultFields.forEach(([id, key, label]) => {
+      const input = document.getElementById(id);
+      input.value = '';
+      input.placeholder = data.secretConfigured && data.secretConfigured[key] ? 'Saved — enter a replacement' : 'Not configured';
+      const checkbox = document.createElement('input'); checkbox.type = 'checkbox'; checkbox.dataset.vaultRemove = key;
+      const item = document.createElement('label'); item.append(checkbox, document.createTextNode(' Remove ' + label));
+      remove.appendChild(item);
+    });
     document.getElementById('cfgOllamaModel').value = data.config.ollama_model || 'qwen2.5:7b';
-  }
+  } catch (e) { toast('Could not load vault: ' + e.message, 'err'); }
 }
 async function saveVaultConfig() {
-  await fetch('http://127.0.0.1:17780/api/ai_config', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      nvidia_nim_key: document.getElementById('cfgNvidiaNim').value.trim(),
-      openrouter_api_key: document.getElementById('cfgOpenrouter').value.trim(),
-      groq_api_key: document.getElementById('cfgGroq').value.trim(),
-      gemini_api_key: document.getElementById('cfgGemini').value.trim(),
-      openai_api_key: document.getElementById('cfgOpenai').value.trim(),
-      telegram_bot_token: document.getElementById('cfgTgBotToken').value.trim(),
-      ollama_model: document.getElementById('cfgOllamaModel').value.trim()
-    })
-  });
-  alert('Saved Hybrid AI Vault!');
+  const patch = { ollama_model: document.getElementById('cfgOllamaModel').value.trim() };
+  for (const [id, key] of vaultFields) {
+    const value = document.getElementById(id).value.trim();
+    const remove = document.querySelector(`[data-vault-remove="${key}"]`);
+    if (remove && remove.checked) patch[key] = '';
+    else if (value) patch[key] = value;
+  }
+  try {
+    const response = await fetch('http://127.0.0.1:17780/api/ai_config', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch)
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || 'Could not save vault');
+    await loadVaultConfig();
+    toast('Vault saved', 'ok');
+  } catch (e) { toast('Vault not saved: ' + e.message, 'err'); }
 }
 
 // =====================================================================

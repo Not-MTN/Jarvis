@@ -1,7 +1,13 @@
-import os, sys, re, json, time, subprocess
+import os, sys, re, json, time, subprocess, tempfile, hashlib
 
-STORAGE_DIR = r"C:\Jarvis\storage"
-CREATIONS_DIR = r"C:\Jarvis\creations"
+# Resolve the same portable data directory as the primary core.
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+from core.paths import get_storage_dir, get_creations_dir
+
+STORAGE_DIR = get_storage_dir()
+CREATIONS_DIR = get_creations_dir()
 os.makedirs(STORAGE_DIR, exist_ok=True)
 os.makedirs(CREATIONS_DIR, exist_ok=True)
 if sys.stdout is None or sys.stderr is None:
@@ -11,14 +17,14 @@ if sys.stdout is None or sys.stderr is None:
 
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
-from fastapi.middleware.cors import CORSMiddleware
 import uvicorn, requests
 
 AI_CONFIG_FILE = os.path.join(STORAGE_DIR, "ai_config.json")
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 
 app = FastAPI()
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+from core.auxiliary_security import protect_auxiliary_app
+protect_auxiliary_app(app, 17779)
 
 PROJECTS = {}
 
@@ -26,7 +32,15 @@ def load_ai_cfg():
     if os.path.exists(AI_CONFIG_FILE):
         try:
             with open(AI_CONFIG_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
+                cfg = json.load(f)
+            if not isinstance(cfg, dict):
+                return {}
+            # The core's vault stores Windows secrets as DPAPI blobs.
+            if any(isinstance(v, str) and v.startswith("dpapi:") for v in cfg.values()):
+                from core.server import dpapi_unprotect
+                cfg = {k: dpapi_unprotect(v) if isinstance(v, str) and v.startswith("dpapi:") else v
+                       for k, v in cfg.items()}
+            return cfg
         except Exception:
             pass
     return {}
@@ -91,7 +105,7 @@ def call_hybrid_coder(system_prompt: str, messages_list: list, temp=0.15) -> tup
                     return re.sub(r"<think>.*?</think>", "", c, flags=re.DOTALL).strip(), "Qwen2.5-Coder:7B (Local)"
         except Exception:
             pass
-    return "<!DOCTYPE html><html><body style='background:#050811;color:#fff'>AI Engine Busy</body></html>", "Fallback"
+    return "", "Fallback"
 
 def extract_html_block(text):
     m = re.search(r"```(?:html)?\s*\n(.*?)```", text, re.DOTALL | re.IGNORECASE)
@@ -105,9 +119,14 @@ def extract_html_block(text):
 @app.post("/api/build")
 def build_or_iterate(payload: dict):
     project_id = payload.get("projectId", "default_proj")
-    user_msg   = payload.get("prompt", "").strip()
+    raw_prompt = payload.get("prompt", "")
+    user_msg = raw_prompt.strip() if isinstance(raw_prompt, str) else ""
 
-    proj = PROJECTS.setdefault(project_id, {"code": "", "history": [], "path": ""})
+    if not user_msg:
+        return JSONResponse({"ok": False, "error": "Enter a build request."}, status_code=400)
+    if not isinstance(project_id, str) or not project_id.strip() or len(project_id) > 100:
+        return JSONResponse({"ok": False, "error": "Invalid project ID."}, status_code=400)
+    proj = PROJECTS.get(project_id, {"code": "", "history": [], "path": ""})
     is_followup = bool(proj["code"])
     logs = []
 
@@ -121,8 +140,7 @@ def build_or_iterate(payload: dict):
         )
         raw_out, model_used = call_hybrid_coder(coder_sys, [{"role": "user", "content": user_msg}])
         code = extract_html_block(raw_out)
-        logs.append(f"⚡ [Engine • {model_used}] Built complete single-file interactive application.")
-        logs.append("🛡️ [OpenSEO & QA Auditor] Verified DOM, controls, and rendering pipeline.")
+        logs.append(f"[Engine • {model_used}] Generated an HTML response.")
     else:
         iter_sys = (
             "You are an Elite Engineer modifying an existing HTML5/JS application based on user chat feedback.\n"
@@ -131,16 +149,36 @@ def build_or_iterate(payload: dict):
         prompt_with_context = f"CURRENT CODE:\n```html\n{proj['code']}\n```\n\nUSER REQUEST:\n{user_msg}\n\nOutput complete updated HTML:"
         raw_out, model_used = call_hybrid_coder(iter_sys, proj["history"][-4:] + [{"role": "user", "content": prompt_with_context}])
         code = extract_html_block(raw_out)
-        logs.append(f"🔧 [Engine • {model_used}] Applied live chat changes and hot-reloaded viewport!")
+        logs.append(f"[Engine • {model_used}] Generated an updated HTML response.")
 
+    if model_used == "Fallback" or not code:
+        return JSONResponse({"ok": False, "error": "No AI provider responded. Configure a provider or start Ollama."}, status_code=503)
+    if not re.search(r"<html(?:\s|>)", code, re.I) or not re.search(r"</html\s*>", code, re.I):
+        return JSONResponse({"ok": False, "error": "The model did not return a complete HTML document."}, status_code=502)
+
+    slug = re.sub(r'[^a-z0-9]+', '_', project_id.lower()).strip('_')[:60] or 'project'
+    suffix = hashlib.sha256(project_id.encode('utf-8')).hexdigest()[:12]
+    save_path = os.path.join(CREATIONS_DIR, f"{slug}_{suffix}.html")
+    temp_path = None
+    try:
+        # Atomic replacement preserves the last working version on failed writes.
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=CREATIONS_DIR,
+                                         prefix=".studio-", suffix=".tmp", delete=False) as f:
+            temp_path = f.name
+            f.write(code)
+        os.replace(temp_path, save_path)
+    except OSError as e:
+        if temp_path:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+        return JSONResponse({"ok": False, "error": f"Could not save generated HTML: {e}"}, status_code=500)
     proj["code"] = code
     proj["history"].append({"role": "user", "content": user_msg})
-    file_name = f"{re.sub(r'[^a-z0-9]+', '_', project_id.lower())}.html"
-    save_path = os.path.join(CREATIONS_DIR, file_name)
-    with open(save_path, "w", encoding="utf-8") as f:
-        f.write(code)
     proj["path"] = save_path
-
+    PROJECTS[project_id] = proj
+    logs.append("HTML saved for preview. It has not been tested or verified.")
     return JSONResponse({"ok": True, "code": code, "logs": logs, "savedTo": save_path, "models": model_used})
 
 @app.post("/api/open_external")
@@ -199,7 +237,7 @@ STUDIO_HTML = """<!DOCTYPE html>
         <span id="vpStatus">SANDBOX VIEWPORT // Click inside to focus keyboard controls</span>
         <button style="background:none;border:none;color:#67E8F9;cursor:pointer;" onclick="reloadIframe()">↻ Restart Preview</button>
       </div>
-      <iframe id="previewFrame" style="flex:1;width:100%;border-radius:12px;background:#020617;border:none;margin-top:8px;"></iframe>
+      <iframe sandbox="allow-scripts" id="previewFrame" style="flex:1;width:100%;border-radius:12px;background:#020617;border:none;margin-top:8px;"></iframe>
     </div>
   </div>
 
@@ -233,25 +271,38 @@ async function sendPrompt() {
   inp.value = '';
 
   const feed = document.getElementById('chatFeed');
-  feed.innerHTML += `<div style="background:rgba(0,240,255,0.15);border:1px solid rgba(0,240,255,0.35);padding:10px;border-radius:12px;color:#A5F3FC;margin-left:24px;text-align:right;">${txt}</div>`;
+  const userLine = document.createElement('div');
+  userLine.style.cssText = 'background:rgba(0,240,255,0.15);border:1px solid rgba(0,240,255,0.35);padding:10px;border-radius:12px;color:#A5F3FC;margin-left:24px;text-align:right;';
+  userLine.textContent = txt;
+  feed.appendChild(userLine);
   feed.scrollTop = feed.scrollHeight;
 
   const btn = document.getElementById('sendBtn');
   btn.disabled = true; btn.textContent = '...';
 
-  const res = await fetch('/api/build', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ projectId: curProjId, prompt: txt })
-  });
-  const data = await res.json();
-  if (data.ok) {
+  try {
+    const res = await fetch('/api/build', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ projectId: curProjId, prompt: txt })
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Build failed.');
     lastCode = data.code;
     reloadIframe();
-    feed.innerHTML += `<div style="background:rgba(15,23,42,0.9);border-left:3px solid #10B981;padding:10px;border-radius:12px;color:#CBD5E1;">${data.logs.join('<br>')}<br><b style="color:#34D399;display:block;margin-top:4px;">✅ Rendered live! Reply below to customize or add features.</b></div>`;
+    const result = document.createElement('div');
+    result.style.cssText = 'background:rgba(15,23,42,0.9);border-left:3px solid #10B981;padding:10px;border-radius:12px;color:#CBD5E1;white-space:pre-wrap;';
+    result.textContent = (data.logs || []).join('\n');
+    feed.appendChild(result);
     feed.scrollTop = feed.scrollHeight;
     document.getElementById('vpStatus').textContent = `Engine: ${data.models} • Saved: ${data.savedTo}`;
+  } catch (error) {
+    const result = document.createElement('div');
+    result.textContent = 'Build failed: ' + (error.message || 'Studio unavailable.');
+    feed.appendChild(result);
+    inp.value = txt;
+  } finally {
+    btn.disabled = false; btn.textContent = 'Build ⏎';
   }
-  btn.disabled = false; btn.textContent = 'Build ⏎';
 }
 
 const urlParams = new URLSearchParams(window.location.search);

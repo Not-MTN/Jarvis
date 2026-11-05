@@ -1,6 +1,11 @@
 import os, sys, time, json, math, threading, urllib.request
 
-STORAGE_DIR = r"C:\Jarvis\storage"
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+from core.paths import get_storage_dir
+
+STORAGE_DIR = get_storage_dir()
 os.makedirs(STORAGE_DIR, exist_ok=True)
 if sys.stdout is None or sys.stderr is None:
     _log = open(os.path.join(STORAGE_DIR, "biometric_daemon.log"), "a", encoding="utf-8", buffering=1)
@@ -12,7 +17,6 @@ import cv2
 import sounddevice as sd
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
-from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
 FACE_EMB_FILE  = os.path.join(STORAGE_DIR, "sface_128d_matin.npy")
@@ -83,33 +87,31 @@ def extract_voice_features(audio_np, sr=16000):
     return vec, pitch_hz
 
 def verify_voiceprint(audio_np):
+    """Experimental similarity check, not an authentication mechanism."""
     try:
-        pitch_hz = estimate_fundamental_pitch_hz(audio_np, SAMPLE_RATE)
-        if pitch_hz > 175.0:
-            return False, 32.0, f"Rejected Pitch ({pitch_hz:.0f}Hz > 175Hz Gate)"
-
         if not os.path.exists(VOICE_EMB_FILE):
-            return True, 98.0, f"Verified ({pitch_hz:.0f}Hz)"
-
+            return False, 0.0, "No voiceprint enrolled"
         emb, live_pitch = extract_voice_features(audio_np, SAMPLE_RATE)
-        if emb is None:
-            return True, 90.0, "Active"
-
-        data = np.load(VOICE_EMB_FILE)
-        ref_emb = data["emb"]
-        ref_pitch = float(data["pitch"])
-        if len(emb) != len(ref_emb):
-            return True, 95.0, f"Pitch {live_pitch:.0f}Hz"
-
+        if emb is None or not np.all(np.isfinite(emb)) or not math.isfinite(live_pitch):
+            return False, 0.0, "Insufficient or invalid voice sample"
+        with np.load(VOICE_EMB_FILE, allow_pickle=False) as data:
+            ref_emb = np.asarray(data["emb"], dtype=np.float32)
+            ref_pitch = float(data["pitch"])
+        if (ref_emb.ndim != 1 or emb.ndim != 1 or emb.shape != ref_emb.shape
+                or not np.all(np.isfinite(ref_emb)) or not math.isfinite(ref_pitch)):
+            return False, 0.0, "Invalid or incompatible voiceprint; enroll again"
         sim = float(np.dot(emb, ref_emb))
+        if not math.isfinite(sim):
+            return False, 0.0, "Invalid voice similarity"
         pct = round(max(0.0, min(99.9, sim * 100.0)), 1)
-        is_matin = (sim >= 0.74) and (abs(live_pitch - ref_pitch) <= 42.0)
-        return is_matin, pct, f"Neural {pct}% | Pitch {live_pitch:.0f}Hz"
+        matches = (sim >= 0.74) and (abs(live_pitch - ref_pitch) <= 42.0)
+        return matches, pct, f"Similarity {pct}% | Pitch {live_pitch:.0f}Hz (experimental)"
     except Exception:
-        return True, 95.0, "Verified"
+        return False, 0.0, "Voice verification unavailable; enroll again or check the recording"
 
 app = FastAPI()
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+from core.auxiliary_security import protect_auxiliary_app
+protect_auxiliary_app(app, 17782)
 
 @app.post("/api/enroll_voice")
 def api_enroll_voice():
@@ -119,7 +121,7 @@ def api_enroll_voice():
         emb, pitch = extract_voice_features(audio.flatten(), SAMPLE_RATE)
         if emb is not None:
             np.savez(VOICE_EMB_FILE, emb=emb, pitch=pitch)
-            return JSONResponse({"ok": True, "pitch": round(pitch, 1), "message": f"Voiceprint successfully locked at {pitch:.0f} Hz!"})
+            return JSONResponse({"ok": True, "pitch": round(pitch, 1), "message": f"Voice sample enrolled at {pitch:.0f} Hz!"})
     except Exception as e:
         return JSONResponse({"ok": False, "message": str(e)})
     return JSONResponse({"ok": False, "message": "Microphone audio too quiet. Speak closer to the mic."})
@@ -176,10 +178,10 @@ STUDIO_HTML = """<!DOCTYPE html>
 
     <!-- Voiceprint Lab Card -->
     <div class="card p-6 flex flex-col justify-between">
-      <div class="text-xs font-bold tracking-wider text-slate-400">256-D VOICEPRINT & SISTER-PROOF PITCH GATE</div>
+      <div class="text-xs font-bold tracking-wider text-slate-400">EXPERIMENTAL VOICE SIMILARITY — NOT ACCESS SECURITY</div>
       <div class="bg-slate-950/80 border border-white/10 rounded-xl p-4 space-y-2.5 text-xs">
         <div class="flex justify-between"><span class="text-slate-400">Encoder:</span><span class="mono text-sky-300 font-bold">Resemblyzer 256-D Neural</span></div>
-        <div class="flex justify-between"><span class="text-slate-400">Pitch Gate:</span><span class="mono text-cyan-300 font-bold">85 Hz – 175 Hz (Strict Male Lock)</span></div>
+        <div class="flex justify-between"><span class="text-slate-400">Pitch Gate:</span><span class="mono text-cyan-300 font-bold">Compares sample to enrollment</span></div>
         <div class="flex justify-between"><span class="text-slate-400">Live Status:</span><span id="vVerdict" class="mono text-emerald-400 font-bold">READY</span></div>
       </div>
       <div id="voiceLog" class="bg-slate-950/90 rounded-xl p-3.5 text-xs mono text-slate-300 h-28 overflow-y-auto border border-white/5">
@@ -206,9 +208,9 @@ async function testVoice() {
   const res = await fetch('/api/test_voice', { method: 'POST' });
   const data = await res.json();
   if (data.ok) {
-    v.textContent = 'AUTHORIZED (' + data.score + '%)';
+    v.textContent = 'MATCH (' + data.score + '%)';
     v.className = 'mono text-emerald-400 font-bold';
-    log.innerHTML = '✅ MATCH CONFIRMED: ' + data.score + '% (' + data.reason + ')';
+    log.innerHTML = '⚠️ EXPERIMENTAL MATCH: ' + data.score + '% (' + data.reason + ')';
   } else {
     v.textContent = 'REJECTED (' + data.score + '%)';
     v.className = 'mono text-rose-400 font-bold';

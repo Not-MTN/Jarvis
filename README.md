@@ -21,9 +21,11 @@ pip install -r requirements.txt
 Start_Jarvis.bat
 ```
 
-`Start_Jarvis.bat` stops stale processes, runs the **boot doctor**, installs/updates
-Telethon, launches the Python core and the Spotify daemon, then opens the Electron
-HUD plus the Control Center (`--control-center`).
+`Start_Jarvis.bat` runs the **boot doctor**, checks for Telethon, launches the
+Python core and Spotify daemon, then opens the Electron HUD plus the Control Center
+(`--control-center`). It does not install or update dependencies at startup; use
+`pip install -r requirements.txt` when setting up or updating the environment.
+The old `core/main.py` voice CLI is retired; use the launcher or `python core/server.py`.
 
 If anything looks wrong, run the doctor — it prints one line per subsystem with a fix:
 
@@ -142,6 +144,22 @@ All installs degrade gracefully — missing deps show install hints in UI, never
 
 ---
 
+## Privacy and safety notes (foundation update)
+
+- General model calls no longer attach unrelated Telegram messages. Saved memory and
+  automatic web lookups are off by default; Options enables them explicitly. Ordinary
+  chat text, previous turns, and explicitly requested content can still be sent to
+  the selected cloud provider; local-first is not a guarantee of offline operation.
+- Telegram AI Reply prepares a draft for review; press Send to send it. Drafting can
+  transmit the selected chat history to a configured cloud model.
+- Incoming Telegram remote agent commands are disabled pending a security redesign.
+- The separate biometric lab is experimental and must not be used for authentication.
+  Auxiliary studio services are loopback-only and have browser-origin guards, not
+  protection from malicious processes already running as your user.
+- On Windows, config saves fail rather than write new plaintext secrets if DPAPI fails.
+  On other systems DPAPI is unavailable and secrets can still be stored in plaintext.
+  Existing plaintext data should be treated as sensitive.
+
 ## Security model (v19.1)
 
 * **Local API token.** On first boot the core writes `storage\api_token.txt`
@@ -259,9 +277,11 @@ buttons, including a live mode badge and the tool catalog.
 
 * **Endpoints** — `GET /api/agent/tools` (catalog + `summary()`),
   `GET /api/agent/capabilities`, `POST /api/agent/run`
-  (`{goal, maxSteps, confirmed[], allowConfirmation}`; `maxSteps` capped at 12).
-  A run that hits a `confirm` tool returns `needsConfirmation` **without acting** — re-run
-  with the tool names in `confirmed[]`, or press *Approve all + run*.
+  (`{goal, maxSteps}`; `maxSteps` capped at 12). A run needing approval returns
+  `needsConfirmation` and a short-lived `approvalId`. Review the exact arguments and
+  approve once via `POST /api/agent/approve_step` with `{approvalId, confirm:"APPROVE"}`.
+  Only that action runs; the agent does not automatically resume. Bulk and tool-name-only
+  approval are disabled in the API.
 * **Chat & voice** — `agent: <goal>` works in `/api/chat_sync`, the SSE
   `/api/chat_stream` (steps are appended to the reply and returned in the `done` event)
   and through the HUD composer, so spoken goals work too.
