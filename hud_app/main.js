@@ -433,14 +433,17 @@ function sendSpotifyTick(payload) {
 
 const EXPECTED_SPOTIFY_DAEMON_VERSION = 5;
 let lastStaleDaemonKillPid = 0;
+let wedgedDaemonPid = 0;
+let wedgedSinceMs = 0;
+let lastWedgedDaemonKillPid = 0;
 
-function killStaleSpotifyDaemon(pid, version) {
+function killStaleSpotifyDaemon(pid, version, why = 'stale') {
   lastStaleDaemonKillPid = pid;
   const doKill = () => {
     try {
       process.kill(pid);
       logMainError('spotify-daemon-stale', new Error(
-        `restarting stale daemon pid=${pid} version=${version || 0}`));
+        `restarting ${why} daemon pid=${pid} version=${version || 0}`));
       lastSpotifySpawnTs = 0;
     } catch (err) {
       logMainError('spotify-daemon-stale-kill', err);
@@ -471,6 +474,25 @@ async function pollSpotifyFileAsync() {
       && payload.daemonVersion !== EXPECTED_SPOTIFY_DAEMON_VERSION
       && lastStaleDaemonKillPid !== payload.daemonPid) {
     killStaleSpotifyDaemon(payload.daemonPid, payload.daemonVersion);
+  }
+  // Same-version daemon whose SMTC worker has wedged (the Windows media
+  // service stopped answering request_async): its worker thread can never
+  // recover in-process. If the timeout is sustained for 90s, restart the
+  // daemon once per PID so a recovered media service gets picked up
+  // without the user hunting PIDs by hand.
+  if (payload.reason === 'smtc_timeout' && payload.daemonPid && payload.daemonPid !== process.pid) {
+    const nowMs = Date.now();
+    if (wedgedDaemonPid !== payload.daemonPid) {
+      wedgedDaemonPid = payload.daemonPid;
+      wedgedSinceMs = nowMs;
+    }
+    if (nowMs - wedgedSinceMs > 90000 && lastWedgedDaemonKillPid !== payload.daemonPid) {
+      lastWedgedDaemonKillPid = payload.daemonPid;
+      wedgedDaemonPid = 0;
+      killStaleSpotifyDaemon(payload.daemonPid, payload.daemonVersion, 'wedged');
+    }
+  } else if (payload.reason !== 'smtc_timeout') {
+    wedgedDaemonPid = 0;
   }
   if (!payload.daemonFresh && Date.now() - lastSpotifySpawnTs > 6000) {
     spawnSpotifyDaemonNow();

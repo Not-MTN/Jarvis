@@ -1414,6 +1414,8 @@ function testHudHardening() {
   check(/EXPECTED_SPOTIFY_DAEMON_VERSION = 5/.test(mainJs) && /spotify-daemon-stale/.test(mainJs)
     && /tasklist \/FI/.test(mainJs),
     'main.js: stale pre-update Spotify daemon is restarted (identity-checked)');
+  check(/wedgedSinceMs > 90000/.test(mainJs) && /payload\.reason === 'smtc_timeout'/.test(mainJs),
+    'main.js: wedged SMTC daemon is restarted after a sustained timeout');
   check(/hudAutoCollapseSec: 20/.test(mainJs) && /hudAutoCollapseSec: 20/.test(index),
     'auto-collapse default is 20s in shell and renderer');
   check(/if \(ev && inside\) noteHudInteraction\(\)/.test(index),

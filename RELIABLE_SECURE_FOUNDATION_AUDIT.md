@@ -116,3 +116,7 @@ On the user's Windows machine, winsdk awaits on the daemon's main asyncio loop n
 ### Phase 5 fifth catch: SMTC reads moved to a single background worker
 
 v4's per-poll STA reads were cancelled at 6 s by the main loop before their 8 s budget could ever succeed. Daemon v5 runs one background SMTC worker that caches snapshots; the status loop never waits on Windows media calls, and the status now reports `smtcPhase`/read ages so a wedged Windows media call is identifiable from one printout. Suites: 350 Python, 460 frontend, 176 browser, 15 integration. Spotify display on Windows still to verify.
+
+### Phase 5 sixth result: fallback playback works; SMTC wedged machine-wide
+
+Windows now shows the real Spotify track via the window-title fallback, but `smtcPhase: request_async` with `smtcReadAgeMs: -1` shows the Windows media-session service never answers, so position/pause cannot be truly synced until it does. The shell now also restarts a same-version daemon whose `smtc_timeout` persists 90 s (once per PID, identity-checked), so service recovery heals without manual kills. User-side next step: restart the NPSM per-user service and Spotify, then confirm SMTC reads complete.
