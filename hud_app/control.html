@@ -719,6 +719,8 @@
             <div><div class="row tiny muted-txt"><span class="grow">Speaking speed</span><span id="optSpeedLbl" class="mono">+8%</span></div><input id="optSpeed" type="range" min="-25" max="50" value="8" oninput="ccVoiceSliderLabels()" onchange="ccSaveVoiceOpts()" aria-label="Speaking speed" /></div>
             <div><div class="row tiny muted-txt"><span class="grow">Microphone gain</span><span id="optGainLbl" class="mono">1.25×</span></div><input id="optGain" type="range" min="0.25" max="4" step="0.05" value="1.25" oninput="ccVoiceSliderLabels()" onchange="ccSaveVoiceOpts()" aria-label="Microphone gain" /></div>
             <div><div class="row tiny muted-txt"><span class="grow">Voice activity threshold</span><span id="optVadLbl" class="mono">0.005</span></div><input id="optVad" type="range" min="0.002" max="0.03" step="0.001" value="0.005" oninput="ccVoiceSliderLabels()" onchange="ccSaveVoiceOpts()" aria-label="Voice activity threshold" /></div>
+            <label class="tiny muted-txt" for="optSpeechLanguage">Speech recognition language</label>
+            <select id="optSpeechLanguage" class="inp" onchange="ccSaveVoiceOpts()"><option value="en">English</option><option value="auto">Auto-detect (browser fallback uses system language)</option></select>
             <label class="tiny muted-txt" for="optWhisper">Local Whisper model</label>
             <select id="optWhisper" class="inp" onchange="ccSaveVoiceOpts()">
               <option value="tiny">tiny — fastest</option><option value="base">base — balanced</option><option value="small">small — accurate (default)</option><option value="medium">medium — best (GPU)</option>
@@ -4374,7 +4376,7 @@ async function ccShipPcm(pcm) {
 function ccWebSpeech(SR) {
   try {
     const rec = new SR();
-    rec.lang = navigator.language || 'en-US'; rec.interimResults = false; rec.maxAlternatives = 1;
+    rec.lang = (CC.options && CC.options.speech_language === 'auto') ? (navigator.language || 'en-US') : 'en-US'; rec.interimResults = false; rec.maxAlternatives = 1;
     CC.ptt.rec = false; ccSetPttUi(true);
     $id('vCapturePath') && ($id('vCapturePath').textContent = 'Browser Web Speech');
     rec.onresult = async (e) => {
@@ -4582,6 +4584,7 @@ async function ccLoadVoiceStatus() {
     CC.conversationMode = Boolean(v.conversationMode); CC.wakeEnabled = Boolean(v.wakeEnabled); ccRenderHands();
     const set = (id, val) => { const el = $id(id); if (el && document.activeElement !== el) { if (el.type === 'checkbox') el.checked = Boolean(val); else el.value = val; } };
     set('optSpeed', Number(v.voiceSpeedPct) || 0); set('optGain', v.micGain); set('optVad', v.vadThreshold);
+    set('optSpeechLanguage', v.speechLanguage || 'en');
     set('optWake', v.wakeEnabled); set('optWakePhrase', v.wakePhrase); set('optBarge', v.bargeInEnabled);
     ccSyncVoiceMode(false);
     ccVoiceSliderLabels();
@@ -4600,6 +4603,7 @@ async function ccSaveVoiceOpts() {
     mic_gain: Number($id('optGain').value),
     vad_threshold: Number($id('optVad').value),
     whisper_model_size: $id('optWhisper').value,
+    speech_language: $id('optSpeechLanguage').value,
     wake_enabled: $id('optWake').checked,
     wake_phrase: ($id('optWakePhrase').value || 'jarvis').trim(),
     barge_in_enabled: $id('optBarge').checked,
@@ -4840,7 +4844,7 @@ async function ccLoadOptions() {
     document.querySelectorAll('[data-opt-num]').forEach(el => { const v = o[el.dataset.optNum]; if (v !== undefined && v !== null) el.value = v; });
     document.querySelectorAll('[data-opt-seg]').forEach(seg => seg.querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.v === String(o[seg.dataset.optSeg] || 'balanced'))));
     const setv = (id, v) => { const el = $id(id); if (el && v !== undefined && v !== null && document.activeElement !== el) { if (el.type === 'checkbox') el.checked = Boolean(v); else el.value = v; } };
-    setv('optWhisper', o.whisper_model_size || 'small'); setv('optOffline', o.voice_offline);
+    setv('optWhisper', o.whisper_model_size || 'small'); setv('optSpeechLanguage', o.speech_language || 'en'); setv('optOffline', o.voice_offline);
     setv('exAuto', o.auto_expressions !== false); setv('exDefault', o.default_expression || 'neutral');
   } catch {}
 }

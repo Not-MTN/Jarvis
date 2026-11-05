@@ -54,6 +54,7 @@
       this.captureConfirmed = false;
       this.sessionGeneration = 0;
       this.wakePhrase = 'jarvis';
+      this.speechLanguage = 'en';
       this.vadThreshold = 0.011;
       this.micGain = 1.25;
       this.lastShipAt = 0;
@@ -144,6 +145,7 @@
         out.coreMicDevices = v.micDevices || [];
         out.wakeEnabled = Boolean(v.wakeEnabled);
         this.wakePhrase = String(v.wakePhrase || 'jarvis').trim() || 'jarvis';
+        this.speechLanguage = v.speechLanguage === 'auto' ? 'auto' : 'en';
         this.micGain = clamp(Number(v.micGain) || 1.25, 0.25, 4);
         this.vadThreshold = clamp(Number(v.vadThreshold) || 0.005, 0.001, 0.08);
       } catch (e) { out.problems.push('Jarvis core is offline or unreachable at 127.0.0.1:17780.'); }
@@ -345,7 +347,7 @@
       if (!SR) return false;
       try {
         const rec = new SR();
-        rec.lang = (root.navigator && root.navigator.language) || 'en-US';
+        rec.lang = this.speechLanguage === 'auto' ? ((root.navigator && root.navigator.language) || 'en-US') : 'en-US';
         rec.continuous = true;
         rec.interimResults = false;
         rec.maxAlternatives = 1;

@@ -131,3 +131,47 @@ def test_stale_transcription_does_not_execute_command(server, monkeypatch):
     monkeypatch.setattr(server, 'log_msg', lambda *a: None)
     result = server.handle_pcm_utterance(None, force_execute=True)
     assert not result['ok'] and not result['heard'] and 'not executed' in result['error']
+
+
+@pytest.mark.parametrize('language, expected', [('en', 'en'), ('auto', None)])
+def test_whisper_uses_selected_speech_language(server, monkeypatch, language, expected):
+    calls = []
+    class Model:
+        def transcribe(self, audio, **kwargs):
+            calls.append(kwargs)
+            return [SimpleNamespace(text='hello there')], None
+    monkeypatch.setattr(server, 'WHISPER_MODEL', Model())
+    monkeypatch.setattr(server, 'load_ai_config', lambda: {'speech_language': language})
+    monkeypatch.setattr(server, 'log_msg', lambda *a: None)
+    monkeypatch.setitem(server.STATE, 'voiceStatus', {})
+    result, engine = server.transcribe_pcm_16k(server.np.full(16000, 0.1, dtype='float32'))
+    assert result == 'hello there' and engine == 'faster_whisper'
+    assert calls[0].get('language') == expected
+
+
+def test_speech_language_options_are_validated(client, auth):
+    response = client.post('/api/options', headers=auth, json={'speech_language': 'not-a-language'})
+    assert response.status_code == 400
+
+
+def test_offline_voice_does_not_fall_back_to_cloud(server, monkeypatch):
+    calls = []
+    monkeypatch.setattr(server, 'load_ai_config', lambda: {'voice_offline': True})
+    monkeypatch.setattr(server, '_speak_kokoro', lambda *a: False)
+    monkeypatch.setattr(server, '_speak_sapi', lambda *a: calls.append('sapi'))
+    monkeypatch.setitem(sys.modules, 'edge_tts', SimpleNamespace(Communicate=lambda *a, **k: pytest.fail('offline TTS must not use cloud')))
+    monkeypatch.setattr(server, 'SPEECH_GEN', 3)
+    monkeypatch.setitem(server.STATE, 'mode', 'speaking')
+    server._speak_worker('test', 'voice', 3)
+    assert calls == ['sapi']
+
+
+def test_media_player_has_failure_and_open_deadline(server, monkeypatch):
+    seen = []
+    class Process:
+        returncode = 1
+        def poll(self): return 1
+    monkeypatch.setattr(server, 'HAS_WIN32', True)
+    monkeypatch.setattr(server.subprocess, 'Popen', lambda args, **kwargs: seen.append(args[-1]) or Process())
+    assert server._play_mp3('dummy.mp3', 0) is False
+    assert 'mediaFailed' in seen[0] and '$guard -gt 50' in seen[0]

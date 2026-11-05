@@ -23,7 +23,7 @@ User-tested **old Windows checkout**, not these changes: the HUD and Control Cen
 
 Run in Linux with isolated test data, mocked external services and an externally installed headless Chromium:
 
-- **320 Python tests passed** after voice and wake-listener changes.
+- **325 Python tests passed** after speech language and voice-output changes.
 - **437 jsdom frontend smoke checks passed.**
 - **176 Chromium browser smoke checks passed.**
 - **15 real-core/browser integration checks passed** using synthetic devices and IPC.
@@ -68,3 +68,7 @@ The user enabled wake listening on Windows. The listener reported four utterance
 ### Wake listener responsiveness
 
 The user reported delayed or absent responses after wake matching; Windows status showed two wake matches, not proof of end-to-end response. Previously wake transcription and command handling blocked microphone reading. Live capture now dispatches work to one bounded background worker, discarding utterances received while busy rather than executing stale queued commands. Stopping invalidates a transcription that has not yet routed; it cannot cancel a command already in progress. This should avoid blocking capture, but may drop speech while busy and does not make CPU transcription or cloud replies instantaneous. Windows acceptance remains pending. Wake mode must keep listening for its phrase; this implementation transcribes ambient speech, can fall back to cloud, and keeps the latest transcript in runtime status. Hands-free Talk can respond without a wake word and should be turned off for wake-only behavior.
+
+### English recognition and voice output
+
+The user reported English speech being recognized as another language and wake acknowledgments not being audible. Faster-Whisper was not receiving a language at all. Speech recognition now defaults to English, can be switched to auto-detect in Voice & Speech, and supplies the English hint to local Whisper and cloud Whisper services; browser fallback uses English when selected. Windows SAPI English fallback depends on an installed English recognizer. TTS cloud generation now has an eight-second timeout and Windows media playback has failure/open deadlines, so fallback can occur rather than waiting indefinitely. Offline-only TTS no longer falls through to cloud on a Kokoro failure. Tests cover behavior with mocks; actual Windows playback, recognition accuracy, speed and service fallback remain unverified. CPU recognition and model/provider calls still impose latency; wake detection remains experimental and cannot be represented as instantaneous.

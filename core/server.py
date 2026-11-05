@@ -455,6 +455,7 @@ DEFAULT_AI_CONFIG = {
     "mic_gain": 1.25,
     "vad_threshold": 0.005,
     "whisper_model_size": "small",
+    "speech_language": "en",
     "auto_speak_chat": False,
     "barge_in_enabled": True,
     "persona_address": "sir",
@@ -677,18 +678,20 @@ def _speak_worker(text: str, voice: str, gen: int):
     ok = False
     mp3_path = None
     try:
+        prefer_offline = bool(load_ai_config().get("voice_offline"))
+    except Exception:
+        prefer_offline = False
+    if prefer_offline:
         try:
-            prefer_offline = bool(load_ai_config().get("voice_offline"))
-        except Exception:
-            prefer_offline = False
-        if prefer_offline and gen == SPEECH_GEN:
-            ok = _speak_kokoro(text, gen)
-        if ok:
             if gen == SPEECH_GEN:
-                STATE["mode"] = "listening" if CONVERSATION_MODE_ACTIVE else "idle"
-            return
-    except Exception as e:
-        log_msg("Kokoro preference note: %s" % e)
+                ok = _speak_kokoro(text, gen)
+        except Exception as e:
+            log_msg("Kokoro preference note: %s" % type(e).__name__)
+        if not ok and gen == SPEECH_GEN:
+            _speak_sapi(text, gen)
+        if gen == SPEECH_GEN:
+            STATE["mode"] = "listening" if CONVERSATION_MODE_ACTIVE else "idle"
+        return
     try:
         import edge_tts
         safe_name = re.sub(r"[^a-zA-Z0-9]", "_", f"{voice}_{abs(hash(text)) % 999999}")[:64]
@@ -699,7 +702,9 @@ def _speak_worker(text: str, voice: str, gen: int):
             except Exception:
                 speed_pct = 8
             speed_pct = max(-30, min(60, speed_pct))
-            asyncio.run(edge_tts.Communicate(text, voice, rate=f"{speed_pct:+d}%").save(mp3_path))
+            async def _save_with_timeout():
+                await asyncio.wait_for(edge_tts.Communicate(text, voice, rate=f"{speed_pct:+d}%").save(mp3_path), timeout=8)
+            asyncio.run(_save_with_timeout())
         if gen != SPEECH_GEN:
             return
         if os.path.exists(mp3_path) and os.path.getsize(mp3_path) > 800:
@@ -724,15 +729,24 @@ def _play_mp3(path: str, gen: int) -> bool:
     script = (
         "Add-Type -AssemblyName PresentationCore; "
         "$p = New-Object System.Windows.Media.MediaPlayer; "
+        "$script:mediaFailed = $false; "
+        "$p.add_MediaFailed({ $script:mediaFailed = $true }); "
         f"$p.Open([uri]'{path.replace(chr(39), chr(39) * 2)}'); "
         "$p.Play(); "
         "Start-Sleep -Milliseconds 220; "
         "$guard = 0; "
         "while ($guard -lt 2400) { "
         "  Start-Sleep -Milliseconds 100; $guard++; "
-        "  if ($p.NaturalDuration.HasTimeSpan -and $p.Position -ge $p.NaturalDuration.TimeSpan) { break } "
+        "  if ($script:mediaFailed) { $p.Close(); exit 1 }; "
+        "  if ($p.NaturalDuration.HasTimeSpan) { "
+        "    $seconds = $p.NaturalDuration.TimeSpan.TotalSeconds; "
+        "    if ($seconds -le 0) { $p.Close(); exit 1 }; "
+        "    if ($p.Position.TotalSeconds -ge ($seconds - 0.05)) { break }; "
+        "    if ($guard -gt ($seconds * 10 + 100)) { $p.Close(); exit 1 } "
+        "  } elseif ($guard -gt 50) { $p.Close(); exit 1 } "
         "}; "
-        "$p.Close()"
+        "if ($guard -ge 2400) { $p.Close(); exit 1 }; "
+        "$p.Close(); exit 0"
     )
     proc = None
     try:
@@ -928,6 +942,9 @@ def transcribe_pcm_16k(audio_16k) -> tuple:
         return "", "silence"
 
     last_err = ""
+    language = str(cfg.get("speech_language") or "en").strip().lower()
+    language = language if language in ("en", "auto") else "en"
+    language_args = {"language": "en"} if language == "en" else {}
 
     # Tier 1: Local Faster-Whisper
     try:
@@ -941,11 +958,11 @@ def transcribe_pcm_16k(audio_16k) -> tuple:
             try:
                 segments, _info = model.transcribe(
                     arr, beam_size=1, vad_filter=True,
-                    vad_parameters=dict(min_silence_duration_ms=300),
+                    vad_parameters=dict(min_silence_duration_ms=300), **language_args,
                 )
                 txt = " ".join(s.text for s in segments).strip()
             except Exception:
-                segments, _info = model.transcribe(arr, beam_size=1, vad_filter=False)
+                segments, _info = model.transcribe(arr, beam_size=1, vad_filter=False, **language_args)
                 txt = " ".join(s.text for s in segments).strip()
             log_msg(f"Voice STT thread {threading.get_ident()}: local inference finished")
             if txt and txt.lower().strip(".!? ") not in WHISPER_HALLUCINATION_PHRASES:
@@ -966,7 +983,7 @@ def transcribe_pcm_16k(audio_16k) -> tuple:
                 "https://api.groq.com/openai/v1/audio/transcriptions",
                 headers={"Authorization": f"Bearer {groq_key}"},
                 files={"file": ("speech.wav", wav_bytes, "audio/wav")},
-                data={"model": "whisper-large-v3-turbo", "response_format": "json"},
+                data={"model": "whisper-large-v3-turbo", "response_format": "json", **language_args},
                 timeout=14,
             )
             if resp.status_code == 200:
@@ -989,7 +1006,7 @@ def transcribe_pcm_16k(audio_16k) -> tuple:
                 "https://api.openai.com/v1/audio/transcriptions",
                 headers={"Authorization": f"Bearer {oa_key}"},
                 files={"file": ("speech.wav", wav_bytes, "audio/wav")},
-                data={"model": "whisper-1", "response_format": "json"},
+                data={"model": "whisper-1", "response_format": "json", **language_args},
                 timeout=16,
             )
             if resp.status_code == 200:
@@ -1012,8 +1029,9 @@ def transcribe_pcm_16k(audio_16k) -> tuple:
             safe_p = tmp_wav.replace("'", "''")
             ps = (
                 "Add-Type -AssemblyName System.Speech; "
-                "$r = New-Object System.Speech.Recognition.SpeechRecognitionEngine; "
-                "$r.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar)); "
+                + ("$r = [System.Speech.Recognition.SpeechRecognitionEngine]::new([System.Globalization.CultureInfo]::GetCultureInfo('en-US')); "
+                   if language == "en" else "$r = New-Object System.Speech.Recognition.SpeechRecognitionEngine; ")
+                + "$r.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar)); "
                 f"$r.SetInputToWaveFile('{safe_p}'); "
                 "$res = $r.Recognize(); "
                 "if ($res) { Write-Output $res.Text }"
@@ -6199,6 +6217,7 @@ def get_voice_status():
         "conversationMode": bool(CONVERSATION_MODE_ACTIVE),
         "wakeEnabled": bool(cfg.get("wake_enabled", False)),
         "wakePhrase": str(cfg.get("wake_phrase") or "jarvis"),
+        "speechLanguage": str(cfg.get("speech_language") or "en"),
         "ttsVoice": str(cfg.get("tts_voice") or DEFAULT_VOICE),
         "voiceSpeedPct": cfg.get("voice_speed_pct", "8"),
         "micGain": float(cfg.get("mic_gain", 1.25) or 1.25),
@@ -6491,7 +6510,7 @@ def post_notifications_clear():
 
 OPTION_KEYS = (
     "tts_voice", "voice_speed_pct", "voice_offline", "mic_gain", "vad_threshold",
-    "whisper_model_size", "wake_enabled", "wake_phrase", "wake_sensitivity",
+    "whisper_model_size", "speech_language", "wake_enabled", "wake_phrase", "wake_sensitivity",
     "voice_setup_version", "auto_speak_chat", "barge_in_enabled", "persona_address", "response_verbosity",
     "auto_handoff_bots", "auto_expressions", "default_expression",
     "notifications_dnd", "quiet_hours_enabled", "quiet_hours_start", "quiet_hours_end",
@@ -6521,6 +6540,8 @@ def post_options(payload: dict = None):
     for key in ("ai_include_memory_context", "ai_auto_web"):
         if key in patch and not isinstance(patch[key], bool):
             return JSONResponse({"ok": False, "error": f"{key} must be a boolean"}, status_code=400)
+    if "speech_language" in patch and patch["speech_language"] not in ("en", "auto"):
+        return JSONResponse({"ok": False, "error": "speech_language must be en or auto"}, status_code=400)
     cfg = save_ai_config(patch)
     STATE["notificationsDnd"] = bool(cfg.get("notifications_dnd", False))
     STATE["wakeEnabled"] = bool(cfg.get("wake_enabled", False))
