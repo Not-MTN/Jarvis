@@ -1373,6 +1373,33 @@ async function testLegacySkinViews() {
   }
 }
 
+// ------------------------------------------------- Phase 5 HUD hardening
+function testHudHardening() {
+  const mainJs = fs.readFileSync(path.join(HUD, 'main.js'), 'utf8');
+  check((mainJs.match(/sandbox: true/g) || []).length >= 2, 'main.js: both windows run sandboxed');
+  check(!/sandbox: false/.test(mainJs), 'main.js: no unsandboxed window remains');
+  check((mainJs.match(/nodeIntegration: false/g) || []).length >= 2, 'main.js: nodeIntegration stays off');
+  check(/logMainError\('uncaughtException'\)|logMainError\("uncaughtException"\)|uncaughtException[^\n]*logMainError/.test(mainJs),
+    'main.js: uncaught exceptions are logged, not swallowed');
+
+  const control = fs.readFileSync(path.join(HUD, 'control.html'), 'utf8');
+  check(/function jsStr\(s\)/.test(control), 'control.html: jsStr helper is defined');
+  check(!/'\$\{(?:esc|ccEsc)\(/.test(control),
+    'control.html: no HTML-only escaping inside JS string handler arguments');
+  check((control.match(/jsStr\(/g) || []).length >= 10, 'control.html: handler arguments use jsStr');
+  // jsStr behaviour, extracted and exercised directly.
+  const escSrc = control.match(/function esc\(s\) \{[\s\S]*?\n\}/)[0];
+  const jsStrSrc = control.match(/function jsStr\(s\) \{[\s\S]*?\n\}/)[0];
+  const make = new Function(`${escSrc}\n${jsStrSrc}\nreturn jsStr;`);
+  const jsStr = make();
+  const payload = `x');alert(1);//`;
+  const encoded = jsStr(payload);
+  check(!encoded.includes(`');`), 'jsStr: quote breakout is neutralised');
+  check(encoded.includes("\\'") || encoded.includes('&#39;'), 'jsStr: quote is escaped for the JS string');
+  check(jsStr('a\\b') .includes('\\\\'), 'jsStr: backslashes are doubled');
+  check(!jsStr('<b>').includes('<'), 'jsStr: angle brackets cannot break out');
+}
+
 // ------------------------------------------------------------ static IPC contract
 function testStaticIpcContract() {
   const preload = fs.readFileSync(path.join(HUD, 'preload.js'), 'utf8');
@@ -1389,6 +1416,7 @@ function testStaticIpcContract() {
 (async function main() {
   try {
     testPureModules();
+    testHudHardening();
     testStaticIpcContract();
     await testVoiceErrorSignals();
     await testHud();

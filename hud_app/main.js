@@ -6,8 +6,17 @@ const http = require('node:http');
 const Shared = require('./jarvis-shared.js');
 const { hudBounds } = require('./hud-geometry.js');
 
-process.on('uncaughtException', () => {});
-process.on('unhandledRejection', () => {});
+// Keep the shell alive on unexpected errors, but never swallow them
+// silently: log to the console and a small file the doctor/users can find.
+function logMainError(kind, err) {
+  try { console.error('[jarvis-main]', kind, (err && err.stack) || err); } catch {}
+  try {
+    const line = `${new Date().toISOString()} ${kind}: ${(err && err.stack) || err}\n`;
+    fs.appendFileSync(path.join(STORAGE_DIR, 'hud_main.log'), line);
+  } catch {}
+}
+process.on('uncaughtException', (err) => logMainError('uncaughtException', err));
+process.on('unhandledRejection', (err) => logMainError('unhandledRejection', err));
 
 // Allow WebAudio microphone capture & Focus ambient soundscapes without gesture deadlock.
 try {
@@ -539,7 +548,7 @@ function openControlCenterApp(initialTab) {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: false,
+      sandbox: true,
       webSecurity: true,
       backgroundThrottling: false
     }
@@ -578,7 +587,7 @@ function createHudWindow() {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
       contextIsolation: true,
-      sandbox: false,
+      sandbox: true,
       webSecurity: true,
       backgroundThrottling: false
     }

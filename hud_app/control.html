@@ -1670,12 +1670,12 @@ async function opsLoadDaemons() {
                  : 'clear @ ' + new Date(last.at).toLocaleTimeString());
     return `<tr>
       <td style="padding:4px 8px;"><label style="display:flex;gap:6px;align-items:center;">
-        <input type="checkbox" ${j.enabled ? 'checked' : ''} onchange="opsToggleDaemon('${esc(j.id)}', this.checked)" />
+        <input type="checkbox" ${j.enabled ? 'checked' : ''} onchange="opsToggleDaemon('${jsStr(j.id)}', this.checked)" />
         <span style="color:#E2E8F0;">${esc(j.title)}</span></label></td>
       <td style="padding:4px 8px;color:#94A3B8;">every ${Number(j.everyMin || 0)} min</td>
       <td style="padding:4px 8px;color:${finding ? '#FCD34D' : '#64748B'};">${esc(stateTxt)}</td>
       <td style="padding:4px 8px;text-align:right;">
-        <button class="btn" style="height:22px;padding:0 8px;font-size:10px;" onclick="opsRunDaemon('${esc(j.id)}')">Run</button></td>
+        <button class="btn" style="height:22px;padding:0 8px;font-size:10px;" onclick="opsRunDaemon('${jsStr(j.id)}')">Run</button></td>
     </tr>`;
   }).join('');
   const notes = (d.notifications || []).slice(-8).reverse().map(n =>
@@ -2014,7 +2014,7 @@ async function opsLoadBackups() {
       return `<div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06);">
         <span><span style="color:#E2E8F0;">${esc(b.name)}</span>
         <span style="color:#64748B;"> \u2022 ${esc(when)} \u2022 ${Math.round(Number(b.bytes || 0) / 1024)} KB</span></span>
-        <button class="btn" style="height:24px;padding:0 10px;font-size:9.5px;border-color:#F59E0B;color:#FCD34D;" onclick="opsRestoreBackup('${esc(b.name)}')">Restore</button>
+        <button class="btn" style="height:24px;padding:0 10px;font-size:9.5px;border-color:#F59E0B;color:#FCD34D;" onclick="opsRestoreBackup('${jsStr(b.name)}')">Restore</button>
       </div>`;
     }).join('');
     body.innerHTML =
@@ -2073,8 +2073,8 @@ async function opsLoadSchedule() {
         <span><span style="color:#E2E8F0;font-weight:800;">${esc(b.label)}</span>
         <span style="color:#64748B;"> \u2022 ${esc(b.start)}-${esc(b.end)} \u2022 ${esc(days)} \u2022 ${Number(b.minutes)}m \u2022 ${esc(b.level)}</span></span>
         <span style="display:flex;gap:6px;">
-          <button class="btn" style="height:24px;padding:0 9px;font-size:9.5px;" onclick="opsStartBlock('${esc(b.id)}')">Start now</button>
-          <button class="btn" style="height:24px;padding:0 9px;font-size:9.5px;border-color:#F43F5E;color:#FDA4AF;" onclick="opsRemoveBlock('${esc(b.id)}')">Delete</button>
+          <button class="btn" style="height:24px;padding:0 9px;font-size:9.5px;" onclick="opsStartBlock('${jsStr(b.id)}')">Start now</button>
+          <button class="btn" style="height:24px;padding:0 9px;font-size:9.5px;border-color:#F43F5E;color:#FDA4AF;" onclick="opsRemoveBlock('${jsStr(b.id)}')">Delete</button>
         </span>
       </div>`;
     }).join('');
@@ -2290,7 +2290,7 @@ async function opsLoadPersons() {
             </div>
             <div style="display:flex;gap:4px;">
               <span style="font-size:9px;padding:2px 6px;border-radius:999px;background:${p.notify?'rgba(16,185,129,0.2)':'rgba(100,116,139,0.2)'};color:${p.notify?'#6EE7B7':'#94A3B8'};">${p.notify?'notify':'mute'}</span>
-              <button class="btn" style="height:22px;padding:0 6px;font-size:9px;" onclick="opsTogglePersonNotify('${esc(p.name)}', ${!p.notify})">${p.notify?'Mute':'Notify'}</button>
+              <button class="btn" style="height:22px;padding:0 6px;font-size:9px;" onclick="opsTogglePersonNotify('${jsStr(p.name)}', ${!p.notify})">${p.notify?'Mute':'Notify'}</button>
             </div>
           </div>
         `).join('') || '<div style="color:#64748B;font-size:10.5px;">No persons yet — chat on Telegram and Jarvis will learn your frequent contacts automatically. Or add one →</div>'}
@@ -2413,6 +2413,17 @@ function esc(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function jsStr(s) {
+  // Encode a value placed inside a single-quoted JS string in an inline
+  // handler attribute. HTML entities are decoded before the handler runs,
+  // so esc() alone cannot protect the JS string: JS-escape first, then
+  // HTML-escape the result.
+  return esc(String(s == null ? '' : s)
+    .replace(/\\/g, '\\\\').replace(/'/g, "\\'")
+    .replace(/\r/g, '\\r').replace(/\n/g, '\\n')
+    .replace(/</g, '\\x3c'));
 }
 
 let currentTelegramQr = '';
@@ -2608,7 +2619,7 @@ function renderAppTelegramUICore() {
     const initials = esc((t.name || 'T').slice(0, 1).toUpperCase());
     const msgs = t.messages || [];
     const preview = t.lastText || (msgs.length ? msgs[msgs.length - 1].text : '');
-    return `<div class="tg-row ${isSel ? 'active' : ''}${t.muted ? ' is-muted' : ''}" onclick="selectAppTgThread('${esc(String(t.id))}')">
+    return `<div class="tg-row ${isSel ? 'active' : ''}${t.muted ? ' is-muted' : ''}" onclick="selectAppTgThread('${jsStr(String(t.id))}')">
       <div style="width:38px;height:38px;border-radius:50%;background:${esc(t.avatarColor || '#38BDF8')};display:flex;align-items:center;justify-content:center;font-weight:900;color:#FFF;flex-shrink:0;">${initials}</div>
       <div style="flex:1;min-width:0;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
@@ -2620,7 +2631,7 @@ function renderAppTelegramUICore() {
           ${t.unread ? `<span class="mono" style="font-size:9.5px;background:${t.muted ? '#475569' : '#38BDF8'};color:#020617;font-weight:900;padding:1px 6px;border-radius:99px;flex-shrink:0;">${t.unread}</span>` : ''}
         </div>
       </div>
-      <button class="bell ${t.muted ? 'muted' : ''}" title="${t.muted ? 'Unmute notifications' : 'Mute notifications'}" aria-label="${t.muted ? 'Unmute' : 'Mute'} ${esc(t.name)}" onclick="event.stopPropagation();ccSetMute('${esc(String(t.id))}', ${!t.muted})">${t.muted ? 'MUTE' : 'ALERT'}</button>
+      <button class="bell ${t.muted ? 'muted' : ''}" title="${t.muted ? 'Unmute notifications' : 'Mute notifications'}" aria-label="${t.muted ? 'Unmute' : 'Mute'} ${esc(t.name)}" onclick="event.stopPropagation();ccSetMute('${jsStr(String(t.id))}', ${!t.muted})">${t.muted ? 'MUTE' : 'ALERT'}</button>
     </div>`;
   }).join('');
 
@@ -2757,12 +2768,12 @@ async function tgServerSearch() {
     }
     tgSearchResults = d;
     const chatHits = (d.chats || []).map(c =>
-      `<div class="tg-row" onclick="selectAppTgThread('${esc(String(c.id))}')">
+      `<div class="tg-row" onclick="selectAppTgThread('${jsStr(String(c.id))}')">
          <div style="width:30px;height:30px;border-radius:50%;background:#38BDF8;display:flex;align-items:center;justify-content:center;font-weight:900;color:#020617;">${esc((c.name || 'T').slice(0, 1).toUpperCase())}</div>
          <div style="flex:1;min-width:0;"><div style="font-size:11.5px;font-weight:800;color:#FFF;">${esc(c.name)}</div>
          <div class="mono" style="font-size:9px;color:#94A3B8;">${esc(c.type || 'Chat')}</div></div></div>`).join('');
     const msgHits = (d.messages || []).map(m =>
-      `<div class="tg-bubble-${m.direction === 'out' ? 'out' : 'in'}" style="cursor:pointer;" onclick="selectAppTgThread('${esc(String(m.threadId))}')">
+      `<div class="tg-bubble-${m.direction === 'out' ? 'out' : 'in'}" style="cursor:pointer;" onclick="selectAppTgThread('${jsStr(String(m.threadId))}')">
          <div style="font-size:10px;font-weight:800;color:#38BDF8;">${esc(m.chatName)} \u2022 ${esc(m.ts)}</div>
          <div style="white-space:pre-wrap;word-break:break-word;">${esc(m.text)}</div></div>`).join('');
     box.innerHTML = (chatHits ? '<div class="mono" style="font-size:10px;color:#64748B;">CHATS</div>' + chatHits : '')
@@ -4136,7 +4147,7 @@ let ccExprPreview = 'neutral';
 function buildExpressionGrid() {
   const grid = $id('exprGrid'); if (!grid) return;
   const list = CC.expressions.length ? CC.expressions : CC_EXPRESSIONS_FALLBACK;
-  grid.innerHTML = list.map(e => `<button class="expr-card" data-id="${ccEsc(e.id)}" style="--ec:${ccEsc(e.color || '#00F0FF')};" onmouseenter="ccPreviewExpr('${ccEsc(e.id)}')" onfocus="ccPreviewExpr('${ccEsc(e.id)}')" onclick="ccPokeExpression('${ccEsc(e.id)}')" title="${ccEsc(e.description || '')}">
+  grid.innerHTML = list.map(e => `<button class="expr-card" data-id="${ccEsc(e.id)}" style="--ec:${ccEsc(e.color || '#00F0FF')};" onmouseenter="ccPreviewExpr('${jsStr(e.id)}')" onfocus="ccPreviewExpr('${jsStr(e.id)}')" onclick="ccPokeExpression('${jsStr(e.id)}')" title="${ccEsc(e.description || '')}">
       <div class="avatar-svg-host" data-size="168" data-expr="${ccEsc(e.id)}" aria-hidden="true"></div>
       <span class="e-l">${ccEsc(e.icon || '')} ${ccEsc(e.label || e.id)}</span>
       <span class="e-d">${ccEsc(e.description || '')}</span></button>`).join('');
@@ -4658,7 +4669,7 @@ async function ccLoadNotifSettings() {
 }
 function ccRenderMutedIds(ids) {
   const box = $id('mmMutedIds'); if (!box) return;
-  box.innerHTML = ids.length ? ids.map(id => `<span class="pill mute" style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;">${ccEsc(id)}<button class="icon-btn" style="width:16px;height:16px;font-size:10px;" title="Unmute" onclick="ccSetMute('${ccEsc(String(id))}', false)">✕</button></span>`).join('')
+  box.innerHTML = ids.length ? ids.map(id => `<span class="pill mute" style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;">${ccEsc(id)}<button class="icon-btn" style="width:16px;height:16px;font-size:10px;" title="Unmute" onclick="ccSetMute('${jsStr(String(id))}', false)">✕</button></span>`).join('')
     : '<span class="tiny muted-txt">Nobody is muted by name yet.</span>';
 }
 async function ccSaveNotifSetting(key, value) {
@@ -4687,7 +4698,7 @@ function renderMuteManager() {
   const shown = threads.filter(t => ccThreadMatches(t, CC.mmFilter) && (!q || String(t.name || '').toLowerCase().includes(q)));
   CC.mmShown = shown;
   list.innerHTML = shown.length ? shown.map(t => {
-    const id = ccEsc(String(t.id));
+    const id = jsStr(String(t.id));
     return `<div class="mm-row ${t.muted ? 'is-muted' : ''}">
       <div class="mm-av" style="background:${ccEsc(t.avatarColor || '#38BDF8')};">${ccEsc(String(t.name || '?').slice(0, 1).toUpperCase())}</div>
       <div class="grow"><div class="row"><span class="ellipsis" style="font-size:12px;font-weight:800;">${ccEsc(t.name || t.id)}</span>${t.unread ? `<span class="pill unread">${t.unread}</span>` : ''}${ccThreadMatches(t, 'important') ? '<span class="pill imp">★</span>' : ''}${t.muted ? '<span class="pill mute">Muted</span>' : ''}</div>
@@ -4763,7 +4774,7 @@ function ccRenderNotes() {
   const notes = CC.notes.slice().sort((a, b) => (b.pinned - a.pinned) || (b.updatedAt - a.updatedAt));
   if ($id('notesCount')) $id('notesCount').textContent = notes.length ? notes.length + ' notes' : '';
   if (grid) grid.innerHTML = notes.length ? notes.map(n => `<div class="note" style="--nc:${ccEsc(n.color || '#00F0FF')};">
-      <div class="n-act"><button class="icon-btn" title="${n.pinned ? 'Unpin' : 'Pin'}" onclick="ccPinNote('${ccEsc(n.id)}', ${!n.pinned})">${n.pinned ? '★' : 'LOC'}</button><button class="icon-btn" title="Read aloud" onclick="ccApi('/api/voice/speak',{text:${ccEsc(JSON.stringify((n.title || '') + '. ' + (n.content || '')))}}).catch(()=>{})">VOL</button><button class="icon-btn" title="Delete" onclick="ccDeleteNote('${ccEsc(n.id)}')">DEL</button></div>
+      <div class="n-act"><button class="icon-btn" title="${n.pinned ? 'Unpin' : 'Pin'}" onclick="ccPinNote('${jsStr(n.id)}', ${!n.pinned})">${n.pinned ? '★' : 'LOC'}</button><button class="icon-btn" title="Read aloud" onclick="ccApi('/api/voice/speak',{text:${ccEsc(JSON.stringify((n.title || '') + '. ' + (n.content || '')))}}).catch(()=>{})">VOL</button><button class="icon-btn" title="Delete" onclick="ccDeleteNote('${jsStr(n.id)}')">DEL</button></div>
       <div class="n-t">${ccEsc(n.title || 'Untitled')}</div>
       ${n.content && n.content !== n.title ? `<div class="n-c" dir="auto">${ccEsc(n.content)}</div>` : ''}
       <div class="row"><div class="n-tags grow">${(n.tags || []).map(t => `<span>#${ccEsc(t)}</span>`).join('')}</div><span class="tiny mono muted-txt">${fmtAgo(n.updatedAt || n.createdAt)}</span></div>
@@ -4799,10 +4810,10 @@ function ccRenderReminders() {
   const items = CC.reminders.slice().sort((a, b) => (a.done - b.done) || (a.dueAt - b.dueAt));
   const prioCol = { high: '#F43F5E', normal: 'var(--accent-hex)', low: '#64748B' };
   const row = (r, compact) => `<div class="rem ${r.done ? 'done' : ''} ${!r.done && r.dueAt <= now ? 'overdue' : ''}" style="--rc:${prioCol[r.priority] || prioCol.normal};">
-      ${compact ? '<span>•</span>' : `<button class="icon-btn" title="Mark done" onclick="ccRemAction('complete','${ccEsc(r.id)}')">${r.done ? '☑' : '☐'}</button>`}
+      ${compact ? '<span>•</span>' : `<button class="icon-btn" title="Mark done" onclick="ccRemAction('complete','${jsStr(r.id)}')">${r.done ? '☑' : '☐'}</button>`}
       <span class="grow ellipsis" style="font-size:12px;" dir="auto">${ccEsc(r.text)}</span>
       <span class="r-when">${ccEsc(r.dueLabel || '')}<br>${r.done ? 'done' : fmtIn(r.dueAt)}</span>
-      ${compact ? '' : `<button class="icon-btn" title="Delete" onclick="ccRemAction('delete','${ccEsc(r.id)}')">DEL</button>`}
+      ${compact ? '' : `<button class="icon-btn" title="Delete" onclick="ccRemAction('delete','${jsStr(r.id)}')">DEL</button>`}
     </div>`;
   const list = $id('remList');
   if (list) list.innerHTML = items.length ? items.map(r => row(r, false)).join('') : `<div class="empty"><span class="e-ico">•</span>No reminders. Try “Jarvis, remind me at 18:30 to call mom”.</div>`;
