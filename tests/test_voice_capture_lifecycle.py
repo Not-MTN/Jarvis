@@ -227,3 +227,85 @@ def test_wake_model_size_options_are_validated(client, auth):
     response = client.post('/api/options', headers=auth,
                            json={'wake_whisper_model_size': 'huge'})
     assert response.status_code == 400
+
+
+def test_conversation_mode_intent_parsing(server):
+    assert server._conversation_mode_intent('open conversation mode') is True
+    assert server._conversation_mode_intent('turn on conversation mode') is True
+    assert server._conversation_mode_intent('stop conversation mode') is False
+    assert server._conversation_mode_intent('conversation mode off') is False
+    assert server._conversation_mode_intent('what time is it') is None
+    assert server._conversation_mode_intent('search google for conversation mode news') is None
+
+
+def test_voice_command_toggles_conversation_mode(server, monkeypatch):
+    monkeypatch.setattr(server, 'load_ai_config', lambda: {})
+    monkeypatch.setattr(server, 'audit', lambda *a, **k: None)
+    try:
+        reply = server.route_jarvis_command('open conversation mode')
+        assert server.CONVERSATION_MODE_ACTIVE is True
+        assert 'Conversation mode on' in reply
+        reply = server.route_jarvis_command('stop conversation mode')
+        assert server.CONVERSATION_MODE_ACTIVE is False
+        assert 'Conversation mode off' in reply
+    finally:
+        server.CONVERSATION_MODE_ACTIVE = False
+
+
+def test_wake_stop_conversation_mode_is_routed_not_barge_in(server, monkeypatch):
+    spoken = []
+    monkeypatch.setattr(server, 'load_ai_config', lambda: {})
+    monkeypatch.setattr(server, 'audit', lambda *a, **k: None)
+    monkeypatch.setattr(server, 'speak_async', lambda text, *a, **k: spoken.append(text))
+    monkeypatch.setattr(server, 'remember_turn', lambda *a, **k: {'history': []})
+    try:
+        server._set_conversation_mode(True)
+        server._on_wake('stop conversation mode', 'stop conversation mode')
+        assert server.CONVERSATION_MODE_ACTIVE is False
+        assert any('Conversation mode off' in text for text in spoken)
+        server._on_wake('jarvis open conversation mode', 'open conversation mode')
+        assert server.CONVERSATION_MODE_ACTIVE is True
+        assert any('Conversation mode on' in text for text in spoken)
+    finally:
+        server.CONVERSATION_MODE_ACTIVE = False
+
+
+def test_speech_chunks_group_sentences(server):
+    text = ('A' * 100) + '. ' + ('B' * 100) + '. ' + ('C' * 100) + '.'
+    chunks = server._speech_chunks(text)
+    assert len(chunks) == 2
+    assert chunks[0].startswith('A') and chunks[1].startswith('C')
+    assert server._speech_chunks('Yes, sir?') == ['Yes, sir?']
+
+
+def test_tts_cache_path_is_deterministic(server):
+    first = server._tts_cache_path('edge', 'voice|8', 'hello', 'mp3')
+    assert first == server._tts_cache_path('edge', 'voice|8', 'hello', 'mp3')
+    assert first != server._tts_cache_path('edge', 'voice|8', 'goodbye', 'mp3')
+
+
+def test_speak_worker_chunks_and_reuses_cache(server, monkeypatch, tmp_path):
+    synthesised, played = [], []
+
+    class Communicate:
+        def __init__(self, text, voice, rate=None):
+            self.text = text
+
+        async def save(self, path):
+            synthesised.append(self.text)
+            with open(path, 'wb') as fh:
+                fh.write(b'x' * 1000)
+
+    monkeypatch.setitem(sys.modules, 'edge_tts', SimpleNamespace(Communicate=Communicate))
+    monkeypatch.setattr(server, 'TTS_CACHE_DIR', str(tmp_path))
+    monkeypatch.setattr(server, 'load_ai_config', lambda: {})
+    monkeypatch.setattr(server, '_play_mp3', lambda path, gen: played.append(path) or True)
+    monkeypatch.setattr(server, 'SPEECH_GEN', 7)
+    text = ('A' * 100) + '. ' + ('B' * 100) + '. ' + ('C' * 100) + '.'
+    server._speak_worker(text, 'voice', 7)
+    assert synthesised == server._speech_chunks(text)
+    assert len(played) == len(synthesised)
+    synthesised.clear()
+    server._speak_worker(text, 'voice', 7)
+    assert synthesised == [], 'cached chunks must be reused across calls'
+    assert len(played) == 2 * len(server._speech_chunks(text))

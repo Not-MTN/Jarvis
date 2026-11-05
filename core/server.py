@@ -18,7 +18,7 @@ http://127.0.0.1:17780 . The studio preview of ATLAS builds is served at /studio
 """
 
 import os, sys, io, html, shutil, sqlite3, asyncio, time, json, math, socket, ctypes
-import threading, subprocess, webbrowser, urllib.parse, urllib.request, re, base64, queue, atexit, secrets
+import threading, subprocess, webbrowser, urllib.parse, urllib.request, re, base64, queue, atexit, secrets, hashlib
 import xml.etree.ElementTree as ET
 
 # ============================================================================
@@ -624,6 +624,43 @@ def speak_async(text: str, voice: str = DEFAULT_VOICE, blocking: bool = False):
         STATE["mode"] = "idle"
 
 
+def _speech_chunks(text: str, max_len: int = 220) -> list:
+    """Split a reply into sentence-sized chunks.
+
+    Speech starts after the first short chunk is synthesised instead of
+    waiting for a whole (possibly long) reply, which removes most of the
+    intermittent 'Jarvis is thinking' silence before long answers.
+    """
+    parts = re.split(r"(?<=[.!?])\s+", str(text or "").strip())
+    chunks, current = [], ""
+    for part in parts:
+        part = part.strip()
+        if not part:
+            continue
+        if len(part) > max_len:
+            if current:
+                chunks.append(current)
+                current = ""
+            for i in range(0, len(part), max_len):
+                chunks.append(part[i:i + max_len])
+        elif not current:
+            current = part
+        elif len(current) + 1 + len(part) <= max_len:
+            current += " " + part
+        else:
+            chunks.append(current)
+            current = part
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def _tts_cache_path(prefix: str, voice: str, text: str, ext: str) -> str:
+    """Deterministic cache filename (the old hash() key changed every restart)."""
+    digest = hashlib.sha256(f"{voice}|{text}".encode("utf-8")).hexdigest()[:24]
+    return os.path.join(TTS_CACHE_DIR, f"{prefix}_{digest}.{ext}")
+
+
 KOKORO_LOCK = threading.Lock()
 KOKORO_ENGINE = None
 KOKORO_UNAVAILABLE = False
@@ -665,7 +702,7 @@ def _speak_kokoro(text: str, gen: int) -> bool:
     try:
         import soundfile as sf
         samples, rate = engine.create(text, voice="am_adam", speed=1.05, lang="en-us")
-        path = os.path.join(TTS_CACHE_DIR, "kokoro_%s.wav" % (abs(hash(text)) % 999999))
+        path = _tts_cache_path("kokoro", "am_adam", text, "wav")
         sf.write(path, samples, rate)
         if gen != SPEECH_GEN:
             return True
@@ -695,21 +732,31 @@ def _speak_worker(text: str, voice: str, gen: int):
         return
     try:
         import edge_tts
-        safe_name = re.sub(r"[^a-zA-Z0-9]", "_", f"{voice}_{abs(hash(text)) % 999999}")[:64]
-        mp3_path = os.path.join(TTS_CACHE_DIR, safe_name + ".mp3")
-        if not os.path.exists(mp3_path) or os.path.getsize(mp3_path) < 800:
-            try:
-                speed_pct = int(float(load_ai_config().get("voice_speed_pct", 8) or 8))
-            except Exception:
-                speed_pct = 8
-            speed_pct = max(-30, min(60, speed_pct))
-            async def _save_with_timeout():
-                await asyncio.wait_for(edge_tts.Communicate(text, voice, rate=f"{speed_pct:+d}%").save(mp3_path), timeout=8)
-            asyncio.run(_save_with_timeout())
-        if gen != SPEECH_GEN:
-            return
-        if os.path.exists(mp3_path) and os.path.getsize(mp3_path) > 800:
-            ok = _play_mp3(mp3_path, gen)
+        try:
+            speed_pct = int(float(load_ai_config().get("voice_speed_pct", 8) or 8))
+        except Exception:
+            speed_pct = 8
+        speed_pct = max(-30, min(60, speed_pct))
+        # Sentence-sized chunks: the first chunk starts playing while the
+        # rest are still synthesising, so long replies begin quickly.
+        for chunk in _speech_chunks(text):
+            if gen != SPEECH_GEN:
+                return
+            mp3_path = _tts_cache_path("edge", f"{voice}|{speed_pct}", chunk, "mp3")
+            if not os.path.exists(mp3_path) or os.path.getsize(mp3_path) < 800:
+                async def _save_with_timeout(path=mp3_path, chunk_text=chunk):
+                    await asyncio.wait_for(
+                        edge_tts.Communicate(chunk_text, voice, rate=f"{speed_pct:+d}%").save(path),
+                        timeout=8)
+                asyncio.run(_save_with_timeout())
+            if gen != SPEECH_GEN:
+                return
+            if os.path.exists(mp3_path) and os.path.getsize(mp3_path) > 800:
+                if not _play_mp3(mp3_path, gen):
+                    break
+                ok = True
+            else:
+                break
     except Exception as e:
         log_msg(f"edge-tts note: {e}")
 
@@ -3997,6 +4044,14 @@ def route_jarvis_command(user_input: str, media_fn=None) -> str:
             explicit_expr = set_jarvis_expression("happy", duration_sec=8)
             reply_out = f"Notifications restored, {addr}."
             return reply_out
+
+        # 0d) Conversation (hands-free) mode voice control. Must run before
+        # the brain router, which would treat "open conversation mode" as
+        # an app/web search instead of a mode toggle.
+        conv_intent = _conversation_mode_intent(low)
+        if conv_intent is not None:
+            reply_out = _set_conversation_mode(conv_intent)
+            return reply_out
         m_mute_chat = re.match(r"^(?:jarvis\s*,?\s*)?(mute|unmute)\s+(?:telegram\s+)?(?:chat|channel|group|contact)?\s*(.+)$", raw, re.I)
         if m_mute_chat and m_mute_chat.group(2).strip().lower() not in ("volume", "audio", "music", "sound", "mic", "microphone", "notifications"):
             verb_m = m_mute_chat.group(1).lower()
@@ -4800,7 +4855,10 @@ def _on_wake(transcript, command):
     try:
         low_trans = str(transcript or "").lower().strip()
         low_cmd = str(command or "").lower().strip()
-        if low_trans == "stop" or low_cmd == "stop" or "stop" in low_trans.split() or low_cmd.startswith("stop"):
+        # "stop conversation mode" is a mode toggle, not a barge-in: route it.
+        conv_toggle = (_conversation_mode_intent(low_cmd) is not None
+                       or _conversation_mode_intent(low_trans) is not None)
+        if not conv_toggle and (low_trans == "stop" or low_cmd == "stop" or "stop" in low_trans.split() or low_cmd.startswith("stop")):
             try:
                 stop_speaking_immediately()
             except Exception:
@@ -5739,31 +5797,54 @@ def get_focus_stats():
                          "xp": FOCUS_STATE.get("xp", 0)})
 
 
-@api.post("/api/conversation_mode")
-def post_conv_mode(payload: dict = None):
+def _conversation_mode_intent(low: str):
+    """True/False when the text toggles conversation mode, else None."""
+    text = str(low or "").lower()
+    if not re.search(r"\bconversation(al)?\s+mode\b", text):
+        return None
+    if re.search(r"\b(stop|end|exit|close|disable|deactivate|off)\b", text):
+        return False
+    if re.search(r"\b(open|start|begin|enter|enable|activate|engage|on)\b", text):
+        return True
+    return None
+
+
+def _set_conversation_mode(enabled, announce: bool = False) -> str:
+    """Toggle hands-free conversation mode; returns the spoken reply text."""
     global CONVERSATION_MODE_ACTIVE, CONTINUOUS_SESSION_ACTIVE
-    if payload is None or "enable" not in payload:
-        CONVERSATION_MODE_ACTIVE = not CONVERSATION_MODE_ACTIVE
-    else:
-        CONVERSATION_MODE_ACTIVE = bool(payload.get("enable"))
+    CONVERSATION_MODE_ACTIVE = bool(enabled)
     if not CONVERSATION_MODE_ACTIVE:
         CONTINUOUS_SESSION_ACTIVE = False
     STATE["conversationMode"] = CONVERSATION_MODE_ACTIVE
     STATE["continuousSession"] = CONTINUOUS_SESSION_ACTIVE
     STATE["mode"] = "listening" if CONVERSATION_MODE_ACTIVE else "idle"
-    STATE["reply"] = ("Conversation Mode ON - speak freely without wake words, sir. Microphone active."
-                      if CONVERSATION_MODE_ACTIVE else "Conversation Mode OFF - say 'Jarvis' to wake.")
+    addr = str(load_ai_config().get("persona_address") or "sir").strip() or "sir"
     if CONVERSATION_MODE_ACTIVE:
-        try:
-            play_cached_phrase("conv_on")
-        except Exception:
-            pass
-        # Also ensure wake listener is aware: in conv mode, we listen continuously without wake phrase
+        STATE["reply"] = "Conversation Mode ON - speak freely without wake words, sir. Microphone active."
+        reply = (f"Conversation mode on, {addr}. Speak freely, no wake word required. "
+                 "Say 'stop conversation mode' when you're done.")
+        if announce:
+            try:
+                play_cached_phrase("conv_on")
+            except Exception:
+                pass
         log_msg("Conversation mode ON: continuous listening enabled")
     else:
+        STATE["reply"] = "Conversation Mode OFF - say 'Jarvis' to wake."
+        reply = f"Conversation mode off, {addr}. Say 'Jarvis' when you need me."
         stop_speaking_immediately()
         log_msg("Conversation mode OFF: wake phrase required")
     audit("conversation.mode", "toggle", "ok", {"enabled": CONVERSATION_MODE_ACTIVE})
+    return reply
+
+
+@api.post("/api/conversation_mode")
+def post_conv_mode(payload: dict = None):
+    if payload is None or "enable" not in payload:
+        target = not CONVERSATION_MODE_ACTIVE
+    else:
+        target = bool(payload.get("enable"))
+    _set_conversation_mode(target, announce=True)
     return JSONResponse({"ok": True, "conversationMode": CONVERSATION_MODE_ACTIVE, "mode": STATE["mode"], "reply": STATE["reply"]})
 
 @api.get("/api/conversation_mode")
