@@ -23,7 +23,7 @@ User-tested **old Windows checkout**, not these changes: the HUD and Control Cen
 
 Run in Linux with isolated test data, mocked external services and an externally installed headless Chromium:
 
-- **313 Python tests passed** after voice diagnostic changes.
+- **316 Python tests passed** after voice diagnostic and CPU-default changes.
 - **437 jsdom frontend smoke checks passed.**
 - **176 Chromium browser smoke checks passed.**
 - **15 real-core/browser integration checks passed** using synthetic devices and IPC.
@@ -52,3 +52,7 @@ Once the user wants to install these changes, inspect the full diff, agree how t
 ## Voice issue under investigation
 
 The user reports manual Talk timing out and wake word not responding. Wake word was disabled in the live settings. The live app had a loaded small Whisper model; a separate synthetic CPU transcription completed in seconds, but that does not identify whether the running app stalls on transcription or command routing. Added privacy-conscious stage timing (no transcripts or responses), one in-flight renderer upload, and an honest timeout warning. The underlying timeout remains unresolved and needs Windows diagnostics; aborting the browser request does not cancel work already running on the server. Wake word should not be enabled without explaining its continuous microphone and possible cloud-transcription behavior.
+
+### Windows voice investigation update
+
+The live core logged transcription starts that did not finish, while synthetic silence returned. A separate Windows CPU test with locally generated speech loaded the small model in 1.5 seconds and transcribed speech in 3.5 seconds; an earlier tone-only test did not prove speech inference. The core now defaults to CPU (`int8`) instead of trying CUDA first, and logs non-content STT stages; CUDA remains an explicit configuration opt-in. Transcriptions taking over 75 seconds are discarded before command routing to reduce stale execution. This does not cancel work already in command routing, nor prove GPU was the root cause. Windows live voice and wake-word acceptance are still outstanding.

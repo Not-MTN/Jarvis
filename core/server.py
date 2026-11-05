@@ -862,12 +862,23 @@ def load_whisper_background():
         return
     try:
         from faster_whisper import WhisperModel
-        try:
-            WHISPER_MODEL = WhisperModel(wanted_size, device="cuda", compute_type="float16")
-        except Exception:
+        # CPU is the reliable default. CUDA can initialize successfully and
+        # still hang at inference on machines with incompatible GPU drivers.
+        device = str(cfg.get("whisper_device") or "cpu").strip().lower()
+        if device not in ("cpu", "cuda"):
+            device = "cpu"
+        log_msg(f"Voice STT: loading {wanted_size} model on {device}")
+        if device == "cuda":
+            try:
+                WHISPER_MODEL = WhisperModel(wanted_size, device="cuda", compute_type="float16")
+            except Exception:
+                device = "cpu"
+                log_msg("Voice STT: CUDA initialization failed; trying CPU")
+                WHISPER_MODEL = WhisperModel(wanted_size, device="cpu", compute_type="int8")
+        else:
             WHISPER_MODEL = WhisperModel(wanted_size, device="cpu", compute_type="int8")
         WHISPER_MODEL_LOADED_SIZE = wanted_size
-        log_msg(f"Whisper STT ({wanted_size}) armed.")
+        log_msg(f"Whisper STT ({wanted_size}) armed on {device}.")
     except Exception as e:
         log_msg(f"Whisper unavailable: {e}")
 
@@ -920,11 +931,13 @@ def transcribe_pcm_16k(audio_16k) -> tuple:
 
     # Tier 1: Local Faster-Whisper
     try:
+        log_msg(f"Voice STT thread {threading.get_ident()}: waiting for model")
         with WHISPER_LOCK:
             if WHISPER_MODEL is None:
                 load_whisper_background()
             model = WHISPER_MODEL
         if model is not None:
+            log_msg(f"Voice STT thread {threading.get_ident()}: local inference started")
             try:
                 segments, _info = model.transcribe(
                     arr, beam_size=1, vad_filter=True,
@@ -934,6 +947,7 @@ def transcribe_pcm_16k(audio_16k) -> tuple:
             except Exception:
                 segments, _info = model.transcribe(arr, beam_size=1, vad_filter=False)
                 txt = " ".join(s.text for s in segments).strip()
+            log_msg(f"Voice STT thread {threading.get_ident()}: local inference finished")
             if txt and txt.lower().strip(".!? ") not in WHISPER_HALLUCINATION_PHRASES:
                 STATE["voiceStatus"] = {
                     "lastEngine": "faster_whisper", "lastHeard": txt[:200],
@@ -1083,6 +1097,11 @@ def handle_pcm_utterance(audio_16k, force_execute: bool = False) -> dict:
     log_msg(f"Voice trace {trace}: transcription finished in {time.monotonic() - started:.1f}s; heard={bool(text)}")
     if not text:
         return {"ok": True, "heard": False, "text": "", "reply": "", "engine": engine}
+    # An upload client times out at 90 seconds; never execute a command that
+    # spent most of that time stalled in transcription and may be forgotten.
+    if time.monotonic() - started > 75:
+        log_msg(f"Voice trace {trace}: stale transcription discarded before routing")
+        return {"ok": False, "heard": False, "error": "Voice transcription took too long; command was not executed.", "engine": engine}
 
     STATE["lastHeard"] = text
     cfg = load_ai_config()

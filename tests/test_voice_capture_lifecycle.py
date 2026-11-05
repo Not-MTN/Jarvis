@@ -93,3 +93,41 @@ def test_voice_stage_logs_do_not_include_spoken_text(server, monkeypatch):
     assert any('routing started' in x for x in events)
     assert any('routing finished' in x for x in events)
     assert 'private' not in ' '.join(events)
+
+
+def test_whisper_defaults_to_cpu_even_if_cuda_is_available(server, monkeypatch):
+    calls = []
+    def model(size, **kwargs):
+        calls.append((size, kwargs))
+        return object()
+    monkeypatch.setitem(sys.modules, 'faster_whisper', SimpleNamespace(WhisperModel=model))
+    monkeypatch.setattr(server, 'load_ai_config', lambda: {})
+    monkeypatch.setattr(server, 'WHISPER_MODEL', None)
+    monkeypatch.setattr(server, 'WHISPER_MODEL_LOADED_SIZE', '')
+    server.load_whisper_background()
+    assert calls == [('small', {'device': 'cpu', 'compute_type': 'int8'})]
+
+
+def test_whisper_cuda_opt_in_falls_back_to_cpu(server, monkeypatch):
+    calls = []
+    def model(size, **kwargs):
+        calls.append(kwargs['device'])
+        if kwargs['device'] == 'cuda':
+            raise RuntimeError('unavailable')
+        return object()
+    monkeypatch.setitem(sys.modules, 'faster_whisper', SimpleNamespace(WhisperModel=model))
+    monkeypatch.setattr(server, 'load_ai_config', lambda: {'whisper_device': 'cuda'})
+    monkeypatch.setattr(server, 'WHISPER_MODEL', None)
+    monkeypatch.setattr(server, 'WHISPER_MODEL_LOADED_SIZE', '')
+    server.load_whisper_background()
+    assert calls == ['cuda', 'cpu']
+
+
+def test_stale_transcription_does_not_execute_command(server, monkeypatch):
+    ticks = iter([0.0, 80.0, 80.0])
+    monkeypatch.setattr(server.time, 'monotonic', lambda: next(ticks))
+    monkeypatch.setattr(server, 'transcribe_pcm_16k', lambda a: ('open something', 'fake'))
+    monkeypatch.setattr(server, 'route_jarvis_command', lambda *a, **k: pytest.fail('stale command must not run'))
+    monkeypatch.setattr(server, 'log_msg', lambda *a: None)
+    result = server.handle_pcm_utterance(None, force_execute=True)
+    assert not result['ok'] and not result['heard'] and 'not executed' in result['error']
