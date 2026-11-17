@@ -5,6 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' http://127.0.0.1:* http://localhost:*; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http://127.0.0.1:*; media-src 'self' data: blob: http://127.0.0.1:*; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* https://lrclib.net; font-src 'self' data:;" />
 <title>J.A.R.V.I.S. // Dynamic Island HUD v19.7</title>
 <link rel="stylesheet" href="avatar-motion.css" />
+<link rel="stylesheet" href="icons.css" />
 <style>
   :root {
     --accent: #00F0FF;
@@ -492,6 +493,51 @@
   #islandShell.fit-compact:not(.expanded) #islandBar { padding: 0 5px; gap: 5px; }
   #islandShell.fit-compact:not(.expanded) .island-center { gap: 5px; padding: 0 3px 0 calc(var(--avatar-size) * 0.78 + 5px); }
   #islandShell.fit-compact:not(.expanded) #miniVinyl { transform: scale(0.72); margin: 0 -5px; }
+
+  /* ---------- security locked visual indicator ---------- */
+  #islandShell.security-locked {
+    border-color: rgba(248, 113, 113, 0.8) !important;
+    box-shadow: 0 0 20px rgba(248, 113, 113, 0.35) !important;
+  }
+  #islandShell.security-locked #islandTailLabel {
+    color: #FCA5A5 !important;
+  }
+
+  /* ---------- quick toggle buttons on the island ---------- */
+  .island-toggle-btn {
+    position: relative;
+    width: 26px;
+    height: 26px;
+    border: none;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #E2E8F0;
+    font-size: 13px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: 6px;
+    flex-shrink: 0;
+    transition: background 0.18s ease, transform 0.18s ease;
+  }
+  .island-toggle-btn:hover {
+    background: rgba(var(--accent-rgb), 0.25);
+    color: #FFF;
+    transform: scale(1.12);
+  }
+  .island-toggle-btn:active {
+    transform: scale(0.92);
+  }
+  .island-toggle-btn:focus-visible {
+    outline: 2px solid var(--accent-hex);
+    outline-offset: 2px;
+  }
+  .island-toggle-btn.active {
+    background: rgba(var(--accent-rgb), 0.35);
+    color: #00F0FF;
+    box-shadow: 0 0 12px rgba(var(--accent-rgb), 0.4);
+  }
   #islandShell.fit-compact:not(.expanded) .island-line { font-size: calc(var(--lyric-size) * 0.78); }
   #islandShell.fit-compact:not(.expanded) .island-clock, #islandShell.fit-compact:not(.expanded) .island-date { font-size: 9px; }
 
@@ -1095,6 +1141,83 @@
   }
   .expr-card .ei { font-size: 15px; }
 
+  /* ==================== FILE SHELF ==================== */
+  .shelf-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    height: 100%;
+    overflow: hidden;
+  }
+  .shelf-dropzone {
+    border: 2px dashed rgba(var(--accent-rgb), 0.45);
+    border-radius: 16px;
+    background: rgba(15, 23, 42, 0.55);
+    padding: 24px 16px;
+    text-align: center;
+    transition: all 0.2s ease;
+    cursor: pointer;
+  }
+  .shelf-dropzone.drag-over {
+    border-color: var(--accent);
+    background: rgba(var(--accent-rgb), 0.18);
+    box-shadow: 0 0 24px rgba(var(--accent-rgb), 0.35);
+  }
+  .shelf-dropzone .drop-icon { font-size: 36px; margin-bottom: 8px; opacity: 0.8; }
+  .shelf-dropzone .drop-title { font-weight: 700; font-size: 14px; margin-bottom: 4px; color: var(--text-main); }
+  .shelf-dropzone .drop-hint { font-size: 11px; color: var(--text-dim); }
+  .shelf-dropzone .drop-hint kbd { background: rgba(255,255,255,0.12); padding: 1px 4px; border-radius: 4px; font-family: inherit; }
+  .shelf-file-list {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-right: 4px;
+  }
+  .shelf-file-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 10px;
+    font-size: 12px;
+    animation: shelfFadeIn 0.25s ease both;
+  }
+  @keyframes shelfFadeIn {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .shelf-file-icon { width: 24px; height: 24px; border-radius: 6px; background: rgba(var(--accent-rgb), 0.15); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .shelf-file-name { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-main); }
+  .shelf-file-size { font-size: 10px; color: var(--text-muted); flex-shrink: 0; }
+  .shelf-file-status { font-size: 10px; flex-shrink: 0; }
+  .shelf-file-status.ingested { color: var(--ok); }
+  .shelf-file-status.pending { color: var(--text-dim); }
+  .shelf-file-actions { display: flex; gap: 5px; flex-shrink: 0; }
+  .shelf-btn-ingest, .shelf-btn-delete {
+    width: 26px; height: 26px; border-radius: 6px;
+    border: 1px solid rgba(255,255,255,0.15);
+    background: rgba(15,23,42,0.7);
+    color: var(--text-main);
+    font-size: 11px; cursor: pointer; display: flex; align-items: center; justify-content: center;
+  }
+  .shelf-btn-ingest:hover { border-color: var(--ok); color: var(--ok); }
+  .shelf-btn-delete:hover { border-color: var(--danger); color: var(--danger); }
+  .shelf-empty {
+    text-align: center; color: var(--text-dim); font-size: 12px; padding: 20px 0;
+  }
+  .shelf-btn-upload {
+    width: 32px; height: 32px; border-radius: 8px;
+    border: 1px solid rgba(var(--accent-rgb), 0.5);
+    background: rgba(var(--accent-rgb), 0.15);
+    color: var(--accent);
+    font-size: 14px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; margin-left: 6px;
+  }
+  .shelf-btn-upload:hover { background: rgba(var(--accent-rgb), 0.35); }
+
   /* ==================== NOTIFICATION POPUP BANNER ==================== */
   #notifBanner {
     pointer-events: auto;
@@ -1146,6 +1269,289 @@
       transition-duration: 0.01ms !important;
     }
   }
+
+  /* ---------- idle dim: HUD recedes when you're not using it ---------- */
+  #islandShell.idle {
+    opacity: 0.45 !important;
+    transition: opacity 0.6s ease;
+  }
+  #islandShell.idle * {
+    animation-play-state: paused !important;
+    transition: none !important;
+  }
+
+  /* ---------- compact mode: smaller island, less screen space ---------- */
+  #islandShell.fit-compact:not(.expanded) {
+    --pill-h: 56px;
+    --avatar-size: 44px;
+    --island-gap: 6px;
+    --island-pad: 6px;
+  }
+  #islandShell.fit-compact:not(.expanded) #islandBar {
+    height: var(--pill-h);
+  }
+  #islandShell.fit-compact:not(.expanded) #avatarOrbBtn {
+    transform: scale(0.85);
+    left: 4px;
+  }
+
+  /* ==================== SETTINGS PANE ==================== */
+  .settings-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    height: 100%;
+    overflow-y: auto;
+    padding: 4px;
+  }
+  .settings-section {
+    background: var(--bg-card);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .settings-section h3 {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .settings-section h3 svg { width: 16px; height: 16px; }
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  }
+  .setting-row:last-child { border-bottom: none; }
+  .setting-label {
+    flex: 1;
+    font-size: 12px;
+    color: var(--text-main);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .setting-label svg { width: 14px; height: 14px; opacity: 0.6; }
+  .setting-value {
+    font-size: 11px;
+    color: var(--text-dim);
+    min-width: 100px;
+    text-align: right;
+  }
+  .setting-control {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .setting-control select, .setting-control input[type="range"] {
+    background: rgba(8, 14, 30, 0.6);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 8px;
+    color: var(--text-main);
+    padding: 6px 10px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .setting-control input[type="range"] { width: 120px; accent-color: var(--accent); }
+  .setting-control input[type="checkbox"] {
+    width: 18px; height: 18px; accent-color: var(--accent);
+  }
+  .btn-outline {
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: transparent;
+    color: var(--text-main);
+  }
+  .btn-outline:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* ==================== THEME SELECTOR ==================== */
+  .theme-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+  }
+  .theme-chip {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    border: 2px solid transparent;
+    cursor: pointer;
+    transition: all 0.16s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+  }
+  .theme-chip:hover { transform: scale(1.08); border-color: var(--accent); }
+  .theme-chip.active { border-color: var(--accent); box-shadow: 0 0 16px rgba(var(--accent-rgb), 0.5); }
+
+  /* ==================== ERROR TOASTS ==================== */
+  #errorToasts {
+    position: fixed;
+    top: 80px;
+    right: 20px;
+    z-index: 10000;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .error-toast {
+    pointer-events: auto;
+    background: rgba(239, 68, 68, 0.92);
+    border: 1px solid rgba(239, 68, 68, 0.5);
+    border-radius: 10px;
+    padding: 10px 14px;
+    color: #fff;
+    font-size: 12px;
+    min-width: 300px;
+    max-width: 450px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+    animation: toastSlideIn 0.2s ease both;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .error-toast.warn { background: rgba(245, 158, 11, 0.92); border-color: rgba(245, 158, 11, 0.5); }
+  .error-toast.info { background: rgba(59, 130, 246, 0.92); border-color: rgba(59, 130, 246, 0.5); }
+  .error-toast.ok { background: rgba(16, 185, 129, 0.92); border-color: rgba(16, 185, 129, 0.5); }
+  .error-toast .toast-message { flex: 1; }
+  .error-toast .toast-actions { display: flex; gap: 6px; flex-shrink: 0; }
+  .error-toast .toast-btn {
+    width: 24px; height: 24px; border-radius: 6px;
+    border: 1px solid rgba(255,255,255,0.3);
+    background: rgba(255,255,255,0.15);
+    color: #fff; font-size: 11px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .error-toast .toast-btn:hover { background: rgba(255,255,255,0.3); }
+  .error-toast .toast-close {
+    width: 20px; height: 20px; border-radius: 50%;
+    border: none; background: rgba(0,0,0,0.3);
+    color: #fff; font-size: 12px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  @keyframes toastSlideIn {
+    from { transform: translateX(120%); opacity: 0; }
+    to { transform: translateX(0); opacity: 1; }
+  }
+
+  /* ==================== KEYBOARD SHORTCUTS MODAL ==================== */
+  #shortcutsModal {
+    position: fixed; inset: 0; z-index: 10000;
+    background: rgba(5, 10, 22, 0.88);
+    backdrop-filter: blur(12px);
+    display: none;
+    align-items: center; justify-content: center;
+  }
+  #shortcutsModal.show { display: flex; }
+  .shortcuts-panel {
+    background: var(--bg-card);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 16px;
+    padding: 24px;
+    width: 560px;
+    max-width: 90vw;
+    max-height: 80vh;
+    overflow-y: auto;
+    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.7);
+  }
+  .shortcuts-panel h2 {
+    font-size: 18px; font-weight: 700; color: var(--accent);
+    margin: 0 0 16px 0; display: flex; align-items: center; gap: 8px;
+  }
+  .shortcuts-panel h2 svg { width: 20px; height: 20px; }
+  .shortcut-group { margin-bottom: 16px; }
+  .shortcut-group h4 {
+    font-size: 11px; font-weight: 700; color: var(--text-dim);
+    text-transform: uppercase; letter-spacing: 1px; margin: 0 0 8px 0;
+  }
+  .shortcut-row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 6px 0; font-size: 12px; color: var(--text-main);
+    border-bottom: 1px solid rgba(255,255,255,0.04);
+  }
+  .shortcut-row:last-child { border-bottom: none; }
+  .shortcut-label { flex: 1; }
+  .shortcut-keys {
+    display: flex; gap: 4px; font-family: monospace; font-size: 11px;
+  }
+  .shortcut-key {
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 6px; padding: 2px 8px; color: var(--accent);
+  }
+  .shortcuts-close {
+    margin-top: 16px; width: 100%;
+  }
+
+  /* ==================== PERSISTENT SHELF DROP ZONE ==================== */
+  #islandShelfDrop {
+    position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+    width: 260px; height: 48px; border-radius: 24px;
+    border: 2px dashed rgba(var(--accent-rgb), 0.4);
+    background: rgba(15, 23, 42, 0.55);
+    backdrop-filter: blur(8px);
+    display: flex; align-items: center; justify-content: center;
+    gap: 8px; color: var(--text-main); font-size: 11px; font-weight: 600;
+    z-index: 20; opacity: 0; pointer-events: none;
+    transition: all 0.2s ease;
+  }
+  #islandShelfDrop.active { opacity: 1; pointer-events: auto; }
+  #islandShelfDrop.drag-over {
+    border-color: var(--accent);
+    background: rgba(var(--accent-rgb), 0.18);
+    box-shadow: 0 0 20px rgba(var(--accent-rgb), 0.4);
+  }
+  #islandShelfDrop svg { width: 16px; height: 16px; stroke: currentColor; }
+
+  /* ==================== ACCESSIBILITY ==================== */
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0;
+    margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0);
+    border: 0; white-space: nowrap;
+  }
+  [aria-label], [aria-labelledby], [aria-describedby] { font-size: inherit; }
+  button:focus-visible, .pill-btn:focus-visible, .icon-btn:focus-visible,
+  .deck-tab:focus-visible, .chip:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .skip-link {
+    position: absolute; top: -40px; left: 0;
+    background: var(--accent); color: #000; padding: 8px 16px;
+    z-index: 10000; text-decoration: none; border-radius: 0 0 8px 0;
+  }
+  .skip-link:focus { top: 0; }
+
+  /* ==================== COST DISPLAY ==================== */
+  .cost-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 20px; padding: 2px 10px; font-size: 10px;
+    color: var(--text-dim);
+  }
+  .cost-pill svg { width: 10px; height: 10px; }
+
+  /* ==================== PLUGIN LIST ==================== */
+  .plugin-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 10px; background: rgba(15,23,42,0.4);
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 10px; font-size: 12px; gap: 10px;
+  }
+  .plugin-item .plugin-name { font-weight: 600; color: var(--text-main); }
+  .plugin-item .plugin-status { font-size: 10px; color: var(--ok); }
+
 </style>
 </head>
 <body>
@@ -1153,6 +1559,11 @@
   <div id="islandShell" role="region" aria-label="Jarvis Dynamic Island">
     <!-- Top Compact Island Bar -->
     <div id="islandBar" title="Click to toggle Command Deck">
+      <!-- Persistent shelf drop zone (drag files anywhere on the island) -->
+      <div id="islandShelfDrop" aria-label="Drop files to shelf">
+        <svg class="icon icon-sm"><use href="#icon-file"></use></svg>
+        <span>Drop files here</span>
+      </div>
       <button id="avatarOrbBtn" class="avatar-wrap soft-aura" type="button" title="Poke Jarvis — five pokes make him dizzy" aria-label="Jarvis avatar">
         <div id="avatarArt" class="avatar-svg-host" aria-hidden="true">
           <!-- STATIC_AVATAR_START -->
@@ -1299,6 +1710,7 @@
           <div class="island-extra-text" id="islandExtraText"></div>
         </div>
       </div>
+
       <div class="island-tail" id="islandTail" aria-label="Jarvis activity">
         <div class="island-tail-top"><span class="island-tail-dot" aria-hidden="true"></span><span class="island-tail-label" id="islandTailLabel">JARVIS</span><span class="island-tail-time" id="islandTailTime"></span></div>
         <div class="island-tail-title" id="islandTailTitle">Connecting</div>
@@ -1308,6 +1720,19 @@
 
     <!-- Expanded 5-Tab Command Deck -->
     <div id="deckDrawer">
+
+    <!-- Quick toggles: compact mode + hide HUD (keyboard: Ctrl+Alt+C / Ctrl+Alt+H) -->
+    <div id="hudQuickToggles" style="display:flex;gap:6px;justify-content:center;margin:8px 0;">
+      <button id="btnCompact" class="island-toggle-btn" type="button" title="Compact mode (Ctrl+Alt+C)" aria-label="Compact mode" data-action="toggle-compact">
+        <span aria-hidden="true">↙</span>
+      </button>
+      <button id="btnHideHud" class="island-toggle-btn" type="button" title="Hide HUD (Ctrl+Alt+H)" aria-label="Hide HUD" data-action="hide-hud">
+        <span aria-hidden="true">␣</span>
+      </button>
+      <button id="btnConvMode" class="island-toggle-btn" type="button" title="Conversation mode (talk freely)" aria-label="Conversation mode" data-action="toggle-conversation">
+        <span aria-hidden="true">☁</span>
+      </button>
+    </div>
       <div id="deckAvatarPanel" aria-label="Equipped Jarvis avatar"></div>
       <div class="deck-nav">
         <div class="deck-status-row">
@@ -1323,6 +1748,8 @@
           <button class="deck-tab" data-pane="music">Music &amp; Lyrics</button>
           <button class="deck-tab" data-pane="telegram">Telegram</button>
           <button class="deck-tab" data-pane="focus">Focus &amp; Audio</button>
+          <button class="deck-tab" data-pane="shelf">📁 Shelf</button>
+          <button class="deck-tab" data-pane="settings">⚙️ Settings</button>
         </div>
         <div class="deck-window-actions">
           <button class="pill-btn" id="stopVoiceBtn" title="Stop Jarvis speech immediately" style="height:27px;font-size:11px;">Quiet</button>
@@ -1487,8 +1914,172 @@
         </div>
       </div>
 
+      <!-- PANE 5: FILE SHELF -->
+      <div class="deck-pane" id="pane-shelf">
+        <div class="shelf-pane">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-weight:700;color:var(--accent);">Jarvis Shelf</span>
+            <button class="shelf-btn-upload" title="Browse for files" id="shelfBrowseBtn">+</button>
+            <input type="file" id="shelfFileInput" multiple hidden />
+          </div>
+          <div class="shelf-dropzone" id="shelfDropzone">
+            <div class="drop-icon">📁</div>
+            <div class="drop-title">Drag & drop files here</div>
+            <div class="drop-hint">Drop any file — Jarvis stores it on the shelf. You can ingest documents into memory later.</div>
+          </div>
+          <div class="shelf-file-list" id="shelfFileList">
+            <div class="shelf-empty">Shelf is empty. Drag files in or click + to browse.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANE 6: SETTINGS -->
+      <div class="deck-pane" id="pane-settings">
+        <div class="settings-pane">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-weight:700;color:var(--accent);">Jarvis Settings</span>
+            <button class="pill-btn-success" id="settingsSaveBtn" style="height:28px;padding:0 12px;font-size:11px;">Save</button>
+          </div>
+
+          <div class="settings-section">
+            <h3><svg><use href="#icon-user"></use></svg>Profile</h3>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-language"></use></svg>Language</span>
+              <select id="setting-language">
+                <option value="en-GB">English (UK)</option>
+                <option value="en-US">English (US)</option>
+                <option value="es">Spanish</option>
+                <option value="fr">French</option>
+                <option value="de">German</option>
+                <option value="ja">Japanese</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-volume"></use></svg>TTS Rate</span>
+              <input type="range" id="setting-tts-rate" min="0.5" max="2.0" step="0.1" value="1.0" />
+              <span class="setting-value" id="ttsRateVal">1.0x</span>
+            </div>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-mic"></use></svg>Voice Sensitivity</span>
+              <input type="range" id="setting-voice-sens" min="0.1" max="1.0" step="0.1" value="0.5" />
+              <span class="setting-value" id="voiceSensVal">0.5</span>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h3><svg><use href="#icon-palette"></use></svg>Appearance</h3>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-palette"></use></svg>Theme</span>
+              <div class="theme-grid" id="themeGrid"></div>
+            </div>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-eye"></use></svg>HUD Opacity</span>
+              <input type="range" id="setting-hud-opacity" min="0.5" max="1.0" step="0.05" value="0.95" />
+              <span class="setting-value" id="hudOpacityVal">95%</span>
+            </div>
+            <div class="setting-row">
+              <label class="setting-label"><svg><use href="#icon-eye-off"></use></svg>Compact Mode</label>
+              <input type="checkbox" id="setting-hud-compact" />
+            </div>
+            <div class="setting-row">
+              <label class="setting-label"><svg><use href="#icon-eye"></use></svg>Always on Top</label>
+              <input type="checkbox" id="setting-always-on-top" />
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h3><svg><use href="#icon-shield"></use></svg>Security</h3>
+            <div class="setting-row">
+              <label class="setting-label"><svg><use href="#icon-lock"></use></svg>Security Locked</label>
+              <input type="checkbox" id="setting-security-locked" />
+            </div>
+            <div class="setting-row">
+              <label class="setting-label"><svg><use href="#icon-power"></use></svg>Auto-start Ollama</label>
+              <input type="checkbox" id="setting-auto-ollama" checked />
+            </div>
+            <div class="setting-row">
+              <label class="setting-label"><svg><use href="#icon-network"></use></svg>Adaptive Polling</label>
+              <input type="checkbox" id="setting-adaptive-polling" checked />
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h3><svg><use href="#icon-graph"></use></svg>AI Costs</h3>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-graph"></use></svg>Total Cost</span>
+              <span class="setting-value" id="costTotal">$0.000000</span>
+            </div>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-disk"></use></svg>Total Requests</span>
+              <span class="setting-value" id="costRequests">0</span>
+            </div>
+            <div class="setting-row">
+              <button class="pill-btn" id="costRefreshBtn" style="height:26px;padding:0 10px;font-size:10px;">Refresh</button>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h3><svg><use href="#icon-plug"></use></svg>Plugins</h3>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-refresh"></use></svg>Plugin Count</span>
+              <span class="setting-value" id="pluginCount">-</span>
+            </div>
+            <div class="setting-row">
+              <button class="pill-btn" id="pluginReloadBtn" style="height:26px;padding:0 10px;font-size:10px;">Reload Plugins</button>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h3><svg><use href="#icon-memory"></use></svg>Memory</h3>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-database"></use></svg>Conversation Turns</span>
+              <span class="setting-value" id="memoryCount">0</span>
+            </div>
+            <div class="setting-row">
+              <button class="pill-btn-danger" id="memoryClearBtn" style="height:26px;padding:0 10px;font-size:10px;">Clear History</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <button class="btn-outline" id="settingsResetBtn" style="height:28px;padding:0 14px;font-size:11px;">Reset to Defaults</button>
+          </div>
+        </div>
+      </div>
+
     </div>
   </div>
+
+  <!-- Error Toasts -->
+  <div id="errorToasts" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Keyboard Shortcuts Modal -->
+  <div id="shortcutsModal" role="dialog" aria-modal="true" aria-label="Keyboard Shortcuts">
+    <div class="shortcuts-panel">
+      <h2><svg><use href="#icon-keyboard"></use></svg>Keyboard Shortcuts</h2>
+      <div class="shortcut-group">
+        <h4>HUD Control</h4>
+        <div class="shortcut-row"><span class="shortcut-label">Show / Hide HUD</span><span class="shortcut-keys"><span class="shortcut-key">Ctrl</span><span class="shortcut-key">Alt</span><span class="shortcut-key">H</span></span></div>
+        <div class="shortcut-row"><span class="shortcut-label">Compact Mode</span><span class="shortcut-keys"><span class="shortcut-key">Ctrl</span><span class="shortcut-key">Alt</span><span class="shortcut-key">C</span></span></div>
+        <div class="shortcut-row"><span class="shortcut-label">Next Display</span><span class="shortcut-keys"><span class="shortcut-key">Ctrl</span><span class="shortcut-key">Alt</span><span class="shortcut-key">M</span></span></div>
+      </div>
+      <div class="shortcut-group">
+        <h4>Voice</h4>
+        <div class="shortcut-row"><span class="shortcut-label">Talk to Jarvis</span><span class="shortcut-keys"><span class="shortcut-key">F8</span></span></div>
+        <div class="shortcut-row"><span class="shortcut-label">Stop Speech</span><span class="shortcut-key">F9</span></span></div>
+        <div class="shortcut-row"><span class="shortcut-label">Conversation Mode</span><span class="shortcut-keys"><span class="shortcut-key">☁</span><span class="shortcut-key">Btn</span></span></div>
+      </div>
+      <div class="shortcut-group">
+        <h4>Navigation</h4>
+        <div class="shortcut-row"><span class="shortcut-label">Open Command Deck</span><span class="shortcut-keys"><span class="shortcut-key">Click</span><span class="shortcut-key">Island</span></span></div>
+        <div class="shortcut-row"><span class="shortcut-label">Open Full Control Center</span><span class="shortcut-keys"><span class="shortcut-key">Alt</span><span class="shortcut-key">J</span></span></div>
+        <div class="shortcut-row"><span class="shortcut-label">This Help</span><span class="shortcut-keys"><span class="shortcut-key">?</span></span></div>
+      </div>
+      <button class="pill-btn shortcuts-close" id="shortcutsClose">Got it</button>
+    </div>
+  </div>
+
+  <!-- Skip Link -->
+  <a href="#hudRoot" class="skip-link">Skip to main content</a>
 
   <!-- Incoming Notification Toast (Strictly Unmuted Only!) -->
   <div id="notifBanner" role="status" aria-live="polite">
@@ -2396,6 +2987,7 @@
     document.querySelectorAll('.deck-tab').forEach(b => b.classList.toggle('active', b.dataset.pane === pane));
     document.querySelectorAll('.deck-pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + pane));
     if (pane === 'telegram') renderHudTelegram();
+    if (pane === 'shelf') loadShelf();
   }
 
   document.getElementById('islandBar').onclick = () => setExpanded(!isExpanded);
@@ -3669,7 +4261,831 @@
       if (isExpanded) setExpanded(false);
     }
   });
+
+  // ---------- activity ping for idle dim / auto-hide ----------
+  ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'].forEach(ev => {
+    window.addEventListener(ev, () => {
+      noteActivity();
+      try { ipc.send('ui-activity'); } catch {}
+    }, { passive: true });
+  });
+
+  // ---------- idle state from main process ----------
+  ipc.on('ui-idle-state', (_ev, { idle, idleSec }) => {
+    const shell = document.getElementById('islandShell');
+    if (!shell) return;
+    if (idle) {
+      shell.classList.add('idle');
+      shell.style.opacity = Math.max(0.35, Number(uiSettings.hudOpacity) * 0.5);
+    } else {
+      shell.classList.remove('idle');
+      shell.style.opacity = '';
+    }
+  });
+
+  // ---------- compact mode toggle from main process ----------
+  ipc.on('ui-compact-toggle', (_ev, { compact }) => {
+    const shell = document.getElementById('islandShell');
+    if (!shell) return;
+    if (compact) {
+      shell.classList.add('fit-compact');
+    } else {
+      shell.classList.remove('fit-compact');
+    }
+  });
+
+  // ---------- HUD state from server WebSocket (voice commands, security, etc.) ----------
+  const _applyHudState = (d) => {
+    const shell = document.getElementById('islandShell');
+    if (!shell) return;
+    if (d.hudVisible === false) {
+      try { window.jarvisIpc?.send?.('save-ui-settings', { hudVisible: false }); } catch {}
+      shell.style.display = 'none';
+    } else if (d.hudVisible === true) {
+      try { window.jarvisIpc?.send?.('save-ui-settings', { hudVisible: true }); } catch {}
+      shell.style.display = '';
+    }
+    if (d.hudCompact === true) shell.classList.add('fit-compact');
+    else if (d.hudCompact === false) shell.classList.remove('fit-compact');
+    if (d.securityLocked === true) shell.classList.add('security-locked');
+    else if (d.securityLocked === false) shell.classList.remove('security-locked');
+  };
+
+  const _origOnMessage = ws.onmessage;
+  ws.onmessage = (ev) => {
+    try {
+      const d = JSON.parse(ev.data);
+      if (d && (d.hudVisible !== undefined || d.hudCompact !== undefined || d.securityLocked !== undefined || d.hudAlwaysOnTop !== undefined)) {
+        _applyHudState(d);
+      }
+    } catch {}
+    if (_origOnMessage) _origOnMessage(ev);
+  };
+
+  // ---------- quick toggle button clicks ----------
+  const btnCompact = document.getElementById('btnCompact');
+  const btnHideHud = document.getElementById('btnHideHud');
+  if (btnCompact) {
+    btnCompact.addEventListener('click', () => {
+      try { ipc.send('save-ui-settings', { hudCompact: !uiSettings.hudCompact }); } catch {}
+      // Optimistic UI update
+      const shell = document.getElementById('islandShell');
+      if (shell) shell.classList.toggle('fit-compact');
+    });
+  }
+  if (btnHideHud) {
+    btnHideHud.addEventListener('click', async () => {
+      try { await ipc.invoke('save-ui-settings', { hudVisible: false }); } catch {}
+    });
+  }
+  if (btnConvMode) {
+    btnConvMode.addEventListener('click', async () => {
+      // Directly hit the conversation_mode API
+      try {
+        const res = await fetch(API + '/api/conversation_mode', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enable: !uiSettings.hudConversationMode })
+        });
+        const data = await res.json();
+        const on = Boolean(data && data.conversationMode);
+        uiSettings.hudConversationMode = on;
+        btnConvMode.classList.toggle('active', on);
+        noteActivity(on ? 'listening' : '');
+      } catch {}
+    });
+    // Sync active state from server on load
+    try {
+      fetch(API + '/api/conversation_mode').then(async r => {
+        const data = await r.json();
+        if (data && data.conversationMode) {
+          uiSettings.hudConversationMode = true;
+          btnConvMode.classList.add('active');
+        }
+      }).catch(() => {});
+    } catch {}
+  }
+
+  // ==================== FILE SHELF ====================
+  const shelfDropzone = document.getElementById('shelfDropzone');
+  const shelfFileList = document.getElementById('shelfFileList');
+  const shelfBrowseBtn = document.getElementById('shelfBrowseBtn');
+  const shelfFileInput = document.getElementById('shelfFileInput');
+
+  async function loadShelf() {
+    try {
+      const res = await fetch(API + '/api/shelf/list');
+      const data = await res.json();
+      renderShelfFiles(data.files || []);
+    } catch (e) {
+      console.warn('shelf list failed', e);
+    }
+  }
+
+  function renderShelfFiles(files) {
+    if (!shelfFileList) return;
+    shelfFileList.innerHTML = '';
+    if (!files || files.length === 0) {
+      shelfFileList.innerHTML = '<div class="shelf-empty">Shelf is empty. Drag files in or click + to browse.</div>';
+      return;
+    }
+    for (const f of files) {
+      const div = document.createElement('div');
+      div.className = 'shelf-file-item';
+      const ext = (f.name || '').split('.').pop().toLowerCase();
+      const isDoc = ['pdf','doc','docx','txt','md'].includes(ext);
+      const isImg = ['jpg','jpeg','png','gif','webp','bmp'].includes(ext);
+      let icon = '📄';
+      if (isImg) icon = '🖼️';
+      else if (isDoc) icon = '📝';
+      else if (ext === 'zip' || ext === 'rar' || ext === '7z') icon = '📦';
+      else if (ext === 'mp3' || ext === 'wav') icon = '🎵';
+      else if (ext === 'mp4' || ext === 'mov') icon = '🎬';
+      div.innerHTML =
+        '<div class="shelf-file-icon">' + icon + '</div>' +
+        '<div class="shelf-file-name" title="' + (f.name || '') + '">' + (f.name || '') + '</div>' +
+        '<div class="shelf-file-size">' + ((f.size || 0) / 1024).toFixed(1) + ' KB</div>' +
+        '<div class="shelf-file-status ' + (f.ingested ? 'ingested' : 'pending') + '">' + (f.ingested ? 'In memory' : 'On shelf') + '</div>' +
+        '<div class="shelf-file-actions">' +
+        (isDoc ? '<button class="shelf-btn-ingest" title="Ingest into Jarvis memory" data-ingest="' + (f.name || '') + '">↘</button>' : '') +
+        '<button class="shelf-btn-delete" title="Delete from shelf" data-delete="' + (f.name || '') + '">✕</button>' +
+        '</div>';
+      shelfFileList.appendChild(div);
+    }
+    shelfFileList.querySelectorAll('.shelf-btn-delete').forEach(btn => {
+      btn.onclick = () => deleteShelfFile(btn.dataset.delete);
+    });
+    shelfFileList.querySelectorAll('.shelf-btn-ingest').forEach(btn => {
+      btn.onclick = () => ingestShelfFile(btn.dataset.ingest);
+    });
+  }
+
+  async function deleteShelfFile(name) {
+    if (!confirm('Delete "' + name + '" from the shelf?')) return;
+    try {
+      await fetch(API + '/api/shelf/delete/' + encodeURIComponent(name), { method: 'DELETE' });
+      loadShelf();
+    } catch (e) {
+      console.warn('shelf delete failed', e);
+    }
+  }
+
+  async function ingestShelfFile(name) {
+    try {
+      const res = await fetch(API + '/api/shelf/ingest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name, label: name })
+      });
+      const data = await res.json();
+      if (data.ok) loadShelf();
+    } catch (e) {
+      console.warn('shelf ingest failed', e);
+    }
+  }
+
+  async function uploadShelfFiles(fileList) {
+    if (!fileList || fileList.length === 0) return;
+    const formData = new FormData();
+    for (const f of fileList) formData.append('files', f);
+    try {
+      const res = await fetch(API + '/api/shelf/upload', {
+        method: 'POST',
+        body: formData
+      });
+      const data = await res.json();
+      if (data.ok) loadShelf();
+    } catch (e) {
+      console.warn('shelf upload failed', e);
+    }
+  }
+
+  if (shelfDropzone) {
+    ['dragenter','dragover'].forEach(evt => {
+      shelfDropzone.addEventListener(evt, e => { e.preventDefault(); shelfDropzone.classList.add('drag-over'); });
+    });
+    ['dragleave','drop'].forEach(evt => {
+      shelfDropzone.addEventListener(evt, e => { e.preventDefault(); shelfDropzone.classList.remove('drag-over'); });
+    });
+    shelfDropzone.addEventListener('drop', e => {
+      uploadShelfFiles(e.dataTransfer.files);
+    });
+    shelfDropzone.addEventListener('click', () => shelfFileInput && shelfFileInput.click());
+  }
+  if (shelfBrowseBtn) shelfBrowseBtn.onclick = () => shelfFileInput && shelfFileInput.click();
+  if (shelfFileInput) {
+    shelfFileInput.onchange = () => uploadShelfFiles(shelfFileInput.files);
+  }
+
 })();
+
+// ==================== AVATAR CONTROLLER ====================
+// Automatically switches avatar expressions based on system state
+(function(){
+  const avatarSvg = document.querySelector('#avatarOrbBtn .skin-svg-bot, #avatarLive .skin-svg-bot');
+  let avatarBadge = document.getElementById('avatarStateBadge');
+  if (!avatarBadge && avatarSvg) {
+    avatarBadge = document.createElement('div');
+    avatarBadge.id = 'avatarStateBadge';
+    avatarBadge.className = 'avatar-state-badge';
+    avatarBadge.innerHTML = '<svg><use href="#icon-user"></use></svg>';
+    const host = avatarSvg.parentElement;
+    if (host) host.style.position = 'relative';
+    host.appendChild(avatarBadge);
+  }
+  let currentExpr = 'neutral';
+  let exprTimeout = null;
+  let autoResume = true;
+
+  // Expression badge icon mapping
+  const BADGE_ICONS = {
+    'neutral': '#icon-user',
+    'listening': '#icon-mic',
+    'speaking': '#icon-volume',
+    'thinking': '#icon-cpu',
+    'file-drop': '#icon-file',
+    'file-upload': '#icon-upload',
+    'file-ingest': '#icon-ingest',
+    'success': '#icon-check-circle',
+    'error': '#icon-alert-circle',
+    'loading': '#icon-refresh-cw',
+    'wake': '#icon-power',
+    'security-locked': '#icon-lock',
+    'security-unlocked': '#icon-unlock',
+    'conversation': '#icon-volume',
+    'calendar': '#icon-calendar',
+    'email': '#icon-gmail',
+    'code': '#icon-code',
+    'search': '#icon-search',
+    'image': '#icon-image',
+    'smart-home': '#icon-home',
+    'planner': '#icon-graph',
+    'notify': '#icon-bell',
+    'telegram': '#icon-telegram',
+    'system': '#icon-system',
+    'profile': '#icon-user',
+    'voice': '#icon-volume'
+  };
+
+  // Note: mic, power, bell, system icons not in sprite - use closest match
+  const BADGE_FALLBACK = {
+    'mic': '#icon-volume',
+    'power': '#icon-power',
+    'bell': '#icon-notify',
+    'system': '#icon-cpu',
+    'notify': '#icon-bell'
+  };
+
+  function getBadgeIcon(expr) {
+    return BADGE_ICONS[expr] || '#icon-user';
+  }
+
+  function setAvatarExpression(expr, ms) {
+    if (!avatarSvg) return;
+    if (expr === currentExpr && !ms) return;
+    currentExpr = expr;
+    avatarSvg.setAttribute('data-expression', expr);
+    autoResume = true;
+
+    // Update badge
+    if (avatarBadge) {
+      const useEl = avatarBadge.querySelector('use');
+      if (useEl) useEl.setAttribute('href', getBadgeIcon(expr));
+      avatarBadge.classList.add('show');
+      setTimeout(() => avatarBadge.classList.remove('show'), 1500);
+    }
+
+    // Auto-resume to neutral after delay
+    if (exprTimeout) clearTimeout(exprTimeout);
+    if (ms && autoResume) {
+      exprTimeout = setTimeout(() => {
+        if (currentExpr === expr) {
+          setAvatarExpression('neutral');
+        }
+      }, ms);
+    }
+  }
+
+  // Auto-switch based on voice state
+  const origSetAuto = window.setAutoExpression;
+  if (typeof origSetAuto === 'function') {
+    window.setAutoExpression = function(expr, ms) {
+      setAvatarExpression(expr, ms);
+      if (origSetAuto) origSetAudio ? null : null;
+      // Call original too
+      const orb = document.getElementById('avatarOrbBtn');
+      if (orb) {
+        orb.classList.remove('react');
+        void orb.offsetWidth;
+        orb.classList.add('react');
+        setTimeout(() => orb.classList.remove('react'), 900);
+      }
+      renderAvatar(false);
+    };
+  }
+
+  // Expose globally for other modules
+  window.jarvisAvatar = {
+    set: setAvatarExpression,
+    get: () => currentExpr,
+    neutral: () => setAvatarExpression('neutral')
+  };
+
+  // Auto-switch on common events
+  document.addEventListener('jarvis:listening', () => setAvatarExpression('listening', 0));
+  document.addEventListener('jarvis:speaking', () => setAvatarExpression('speaking', 0));
+  document.addEventListener('jarvis:thinking', () => setAvatarExpression('thinking', 0));
+  document.addEventListener('jarvis:file-drop', () => setAvatarExpression('file-drop', 1500));
+  document.addEventListener('jarvis:file-upload', () => setAvatarExpression('file-upload', 1500));
+  document.addEventListener('jarvis:file-ingest', () => setAvatarExpression('file-ingest', 2000));
+  document.addEventListener('jarvis:success', () => setAvatarExpression('success', 1500));
+  document.addEventListener('jarvis:error', () => setAvatarExpression('error', 2000));
+  document.addEventListener('jarvis:loading', () => setAvatarExpression('loading', 0));
+  document.addEventListener('jarvis:wake', () => setAvatarExpression('wake', 1500));
+  document.addEventListener('jarvis:security-locked', () => setAvatarExpression('security-locked', 0));
+  document.addEventListener('jarvis:security-unlocked', () => setAvatarExpression('security-unlocked', 1500));
+  document.addEventListener('jarvis:conversation', () => setAvatarExpression('conversation', 0));
+  document.addEventListener('jarvis:calendar', () => setAvatarExpression('calendar', 1500));
+  document.addEventListener('jarvis:email', () => setAvatarExpression('email', 1500));
+  document.addEventListener('jarvis:code', () => setAvatarExpression('code', 1500));
+  document.addEventListener('jarvis:search', () => setAvatarExpression('search', 1500));
+  document.addEventListener('jarvis:image', () => setAvatarExpression('image', 1500));
+  document.addEventListener('jarvis:smart-home', () => setAvatarExpression('smart-home', 1500));
+  document.addEventListener('jarvis:planner', () => setAvatarExpression('planner', 1500));
+  document.addEventListener('jarvis:notify', () => setAvatarExpression('notify', 1500));
+  document.addEventListener('jarvis:telegram', () => setAvatarExpression('telegram', 1500));
+  document.addEventListener('jarvis:system', () => setAvatarExpression('system', 1500));
+  document.addEventListener('jarvis:profile', () => setAvatarExpression('profile', 1500));
+  document.addEventListener('jarvis:voice', () => setAvatarExpression('voice', 0));
+
+// ==================== AUTO EMOJI -> ICON CONVERTER ====================
+const EMOJI_ICONS = {
+  '📁': '#icon-folder', '📄': '#icon-file', '🖼️': '#icon-image', '📦': '#icon-zip',
+  '🎵': '#icon-audio', '🎬': '#icon-video', '📝': '#icon-file', '📧': '#icon-gmail',
+  '📅': '#icon-calendar', '🕒': '#icon-clock', '👤': '#icon-user', '👥': '#icon-users',
+  '🔑': '#icon-key', '🛡️': '#icon-shield', '🔒': '#icon-lock', '🔓': '#icon-unlock',
+  '👁️': '#icon-eye', '🖥️': '#icon-cpu', '💾': '#icon-disk', '🔋': '#icon-battery',
+  '📶': '#icon-wifi', '🔍': '#icon-search', '⚙️': '#icon-settings', '➕': '#icon-plus',
+  '➖': '#icon-minus', '🔄': '#icon-refresh', '📤': '#icon-upload', '📥': '#icon-download',
+  '🗑️': '#icon-delete', '✏️': '#icon-edit', '💾': '#icon-save', '✅': '#icon-check-circle',
+  '⚠️': '#icon-alert-circle', 'ℹ️': '#icon-info', '🏠': '#icon-home', '☰': '#icon-menu',
+  '✕': '#icon-close', '◀': '#icon-prev', '▶': '#icon-next', '▶️': '#icon-play',
+  '⏸️': '#icon-pause', '⏹️': '#icon-stop', '🔊': '#icon-volume', '🔇': '#icon-volume-mute',
+  '🔀': '#icon-shuffle', '🔁': '#icon-repeat', '❤️': '#icon-like', '💻': '#icon-code',
+  '🖥️': '#icon-terminal', '🗄️': '#icon-database', '📊': '#icon-graph', '🔔': '#icon-bell',
+  '⚡': '#icon-power', '📱': '#icon-telegram', '☁️': '#icon-vercel'
+};
+
+function convertEmojisToIcons() {
+  document.querySelectorAll('button, .pill-btn, .chip, .icon-btn').forEach(el => {
+    if (el.dataset.iconConverted) return;
+    const text = el.textContent || '';
+    let matched = false;
+    for (const [emoji, iconId] of Object.entries(EMOJI_ICONS)) {
+      if (text.trim() === emoji || text.startsWith(emoji + ' ') || text.endsWith(' ' + emoji)) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) return;
+    el.dataset.iconConverted = 'true';
+    const html = el.innerHTML;
+    let newHtml = html;
+    for (const [emoji, iconId] of Object.entries(EMOJI_ICONS)) {
+      newHtml = newHtml.replace(new RegExp(emoji, 'g'), `<svg class="icon icon-sm" style="margin-right:4px;"><use href="${iconId}"></use></svg>`);
+    }
+    el.innerHTML = newHtml;
+  });
+}
+
+// Run on DOM ready and after dynamic content loads
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', convertEmojisToIcons);
+} else {
+  convertEmojisToIcons();
+}
+// Re-run periodically for dynamically added content
+setInterval(convertEmojisToIcons, 2000);
+
+})();
+
+// ==================== ICON SPRITES ====================
+// Inject SVG sprite for icon system
+(function(){
+  const sprite = document.createElement('div');
+  sprite.style.position = 'absolute';
+  sprite.style.width = '0';
+  sprite.style.height = '0';
+  sprite.style.overflow = 'hidden';
+  sprite.innerHTML = `
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="icon-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="14 2 14 8 20 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 2h11a2 2 0 0 1 2 2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8.5" cy="8.5" r="1.5" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="21 15 16 10 5 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-video" viewBox="0 0 24 24"><polygon points="11 3 21 12 11 21 3 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="3 12 21 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="12 3 12 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-audio" viewBox="0 0 24 24"><path d="M11 3L5 6.91V20c0 1.1.89 2 2 2h12c1.1 0 2-.9 2-2V6.91L13 3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="11 3 13 3 13 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-zip" viewBox="0 0 24 24"><path d="M21.5 14.29L19 12.51 21.5 10.73M3.5 4.71l3.87 3.87a1 1 0 0 0 1.42 0L15 6.71M3.5 12.29l1 1M3.5 15.29l1 1M19 21.5l1-1M4.38 17.49l1-1M12.5 17.49l1-1M16.62 17.49l1-1M20.5 14.29l1-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="17 8 12 3 7 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="3" x2="12" y2="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="7 10 12 15 17 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="15" x2="12" y2="3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-delete" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-ingest" viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-edit" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="17 21 17 13 7 13 7 21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="7 3 7 8 15 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="22 12 14 20 10 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-alert-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="8" x2="12" y2="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="16" x2="12.01" y2="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-alert-triangle" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="9" x2="12" y2="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="17" x2="12.01" y2="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="16" x2="12" y2="8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="20" x2="12.01" y2="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-home" viewBox="0 0 24 24"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="9 22 9 12 15 12 15 22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-menu" viewBox="0 0 24 24"><line x1="3" y1="12" x2="21" y2="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="3" y1="6" x2="21" y2="6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="3" y1="18" x2="21" y2="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-close" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="6" y1="6" x2="18" y2="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-back" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="12 19 5 12 12 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-forward" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="12 5 19 12 12 19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="21" y1="21" x2="16.65" y2="16.65" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-plus" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="5" y1="12" x2="19" y2="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-minus" viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M23 4v3h-3M3 19v3h3M15 3h4v4M9 21H5v-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 10V3L4 10h9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 14v7l7-7h-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="18" cy="19" r="3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-gmail" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2zm0 0L8 14l16-10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 4l8 5-8 5-8-5 8-5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-vercel" viewBox="0 0 24 24"><path d="M4 5a1 1 0 0 1 1 1v3.242l2.293 2.293a1 1 0 0 1 1.414 0l2.828 2.828a1 1 0 0 1 0 1.414L10.293 13H22a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-telegram" viewBox="0 0 24 24"><path d="M5.275 9.531a10 10 0 0 0 3.996 12.852l-2.379-6.842a10 10 0 0 1-1.617-6.01M5.275 9.531L19.789 3.868a10 10 0 0 1 2.971 6.847l-7.488 6.248a10 10 0 0 1-4.997-1.106M5.275 9.531l-2.379 6.842a10 10 0 0 0 3.996-12.851z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-calendar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="16" y1="2" x2="16" y2="6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="8" y1="2" x2="8" y2="6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="3" y1="10" x2="21" y2="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="12 6 12 12 16 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-users" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M23 21v-2a4 4 0 0 0-3-3.87" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M16 3.13a4 4 0 0 1 0 7.75" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-key" viewBox="0 0 24 24"><path d="M21 2l-2 2M7.77 7.77l.63.63" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 13a6 6 0 0 1 0 9 6 6 0 0 1 0-9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 13a6 6 0 0 0 0 9 6 6 0 0 0 0-9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 11V7a5 5 0 0 1 10 0v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-unlock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 11V7a5 5 0 0 1 10 0v4M7 11H3a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h18a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-eye" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-eye-off" viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.062-10.76M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="1" y1="1" x2="23" y2="23" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-cpu" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><rect x="9" y="9" width="6" height="6" rx="1" ry="1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="9" y1="1" x2="9" y2="4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="15" y1="1" x2="15" y2="4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="1" y1="9" x2="4" y2="9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="1" y1="15" x2="4" y2="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="20" y1="9" x2="23" y2="9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="20" y1="15" x2="23" y2="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="9" y1="20" x2="9" y2="23" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="15" y1="20" x2="15" y2="23" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-memory" viewBox="0 0 24 24"><rect x="2" y="6" width="13" height="12" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 6h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 10h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 14h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 18h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-disk" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-9-9 9 9 0 0 0-9 9c0 4.13 2.72 7.67 6.37 8.9h.17c3.65-1.23 6.46-4.77 6.46-8.9Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 3v1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 20v1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-battery" viewBox="0 0 24 24"><rect x="2" y="7" width="14" height="10" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="18" y1="12" x2="18" y2="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="16" y1="12" x2="18" y2="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="20" y1="12" x2="22" y2="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-wifi" viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0M1.5 9.52a15 15 0 0 1 21 0M4.66 16.48a22.6 22.6 0 0 1 14.68 0M12 18l.01-.01" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-bluetooth" viewBox="0 0 24 24"><polyline points="22 17 14 9 22 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="2 17 10 9 2 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-network" viewBox="0 0 24 24"><path d="M20 4H4M4.6 18l1.6-5.6L8 11l1.6-5.6L12.4 11l1.6-5.6L16.8 11l1.6-5.6L22 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M7.2 13v6M12 13v6M16.8 13v6M1.6 7h20.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-play" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><rect x="14" y="4" width="4" height="16" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-next" viewBox="0 0 24 24"><polygon points="13 5 19 12 13 19 13 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="2 12 10 12 20 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-prev" viewBox="0 0 24 24"><polygon points="11 19 5 12 11 5 11 19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="2 12 10 12 20 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-volume" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 5 11 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14M19.07 4.93l-10.02 10.02" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-volume-mute" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 5 11 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="23" y1="5" x2="17" y2="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-shuffle" viewBox="0 0 24 24"><polyline points="16 3 21 3 21 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="4" y1="20" x2="21" y2="3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="21 3 16 8 16 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="3" y1="20" x2="20" y2="21" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-repeat" viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 11V9a4 4 0 0 1 4-4h11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="7 23 3 19 7 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M21 13v2a4 4 0 0 1-4 4H3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-like" viewBox="0 0 24 24"><path d="M14 3c-1.1 0-2 0-3.272.266l-.128.03a4 4 0 0 0-1.13.456L7 7l-2.017 2.273c-.274.309-.398.7-.398 1.195v7c0 .61.395 1 1 1h10c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2h-1.728C13.3 3 14 3 14 3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-code" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><polyline points="8 6 2 12 8 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-terminal" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="19" x2="20" y2="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 5v14c0 1.88 6 3 12 3s12-1.12 12-3V5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><ellipse cx="12" cy="19" rx="9" ry="3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-graph" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-bell" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18c0-7-3-9-3-9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M13.73 21a2 2 0 0 1-3.46 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="icon-language" viewBox="0 0 24 24"><path d="M6 4h4l2 8-6 2-6-2 2-8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 4h4l2 8-6 2-6-2 2-8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="6" y1="20" x2="8" y2="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="8" y1="20" x2="10" y2="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="10" y1="20" x2="12" y2="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="20" x2="14" y2="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="14" y1="20" x2="16" y2="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="16" y1="20" x2="18" y2="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="icon-palette" viewBox="0 0 24 24"><circle cx="11" cy="2" r="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="5" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="14" r="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="15" cy="14" r="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="17" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.34 9.64A8 8 0 0 1 10.15 2.85M18.81 14.29A8 8 0 0 1 21.15 21.15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="icon-keyboard" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="8" y1="8" x2="16" y2="8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="8" y1="12" x2="16" y2="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="8" y1="16" x2="16" y2="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="icon-plug" viewBox="0 0 24 24"><path d="M7.5 15h9l1 6H6.5zM10.5 2h3v2.5c0 .6-.4 1-1 1s-1-.4-1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-mic" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v5a3 3 0 0 1-6 0V1a3 3 0 0 1 6 0v5a3 3 0 0 1 3 3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 10v2a7 7 0 0 1-14 0v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="19" x2="12" y2="23" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="8" y1="23" x2="16" y2="23" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-power" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 0 1 0 12.72a9 9 0 0 1-12.72 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 12v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-notify" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18c0-7-3-9-3-9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M13.73 21a2 2 0 0 1-3.46 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="icon-system" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><rect x="9" y="9" width="6" height="6" rx="1" ry="1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="9" y1="1" x2="9" y2="4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="15" y1="1" x2="15" y2="4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>`;
+  document.body.insertBefore(sprite, document.body.firstChild);
+})();
+
+// ==================== SETTINGS ====================
+(async function initSettings() {
+  const API = 'http://127.0.0.1:17780';
+
+  async function loadSettings() {
+    try {
+      const res = await fetch(API + '/api/settings');
+      const data = await res.json();
+      if (!data.ok) return;
+      const s = data.settings || {};
+
+      // Apply theme
+      document.documentElement.style.setProperty('--accent', getThemeColor(s.theme || 'stark_cyan'));
+
+      // UI fields
+      const els = {
+        'setting-language': s.language || 'en-GB',
+        'setting-tts-rate': s.tts_rate || '1.0',
+        'setting-voice-sens': s.voice_sensitivity || '0.5',
+        'setting-hud-opacity': s.hud_opacity || '0.95',
+        'setting-hud-compact': s.hud_compact === 'true' || s.hud_compact === true,
+        'setting-always-on-top': s.always_on_top === 'true' || s.always_on_top === true,
+        'setting-security-locked': s.security_locked === 'true' || s.security_locked === true,
+        'setting-auto-ollama': s.auto_ollama !== 'false',
+        'setting-adaptive-polling': s.adaptive_polling !== 'false',
+      };
+      for (const [id, val] of Object.entries(els)) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        if (el.type === 'checkbox') el.checked = val;
+        else el.value = val;
+      }
+      updateRangeLabels();
+
+      // Theme chips
+      renderThemeChips(s.theme || 'stark_cyan');
+
+      // Costs
+      loadCosts();
+      loadPlugins();
+      loadMemory();
+    } catch (e) { console.warn('settings load failed', e); }
+  }
+
+  function getThemeColor(theme) {
+    const map = {
+      stark_cyan: '#00F0FF', arc_gold: '#FACC15', crimson_mk: '#F43F5E',
+      emerald_matrix: '#10B981', royal_nebula: '#A855F7', minimal_frost: '#E2E8F0',
+      ocean_deep: '#38BDF8', sunset_ember: '#FB923C', sakura_neon: '#F472B6',
+    };
+    return map[theme] || '#00F0FF';
+  }
+
+  function renderThemeChips(active) {
+    const grid = document.getElementById('themeGrid');
+    if (!grid) return;
+    const themes = ['stark_cyan', 'arc_gold', 'crimson_mk', 'emerald_matrix',
+                    'royal_nebula', 'minimal_frost', 'ocean_deep', 'sunset_ember', 'sakura_neon'];
+    const labels = { stark_cyan: 'Cyan', arc_gold: 'Gold', crimson_mk: 'Crimson',
+                     emerald_matrix: 'Emerald', royal_nebula: 'Nebula', minimal_frost: 'Frost',
+                     ocean_deep: 'Ocean', sunset_ember: 'Ember', sakura_neon: 'Sakura' };
+    grid.innerHTML = '';
+    for (const t of themes) {
+      const chip = document.createElement('div');
+      chip.className = 'theme-chip' + (t === active ? ' active' : '');
+      chip.style.background = getThemeColor(t);
+      chip.title = labels[t];
+      chip.onclick = async () => {
+        await fetch(API + '/api/settings/theme', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ value: t })
+        });
+        document.documentElement.style.setProperty('--accent', getThemeColor(t));
+        renderThemeChips(t);
+        showToast('Theme: ' + labels[t], 'ok');
+      };
+      grid.appendChild(chip);
+    }
+  }
+
+  function updateRangeLabels() {
+    const tts = document.getElementById('setting-tts-rate');
+    const vs = document.getElementById('setting-voice-sens');
+    const ho = document.getElementById('setting-hud-opacity');
+    if (tts && document.getElementById('ttsRateVal'))
+      document.getElementById('ttsRateVal').textContent = tts.value + 'x';
+    if (vs && document.getElementById('voiceSensVal'))
+      document.getElementById('voiceSensVal').textContent = vs.value;
+    if (ho && document.getElementById('hudOpacityVal'))
+      document.getElementById('hudOpacityVal').textContent = Math.round(ho.value * 100) + '%';
+  }
+
+  document.getElementById('setting-tts-rate')?.addEventListener('input', updateRangeLabels);
+  document.getElementById('setting-voice-sens')?.addEventListener('input', updateRangeLabels);
+  document.getElementById('setting-hud-opacity')?.addEventListener('input', updateRangeLabels);
+
+  async function saveSetting(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const val = el.type === 'checkbox' ? (el.checked ? 'true' : 'false') : el.value;
+    try {
+      await fetch(API + '/api/settings/' + id, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: val })
+      });
+    } catch (e) { console.warn('save setting failed', id, e); }
+  }
+
+  // Auto-save on change
+  document.querySelectorAll('#setting-language, #setting-tts-rate, #setting-voice-sens, #setting-hud-opacity').forEach(el => {
+    el.addEventListener('change', () => saveSetting(el.id));
+  });
+  document.querySelectorAll('#setting-hud-compact, #setting-always-on-top, #setting-security-locked, #setting-auto-ollama, #setting-adaptive-polling').forEach(el => {
+    el.addEventListener('change', () => saveSetting(el.id));
+  });
+
+  document.getElementById('settingsSaveBtn')?.addEventListener('click', () => {
+    document.querySelectorAll('input, select').forEach(el => {
+      if (el.id && el.id.startsWith('setting-')) saveSetting(el.id);
+    });
+    showToast('Settings saved', 'ok');
+  });
+
+  document.getElementById('settingsResetBtn')?.addEventListener('click', async () => {
+    if (!confirm('Reset all settings to defaults?')) return;
+    try {
+      await fetch(API + '/api/settings/reset', { method: 'POST' });
+      loadSettings();
+      showToast('Settings reset', 'ok');
+    } catch (e) { console.warn('reset failed', e); }
+  });
+
+  loadSettings();
+})();
+
+// ==================== COSTS ====================
+(function initCosts() {
+  const API = 'http://127.0.0.1:17780';
+  async function load() {
+    try {
+      const res = await fetch(API + '/api/costs?limit=10');
+      const data = await res.json();
+      if (!data.ok) return;
+      const s = data.summary || {};
+      const el = document.getElementById('costTotal');
+      const re = document.getElementById('costRequests');
+      if (el) el.textContent = '$' + (s.total_cost_usd || 0).toFixed(6);
+      if (re) re.textContent = s.total_requests || 0;
+    } catch (e) { console.warn('costs load failed', e); }
+  }
+  document.getElementById('costRefreshBtn')?.addEventListener('click', load);
+  load();
+  setInterval(load, 30000);
+})();
+
+// ==================== PLUGINS ====================
+(function initPlugins() {
+  const API = 'http://127.0.0.1:17780';
+  async function load() {
+    try {
+      const res = await fetch(API + '/api/plugins');
+      const data = await res.json();
+      if (!data.ok) return;
+      const el = document.getElementById('pluginCount');
+      if (el) el.textContent = (data.total_tools || 0) + ' tools';
+    } catch (e) { console.warn('plugins load failed', e); }
+  }
+  document.getElementById('pluginReloadBtn')?.addEventListener('click', async () => {
+    try {
+      await fetch(API + '/api/plugins/reload', { method: 'POST' });
+      load();
+      showToast('Plugins reloaded', 'ok');
+    } catch (e) { console.warn('plugin reload failed', e); }
+  });
+  load();
+})();
+
+// ==================== MEMORY ====================
+(function initMemory() {
+  const API = 'http://127.0.0.1:17780';
+  async function load() {
+    try {
+      const res = await fetch(API + '/api/memory/history?limit=5');
+      const data = await res.json();
+      if (!data.ok) return;
+      const el = document.getElementById('memoryCount');
+      if (el) el.textContent = data.count || 0;
+    } catch (e) { console.warn('memory load failed', e); }
+  }
+  document.getElementById('memoryClearBtn')?.addEventListener('click', async () => {
+    if (!confirm('Clear all conversation history?')) return;
+    try {
+      await fetch(API + '/api/memory/clear', { method: 'DELETE' });
+      load();
+      showToast('Memory cleared', 'ok');
+    } catch (e) { console.warn('memory clear failed', e); }
+  });
+  load();
+})();
+
+// ==================== ERROR TOASTS ====================
+function showToast(msg, type = 'info', ms = 4000) {
+  const container = document.getElementById('errorToasts');
+  if (!container) return;
+  const toast = document.createElement('div');
+  toast.className = 'error-toast ' + type;
+  toast.innerHTML =
+    '<div class="toast-message">' + escapeHtml(msg) + '</div>' +
+    '<div class="toast-actions">' +
+    (type === 'error' ? '<button class="toast-btn" onclick="this.closest(\'.error-toast\').remove();retryLastAction()" title="Retry">↻</button>' : '') +
+    '<button class="toast-close" onclick="this.closest(\'.error-toast\').remove()">✕</button>' +
+    '</div>';
+  container.appendChild(toast);
+  setTimeout(() => toast.remove(), ms);
+}
+window.showToast = showToast;
+
+function escapeHtml(t) {
+  const d = document.createElement('div'); d.textContent = t; return d.innerHTML;
+}
+window.retryLastAction = function() { /* placeholder - wire per-context */ };
+
+// ==================== KEYBOARD SHORTCUTS ====================
+(function initShortcuts() {
+  const modal = document.getElementById('shortcutsModal');
+  const closeBtn = document.getElementById('shortcutsClose');
+  if (!modal) return;
+  document.addEventListener('keydown', e => {
+    if (e.key === '?' && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      modal.classList.add('show');
+    }
+  });
+  closeBtn?.addEventListener('click', () => modal.classList.remove('show'));
+  modal.addEventListener('click', e => {
+    if (e.target === modal) modal.classList.remove('show');
+  });
+})();
+
+// ==================== PERSISTENT SHELF DROP ZONE ====================
+(function initIslandDrop() {
+  const drop = document.getElementById('islandShelfDrop');
+  const input = document.getElementById('shelfFileInput');
+  const API = 'http://127.0.0.1:17780';
+  if (!drop) return;
+
+  function show() { drop.classList.add('active'); }
+  function hide() { drop.classList.remove('active'); drop.classList.remove('drag-over'); }
+
+  // Global drag events
+  document.addEventListener('dragenter', e => { if (e.dataTransfer.types.includes('Files')) show(); });
+  document.addEventListener('dragover', e => { e.preventDefault(); if (e.dataTransfer.types.includes('Files')) drop.classList.add('drag-over'); });
+  document.addEventListener('dragleave', e => { if (!document.elementFromPoint(e.clientX, e.clientY)?.closest('#islandShelfDrop')) drop.classList.remove('drag-over'); });
+  document.addEventListener('drop', e => {
+    e.preventDefault();
+    hide();
+    if (e.dataTransfer.files && e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files);
+  });
+
+  async function uploadFiles(files) {
+    const formData = new FormData();
+    for (const f of files) formData.append('files', f);
+    try {
+      const res = await fetch(API + '/api/shelf/upload', { method: 'POST', body: formData });
+      const data = await res.json();
+      if (data.ok) showToast('Uploaded ' + data.files.length + ' file(s) to shelf', 'ok');
+      else showToast('Upload failed: ' + (data.message || 'unknown'), 'error');
+    } catch (err) { showToast('Upload failed', 'error'); }
+  }
+
+  // Click to browse
+  drop.addEventListener('click', () => input?.click());
+  input?.addEventListener('change', () => uploadFiles(input.files));
+})();
+
+// ==================== VOICE COMMANDS ====================
+(function initVoiceCommands() {
+  const API = 'http://127.0.0.1:17780';
+  const COMMANDS = [
+    { patterns: ['calendar', 'agenda', 'schedule'], action: () => fetch(API + '/api/calendar/today'), label: 'Calendar' },
+    { patterns: ['email', 'gmail', 'inbox'], action: () => fetch(API + '/api/gmail/inbox'), label: 'Gmail' },
+    { patterns: ['vercel', 'deploy', 'projects'], action: () => fetch(API + '/api/vercel/projects'), label: 'Vercel' },
+    { patterns: ['system', 'pc stats', 'performance'], action: () => fetch(API + '/api/system/stats'), label: 'System' },
+    { patterns: ['shelf', 'files'], action: () => {}, label: 'Shelf' },
+    { patterns: ['security', 'lock', 'unlock'], action: () => {}, label: 'Security' },
+    { patterns: ['profile', 'switch profile'], action: () => {}, label: 'Profile' },
+    { patterns: ['planner', 'plan', 'task'], action: () => fetch(API + '/api/planner/list'), label: 'Planner' },
+    { patterns: ['smart home', 'lights', 'hue'], action: () => fetch(API + '/api/smarthome/status'), label: 'Smart Home' },
+    { patterns: ['costs', 'ai cost', 'spending'], action: () => fetch(API + '/api/costs'), label: 'Costs' },
+    { patterns: ['memory', 'conversation', 'history'], action: () => fetch(API + '/api/memory/history'), label: 'Memory' },
+    { patterns: ['plugins'], action: () => fetch(API + '/api/plugins'), label: 'Plugins' },
+    { patterns: ['settings', 'configure'], action: () => {}, label: 'Settings' },
+  ];
+
+  window.jarvisVoiceCommand = function(transcript) {
+    const t = (transcript || '').toLowerCase();
+    for (const cmd of COMMANDS) {
+      if (cmd.patterns.some(p => t.includes(p))) {
+        if (cmd.action) {
+          cmd.action().then(r => r.json()).then(d => {
+            if (d.ok) showToast(cmd.label + ' accessed', 'ok');
+            else showToast(cmd.label + ' error: ' + (d.message || 'unknown'), 'error');
+          }).catch(() => showToast(cmd.label + ' unavailable', 'error'));
+        }
+        return true;
+      }
+    }
+    return false;
+  };
+})();
+
+// ==================== CONVERSATION MEMORY (auto-save) ====================
+(function initAutoMemory() {
+  const API = 'http://127.0.0.1:17780';
+  const origShow = window.showToast;
+  window.showToast = function(msg, type, ms) {
+    origShow(msg, type, ms);
+    // Auto-remember significant interactions
+    if (type === 'ok' || type === 'error') {
+      try {
+        fetch(API + '/api/memory/add', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user: 'system event', assistant: msg })
+        }).catch(() => {});
+      } catch {}
+    }
+  };
+})();
+
+// Re-run emoji converter after dynamic content (MutationObserver instead of polling)
+(new MutationObserver(() => {
+  if (typeof convertEmojisToIcons === 'function') convertEmojisToIcons();
+})).observe(document.body, { childList: true, subtree: true });
 </script>
 </body>
 </html>

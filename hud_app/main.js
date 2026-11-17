@@ -133,7 +133,7 @@ let uiSettings = {
   borderWidth: 1.5,
   vinylSpeed: 6.5,
   pillRadius: 999,
-  hudPosition: 'top-center',
+  hudPosition: 'top-right',
   hudDisplay: 0,
   voiceSpeedPct: 8,
   micGain: 1.25,
@@ -160,6 +160,12 @@ let uiSettings = {
   fontScale: 1.0,
   floatingNotes: true,
   hudVisible: true,
+  hudAlwaysOnTop: false,
+  hudAutoHide: false,
+  hudIdleDim: true,
+  hudIdleSeconds: 10,
+  hudCompact: false,
+  hudConversationMode: false,
   islandLyricsEnabled: true,
   islandStableWidth: true,
   islandMaxWidth: 1190,
@@ -421,6 +427,19 @@ async function pollSpotifyFileAsync() {
 
 function ensureBackendDaemons() {
   if (isQuittingApp) return;
+  // Ensure Ollama is running so Jarvis has a local mind.
+  try {
+    const ollReq = http.get('http://127.0.0.1:11434/api/tags', { timeout: 1500 }, (res) => { res.resume(); });
+    ollReq.on('error', () => {
+      if (isQuittingApp) return;
+      try { spawn('ollama', ['serve'], { detached: true, stdio: 'ignore', windowsHide: true }); } catch {}
+    });
+    ollReq.on('timeout', () => {
+      ollReq.destroy();
+      if (isQuittingApp) return;
+      try { spawn('ollama', ['serve'], { detached: true, stdio: 'ignore', windowsHide: true }); } catch {}
+    });
+  } catch {}
   try {
     let needsSpotifyRestart = !fs.existsSync(SPOTIFY_STATUS_FILE);
     if (!needsSpotifyRestart) {
@@ -571,7 +590,7 @@ function createHudWindow() {
     show: true,
     frame: false,
     transparent: true,
-    alwaysOnTop: true,
+    alwaysOnTop: Boolean(uiSettings.hudAlwaysOnTop),
     resizable: false,
     skipTaskbar: true,
     icon: fs.existsSync(icoPath) ? icoPath : undefined,
@@ -587,8 +606,8 @@ function createHudWindow() {
   });
 
   hardenWindow(mainWindow);
-  mainWindow.setAlwaysOnTop(true, 'screen-saver');
-  mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  mainWindow.setAlwaysOnTop(Boolean(uiSettings.hudAlwaysOnTop), 'screen-saver');
+  mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
   mainWindow.setIgnoreMouseEvents(true, { forward: true });
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
 
@@ -778,8 +797,41 @@ app.whenReady().then(async () => {
   }
   setTimeout(() => {
     ensureBackendDaemons();
-    setInterval(ensureBackendDaemons, 5000);
+    scheduleDaemonCheck();
   }, 2500);
+
+  // ---------- adaptive daemon polling ----------
+  // When the user is idle, check backend daemons less often (30s instead of 5s)
+  // to save CPU. When active, check every 5s.
+  let daemonCheckTimer = null;
+  function scheduleDaemonCheck() {
+    if (daemonCheckTimer) { clearTimeout(daemonCheckTimer); daemonCheckTimer = null; }
+    if (isQuittingApp) return;
+    const idleSec = (Date.now() - lastActivity) / 1000;
+    const intervalMs = idleSec >= 60 ? 30000 : 5000;
+    daemonCheckTimer = setTimeout(() => {
+      if (!isQuittingApp) {
+        ensureBackendDaemons();
+        scheduleDaemonCheck();
+      }
+    }, intervalMs);
+  }
+
+  // ---------- idle dim / auto-hide ----------
+  // Activity is pinged from the renderer via ipcRenderer 'ui-activity' (DOM events).
+  let lastActivity = Date.now();
+  ipcMain.on('ui-activity', () => { lastActivity = Date.now(); });
+  setInterval(() => {
+    if (isQuittingApp || !mainWindow || mainWindow.isDestroyed()) return;
+    const idleSec = (Date.now() - lastActivity) / 1000;
+    if (uiSettings.hudIdleDim) {
+      mainWindow.webContents.send('ui-idle-state', { idle: idleSec >= uiSettings.hudIdleSeconds, idleSec });
+    }
+    if (uiSettings.hudAutoHide && idleSec >= Math.max(30, Number(uiSettings.hudIdleSeconds) * 3) && uiSettings.hudVisible) {
+      mainWindow.hide();
+      saveUiSettings({ hudVisible: false });
+    }
+  }, 1000);
 
   try {
     // Route voice hotkeys to exactly ONE window: the focused Control Center wins,
@@ -806,9 +858,23 @@ app.whenReady().then(async () => {
     globalShortcut.register('Alt+J', () => {
       openControlCenterApp();
     });
-  } catch {}
+    globalShortcut.register('Control+Alt+H', () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      if (uiSettings.hudVisible) {
+        mainWindow.hide();
+        saveUiSettings({ hudVisible: false });
+      } else {
+        mainWindow.showInactive();
+        saveUiSettings({ hudVisible: true });
+      }
+    });
+    globalShortcut.register('Control+Alt+C', () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      saveUiSettings({ hudCompact: !uiSettings.hudCompact });
+      mainWindow.webContents.send('ui-compact-toggle', { compact: uiSettings.hudCompact });
+    });
+  } catch {};
 });
-
 app.on('will-quit', () => {
   try { globalShortcut.unregisterAll(); } catch {}
 });

@@ -32,6 +32,94 @@ try:  # vision tools register themselves on import
     import core.vision  # noqa: F401
 except Exception:  # pragma: no cover
     pass
+try:  # Gmail integration (optional: needs connected Gmail app)
+    import core.tools_gmail  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Vercel integration (optional: needs connected Vercel app)
+    import core.tools_vercel  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Calendar integration (optional: needs connected Gmail app)
+    import core.tools_calendar  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Document Q&A / RAG (optional: needs Ollama)
+    import core.tools_docs  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Image generation (optional: needs OpenAI/OpenRouter key)
+    import core.tools_image  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Sandboxed code execution (optional)
+    import core.tools_code  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Smart home (optional: needs Hue / Home Assistant config)
+    import core.tools_smarthome  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Screen capture + OCR (optional: needs PIL/pytesseract)
+    import core.tools_screen  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Multi-step planner (optional)
+    import core.tools_planner  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # First-time setup wizard (optional)
+    import core.tools_setup  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Telegram bot (optional: needs bot token)
+    import core.tools_telegram  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # System monitoring (optional: needs psutil)
+    import core.tools_system  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Web search + browsing (optional)
+    import core.tools_search  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # File search & organization (optional)
+    import core.tools_files  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Desktop notifications (optional)
+    import core.tools_notify  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Multi-profile support (optional)
+    import core.tools_profiles  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Offline TTS/STT (optional: needs piper/espeak/faster-whisper)
+    import core.tools_voice_offline  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # File shelf (drag-and-drop storage)
+    import core.tools_shelf  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Conversation memory
+    import core.tools_memory  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Settings
+    import core.tools_settings  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # AI cost & rate tracking
+    import core.tools_costs  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Plugin system
+    import core.tools_plugins  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
 from core.tools_web import has_internet
 
 MAX_OBSERVATION_CHARS = 1800
@@ -321,6 +409,7 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
                 {"role": "user", "content": "GOAL: " + goal}]
     steps = []
     pending = []
+    retry_counts = {}  # step_index -> retry count for self-correction
     backend = "rules"
 
     def note(event):
@@ -333,7 +422,14 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
     def finish(answer: str, ok=True, **extra) -> dict:
         """Return a final payload, but never claim success while approvals are pending."""
         if pending:
-            return {"ok": False, "needsConfirmation": pending, "steps": steps,
+            # Deduplicate by tool name so self-correction retries never produce dup confirmations
+            seen_tools = set()
+            deduped = []
+            for p in pending:
+                if p.get("tool") not in seen_tools:
+                    seen_tools.add(p.get("tool"))
+                    deduped.append(p)
+            return {"ok": False, "needsConfirmation": deduped, "steps": steps,
                     "backend": backend, "mode": backend,
                     "message": "Approve these steps and run the goal again with them confirmed.",
                     "ms": int((time.time() - started) * 1000)}
@@ -482,6 +578,18 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
             if backend == "rules":
                 plan = offline_plan(goal)
                 if step_index >= len(plan):
+                    # If we still have pending confirmations, ask for them before finishing
+                    if pending:
+                        seen_tools = set()
+                        deduped = []
+                        for p in pending:
+                            if p.get("tool") not in seen_tools:
+                                seen_tools.add(p.get("tool"))
+                                deduped.append(p)
+                        return {"ok": False, "needsConfirmation": deduped, "steps": steps,
+                                "backend": backend, "mode": backend,
+                                "message": "Approve these steps and run the goal again with them confirmed.",
+                                "ms": int((time.time() - started) * 1000)}
                     observations = [s for s in steps if s.get("ok")]
                     if not steps:
                         return finish("I could not map that to a tool in offline mode, sir. "
@@ -530,6 +638,20 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
             {"thought": thought, "tool": tool_name, "args": args})})
         messages.append({"role": "user", "content": "OBSERVATION for %s: %s" %
                          (tool_name, _observation(result))})
+
+        # ---------- self-correction: retry failed steps with a different approach ----------
+        # Only retry actual failures, not steps awaiting user confirmation.
+        if not step.get("ok") and not step.get("needsConfirm") and step_index < max_steps - 1:
+            retry_count = retry_counts.get(step_index, 0)
+            if retry_count < 2:
+                retry_counts[step_index] = retry_count + 1
+                messages.append({"role": "user", "content":
+                    "The previous tool call failed or returned an error. "
+                    "Try a different approach, tool, or arguments to accomplish the goal. "
+                    "Do not repeat the same failing call verbatim."})
+                note({"type": "retry", "step": step_index + 1, "tool": tool_name,
+                      "retry": retry_count + 1})
+                continue  # go back to think() with the failure in context
 
         if pending:
             # Stop at the first approval requirement so the user is asked once.

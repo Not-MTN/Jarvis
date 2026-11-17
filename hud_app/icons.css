@@ -1,0 +1,362 @@
+/* J.A.R.V.I.S. OS - Icons, Buttons & Avatar Animations */
+/* ===================================================== */
+
+/* ---------- ICON SYSTEM ---------- */
+.icon {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.icon-sm { width: 14px; height: 14px; }
+.icon-lg { width: 20px; height: 20px; }
+.icon-xl { width: 24px; height: 24px; }
+
+/* Icon button base - replaces emoji/text-only buttons */
+.icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.55);
+  color: var(--text-main);
+  cursor: pointer;
+  transition: all 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  outline: none;
+  overflow: hidden;
+}
+.icon-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  background: radial-gradient(circle at 50% 50%, rgba(var(--accent-rgb), 0.18), transparent 70%);
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+.icon-btn:hover {
+  border-color: rgba(var(--accent-rgb), 0.5);
+  background: rgba(var(--accent-rgb), 0.12);
+  color: var(--accent);
+  transform: translateY(-1px);
+}
+.icon-btn:hover::before { opacity: 1; }
+.icon-btn:active { transform: scale(0.92); }
+.icon-btn:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.4);
+}
+.icon-btn svg { width: 16px; height: 16px; }
+
+/* Larger icon buttons */
+.icon-btn-lg {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+.icon-btn-lg svg { width: 20px; height: 20px; }
+
+/* Pill button with icon + text */
+.pill-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 16px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.55);
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  outline: none;
+  white-space: nowrap;
+}
+.pill-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: radial-gradient(circle at 50% 50%, rgba(var(--accent-rgb), 0.18), transparent 70%);
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+.pill-btn:hover {
+  border-color: rgba(var(--accent-rgb), 0.5);
+  background: rgba(var(--accent-rgb), 0.12);
+  color: var(--accent);
+  transform: translateY(-1px);
+}
+.pill-btn:hover::before { opacity: 1; }
+.pill-btn:active { transform: scale(0.94); }
+.pill-btn:focus-visible {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.4);
+}
+.pill-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+
+/* Danger pill button */
+.pill-btn-danger {
+  border-color: rgba(239, 68, 68, 0.3);
+  color: #FCA5A5;
+}
+.pill-btn-danger:hover {
+  border-color: var(--danger);
+  background: rgba(239, 68, 68, 0.15);
+  color: var(--danger);
+}
+
+/* Success pill button */
+.pill-btn-success {
+  border-color: rgba(16, 185, 129, 0.3);
+  color: #A7F3D0;
+}
+.pill-btn-success:hover {
+  border-color: var(--ok);
+  background: rgba(16, 185, 129, 0.15);
+  color: var(--ok);
+}
+
+/* ---------- AVATAR ANIMATION STATES ---------- */
+.skin-svg-bot[data-expression="file-drop"] {
+  --pose-left-arm: -15deg; --pose-right-arm: 15deg; --pose-head: -5deg;
+  --motion-left-arm: companionLeftCatch 1.2s ease-in-out infinite;
+  --motion-right-arm: companionRightCatch 1.2s ease-in-out infinite;
+  --motion-head: companionHeadNod 1.5s ease-in-out infinite;
+  --motion-body: companionJoyBounce 1.2s ease-in-out infinite;
+  --motion-chest: companionChestGlow 1.2s ease-in-out infinite;
+  filter: drop-shadow(0 0 12px rgba(16, 185, 129, 0.6));
+}
+.skin-svg-bot[data-expression="file-upload"] {
+  --pose-left-arm: 5deg; --pose-right-arm: 25deg; --pose-head: 2deg;
+  --motion-left-arm: companionLeftIdle 4s ease-in-out infinite;
+  --motion-right-arm: companionRightUpload 1.5s ease-in-out infinite;
+  --motion-head: companionHeadListen 2.5s ease-in-out infinite;
+  --motion-chest: companionChestGlow 2s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="file-ingest"] {
+  --pose-left-arm: 8deg; --pose-right-arm: 22deg; --pose-head: 3deg;
+  --motion-left-arm: companionLeftTalk 2s ease-in-out infinite;
+  --motion-right-arm: companionRightTalk 2s ease-in-out infinite;
+  --motion-head: companionHeadWonder 2.5s ease-in-out infinite;
+  --motion-body: companionSway 2s ease-in-out infinite;
+  --motion-chest: companionChestGlow 1.5s ease-in-out infinite;
+  filter: drop-shadow(0 0 10px rgba(59, 130, 246, 0.5));
+}
+.skin-svg-bot[data-expression="success"] {
+  --pose-left-arm: 20deg; --pose-right-arm: -5deg; --pose-head: -8deg;
+  --motion-left-arm: companionLeftCheer 1s ease-in-out infinite;
+  --motion-right-arm: companionWave 1s ease-in-out infinite;
+  --motion-head: companionHeadNod 1.2s ease-in-out infinite;
+  --motion-body: companionJoyBounce 1s ease-in-out infinite;
+  --motion-chest: companionChestGlow 1s ease-in-out infinite;
+  filter: drop-shadow(0 0 14px rgba(16, 185, 129, 0.7));
+}
+.skin-svg-bot[data-expression="error"] {
+  --pose-left-arm: -10deg; --pose-right-arm: 35deg; --pose-head: 5deg; --pose-body: -2deg;
+  --motion-left-arm: companionLeftTalk 2.5s ease-in-out infinite;
+  --motion-right-arm: companionRightTalk 2.5s ease-in-out infinite;
+  --motion-head: companionHeadNod 3s ease-in-out infinite;
+  filter: drop-shadow(0 0 12px rgba(239, 68, 68, 0.6));
+}
+.skin-svg-bot[data-expression="loading"] {
+  --pose-left-arm: 10deg; --pose-right-arm: 20deg; --pose-head: 0deg;
+  --motion-left-arm: companionLeftSpin 2s linear infinite;
+  --motion-right-arm: companionRightSpin 2s linear infinite reverse;
+  --motion-head: companionHeadListen 3s ease-in-out infinite;
+  --motion-body: companionSway 3s ease-in-out infinite;
+  --motion-chest: companionChestGlow 2s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="wake"] {
+  --pose-left-arm: 12deg; --pose-right-arm: 12deg; --pose-head: -3deg;
+  --motion-left-arm: companionLeftWake 1.5s ease-in-out infinite;
+  --motion-right-arm: companionRightWake 1.5s ease-in-out infinite;
+  --motion-head: companionHeadNod 1.5s ease-in-out infinite;
+  --motion-chest: companionChestGlow 1.2s ease-in-out infinite;
+  filter: drop-shadow(0 0 10px rgba(59, 130, 246, 0.5));
+}
+.skin-svg-bot[data-expression="security-locked"] {
+  --pose-left-arm: -8deg; --pose-right-arm: 42deg; --pose-head: 6deg; --pose-body: 1deg;
+  --motion-left-arm: companionLeftIdle 5s ease-in-out infinite;
+  --motion-right-arm: companionRightIdle 5s ease-in-out infinite;
+  --motion-head: companionHeadSleep 5s ease-in-out infinite;
+  --motion-chest: companionChestGlow 4s ease-in-out infinite;
+  filter: drop-shadow(0 0 10px rgba(239, 68, 68, 0.5));
+  filter: saturate(0.6);
+}
+.skin-svg-bot[data-expression="security-unlocked"] {
+  --pose-left-arm: 5deg; --pose-right-arm: 5deg; --pose-head: -2deg;
+  --motion-left-arm: companionLeftIdle 4s ease-in-out infinite;
+  --motion-right-arm: companionRightIdle 4s ease-in-out infinite;
+  --motion-head: companionHeadListen 3s ease-in-out infinite;
+  --motion-chest: companionChestGlow 3s ease-in-out infinite;
+  filter: drop-shadow(0 0 10px rgba(16, 185, 129, 0.5));
+}
+.skin-svg-bot[data-expression="conversation"] {
+  --pose-left-arm: 6deg; --pose-right-arm: 14deg; --pose-head: -4deg;
+  --motion-left-arm: companionLeftTalk 1.5s ease-in-out infinite;
+  --motion-right-arm: companionRightTalk 1.2s ease-in-out infinite;
+  --motion-head: companionHeadNod 2s ease-in-out infinite;
+  --motion-chest: companionChestGlow 1.5s ease-in-out infinite;
+  filter: drop-shadow(0 0 10px rgba(59, 130, 246, 0.5));
+}
+.skin-svg-bot[data-expression="calendar"] {
+  --pose-left-arm: 3deg; --pose-right-arm: 28deg; --pose-head: 1deg;
+  --motion-left-arm: companionLeftIdle 5s ease-in-out infinite;
+  --motion-right-arm: companionRightThink 4s ease-in-out infinite;
+  --motion-head: companionHeadWonder 4s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="email"] {
+  --pose-left-arm: 10deg; --pose-right-arm: 18deg; --pose-head: -1deg;
+  --motion-left-arm: companionLeftTalk 2.5s ease-in-out infinite;
+  --motion-right-arm: companionRightTalk 2.5s ease-in-out infinite;
+  --motion-head: companionHeadListen 3s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="code"] {
+  --pose-left-arm: -5deg; --pose-right-arm: 32deg; --pose-head: 2deg; --pose-body: -1deg;
+  --motion-left-arm: companionLeftIdle 6s ease-in-out infinite;
+  --motion-right-arm: companionRightThink 5s ease-in-out infinite;
+  --motion-head: companionHeadWonder 5s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="search"] {
+  --pose-left-arm: 12deg; --pose-right-arm: 25deg; --pose-head: 5deg;
+  --motion-left-arm: companionLeftTalk 2.5s ease-in-out infinite;
+  --motion-right-arm: companionRightTalk 2.5s ease-in-out infinite;
+  --motion-head: companionHeadWonder 3s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="image"] {
+  --pose-left-arm: 15deg; --pose-right-arm: 8deg; --pose-head: -5deg;
+  --motion-left-arm: companionLeftCheer 1.8s ease-in-out infinite;
+  --motion-right-arm: companionWave 1.8s ease-in-out infinite;
+  --motion-head: companionHeadNod 2s ease-in-out infinite;
+  --motion-chest: companionChestGlow 1.8s ease-in-out infinite;
+  filter: drop-shadow(0 0 10px rgba(168, 85, 247, 0.5));
+}
+.skin-svg-bot[data-expression="smart-home"] {
+  --pose-left-arm: 5deg; --pose-right-arm: 20deg; --pose-head: -1deg;
+  --motion-left-arm: companionLeftIdle 4s ease-in-out infinite;
+  --motion-right-arm: companionRightThink 3.5s ease-in-out infinite;
+  --motion-head: companionHeadListen 3s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="planner"] {
+  --pose-left-arm: 8deg; --pose-right-arm: 24deg; --pose-head: 3deg;
+  --motion-left-arm: companionLeftTalk 2.2s ease-in-out infinite;
+  --motion-right-arm: companionRightTalk 2.2s ease-in-out infinite;
+  --motion-head: companionHeadWonder 3.5s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="notify"] {
+  --pose-left-arm: 10deg; --pose-right-arm: 10deg; --pose-head: -6deg;
+  --motion-left-arm: companionLeftIdle 3s ease-in-out infinite;
+  --motion-right-arm: companionRightIdle 3s ease-in-out infinite;
+  --motion-head: companionHeadNod 2s ease-in-out infinite;
+  --motion-chest: companionChestGlow 2s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="telegram"] {
+  --pose-left-arm: 7deg; --pose-right-arm: 15deg; --pose-head: -2deg;
+  --motion-left-arm: companionLeftTalk 2s ease-in-out infinite;
+  --motion-right-arm: companionRightTalk 1.8s ease-in-out infinite;
+  --motion-head: companionHeadNod 2.5s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="system"] {
+  --pose-left-arm: -6deg; --pose-right-arm: 30deg; --pose-head: 0deg;
+  --motion-left-arm: companionLeftIdle 5s ease-in-out infinite;
+  --motion-right-arm: companionRightThink 4s ease-in-out infinite;
+  --motion-head: companionHeadListen 4s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="profile"] {
+  --pose-left-arm: 4deg; --pose-right-arm: 4deg; --pose-head: -1deg;
+  --motion-left-arm: companionLeftIdle 4.5s ease-in-out infinite;
+  --motion-right-arm: companionRightIdle 4.5s ease-in-out infinite;
+  --motion-head: companionHeadListen 3.5s ease-in-out infinite;
+}
+.skin-svg-bot[data-expression="voice"] {
+  --pose-left-arm: 6deg; --pose-right-arm: 12deg; --pose-head: -3deg;
+  --motion-left-arm: companionLeftTalk 1.6s ease-in-out infinite;
+  --motion-right-arm: companionRightTalk 1.4s ease-in-out infinite;
+  --motion-chest: companionChestGlow 1.6s ease-in-out infinite;
+}
+
+/* Animation keyframes for new expressions */
+@keyframes companionLeftCatch {
+  0%, 100% { transform: rotate(-15deg); }
+  50% { transform: rotate(-5deg); }
+}
+@keyframes companionRightCatch {
+  0%, 100% { transform: rotate(15deg); }
+  50% { transform: rotate(5deg); }
+}
+@keyframes companionRightUpload {
+  0%, 100% { transform: rotate(25deg) translateY(0); }
+  50% { transform: rotate(25deg) translateY(-4px); }
+}
+@keyframes companionLeftSpin {
+  0% { transform: rotate(10deg); }
+  100% { transform: rotate(370deg); }
+}
+@keyframes companionRightSpin {
+  0% { transform: rotate(20deg); }
+  100% { transform: rotate(-340deg); }
+}
+@keyframes companionLeftWake {
+  0%, 100% { transform: rotate(12deg); }
+  50% { transform: rotate(2deg); }
+}
+@keyframes companionRightWake {
+  0%, 100% { transform: rotate(12deg); }
+  50% { transform: rotate(2deg); }
+
+/* Expression badge - small icon showing current state */
+.avatar-state-badge {
+  position: absolute;
+  bottom: 2px;
+  right: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--bg-card);
+  border: 1.5px solid rgba(255, 255, 255, 0.9);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8px;
+  pointer-events: none;
+  z-index: 10;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+}
+.avatar-state-badge svg { width: 8px; height: 8px; stroke: currentColor; }
+
+/* ---------- PERFORMANCE ---------- */
+.will-transform { will-change: transform; }
+.will-opacity { will-change: opacity; }
+.will-transform-opacity { will-change: transform, opacity; }
+
+/* Reduce layout thrashing - contain static sections */
+.contain-layout { contain: layout style paint; }
+
+/* Smooth scrolling */
+html { scroll-behavior: smooth; }
+
+/* Hardware-accelerated transitions */
+.transition-all { transition: all 0.16s cubic-bezier(0.16, 1, 0.3, 1); }
+.transform-gpu { transform: translateZ(0); }
+
+/* Reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+  .skin-svg-bot, .skin-svg-bot * { animation: none !important; transition: none !important; }
+  * { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}
