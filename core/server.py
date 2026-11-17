@@ -5291,7 +5291,7 @@ def post_vision_camera(payload: dict = None):
             return JSONResponse({"ok": False, "error": "webcam_capture_failed",
                                  "message": "Could not read a frame from the webcam."}, status_code=500)
         import os, time
-        shot_dir = os.path.join(ROOT_DIR if 'ROOT_DIR' in globals() else os.path.abspath(os.path.join(os.path.dirname(__file__), "..")), "creations", "screenshots")
+        shot_dir = os.path.join(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")), "creations", "screenshots")
         os.makedirs(shot_dir, exist_ok=True)
         path = os.path.join(shot_dir, f"camera-{int(time.time()*1000)}.jpg")
         cv2.imwrite(path, frame)
