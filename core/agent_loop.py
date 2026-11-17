@@ -422,7 +422,14 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
     def finish(answer: str, ok=True, **extra) -> dict:
         """Return a final payload, but never claim success while approvals are pending."""
         if pending:
-            return {"ok": False, "needsConfirmation": pending, "steps": steps,
+            # Deduplicate by tool name so self-correction retries never produce dup confirmations
+            seen_tools = set()
+            deduped = []
+            for p in pending:
+                if p.get("tool") not in seen_tools:
+                    seen_tools.add(p.get("tool"))
+                    deduped.append(p)
+            return {"ok": False, "needsConfirmation": deduped, "steps": steps,
                     "backend": backend, "mode": backend,
                     "message": "Approve these steps and run the goal again with them confirmed.",
                     "ms": int((time.time() - started) * 1000)}
@@ -571,6 +578,18 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
             if backend == "rules":
                 plan = offline_plan(goal)
                 if step_index >= len(plan):
+                    # If we still have pending confirmations, ask for them before finishing
+                    if pending:
+                        seen_tools = set()
+                        deduped = []
+                        for p in pending:
+                            if p.get("tool") not in seen_tools:
+                                seen_tools.add(p.get("tool"))
+                                deduped.append(p)
+                        return {"ok": False, "needsConfirmation": deduped, "steps": steps,
+                                "backend": backend, "mode": backend,
+                                "message": "Approve these steps and run the goal again with them confirmed.",
+                                "ms": int((time.time() - started) * 1000)}
                     observations = [s for s in steps if s.get("ok")]
                     if not steps:
                         return finish("I could not map that to a tool in offline mode, sir. "
@@ -621,7 +640,8 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
                          (tool_name, _observation(result))})
 
         # ---------- self-correction: retry failed steps with a different approach ----------
-        if not step.get("ok") and step_index < max_steps - 1:
+        # Only retry actual failures, not steps awaiting user confirmation.
+        if not step.get("ok") and not step.get("needsConfirm") and step_index < max_steps - 1:
             retry_count = retry_counts.get(step_index, 0)
             if retry_count < 2:
                 retry_counts[step_index] = retry_count + 1

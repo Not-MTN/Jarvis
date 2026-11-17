@@ -5082,10 +5082,10 @@ window.retryLastAction = function() { /* placeholder - wire per-context */ };
   };
 })();
 
-// Re-run emoji converter after dynamic content
-setInterval(() => {
-  if (window.convertEmojisToIcons) window.convertEmojisToIcons();
-}, 3000);
+// Re-run emoji converter after dynamic content (MutationObserver instead of polling)
+(new MutationObserver(() => {
+  if (typeof convertEmojisToIcons === 'function') convertEmojisToIcons();
+})).observe(document.body, { childList: true, subtree: true });
 </script>
 </body>
 </html>
