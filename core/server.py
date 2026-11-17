@@ -5970,6 +5970,117 @@ def post_forge_remove(payload: dict = None):
     return JSONResponse(result)
 
 
+# ---------- Settings ----------
+@api.get("/api/settings")
+def get_settings():
+    """Get all Jarvis settings."""
+    from core import tools_settings
+    return JSONResponse(tools_settings.settings_get())
+
+
+@api.get("/api/settings/{key}")
+def get_setting(key: str):
+    """Get a single setting."""
+    from core import tools_settings
+    return JSONResponse(tools_settings.settings_get_key(key))
+
+
+@api.post("/api/settings/{key}")
+def post_setting(key: str, payload: dict = None):
+    """Set a single setting."""
+    from core import tools_settings
+    p = payload or {}
+    return JSONResponse(tools_settings.settings_set_key(
+        key, str(p.get("value") or "")))
+
+
+@api.post("/api/settings/theme")
+def post_setting_theme(payload: dict = None):
+    """Set the UI theme."""
+    from core import tools_settings
+    p = payload or {}
+    return JSONResponse(tools_settings.settings_set_key(
+        "theme", str(p.get("value") or "stark_cyan")))
+
+
+@api.post("/api/settings/reset")
+def post_settings_reset():
+    """Reset all settings to defaults."""
+    from core import tools_settings
+    return JSONResponse(tools_settings.settings_reset())
+
+
+# ---------- AI Costs ----------
+@api.get("/api/costs")
+def get_costs(payload: dict = None):
+    """Get AI cost summary and recent usage."""
+    from core import tools_costs
+    p = payload or {}
+    return JSONResponse(tools_costs.costs_get(
+        limit=int(p.get("limit") or 50)))
+
+
+@api.post("/api/costs/record")
+def post_costs_record(payload: dict = None):
+    """Record an AI usage entry."""
+    from core import tools_costs
+    p = payload or {}
+    return JSONResponse(tools_costs.costs_record(
+        provider=str(p.get("provider") or ""),
+        model=str(p.get("model") or ""),
+        tokens_in=int(p.get("tokens_in") or 0),
+        tokens_out=int(p.get("tokens_out") or 0)))
+
+
+@api.get("/api/costs/export")
+def get_costs_export():
+    """Export all cost data."""
+    from core import tools_costs
+    return JSONResponse(tools_costs.costs_export())
+
+
+# ---------- Plugins ----------
+@api.get("/api/plugins")
+def get_plugins():
+    """List installed plugins."""
+    from core import tools_plugins
+    return JSONResponse(tools_plugins.plugins_list())
+
+
+@api.post("/api/plugins/reload")
+def post_plugins_reload():
+    """Reload all plugins."""
+    from core import tools_plugins
+    return JSONResponse(tools_plugins.plugins_reload())
+
+
+# ---------- Conversation Memory ----------
+@api.get("/api/memory/history")
+def get_memory_history(payload: dict = None):
+    """Get conversation history."""
+    from core import tools_memory
+    p = payload or {}
+    return JSONResponse(tools_memory.memory_history(
+        limit=int(p.get("limit") or 50)))
+
+
+@api.post("/api/memory/add")
+def post_memory_add(payload: dict = None):
+    """Add a conversation turn."""
+    from core import tools_memory
+    p = payload or {}
+    return JSONResponse(tools_memory.memory_add(
+        user=str(p.get("user") or ""),
+        assistant=str(p.get("assistant") or "")))
+
+
+@api.delete("/api/memory/clear")
+def delete_memory_clear():
+    """Clear conversation memory."""
+    from core import tools_memory
+    return JSONResponse(tools_memory.memory_clear())
+
+
 BROWSER_CONFIRM_ACTIONS = {"click", "type", "submit"}
 
 

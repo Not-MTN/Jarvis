@@ -104,6 +104,22 @@ try:  # File shelf (drag-and-drop storage)
     import core.tools_shelf  # noqa: F401
 except Exception:  # pragma: no cover
     pass
+try:  # Conversation memory
+    import core.tools_memory  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Settings
+    import core.tools_settings  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # AI cost & rate tracking
+    import core.tools_costs  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
+try:  # Plugin system
+    import core.tools_plugins  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
 from core.tools_web import has_internet
 
 MAX_OBSERVATION_CHARS = 1800

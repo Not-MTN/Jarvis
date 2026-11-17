@@ -1294,6 +1294,264 @@
     transform: scale(0.85);
     left: 4px;
   }
+
+  /* ==================== SETTINGS PANE ==================== */
+  .settings-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    height: 100%;
+    overflow-y: auto;
+    padding: 4px;
+  }
+  .settings-section {
+    background: var(--bg-card);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .settings-section h3 {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--accent);
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .settings-section h3 svg { width: 16px; height: 16px; }
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  }
+  .setting-row:last-child { border-bottom: none; }
+  .setting-label {
+    flex: 1;
+    font-size: 12px;
+    color: var(--text-main);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .setting-label svg { width: 14px; height: 14px; opacity: 0.6; }
+  .setting-value {
+    font-size: 11px;
+    color: var(--text-dim);
+    min-width: 100px;
+    text-align: right;
+  }
+  .setting-control {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .setting-control select, .setting-control input[type="range"] {
+    background: rgba(8, 14, 30, 0.6);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 8px;
+    color: var(--text-main);
+    padding: 6px 10px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .setting-control input[type="range"] { width: 120px; accent-color: var(--accent); }
+  .setting-control input[type="checkbox"] {
+    width: 18px; height: 18px; accent-color: var(--accent);
+  }
+  .btn-outline {
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: transparent;
+    color: var(--text-main);
+  }
+  .btn-outline:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* ==================== THEME SELECTOR ==================== */
+  .theme-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+  }
+  .theme-chip {
+    width: 44px;
+    height: 44px;
+    border-radius: 10px;
+    border: 2px solid transparent;
+    cursor: pointer;
+    transition: all 0.16s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+  }
+  .theme-chip:hover { transform: scale(1.08); border-color: var(--accent); }
+  .theme-chip.active { border-color: var(--accent); box-shadow: 0 0 16px rgba(var(--accent-rgb), 0.5); }
+
+  /* ==================== ERROR TOASTS ==================== */
+  #errorToasts {
+    position: fixed;
+    top: 80px;
+    right: 20px;
+    z-index: 10000;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .error-toast {
+    pointer-events: auto;
+    background: rgba(239, 68, 68, 0.92);
+    border: 1px solid rgba(239, 68, 68, 0.5);
+    border-radius: 10px;
+    padding: 10px 14px;
+    color: #fff;
+    font-size: 12px;
+    min-width: 300px;
+    max-width: 450px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+    animation: toastSlideIn 0.2s ease both;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .error-toast.warn { background: rgba(245, 158, 11, 0.92); border-color: rgba(245, 158, 11, 0.5); }
+  .error-toast.info { background: rgba(59, 130, 246, 0.92); border-color: rgba(59, 130, 246, 0.5); }
+  .error-toast.ok { background: rgba(16, 185, 129, 0.92); border-color: rgba(16, 185, 129, 0.5); }
+  .error-toast .toast-message { flex: 1; }
+  .error-toast .toast-actions { display: flex; gap: 6px; flex-shrink: 0; }
+  .error-toast .toast-btn {
+    width: 24px; height: 24px; border-radius: 6px;
+    border: 1px solid rgba(255,255,255,0.3);
+    background: rgba(255,255,255,0.15);
+    color: #fff; font-size: 11px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .error-toast .toast-btn:hover { background: rgba(255,255,255,0.3); }
+  .error-toast .toast-close {
+    width: 20px; height: 20px; border-radius: 50%;
+    border: none; background: rgba(0,0,0,0.3);
+    color: #fff; font-size: 12px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+    flex-shrink: 0;
+  }
+  @keyframes toastSlideIn {
+    from { transform: translateX(120%); opacity: 0; }
+    to { transform: translateX(0); opacity: 1; }
+  }
+
+  /* ==================== KEYBOARD SHORTCUTS MODAL ==================== */
+  #shortcutsModal {
+    position: fixed; inset: 0; z-index: 10000;
+    background: rgba(5, 10, 22, 0.88);
+    backdrop-filter: blur(12px);
+    display: none;
+    align-items: center; justify-content: center;
+  }
+  #shortcutsModal.show { display: flex; }
+  .shortcuts-panel {
+    background: var(--bg-card);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 16px;
+    padding: 24px;
+    width: 560px;
+    max-width: 90vw;
+    max-height: 80vh;
+    overflow-y: auto;
+    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.7);
+  }
+  .shortcuts-panel h2 {
+    font-size: 18px; font-weight: 700; color: var(--accent);
+    margin: 0 0 16px 0; display: flex; align-items: center; gap: 8px;
+  }
+  .shortcuts-panel h2 svg { width: 20px; height: 20px; }
+  .shortcut-group { margin-bottom: 16px; }
+  .shortcut-group h4 {
+    font-size: 11px; font-weight: 700; color: var(--text-dim);
+    text-transform: uppercase; letter-spacing: 1px; margin: 0 0 8px 0;
+  }
+  .shortcut-row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 6px 0; font-size: 12px; color: var(--text-main);
+    border-bottom: 1px solid rgba(255,255,255,0.04);
+  }
+  .shortcut-row:last-child { border-bottom: none; }
+  .shortcut-label { flex: 1; }
+  .shortcut-keys {
+    display: flex; gap: 4px; font-family: monospace; font-size: 11px;
+  }
+  .shortcut-key {
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 6px; padding: 2px 8px; color: var(--accent);
+  }
+  .shortcuts-close {
+    margin-top: 16px; width: 100%;
+  }
+
+  /* ==================== PERSISTENT SHELF DROP ZONE ==================== */
+  #islandShelfDrop {
+    position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+    width: 260px; height: 48px; border-radius: 24px;
+    border: 2px dashed rgba(var(--accent-rgb), 0.4);
+    background: rgba(15, 23, 42, 0.55);
+    backdrop-filter: blur(8px);
+    display: flex; align-items: center; justify-content: center;
+    gap: 8px; color: var(--text-main); font-size: 11px; font-weight: 600;
+    z-index: 20; opacity: 0; pointer-events: none;
+    transition: all 0.2s ease;
+  }
+  #islandShelfDrop.active { opacity: 1; pointer-events: auto; }
+  #islandShelfDrop.drag-over {
+    border-color: var(--accent);
+    background: rgba(var(--accent-rgb), 0.18);
+    box-shadow: 0 0 20px rgba(var(--accent-rgb), 0.4);
+  }
+  #islandShelfDrop svg { width: 16px; height: 16px; stroke: currentColor; }
+
+  /* ==================== ACCESSIBILITY ==================== */
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0;
+    margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0);
+    border: 0; white-space: nowrap;
+  }
+  [aria-label], [aria-labelledby], [aria-describedby] { font-size: inherit; }
+  button:focus-visible, .pill-btn:focus-visible, .icon-btn:focus-visible,
+  .deck-tab:focus-visible, .chip:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .skip-link {
+    position: absolute; top: -40px; left: 0;
+    background: var(--accent); color: #000; padding: 8px 16px;
+    z-index: 10000; text-decoration: none; border-radius: 0 0 8px 0;
+  }
+  .skip-link:focus { top: 0; }
+
+  /* ==================== COST DISPLAY ==================== */
+  .cost-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 20px; padding: 2px 10px; font-size: 10px;
+    color: var(--text-dim);
+  }
+  .cost-pill svg { width: 10px; height: 10px; }
+
+  /* ==================== PLUGIN LIST ==================== */
+  .plugin-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 10px; background: rgba(15,23,42,0.4);
+    border: 1px solid rgba(255,255,255,0.06);
+    border-radius: 10px; font-size: 12px; gap: 10px;
+  }
+  .plugin-item .plugin-name { font-weight: 600; color: var(--text-main); }
+  .plugin-item .plugin-status { font-size: 10px; color: var(--ok); }
+
 </style>
 </head>
 <body>
@@ -1301,6 +1559,11 @@
   <div id="islandShell" role="region" aria-label="Jarvis Dynamic Island">
     <!-- Top Compact Island Bar -->
     <div id="islandBar" title="Click to toggle Command Deck">
+      <!-- Persistent shelf drop zone (drag files anywhere on the island) -->
+      <div id="islandShelfDrop" aria-label="Drop files to shelf">
+        <svg class="icon icon-sm"><use href="#icon-file"></use></svg>
+        <span>Drop files here</span>
+      </div>
       <button id="avatarOrbBtn" class="avatar-wrap soft-aura" type="button" title="Poke Jarvis — five pokes make him dizzy" aria-label="Jarvis avatar">
         <div id="avatarArt" class="avatar-svg-host" aria-hidden="true">
           <!-- STATIC_AVATAR_START -->
@@ -1486,6 +1749,7 @@
           <button class="deck-tab" data-pane="telegram">Telegram</button>
           <button class="deck-tab" data-pane="focus">Focus &amp; Audio</button>
           <button class="deck-tab" data-pane="shelf">📁 Shelf</button>
+          <button class="deck-tab" data-pane="settings">⚙️ Settings</button>
         </div>
         <div class="deck-window-actions">
           <button class="pill-btn" id="stopVoiceBtn" title="Stop Jarvis speech immediately" style="height:27px;font-size:11px;">Quiet</button>
@@ -1669,8 +1933,153 @@
         </div>
       </div>
 
+      <!-- PANE 6: SETTINGS -->
+      <div class="deck-pane" id="pane-settings">
+        <div class="settings-pane">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-weight:700;color:var(--accent);">Jarvis Settings</span>
+            <button class="pill-btn-success" id="settingsSaveBtn" style="height:28px;padding:0 12px;font-size:11px;">Save</button>
+          </div>
+
+          <div class="settings-section">
+            <h3><svg><use href="#icon-user"></use></svg>Profile</h3>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-language"></use></svg>Language</span>
+              <select id="setting-language">
+                <option value="en-GB">English (UK)</option>
+                <option value="en-US">English (US)</option>
+                <option value="es">Spanish</option>
+                <option value="fr">French</option>
+                <option value="de">German</option>
+                <option value="ja">Japanese</option>
+              </select>
+            </div>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-volume"></use></svg>TTS Rate</span>
+              <input type="range" id="setting-tts-rate" min="0.5" max="2.0" step="0.1" value="1.0" />
+              <span class="setting-value" id="ttsRateVal">1.0x</span>
+            </div>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-mic"></use></svg>Voice Sensitivity</span>
+              <input type="range" id="setting-voice-sens" min="0.1" max="1.0" step="0.1" value="0.5" />
+              <span class="setting-value" id="voiceSensVal">0.5</span>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h3><svg><use href="#icon-palette"></use></svg>Appearance</h3>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-palette"></use></svg>Theme</span>
+              <div class="theme-grid" id="themeGrid"></div>
+            </div>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-eye"></use></svg>HUD Opacity</span>
+              <input type="range" id="setting-hud-opacity" min="0.5" max="1.0" step="0.05" value="0.95" />
+              <span class="setting-value" id="hudOpacityVal">95%</span>
+            </div>
+            <div class="setting-row">
+              <label class="setting-label"><svg><use href="#icon-eye-off"></use></svg>Compact Mode</label>
+              <input type="checkbox" id="setting-hud-compact" />
+            </div>
+            <div class="setting-row">
+              <label class="setting-label"><svg><use href="#icon-eye"></use></svg>Always on Top</label>
+              <input type="checkbox" id="setting-always-on-top" />
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h3><svg><use href="#icon-shield"></use></svg>Security</h3>
+            <div class="setting-row">
+              <label class="setting-label"><svg><use href="#icon-lock"></use></svg>Security Locked</label>
+              <input type="checkbox" id="setting-security-locked" />
+            </div>
+            <div class="setting-row">
+              <label class="setting-label"><svg><use href="#icon-power"></use></svg>Auto-start Ollama</label>
+              <input type="checkbox" id="setting-auto-ollama" checked />
+            </div>
+            <div class="setting-row">
+              <label class="setting-label"><svg><use href="#icon-network"></use></svg>Adaptive Polling</label>
+              <input type="checkbox" id="setting-adaptive-polling" checked />
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h3><svg><use href="#icon-graph"></use></svg>AI Costs</h3>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-graph"></use></svg>Total Cost</span>
+              <span class="setting-value" id="costTotal">$0.000000</span>
+            </div>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-disk"></use></svg>Total Requests</span>
+              <span class="setting-value" id="costRequests">0</span>
+            </div>
+            <div class="setting-row">
+              <button class="pill-btn" id="costRefreshBtn" style="height:26px;padding:0 10px;font-size:10px;">Refresh</button>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h3><svg><use href="#icon-plug"></use></svg>Plugins</h3>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-refresh"></use></svg>Plugin Count</span>
+              <span class="setting-value" id="pluginCount">-</span>
+            </div>
+            <div class="setting-row">
+              <button class="pill-btn" id="pluginReloadBtn" style="height:26px;padding:0 10px;font-size:10px;">Reload Plugins</button>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h3><svg><use href="#icon-memory"></use></svg>Memory</h3>
+            <div class="setting-row">
+              <span class="setting-label"><svg><use href="#icon-database"></use></svg>Conversation Turns</span>
+              <span class="setting-value" id="memoryCount">0</span>
+            </div>
+            <div class="setting-row">
+              <button class="pill-btn-danger" id="memoryClearBtn" style="height:26px;padding:0 10px;font-size:10px;">Clear History</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <button class="btn-outline" id="settingsResetBtn" style="height:28px;padding:0 14px;font-size:11px;">Reset to Defaults</button>
+          </div>
+        </div>
+      </div>
+
     </div>
   </div>
+
+  <!-- Error Toasts -->
+  <div id="errorToasts" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Keyboard Shortcuts Modal -->
+  <div id="shortcutsModal" role="dialog" aria-modal="true" aria-label="Keyboard Shortcuts">
+    <div class="shortcuts-panel">
+      <h2><svg><use href="#icon-keyboard"></use></svg>Keyboard Shortcuts</h2>
+      <div class="shortcut-group">
+        <h4>HUD Control</h4>
+        <div class="shortcut-row"><span class="shortcut-label">Show / Hide HUD</span><span class="shortcut-keys"><span class="shortcut-key">Ctrl</span><span class="shortcut-key">Alt</span><span class="shortcut-key">H</span></span></div>
+        <div class="shortcut-row"><span class="shortcut-label">Compact Mode</span><span class="shortcut-keys"><span class="shortcut-key">Ctrl</span><span class="shortcut-key">Alt</span><span class="shortcut-key">C</span></span></div>
+        <div class="shortcut-row"><span class="shortcut-label">Next Display</span><span class="shortcut-keys"><span class="shortcut-key">Ctrl</span><span class="shortcut-key">Alt</span><span class="shortcut-key">M</span></span></div>
+      </div>
+      <div class="shortcut-group">
+        <h4>Voice</h4>
+        <div class="shortcut-row"><span class="shortcut-label">Talk to Jarvis</span><span class="shortcut-keys"><span class="shortcut-key">F8</span></span></div>
+        <div class="shortcut-row"><span class="shortcut-label">Stop Speech</span><span class="shortcut-key">F9</span></span></div>
+        <div class="shortcut-row"><span class="shortcut-label">Conversation Mode</span><span class="shortcut-keys"><span class="shortcut-key">☁</span><span class="shortcut-key">Btn</span></span></div>
+      </div>
+      <div class="shortcut-group">
+        <h4>Navigation</h4>
+        <div class="shortcut-row"><span class="shortcut-label">Open Command Deck</span><span class="shortcut-keys"><span class="shortcut-key">Click</span><span class="shortcut-key">Island</span></span></div>
+        <div class="shortcut-row"><span class="shortcut-label">Open Full Control Center</span><span class="shortcut-keys"><span class="shortcut-key">Alt</span><span class="shortcut-key">J</span></span></div>
+        <div class="shortcut-row"><span class="shortcut-label">This Help</span><span class="shortcut-keys"><span class="shortcut-key">?</span></span></div>
+      </div>
+      <button class="pill-btn shortcuts-close" id="shortcutsClose">Got it</button>
+    </div>
+  </div>
+
+  <!-- Skip Link -->
+  <a href="#hudRoot" class="skip-link">Skip to main content</a>
 
   <!-- Incoming Notification Toast (Strictly Unmuted Only!) -->
   <div id="notifBanner" role="status" aria-live="polite">
@@ -4333,6 +4742,10 @@ setInterval(convertEmojisToIcons, 2000);
   <symbol id="icon-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3 5v14c0 1.88 6 3 12 3s12-1.12 12-3V5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><ellipse cx="12" cy="19" rx="9" ry="3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="icon-graph" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="icon-bell" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18c0-7-3-9-3-9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M13.73 21a2 2 0 0 1-3.46 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="icon-language" viewBox="0 0 24 24"><path d="M6 4h4l2 8-6 2-6-2 2-8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 4h4l2 8-6 2-6-2 2-8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="6" y1="20" x2="8" y2="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="8" y1="20" x2="10" y2="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="10" y1="20" x2="12" y2="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="20" x2="14" y2="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="14" y1="20" x2="16" y2="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="16" y1="20" x2="18" y2="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="icon-palette" viewBox="0 0 24 24"><circle cx="11" cy="2" r="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="5" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="14" r="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="15" cy="14" r="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="17" cy="8" r="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.34 9.64A8 8 0 0 1 10.15 2.85M18.81 14.29A8 8 0 0 1 21.15 21.15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="icon-keyboard" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" ry="2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="8" y1="8" x2="16" y2="8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="8" y1="12" x2="16" y2="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="8" y1="16" x2="16" y2="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="icon-plug" viewBox="0 0 24 24"><path d="M7.5 15h9l1 6H6.5zM10.5 2h3v2.5c0 .6-.4 1-1 1s-1-.4-1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="icon-mic" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v5a3 3 0 0 1-6 0V1a3 3 0 0 1 6 0v5a3 3 0 0 1 3 3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 10v2a7 7 0 0 1-14 0v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="12" y1="19" x2="12" y2="23" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><line x1="8" y1="23" x2="16" y2="23" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="icon-power" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 0 1 0 12.72a9 9 0 0 1-12.72 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 12v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="icon-notify" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18c0-7-3-9-3-9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M13.73 21a2 2 0 0 1-3.46 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -4340,6 +4753,339 @@ setInterval(convertEmojisToIcons, 2000);
 </svg>`;
   document.body.insertBefore(sprite, document.body.firstChild);
 })();
+
+// ==================== SETTINGS ====================
+(async function initSettings() {
+  const API = 'http://127.0.0.1:17780';
+
+  async function loadSettings() {
+    try {
+      const res = await fetch(API + '/api/settings');
+      const data = await res.json();
+      if (!data.ok) return;
+      const s = data.settings || {};
+
+      // Apply theme
+      document.documentElement.style.setProperty('--accent', getThemeColor(s.theme || 'stark_cyan'));
+
+      // UI fields
+      const els = {
+        'setting-language': s.language || 'en-GB',
+        'setting-tts-rate': s.tts_rate || '1.0',
+        'setting-voice-sens': s.voice_sensitivity || '0.5',
+        'setting-hud-opacity': s.hud_opacity || '0.95',
+        'setting-hud-compact': s.hud_compact === 'true' || s.hud_compact === true,
+        'setting-always-on-top': s.always_on_top === 'true' || s.always_on_top === true,
+        'setting-security-locked': s.security_locked === 'true' || s.security_locked === true,
+        'setting-auto-ollama': s.auto_ollama !== 'false',
+        'setting-adaptive-polling': s.adaptive_polling !== 'false',
+      };
+      for (const [id, val] of Object.entries(els)) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        if (el.type === 'checkbox') el.checked = val;
+        else el.value = val;
+      }
+      updateRangeLabels();
+
+      // Theme chips
+      renderThemeChips(s.theme || 'stark_cyan');
+
+      // Costs
+      loadCosts();
+      loadPlugins();
+      loadMemory();
+    } catch (e) { console.warn('settings load failed', e); }
+  }
+
+  function getThemeColor(theme) {
+    const map = {
+      stark_cyan: '#00F0FF', arc_gold: '#FACC15', crimson_mk: '#F43F5E',
+      emerald_matrix: '#10B981', royal_nebula: '#A855F7', minimal_frost: '#E2E8F0',
+      ocean_deep: '#38BDF8', sunset_ember: '#FB923C', sakura_neon: '#F472B6',
+    };
+    return map[theme] || '#00F0FF';
+  }
+
+  function renderThemeChips(active) {
+    const grid = document.getElementById('themeGrid');
+    if (!grid) return;
+    const themes = ['stark_cyan', 'arc_gold', 'crimson_mk', 'emerald_matrix',
+                    'royal_nebula', 'minimal_frost', 'ocean_deep', 'sunset_ember', 'sakura_neon'];
+    const labels = { stark_cyan: 'Cyan', arc_gold: 'Gold', crimson_mk: 'Crimson',
+                     emerald_matrix: 'Emerald', royal_nebula: 'Nebula', minimal_frost: 'Frost',
+                     ocean_deep: 'Ocean', sunset_ember: 'Ember', sakura_neon: 'Sakura' };
+    grid.innerHTML = '';
+    for (const t of themes) {
+      const chip = document.createElement('div');
+      chip.className = 'theme-chip' + (t === active ? ' active' : '');
+      chip.style.background = getThemeColor(t);
+      chip.title = labels[t];
+      chip.onclick = async () => {
+        await fetch(API + '/api/settings/theme', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ value: t })
+        });
+        document.documentElement.style.setProperty('--accent', getThemeColor(t));
+        renderThemeChips(t);
+        showToast('Theme: ' + labels[t], 'ok');
+      };
+      grid.appendChild(chip);
+    }
+  }
+
+  function updateRangeLabels() {
+    const tts = document.getElementById('setting-tts-rate');
+    const vs = document.getElementById('setting-voice-sens');
+    const ho = document.getElementById('setting-hud-opacity');
+    if (tts && document.getElementById('ttsRateVal'))
+      document.getElementById('ttsRateVal').textContent = tts.value + 'x';
+    if (vs && document.getElementById('voiceSensVal'))
+      document.getElementById('voiceSensVal').textContent = vs.value;
+    if (ho && document.getElementById('hudOpacityVal'))
+      document.getElementById('hudOpacityVal').textContent = Math.round(ho.value * 100) + '%';
+  }
+
+  document.getElementById('setting-tts-rate')?.addEventListener('input', updateRangeLabels);
+  document.getElementById('setting-voice-sens')?.addEventListener('input', updateRangeLabels);
+  document.getElementById('setting-hud-opacity')?.addEventListener('input', updateRangeLabels);
+
+  async function saveSetting(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const val = el.type === 'checkbox' ? (el.checked ? 'true' : 'false') : el.value;
+    try {
+      await fetch(API + '/api/settings/' + id, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: val })
+      });
+    } catch (e) { console.warn('save setting failed', id, e); }
+  }
+
+  // Auto-save on change
+  document.querySelectorAll('#setting-language, #setting-tts-rate, #setting-voice-sens, #setting-hud-opacity').forEach(el => {
+    el.addEventListener('change', () => saveSetting(el.id));
+  });
+  document.querySelectorAll('#setting-hud-compact, #setting-always-on-top, #setting-security-locked, #setting-auto-ollama, #setting-adaptive-polling').forEach(el => {
+    el.addEventListener('change', () => saveSetting(el.id));
+  });
+
+  document.getElementById('settingsSaveBtn')?.addEventListener('click', () => {
+    document.querySelectorAll('input, select').forEach(el => {
+      if (el.id && el.id.startsWith('setting-')) saveSetting(el.id);
+    });
+    showToast('Settings saved', 'ok');
+  });
+
+  document.getElementById('settingsResetBtn')?.addEventListener('click', async () => {
+    if (!confirm('Reset all settings to defaults?')) return;
+    try {
+      await fetch(API + '/api/settings/reset', { method: 'POST' });
+      loadSettings();
+      showToast('Settings reset', 'ok');
+    } catch (e) { console.warn('reset failed', e); }
+  });
+
+  loadSettings();
+})();
+
+// ==================== COSTS ====================
+(function initCosts() {
+  const API = 'http://127.0.0.1:17780';
+  async function load() {
+    try {
+      const res = await fetch(API + '/api/costs?limit=10');
+      const data = await res.json();
+      if (!data.ok) return;
+      const s = data.summary || {};
+      const el = document.getElementById('costTotal');
+      const re = document.getElementById('costRequests');
+      if (el) el.textContent = '$' + (s.total_cost_usd || 0).toFixed(6);
+      if (re) re.textContent = s.total_requests || 0;
+    } catch (e) { console.warn('costs load failed', e); }
+  }
+  document.getElementById('costRefreshBtn')?.addEventListener('click', load);
+  load();
+  setInterval(load, 30000);
+})();
+
+// ==================== PLUGINS ====================
+(function initPlugins() {
+  const API = 'http://127.0.0.1:17780';
+  async function load() {
+    try {
+      const res = await fetch(API + '/api/plugins');
+      const data = await res.json();
+      if (!data.ok) return;
+      const el = document.getElementById('pluginCount');
+      if (el) el.textContent = (data.total_tools || 0) + ' tools';
+    } catch (e) { console.warn('plugins load failed', e); }
+  }
+  document.getElementById('pluginReloadBtn')?.addEventListener('click', async () => {
+    try {
+      await fetch(API + '/api/plugins/reload', { method: 'POST' });
+      load();
+      showToast('Plugins reloaded', 'ok');
+    } catch (e) { console.warn('plugin reload failed', e); }
+  });
+  load();
+})();
+
+// ==================== MEMORY ====================
+(function initMemory() {
+  const API = 'http://127.0.0.1:17780';
+  async function load() {
+    try {
+      const res = await fetch(API + '/api/memory/history?limit=5');
+      const data = await res.json();
+      if (!data.ok) return;
+      const el = document.getElementById('memoryCount');
+      if (el) el.textContent = data.count || 0;
+    } catch (e) { console.warn('memory load failed', e); }
+  }
+  document.getElementById('memoryClearBtn')?.addEventListener('click', async () => {
+    if (!confirm('Clear all conversation history?')) return;
+    try {
+      await fetch(API + '/api/memory/clear', { method: 'DELETE' });
+      load();
+      showToast('Memory cleared', 'ok');
+    } catch (e) { console.warn('memory clear failed', e); }
+  });
+  load();
+})();
+
+// ==================== ERROR TOASTS ====================
+function showToast(msg, type = 'info', ms = 4000) {
+  const container = document.getElementById('errorToasts');
+  if (!container) return;
+  const toast = document.createElement('div');
+  toast.className = 'error-toast ' + type;
+  toast.innerHTML =
+    '<div class="toast-message">' + escapeHtml(msg) + '</div>' +
+    '<div class="toast-actions">' +
+    (type === 'error' ? '<button class="toast-btn" onclick="this.closest(\'.error-toast\').remove();retryLastAction()" title="Retry">↻</button>' : '') +
+    '<button class="toast-close" onclick="this.closest(\'.error-toast\').remove()">✕</button>' +
+    '</div>';
+  container.appendChild(toast);
+  setTimeout(() => toast.remove(), ms);
+}
+window.showToast = showToast;
+
+function escapeHtml(t) {
+  const d = document.createElement('div'); d.textContent = t; return d.innerHTML;
+}
+window.retryLastAction = function() { /* placeholder - wire per-context */ };
+
+// ==================== KEYBOARD SHORTCUTS ====================
+(function initShortcuts() {
+  const modal = document.getElementById('shortcutsModal');
+  const closeBtn = document.getElementById('shortcutsClose');
+  if (!modal) return;
+  document.addEventListener('keydown', e => {
+    if (e.key === '?' && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+      modal.classList.add('show');
+    }
+  });
+  closeBtn?.addEventListener('click', () => modal.classList.remove('show'));
+  modal.addEventListener('click', e => {
+    if (e.target === modal) modal.classList.remove('show');
+  });
+})();
+
+// ==================== PERSISTENT SHELF DROP ZONE ====================
+(function initIslandDrop() {
+  const drop = document.getElementById('islandShelfDrop');
+  const input = document.getElementById('shelfFileInput');
+  const API = 'http://127.0.0.1:17780';
+  if (!drop) return;
+
+  function show() { drop.classList.add('active'); }
+  function hide() { drop.classList.remove('active'); drop.classList.remove('drag-over'); }
+
+  // Global drag events
+  document.addEventListener('dragenter', e => { if (e.dataTransfer.types.includes('Files')) show(); });
+  document.addEventListener('dragover', e => { e.preventDefault(); if (e.dataTransfer.types.includes('Files')) drop.classList.add('drag-over'); });
+  document.addEventListener('dragleave', e => { if (!document.elementFromPoint(e.clientX, e.clientY)?.closest('#islandShelfDrop')) drop.classList.remove('drag-over'); });
+  document.addEventListener('drop', e => {
+    e.preventDefault();
+    hide();
+    if (e.dataTransfer.files && e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files);
+  });
+
+  async function uploadFiles(files) {
+    const formData = new FormData();
+    for (const f of files) formData.append('files', f);
+    try {
+      const res = await fetch(API + '/api/shelf/upload', { method: 'POST', body: formData });
+      const data = await res.json();
+      if (data.ok) showToast('Uploaded ' + data.files.length + ' file(s) to shelf', 'ok');
+      else showToast('Upload failed: ' + (data.message || 'unknown'), 'error');
+    } catch (err) { showToast('Upload failed', 'error'); }
+  }
+
+  // Click to browse
+  drop.addEventListener('click', () => input?.click());
+  input?.addEventListener('change', () => uploadFiles(input.files));
+})();
+
+// ==================== VOICE COMMANDS ====================
+(function initVoiceCommands() {
+  const API = 'http://127.0.0.1:17780';
+  const COMMANDS = [
+    { patterns: ['calendar', 'agenda', 'schedule'], action: () => fetch(API + '/api/calendar/today'), label: 'Calendar' },
+    { patterns: ['email', 'gmail', 'inbox'], action: () => fetch(API + '/api/gmail/inbox'), label: 'Gmail' },
+    { patterns: ['vercel', 'deploy', 'projects'], action: () => fetch(API + '/api/vercel/projects'), label: 'Vercel' },
+    { patterns: ['system', 'pc stats', 'performance'], action: () => fetch(API + '/api/system/stats'), label: 'System' },
+    { patterns: ['shelf', 'files'], action: () => {}, label: 'Shelf' },
+    { patterns: ['security', 'lock', 'unlock'], action: () => {}, label: 'Security' },
+    { patterns: ['profile', 'switch profile'], action: () => {}, label: 'Profile' },
+    { patterns: ['planner', 'plan', 'task'], action: () => fetch(API + '/api/planner/list'), label: 'Planner' },
+    { patterns: ['smart home', 'lights', 'hue'], action: () => fetch(API + '/api/smarthome/status'), label: 'Smart Home' },
+    { patterns: ['costs', 'ai cost', 'spending'], action: () => fetch(API + '/api/costs'), label: 'Costs' },
+    { patterns: ['memory', 'conversation', 'history'], action: () => fetch(API + '/api/memory/history'), label: 'Memory' },
+    { patterns: ['plugins'], action: () => fetch(API + '/api/plugins'), label: 'Plugins' },
+    { patterns: ['settings', 'configure'], action: () => {}, label: 'Settings' },
+  ];
+
+  window.jarvisVoiceCommand = function(transcript) {
+    const t = (transcript || '').toLowerCase();
+    for (const cmd of COMMANDS) {
+      if (cmd.patterns.some(p => t.includes(p))) {
+        if (cmd.action) {
+          cmd.action().then(r => r.json()).then(d => {
+            if (d.ok) showToast(cmd.label + ' accessed', 'ok');
+            else showToast(cmd.label + ' error: ' + (d.message || 'unknown'), 'error');
+          }).catch(() => showToast(cmd.label + ' unavailable', 'error'));
+        }
+        return true;
+      }
+    }
+    return false;
+  };
+})();
+
+// ==================== CONVERSATION MEMORY (auto-save) ====================
+(function initAutoMemory() {
+  const API = 'http://127.0.0.1:17780';
+  const origShow = window.showToast;
+  window.showToast = function(msg, type, ms) {
+    origShow(msg, type, ms);
+    // Auto-remember significant interactions
+    if (type === 'ok' || type === 'error') {
+      try {
+        fetch(API + '/api/memory/add', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user: 'system event', assistant: msg })
+        }).catch(() => {});
+      } catch {}
+    }
+  };
+})();
+
+// Re-run emoji converter after dynamic content
+setInterval(() => {
+  if (window.convertEmojisToIcons) window.convertEmojisToIcons();
+}, 3000);
 </script>
 </body>
 </html>
