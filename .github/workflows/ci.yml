@@ -27,7 +27,9 @@ jobs:
         run: |
           set -o pipefail
           status=0
-          python -m pytest tests -q -rfE 2>&1 | tee pytest.log || status=$?
+          echo "=== Python version ===" && python --version
+          echo "=== Installed packages ===" && python -m pip list 2>/dev/null | grep -iE "fastapi|uvicorn|requests|psutil|numpy|telethon|pytest|httpx|starlette|anyio|httpx2"
+          python -m pytest tests --tb=long -v 2>&1 | tee pytest.log || status=$?
           # Surface failing tests as PR annotations so they are visible without opening the raw log.
           grep -E "^(FAILED|ERROR) " pytest.log | head -20 | sed 's/^/::error title=pytest::/' || true
           exit $status
