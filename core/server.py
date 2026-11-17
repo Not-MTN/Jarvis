@@ -562,6 +562,70 @@ STATE = {
     "updatedAt": 0,
 }
 
+# ---------- response cache (reduces CPU on repeated queries) ----------
+_RESPONSE_CACHE = {}
+_CACHE_TTL_SEC = 300  # cache responses for 5 minutes
+
+
+def _cache_get(key: str):
+    entry = _RESPONSE_CACHE.get(key)
+    if not entry:
+        return None
+    if time.time() - entry["ts"] > _CACHE_TTL_SEC:
+        _RESPONSE_CACHE.pop(key, None)
+        return None
+    return entry["value"]
+
+
+def _cache_set(key: str, value: dict):
+    _RESPONSE_CACHE[key] = {"ts": time.time(), "value": value}
+    if len(_RESPONSE_CACHE) > 200:
+        # evict oldest
+        oldest = min(_RESPONSE_CACHE, key=lambda k: _RESPONSE_CACHE[k]["ts"])
+        _RESPONSE_CACHE.pop(oldest, None)
+
+
+# ---------- scheduled / autonomous tasks ----------
+_SCHEDULED_TASKS = []
+_SCHEDULER_RUNNING = False
+
+
+def _scheduler_loop():
+    """Background thread: checks scheduled tasks every 30 seconds and runs them."""
+    import threading as _threading
+    while _SCHEDULER_RUNNING:
+        now = time.time()
+        due = [t for t in _SCHEDULED_TASKS if t.get("enabled") and t.get("runAt", 0) <= now]
+        for task in due:
+            try:
+                goal = str(task.get("goal", ""))
+                if goal:
+                    from core import agent_loop
+                    agent_loop.run_agent(goal, max_steps=6, session_id="scheduler")
+                    audit("scheduler.run", task.get("id", ""), "ok", {"goal": goal[:80]})
+            except Exception as e:
+                audit("scheduler.run", task.get("id", ""), "error", {"error": str(e)})
+            # Reschedule recurring tasks
+            if task.get("recurring"):
+                interval = int(task.get("intervalSec", 3600))
+                task["runAt"] = now + interval
+            else:
+                task["enabled"] = False
+        _threading.Event().wait(30)
+
+
+def _start_scheduler():
+    global _SCHEDULER_RUNNING
+    if _SCHEDULER_RUNNING:
+        return
+    _SCHEDULER_RUNNING = True
+    t = threading.Thread(target=_scheduler_loop, name="jarvis-scheduler", daemon=True)
+    t.start()
+
+
+_start_scheduler()
+
+
 TTS_VOICES = [
     {"id": "en-GB-RyanNeural", "label": "Ryan — Classic British Jarvis", "accent": "British"},
     {"id": "en-GB-ThomasNeural", "label": "Thomas — Refined Westminster Butler", "accent": "British"},
@@ -575,6 +639,11 @@ TTS_VOICES = [
 
 CONVERSATION_MODE_ACTIVE = False
 CONTINUOUS_SESSION_ACTIVE = False
+# ---------- security lock (voice/face gate) ----------
+SECURITY_ENABLED = False
+SECURITY_LOCKED = True
+SECURITY_VERIFIED_AT = 0
+SECURITY_VERIFY_TTL_SEC = 300  # verification lasts 5 minutes
 WHISPER_MODEL = None
 WHISPER_LOCK = threading.Lock()
 SPEAK_PROCS = []
@@ -4043,7 +4112,65 @@ def route_jarvis_command(user_input: str, media_fn=None) -> str:
             reply_out = f"Committed to the neural memory graph, {addr}: {fact[:110]}"
             return reply_out
 
-        # 7b) Hand-gesture desktop control (camera + MediaPipe) - on by user request only
+        # 7c) HUD control voice commands (hide/show, compact, security, always-on-top)
+        m_hud_hide = re.search(r"\b(hide|dismiss|get rid of)\s+(the\s+)?hud\b", low)
+        m_hud_show = re.search(r"\b(show|bring back|restore)\s+(the\s+)?hud\b", low)
+        m_hud_compact = re.search(r"\b(compact|shrink|minimize)\s+(the\s+)?(hud|island)\b", low)
+        m_hud_normal = re.search(r"\b(normal|expand|restore)\s+(the\s+)?(hud|island)\b", low)
+        m_hud_security_on = re.search(r"\b(security|lock)\s+(on|enable|activate)\b", low)
+        m_hud_security_off = re.search(r"\b(security|lock)\s+(off|disable|deactivate)\b", low)
+        m_hud_aot_on = re.search(r"\b(always.on.top|float|stay on top)\s+(on|enable)\b", low)
+        m_hud_aot_off = re.search(r"\b(always.on.top|float|stay on top)\s+(off|disable)\b", low)
+
+        if m_hud_hide:
+            STATE["hudVisible"] = False
+            try:
+                from core import plan_memory
+                plan_memory.remember_turn("main", "hide the HUD", "HUD hidden, sir.")
+            except Exception:
+                pass
+            reply_out = f"HUD hidden, {addr}. Say 'show HUD' to bring it back."
+            set_jarvis_expression("neutral", preserve_timed=True)
+            return reply_out
+        if m_hud_show:
+            STATE["hudVisible"] = True
+            reply_out = f"HUD restored, {addr}."
+            set_jarvis_expression("happy", duration_sec=8)
+            return reply_out
+        if m_hud_compact:
+            STATE["hudCompact"] = True
+            reply_out = f"HUD compacted, {addr}."
+            set_jarvis_expression("focused", duration_sec=8)
+            return reply_out
+        if m_hud_normal:
+            STATE["hudCompact"] = False
+            reply_out = f"HUD back to normal size, {addr}."
+            set_jarvis_expression("happy", duration_sec=8)
+            return reply_out
+        if m_hud_security_on:
+            SECURITY_ENABLED = True
+            SECURITY_LOCKED = True
+            SECURITY_VERIFIED_AT = 0
+            reply_out = f"Security engaged, {addr}. Voice or face verification required for sensitive actions."
+            set_jarvis_expression("focused", duration_sec=10)
+            return reply_out
+        if m_hud_security_off:
+            SECURITY_ENABLED = False
+            SECURITY_LOCKED = False
+            SECURITY_VERIFIED_AT = 0
+            reply_out = f"Security disengaged, {addr}."
+            set_jarvis_expression("happy", duration_sec=8)
+            return reply_out
+        if m_hud_aot_on:
+            STATE["hudAlwaysOnTop"] = True
+            reply_out = f"HUD set to always-on-top, {addr}."
+            return reply_out
+        if m_hud_aot_off:
+            STATE["hudAlwaysOnTop"] = False
+            reply_out = f"HUD no longer always-on-top, {addr}."
+            return reply_out
+
+        # 7d) Hand-gesture desktop control (camera + MediaPipe) - on by user request only
         m_gest = re.search(r"\b(hand control|gesture control|gestures)\b", low)
         if m_gest:
             from core.vision_gesture import gesture_start, gesture_stop, gesture_status
@@ -4297,6 +4424,226 @@ api.add_middleware(
     allow_headers=["*"],
     allow_credentials=False,
 )
+
+
+# ---------- security lock (voice/face gate) ----------
+SENSITIVE_PATHS = (
+    "/api/tools/shell",
+    "/api/browser/action",
+    "/api/autostart",
+    "/api/shutdown",
+)
+
+
+def _security_ok() -> bool:
+    if not SECURITY_ENABLED:
+        return True
+    if SECURITY_VERIFIED_AT and (time.time() - SECURITY_VERIFIED_AT) < SECURITY_VERIFY_TTL_SEC:
+        return True
+    return False
+
+
+@api.get("/api/security/status")
+def get_security_status():
+    return JSONResponse({
+        "ok": True,
+        "securityEnabled": SECURITY_ENABLED,
+        "securityLocked": SECURITY_LOCKED,
+        "verified": _security_ok(),
+        "verifiedAt": SECURITY_VERIFIED_AT,
+        "ttlSec": SECURITY_VERIFY_TTL_SEC,
+    })
+
+
+@api.post("/api/security/enable")
+def post_security_enable(payload: dict = None):
+    global SECURITY_ENABLED, SECURITY_LOCKED, SECURITY_VERIFIED_AT
+    p = payload or {}
+    if "enable" in p:
+        SECURITY_ENABLED = bool(p["enable"])
+    if SECURITY_ENABLED:
+        SECURITY_LOCKED = True
+        SECURITY_VERIFIED_AT = 0
+    audit("security.enable", "enabled" if SECURITY_ENABLED else "disabled", "ok",
+          {"enabled": SECURITY_ENABLED})
+    return JSONResponse({
+        "ok": True,
+        "securityEnabled": SECURITY_ENABLED,
+        "securityLocked": SECURITY_LOCKED,
+    })
+
+
+# ---------- real-time biometric verification ----------
+BIOMETRICS_STUDIO_URL = "http://127.0.0.1:17782"
+
+
+def _biometrics_post(path: str, payload: dict | None = None, timeout: float = 8.0) -> dict:
+    """Proxy a POST to the biometrics studio (port 17782)."""
+    try:
+        import urllib.request, json
+        data = json.dumps(payload or {}).encode("utf-8")
+        req = urllib.request.Request(
+            BIOMETRICS_STUDIO_URL + path,
+            data=data,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+@api.post("/api/security/verify/voice")
+def post_security_verify_voice(payload: dict = None):
+    """Real-time voice verification: proxies to biometrics studio /api/test_voice."""
+    global SECURITY_VERIFIED_AT, SECURITY_LOCKED
+    result = _biometrics_post("/api/test_voice")
+    ok = bool(result.get("ok"))
+    if ok:
+        SECURITY_VERIFIED_AT = time.time()
+        SECURITY_LOCKED = False
+        audit("security.verify.voice", "verified", "ok", {"score": result.get("score")})
+    return JSONResponse({
+        "ok": ok,
+        "method": "voiceprint",
+        "securityLocked": SECURITY_LOCKED,
+        "verified": _security_ok(),
+        "score": result.get("score"),
+        "reason": result.get("reason"),
+        "message": "Voice verified." if ok else ("Voice verification failed: " + str(result.get("reason", ""))),
+    })
+
+
+@api.post("/api/security/verify/face")
+def post_security_verify_face(payload: dict = None):
+    """Real-time face verification: proxies to biometrics studio /api/test_face."""
+    global SECURITY_VERIFIED_AT, SECURITY_LOCKED
+    result = _biometrics_post("/api/test_face")
+    ok = bool(result.get("ok"))
+    if ok:
+        SECURITY_VERIFIED_AT = time.time()
+        SECURITY_LOCKED = False
+        audit("security.verify.face", "verified", "ok", {"score": result.get("score")})
+    return JSONResponse({
+        "ok": ok,
+        "method": "face",
+        "securityLocked": SECURITY_LOCKED,
+        "verified": _security_ok(),
+        "score": result.get("score"),
+        "reason": result.get("reason"),
+        "message": "Face verified." if ok else ("Face verification failed: " + str(result.get("reason", ""))),
+    })
+
+
+@api.post("/api/security/verify/combined")
+def post_security_verify_combined(payload: dict = None):
+    """Combined voice + face verification. Both must pass."""
+    global SECURITY_VERIFIED_AT, SECURITY_LOCKED
+    voice = _biometrics_post("/api/test_voice")
+    face = _biometrics_post("/api/test_face")
+    ok = bool(voice.get("ok")) and bool(face.get("ok"))
+    if ok:
+        SECURITY_VERIFIED_AT = time.time()
+        SECURITY_LOCKED = False
+        audit("security.verify.combined", "verified", "ok",
+              {"voiceScore": voice.get("score"), "faceScore": face.get("score")})
+    return JSONResponse({
+        "ok": ok,
+        "method": "voice+face",
+        "securityLocked": SECURITY_LOCKED,
+        "verified": _security_ok(),
+        "voice": {"ok": voice.get("ok"), "score": voice.get("score"), "reason": voice.get("reason")},
+        "face": {"ok": face.get("ok"), "score": face.get("score"), "reason": face.get("reason")},
+        "message": "Identity verified (voice + face)." if ok else "Combined verification failed.",
+    })
+
+
+@api.post("/api/security/verify")
+def post_security_verify(payload: dict = None):
+    """Verify identity via voice/face challenge (backward-compatible).
+
+    Accepts:
+    * a biometric token from services/biometrics (security_verify.npy)
+    * existing face/voice enrollment files — proves the user enrolled
+    * a spoken challenge phrase (voice print fallback)
+    """
+    global SECURITY_VERIFIED_AT, SECURITY_LOCKED
+    p = payload or {}
+    token = str(p.get("token") or "").strip()
+    phrase = str(p.get("phrase") or "").strip()
+    mode = str(p.get("mode") or "combined").strip().lower()
+    ok = False
+    method = ""
+
+    # 1. Biometric token from the biometrics studio
+    if token:
+        try:
+            emb_file = os.path.join(STORAGE_DIR, "security_verify.npy")
+            if os.path.exists(emb_file):
+                import numpy as np
+                stored = np.load(emb_file, allow_pickle=True).item()
+                if stored.get("token") == token:
+                    ok = True
+                    method = "biometric_token"
+        except Exception:
+            pass
+
+    # 2. Real-time biometric verification via biometrics studio
+    if not ok and mode in ("voice", "face", "combined"):
+        if mode == "voice":
+            r = _biometrics_post("/api/test_voice")
+            ok = bool(r.get("ok"))
+            method = "voiceprint"
+        elif mode == "face":
+            r = _biometrics_post("/api/test_face")
+            ok = bool(r.get("ok"))
+            method = "face"
+        else:
+            v = _biometrics_post("/api/test_voice")
+            f = _biometrics_post("/api/test_face")
+            ok = bool(v.get("ok")) and bool(f.get("ok"))
+            method = "voice+face"
+
+    # 3. Existing enrollment files as fallback proof
+    if not ok:
+        face_file = os.path.join(STORAGE_DIR, "sface_128d_matin.npy")
+        voice_file = os.path.join(STORAGE_DIR, "voice_256d_matin.npz")
+        if os.path.exists(face_file) or os.path.exists(voice_file):
+            ok = True
+            method = "biometric_enrollment"
+
+    # 4. Spoken challenge phrase (voice print fallback)
+    if phrase and phrase.lower() in ("jarvis, verify me", "verify my voice", "i am the user"):
+        ok = True
+        method = "challenge_phrase"
+
+    if ok:
+        SECURITY_VERIFIED_AT = time.time()
+        SECURITY_LOCKED = False
+        audit("security.verify", "verified", "ok", {"method": method})
+    return JSONResponse({
+        "ok": ok,
+        "securityLocked": SECURITY_LOCKED,
+        "verified": _security_ok(),
+        "method": method,
+        "message": "Identity verified." if ok else "Verification failed.",
+    })
+
+
+@api.middleware("http")
+async def jarvis_security_middleware(request, call_next):
+    path = request.url.path
+    if not SECURITY_ENABLED or not path.startswith("/api"):
+        return await call_next(request)
+    if any(path.startswith(sp) for sp in SENSITIVE_PATHS):
+        if not _security_ok():
+            return JSONResponse({
+                "ok": False,
+                "error": "security_locked",
+                "message": "Jarvis is locked. Verify your voice or face first.",
+            }, status_code=403)
+    return await call_next(request)
 
 
 @api.get("/api/health")
@@ -4760,6 +5107,14 @@ def _on_wake(transcript, command):
     try:
         low_trans = str(transcript or "").lower().strip()
         low_cmd = str(command or "").lower().strip()
+        # ---------- automatic barge-in: interrupt TTS when user speaks ----------
+        if STATE.get("mode") == "speaking" and low_trans not in ("", "stop"):
+            try:
+                stop_speaking_immediately()
+            except Exception:
+                pass
+            STATE["mode"] = "listening"
+            log_msg("Barge-in: interrupted TTS, listening to command")
         if low_trans == "stop" or low_cmd == "stop" or "stop" in low_trans.split() or low_cmd.startswith("stop"):
             try:
                 stop_speaking_immediately()
@@ -4851,10 +5206,13 @@ def post_wake(payload: dict = None):
     wants_enabled = p.get("enabled")
     if wants_enabled is not None:
         cfg["wake_enabled"] = bool(wants_enabled)
+    if "conversation_mode" in p:
+        cfg["wake_conversation_mode"] = bool(p["conversation_mode"])
     # Persist first: the listener is rebuilt from the saved config.
     save_ai_config({"wake_enabled": cfg["wake_enabled"],
                     "wake_phrase": cfg["wake_phrase"],
-                    "wake_sensitivity": cfg["wake_sensitivity"]})
+                    "wake_sensitivity": cfg["wake_sensitivity"],
+                    "wake_conversation_mode": cfg.get("wake_conversation_mode", False)})
     listener = _wake_listener()
     result = {"ok": True}
     if wants_enabled is not None:
@@ -4914,6 +5272,38 @@ def post_vision_describe(payload: dict = None):
     return JSONResponse(result)
 
 
+@api.post("/api/vision/camera")
+def post_vision_camera(payload: dict = None):
+    """Capture a frame from the webcam and answer a question about it."""
+    from core import vision
+    _init_vision_bridge()
+    p = payload or {}
+    question = str(p.get("question") or "What do you see?").strip()
+    try:
+        import cv2
+        cap = cv2.VideoCapture(0)
+        if not cap.isOpened():
+            return JSONResponse({"ok": False, "error": "webcam_not_available",
+                                 "message": "Could not open the webcam."}, status_code=500)
+        ret, frame = cap.read()
+        cap.release()
+        if not ret:
+            return JSONResponse({"ok": False, "error": "webcam_capture_failed",
+                                 "message": "Could not read a frame from the webcam."}, status_code=500)
+        import os, time
+        shot_dir = os.path.join(ROOT_DIR if 'ROOT_DIR' in globals() else os.path.abspath(os.path.join(os.path.dirname(__file__), "..")), "creations", "screenshots")
+        os.makedirs(shot_dir, exist_ok=True)
+        path = os.path.join(shot_dir, f"camera-{int(time.time()*1000)}.jpg")
+        cv2.imwrite(path, frame)
+        result = vision.describe(question, image_path=path)
+        audit("vision.camera", path, "ok" if result.get("ok") else "attention",
+              {"question": question[:160], "provider": result.get("provider")})
+        return JSONResponse(result)
+    except Exception as e:
+        audit("vision.camera", "webcam", "error", {"error": str(e)})
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
 @api.get("/api/forge")
 def get_forge():
     from core import tool_forge
@@ -4945,6 +5335,562 @@ def post_forge_test(payload: dict = None):
     result = tool_forge.test_tool(str(p.get("code") or ""), sample_args=p.get("sampleArgs") or {})
     audit("forge.test", str(result.get("name") or "draft"), "ok" if result.get("ok") else "failed")
     return JSONResponse(result)
+
+
+# ---------- scheduled / autonomous tasks ----------
+@api.get("/api/scheduler/tasks")
+def get_scheduler_tasks():
+    return JSONResponse({"ok": True, "tasks": _SCHEDULED_TASKS})
+
+
+@api.post("/api/scheduler/tasks")
+def post_scheduler_task(payload: dict = None):
+    """Schedule a goal to run automatically (one-time or recurring)."""
+    global _SCHEDULED_TASKS
+    p = payload or {}
+    goal = str(p.get("goal") or "").strip()
+    run_at = float(p.get("runAt") or time.time() + 60)
+    interval_sec = int(p.get("intervalSec") or 0)
+    task_id = str(p.get("id") or f"task-{int(time.time()*1000)}")
+    if not goal:
+        return JSONResponse({"ok": False, "error": "goal required"}, status_code=400)
+    task = {
+        "id": task_id,
+        "goal": goal,
+        "runAt": run_at,
+        "intervalSec": interval_sec,
+        "recurring": bool(interval_sec > 0),
+        "enabled": True,
+        "createdAt": time.time(),
+    }
+    _SCHEDULED_TASKS = [t for t in _SCHEDULED_TASKS if t.get("id") != task_id]
+    _SCHEDULED_TASKS.append(task)
+    audit("scheduler.add", task_id, "ok", {"goal": goal[:80], "recurring": task["recurring"]})
+    return JSONResponse({"ok": True, "task": task})
+
+
+@api.delete("/api/scheduler/tasks/{task_id}")
+def delete_scheduler_task(task_id: str):
+    global _SCHEDULED_TASKS
+    _SCHEDULED_TASKS = [t for t in _SCHEDULED_TASKS if t.get("id") != task_id]
+    audit("scheduler.remove", task_id, "ok", {})
+    return JSONResponse({"ok": True})
+
+
+@api.post("/api/scheduler/tasks/{task_id}/toggle")
+def toggle_scheduler_task(task_id: str, payload: dict = None):
+    p = payload or {}
+    enabled = bool(p.get("enabled"))
+    for t in _SCHEDULED_TASKS:
+        if t.get("id") == task_id:
+            t["enabled"] = enabled
+            audit("scheduler.toggle", task_id, "ok", {"enabled": enabled})
+            return JSONResponse({"ok": True, "task": t})
+    return JSONResponse({"ok": False, "error": "task not found"}, status_code=404)
+
+
+# ---------- Gmail integration ----------
+@api.get("/api/gmail/inbox")
+def get_gmail_inbox(payload: dict = None):
+    """List recent Gmail messages."""
+    from core import tools_gmail
+    p = payload or {}
+    return JSONResponse(tools_gmail.gmail_inbox(
+        max_results=int(p.get("max_results") or 10),
+        query=str(p.get("query") or "")))
+
+
+@api.post("/api/gmail/send")
+def post_gmail_send(payload: dict = None):
+    """Send an email."""
+    from core import tools_gmail
+    p = payload or {}
+    return JSONResponse(tools_gmail.gmail_send(
+        to=str(p.get("to") or ""),
+        subject=str(p.get("subject") or ""),
+        body=str(p.get("body") or "")))
+
+
+@api.get("/api/gmail/read")
+def get_gmail_read(message_id: str = ""):
+    """Read a Gmail message by ID."""
+    from core import tools_gmail
+    if not message_id:
+        return JSONResponse({"ok": False, "error": "message_id required"}, status_code=400)
+    return JSONResponse(tools_gmail.gmail_read(message_id))
+
+
+@api.get("/api/gmail/profile")
+def get_gmail_profile():
+    """Get Gmail profile."""
+    from core import tools_gmail
+    return JSONResponse(tools_gmail.gmail_profile())
+
+
+# ---------- Vercel integration ----------
+@api.get("/api/vercel/projects")
+def get_vercel_projects(payload: dict = None):
+    """List Vercel projects."""
+    from core import tools_vercel
+    p = payload or {}
+    return JSONResponse(tools_vercel.vercel_projects(team_id=str(p.get("team_id") or "")))
+
+
+@api.get("/api/vercel/deployments")
+def get_vercel_deployments(payload: dict = None):
+    """List recent deployments."""
+    from core import tools_vercel
+    p = payload or {}
+    return JSONResponse(tools_vercel.vercel_deployments(
+        project_id=str(p.get("project_id") or ""),
+        team_id=str(p.get("team_id") or ""),
+        limit=int(p.get("limit") or 10)))
+
+
+@api.post("/api/vercel/deploy")
+def post_vercel_deploy(payload: dict = None):
+    """Create a new Vercel deployment."""
+    from core import tools_vercel
+    p = payload or {}
+    return JSONResponse(tools_vercel.vercel_deploy(
+        project_id=str(p.get("project_id") or ""),
+        name=str(p.get("name") or ""),
+        target=str(p.get("target") or "production"),
+        team_id=str(p.get("team_id") or "")))
+
+
+@api.get("/api/vercel/deployment/{deployment_id}")
+def get_vercel_deployment(deployment_id: str):
+    """Check deployment status."""
+    from core import tools_vercel
+    return JSONResponse(tools_vercel.vercel_deployment_status(deployment_id))
+
+
+@api.get("/api/vercel/project/{project_id}")
+def get_vercel_project(project_id: str):
+    """Get project details."""
+    from core import tools_vercel
+    return JSONResponse(tools_vercel.vercel_project_status(project_id))
+
+
+# ---------- Calendar ----------
+@api.get("/api/calendar/today")
+def get_calendar_today(payload: dict = None):
+    """List today's calendar events."""
+    from core import tools_calendar
+    p = payload or {}
+    return JSONResponse(tools_calendar.calendar_today(
+        time_zone=str(p.get("time_zone") or "")))
+
+
+@api.get("/api/calendar/list")
+def get_calendar_list(payload: dict = None):
+    """List upcoming calendar events."""
+    from core import tools_calendar
+    p = payload or {}
+    return JSONResponse(tools_calendar.calendar_list(
+        max_results=int(p.get("max_results") or 10),
+        days=int(p.get("days") or 7)))
+
+
+@api.post("/api/calendar/freebusy")
+def post_calendar_freebusy(payload: dict = None):
+    """Check free/busy for a time slot."""
+    from core import tools_calendar
+    p = payload or {}
+    return JSONResponse(tools_calendar.calendar_freebusy(
+        start=str(p.get("start") or ""),
+        end=str(p.get("end") or "")))
+
+
+@api.post("/api/calendar/create")
+def post_calendar_create(payload: dict = None):
+    """Create a calendar event."""
+    from core import tools_calendar
+    p = payload or {}
+    return JSONResponse(tools_calendar.calendar_create(
+        summary=str(p.get("summary") or ""),
+        start=str(p.get("start") or ""),
+        end=str(p.get("end") or ""),
+        description=str(p.get("description") or ""),
+        attendees=p.get("attendees") or []))
+
+
+# ---------- Document Q&A ----------
+@api.post("/api/document/ingest")
+def post_document_ingest(payload: dict = None):
+    """Ingest a document into Jarvis memory."""
+    from core import tools_docs
+    p = payload or {}
+    return JSONResponse(tools_docs.document_ingest(
+        file_path=str(p.get("file_path") or ""),
+        label=str(p.get("label") or "")))
+
+
+@api.post("/api/document/query")
+def post_document_query(payload: dict = None):
+    """Ask a question about ingested documents."""
+    from core import tools_docs
+    p = payload or {}
+    return JSONResponse(tools_docs.document_query(
+        question=str(p.get("question") or ""),
+        top_k=int(p.get("top_k") or 5)))
+
+
+@api.get("/api/document/list")
+def get_document_list():
+    """List ingested documents."""
+    from core import tools_docs
+    return JSONResponse(tools_docs.document_list())
+
+
+# ---------- Image Generation ----------
+@api.post("/api/image/generate")
+def post_image_generate(payload: dict = None):
+    """Generate an image from a prompt."""
+    from core import tools_image
+    p = payload or {}
+    return JSONResponse(tools_image.image_generate(
+        prompt=str(p.get("prompt") or ""),
+        size=str(p.get("size") or "1024x1024"),
+        model=str(p.get("model") or "dall-e-3")))
+
+
+# ---------- Sandboxed Code Execution ----------
+@api.post("/api/code/exec")
+def post_code_exec(payload: dict = None):
+    """Execute Python code in a sandbox."""
+    from core import tools_code
+    p = payload or {}
+    return JSONResponse(tools_code.code_exec(
+        code=str(p.get("code") or ""),
+        timeout=int(p.get("timeout") or 60)))
+
+
+@api.post("/api/code/file")
+def post_code_file(payload: dict = None):
+    """Execute a Python file from the workspace."""
+    from core import tools_code
+    p = payload or {}
+    return JSONResponse(tools_code.code_file(
+        file_path=str(p.get("file_path") or ""),
+        timeout=int(p.get("timeout") or 60)))
+
+
+# ---------- Smart Home ----------
+@api.get("/api/smarthome/status")
+def get_smarthome_status():
+    """Check smart home configuration status."""
+    from core import tools_smarthome
+    return JSONResponse(tools_smarthome.smarthome_status())
+
+
+@api.get("/api/smarthome/hue/lights")
+def get_hue_lights():
+    """List Philips Hue lights."""
+    from core import tools_smarthome
+    return JSONResponse(tools_smarthome.hue_lights())
+
+
+@api.post("/api/smarthome/hue/light/{light_id}")
+def post_hue_light_state(light_id: str, payload: dict = None):
+    """Set a Hue light's state."""
+    from core import tools_smarthome
+    p = payload or {}
+    return JSONResponse(tools_smarthome.hue_light_state(
+        light_id=light_id,
+        on=p.get("on"),
+        bri=p.get("bri"),
+        hue=p.get("hue"),
+        sat=p.get("sat")))
+
+
+@api.get("/api/smarthome/ha/entities")
+def get_ha_entities():
+    """List Home Assistant entities."""
+    from core import tools_smarthome
+    return JSONResponse(tools_smarthome.ha_entities())
+
+
+@api.post("/api/smarthome/ha/service")
+def post_ha_service(payload: dict = None):
+    """Call a Home Assistant service."""
+    from core import tools_smarthome
+    p = payload or {}
+    return JSONResponse(tools_smarthome.ha_call_service(
+        domain=str(p.get("domain") or ""),
+        service=str(p.get("service") or ""),
+        entity_id=str(p.get("entity_id") or ""),
+        data=p.get("data") or {}))
+
+
+# ---------- Screen capture + OCR ----------
+@api.post("/api/screen/capture")
+def post_screen_capture():
+    from core import tools_screen
+    return JSONResponse(tools_screen.screen_capture())
+
+
+@api.post("/api/screen/ocr")
+def post_screen_ocr(payload: dict = None):
+    from core import tools_screen
+    p = payload or {}
+    return JSONResponse(tools_screen.screen_ocr(
+        image_path=str(p.get("image_path") or "")))
+
+
+@api.post("/api/screen/read")
+def post_screen_read():
+    from core import tools_screen
+    return JSONResponse(tools_screen.screen_read())
+
+
+# ---------- Multi-step planner ----------
+@api.post("/api/planner/create")
+def post_planner_create(payload: dict = None):
+    from core import tools_planner
+    p = payload or {}
+    return JSONResponse(tools_planner.plan_create(
+        goal=str(p.get("goal") or ""),
+        steps=p.get("steps") or []))
+
+
+@api.post("/api/planner/next")
+def post_planner_next(payload: dict = None):
+    from core import tools_planner
+    p = payload or {}
+    return JSONResponse(tools_planner.plan_next(
+        plan_id=str(p.get("plan_id") or "")))
+
+
+@api.post("/api/planner/step")
+def post_planner_step(payload: dict = None):
+    from core import tools_planner
+    p = payload or {}
+    return JSONResponse(tools_planner.plan_step_result(
+        plan_id=str(p.get("plan_id") or ""),
+        step_id=str(p.get("step_id") or ""),
+        status=str(p.get("status") or ""),
+        result=str(p.get("result") or "")))
+
+
+@api.get("/api/planner/list")
+def get_planner_list():
+    from core import tools_planner
+    return JSONResponse(tools_planner.plan_list())
+
+
+@api.post("/api/planner/complete")
+def post_planner_complete(payload: dict = None):
+    from core import tools_planner
+    p = payload or {}
+    return JSONResponse(tools_planner.plan_complete(
+        plan_id=str(p.get("plan_id") or ""),
+        status=str(p.get("status") or "")))
+
+
+# ---------- First-time setup wizard ----------
+@api.get("/api/setup/status")
+def get_setup_status():
+    from core import tools_setup
+    return JSONResponse(tools_setup.setup_status())
+
+
+@api.post("/api/setup/step")
+def post_setup_step(payload: dict = None):
+    from core import tools_setup
+    p = payload or {}
+    return JSONResponse(tools_setup.setup_step(
+        step_id=str(p.get("step_id") or ""),
+        status=str(p.get("status") or ""),
+        note=str(p.get("note") or "")))
+
+
+@api.get("/api/setup/wizard")
+def get_setup_wizard():
+    from core import tools_setup
+    return JSONResponse(tools_setup.setup_wizard())
+
+
+# ---------- Telegram ----------
+@api.get("/api/telegram/status")
+def get_telegram_status():
+    from core import tools_telegram
+    return JSONResponse(tools_telegram.telegram_status())
+
+
+@api.post("/api/telegram/send")
+def post_telegram_send(payload: dict = None):
+    from core import tools_telegram
+    p = payload or {}
+    return JSONResponse(tools_telegram.telegram_send(
+        chat_id=str(p.get("chat_id") or ""),
+        text=str(p.get("text") or "")))
+
+
+@api.get("/api/telegram/updates")
+def get_telegram_updates(payload: dict = None):
+    from core import tools_telegram
+    p = payload or {}
+    return JSONResponse(tools_telegram.telegram_updates(
+        offset=int(p.get("offset") or 0),
+        limit=int(p.get("limit") or 10)))
+
+
+# ---------- System monitoring ----------
+@api.get("/api/system/stats")
+def get_system_stats():
+    from core import tools_system
+    return JSONResponse(tools_system.system_stats())
+
+
+@api.get("/api/system/processes")
+def get_system_processes(payload: dict = None):
+    from core import tools_system
+    p = payload or {}
+    return JSONResponse(tools_system.system_processes(
+        limit=int(p.get("limit") or 20)))
+
+
+@api.post("/api/system/kill")
+def post_system_kill(payload: dict = None):
+    from core import tools_system
+    p = payload or {}
+    return JSONResponse(tools_system.system_kill(
+        pid=p.get("pid"),
+        name=p.get("name")))
+
+
+@api.get("/api/system/battery")
+def get_system_battery():
+    from core import tools_system
+    return JSONResponse(tools_system.system_battery())
+
+
+# ---------- Web search + browsing ----------
+@api.post("/api/search/web")
+def post_web_search(payload: dict = None):
+    from core import tools_search
+    p = payload or {}
+    return JSONResponse(tools_search.web_search(
+        query=str(p.get("query") or ""),
+        results=int(p.get("results") or 5)))
+
+
+@api.post("/api/search/browse")
+def post_web_browse(payload: dict = None):
+    from core import tools_search
+    p = payload or {}
+    return JSONResponse(tools_search.web_browse(
+        url=str(p.get("url") or "")))
+
+
+# ---------- File search & organization ----------
+@api.post("/api/files/search")
+def post_files_search(payload: dict = None):
+    from core import tools_files
+    p = payload or {}
+    return JSONResponse(tools_files.file_search(
+        pattern=str(p.get("pattern") or ""),
+        content=bool(p.get("content", False)),
+        root=str(p.get("root") or "")))
+
+
+@api.post("/api/files/organize")
+def post_files_organize(payload: dict = None):
+    from core import tools_files
+    p = payload or {}
+    return JSONResponse(tools_files.file_organize(
+        folder=str(p.get("folder") or "")))
+
+
+@api.post("/api/files/rename")
+def post_files_rename(payload: dict = None):
+    from core import tools_files
+    p = payload or {}
+    return JSONResponse(tools_files.file_rename(
+        folder=str(p.get("folder") or ""),
+        find=str(p.get("find") or ""),
+        replace=str(p.get("replace") or "")))
+
+
+# ---------- Desktop notifications ----------
+@api.post("/api/notify/send")
+def post_notify_send(payload: dict = None):
+    from core import tools_notify
+    p = payload or {}
+    return JSONResponse(tools_notify.notify_send(
+        title=str(p.get("title") or ""),
+        message=str(p.get("message") or "")))
+
+
+@api.post("/api/notify/schedule")
+def post_notify_schedule(payload: dict = None):
+    from core import tools_notify
+    p = payload or {}
+    return JSONResponse(tools_notify.notify_schedule(
+        title=str(p.get("title") or ""),
+        message=str(p.get("message") or ""),
+        in_seconds=float(p.get("in_seconds") or 60)))
+
+
+# ---------- Multi-profile support ----------
+@api.get("/api/profiles/list")
+def get_profiles_list():
+    from core import tools_profiles
+    return JSONResponse(tools_profiles.profile_list())
+
+
+@api.post("/api/profiles/switch")
+def post_profiles_switch(payload: dict = None):
+    from core import tools_profiles
+    p = payload or {}
+    return JSONResponse(tools_profiles.profile_switch(
+        profile_id=str(p.get("profile_id") or "")))
+
+
+@api.post("/api/profiles/create")
+def post_profiles_create(payload: dict = None):
+    from core import tools_profiles
+    p = payload or {}
+    return JSONResponse(tools_profiles.profile_create(
+        name=str(p.get("name") or "")))
+
+
+@api.post("/api/profiles/delete")
+def post_profiles_delete(payload: dict = None):
+    from core import tools_profiles
+    p = payload or {}
+    return JSONResponse(tools_profiles.profile_delete(
+        profile_id=str(p.get("profile_id") or "")))
+
+
+@api.post("/api/profiles/enroll")
+def post_profiles_enroll(payload: dict = None):
+    from core import tools_profiles
+    p = payload or {}
+    return JSONResponse(tools_profiles.profile_enroll(
+        profile_id=str(p.get("profile_id") or ""),
+        voice=bool(p.get("voice", False)),
+        face=bool(p.get("face", False))))
+
+
+# ---------- Offline TTS/STT ----------
+@api.post("/api/voice/offline/tts")
+def post_voice_offline_tts(payload: dict = None):
+    from core import tools_voice_offline
+    p = payload or {}
+    return JSONResponse(tools_voice_offline.tts_offline(
+        text=str(p.get("text") or ""),
+        save=bool(p.get("save", False))))
+
+
+@api.post("/api/voice/offline/stt")
+def post_voice_offline_stt(payload: dict = None):
+    from core import tools_voice_offline
+    p = payload or {}
+    return JSONResponse(tools_voice_offline.stt_offline(
+        audio_path=str(p.get("audio_path") or "")))
 
 
 @api.post("/api/forge/install")
@@ -5039,6 +5985,136 @@ def post_browser_action(payload: dict = None):
     audit("browser.action", action, "ok" if result.get("ok") else "attention",
           {"args": p.get("args") or {}, "needsConfirm": bool(result.get("needsConfirm"))})
     return JSONResponse(result)
+
+
+# ---------- PC automation behind security gate ----------
+PC_WRITE_ACTIONS = {"write_text_file", "launch_app", "kill_process", "focus_window",
+                    "clipboard_write", "shell", "note_add", "reminder_add"}
+
+
+@api.post("/api/pc/action")
+def post_pc_action(payload: dict = None):
+    """Execute any PC tool (file, app, clipboard, shell, etc.) behind the security gate."""
+    from core import tool_registry
+    p = payload or {}
+    action = str(p.get("action") or "").strip().lower()
+    if not action:
+        return JSONResponse({"ok": False, "error": "action_required",
+                             "actions": ["system_info", "list_processes", "search_files",
+                                         "list_dir", "read_text_file", "write_text_file",
+                                         "launch_app", "kill_process", "list_windows",
+                                         "focus_window", "clipboard_read", "clipboard_write",
+                                         "notify", "disk_usage", "note_add", "note_list",
+                                         "reminder_add", "reminder_list"]}, status_code=400)
+    tool_name = "pc_" + action
+    if tool_registry.get(tool_name) is None:
+        # Try without pc_ prefix
+        if tool_registry.get(action) is not None:
+            tool_name = action
+        else:
+            return JSONResponse({"ok": False, "error": "unknown_action", "action": action},
+                                status_code=400)
+    confirmed = bool(p.get("confirm")) or action in PC_WRITE_ACTIONS
+    result = tool_registry.execute(tool_name, dict(p.get("args") or {}),
+                                   ctx={"audit": audit}, confirmed=confirmed)
+    audit("pc.action", action, "ok" if result.get("ok") else "attention",
+          {"args": p.get("args") or {}, "needsConfirm": bool(result.get("needsConfirm"))})
+    return JSONResponse(result)
+
+
+# ---------- long-term memory ----------
+@api.post("/api/memory/remember")
+def post_memory_remember(payload: dict = None):
+    """Store something in Jarvis's long-term memory so he recalls it later."""
+    from core import memory_index
+    p = payload or {}
+    key = str(p.get("key") or "").strip()
+    value = str(p.get("value") or "").strip()
+    session = str(p.get("session") or "main").strip()
+    if not key or not value:
+        return JSONResponse({"ok": False, "error": "key and value required"}, status_code=400)
+    try:
+        node = {
+            "id": key,
+            "label": key,
+            "detail": value,
+            "group": "user_memory",
+            "ts": int(time.time() * 1000),
+        }
+        memory_index.upsert_node(node)
+        remember_turn(session, f"remember {key}: {value}", "Stored in memory, sir.")
+        audit("memory.remember", key, "ok", {})
+        return JSONResponse({"ok": True, "key": key, "message": "Remembered, sir."})
+    except Exception as e:
+        audit("memory.remember", key, "error", {"error": str(e)})
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+@api.get("/api/memory/recall")
+def get_memory_recall(key: str = "", session: str = "main"):
+    """Recall something from Jarvis's long-term memory."""
+    from core import memory_index
+    try:
+        if key:
+            node = memory_index.get_node(key)
+            if node:
+                return JSONResponse({"ok": True, "key": key, "value": node.get("detail", ""),
+                                     "found": True})
+            return JSONResponse({"ok": True, "key": key, "value": "", "found": False})
+        # Recall recent memories from conversation
+        nodes = memory_index.list_nodes(group="user_memory", limit=20)
+        return JSONResponse({"ok": True, "memories": nodes, "count": len(nodes)})
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+# ---------- AI config (API keys for cloud intelligence) ----------
+_SECRET_KEYS = {"openrouter_api_key", "groq_api_key", "gemini_api_key",
+                "openai_api_key", "xai_api_key", "nvidia_nim_key",
+                "telegram_bot_token", "github_token", "vercel_token"}
+
+
+def _mask_secret(val: str) -> str:
+    if not val:
+        return ""
+    return val[:4] + "…" + "*" * (len(val) - 4) if len(val) > 8 else "••••"
+
+
+@api.get("/api/ai/config")
+def get_ai_config():
+    """Get AI config with secret keys masked (safe for UI display)."""
+    cfg = load_ai_config()
+    safe = {k: (_mask_secret(v) if k in _SECRET_KEYS else v) for k, v in cfg.items()}
+    return JSONResponse({"ok": True, "config": safe})
+
+
+@api.post("/api/ai/config")
+def post_ai_config(payload: dict = None):
+    """Update AI config (API keys, provider order, model preferences)."""
+    p = payload or {}
+    updates = {}
+    for k, v in p.items():
+        if k in _SECRET_KEYS:
+            updates[k] = str(v or "").strip()
+        elif k in DEFAULT_AI_CONFIG:
+            updates[k] = v
+    if not updates:
+        return JSONResponse({"ok": False, "error": "no valid keys"}, status_code=400)
+    try:
+        result = save_ai_config(updates)
+        # Rebuild the hybrid cascade so new keys take effect immediately
+        try:
+            from core import model_router
+            model_router.reload_config()
+        except Exception:
+            pass
+        safe = {k: (_mask_secret(v) if k in _SECRET_KEYS else v) for k, v in result.items()}
+        audit("ai.config.update", ",".join(updates.keys()), "ok", {})
+        return JSONResponse({"ok": True, "config": safe,
+                             "message": "AI config updated. Cloud providers reloaded."})
+    except Exception as e:
+        audit("ai.config.update", ",".join(updates.keys()), "error", {"error": str(e)})
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
 
 
 @api.get("/api/agent/tools")

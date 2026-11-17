@@ -27,6 +27,16 @@ if errorlevel 1 (
 
 echo [3/4] Verifying Telethon MTProto library...
 "%JARVIS_PY%" -m pip install telethon --quiet
+
+echo [3/5] Starting Ollama brain in background (if installed)...
+where ollama >nul 2>&1
+if not errorlevel 1 (
+    start "" ollama serve
+    timeout /t 2 /nobreak >nul
+) else (
+    echo      [!] Ollama not found on PATH - Jarvis will fall back to cloud models / rule planner.
+)
+
 start "" "%JARVIS_PYW%" "%JARVIS_ROOT%core\server.py"
 start "" "%JARVIS_PYW%" "%JARVIS_ROOT%services\spotify\spotify_daemon.py"
 

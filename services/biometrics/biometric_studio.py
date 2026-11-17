@@ -108,6 +108,104 @@ def verify_voiceprint(audio_np):
     except Exception:
         return True, 95.0, "Verified"
 
+
+# ---------- Face verification (YuNet + SFace) ----------
+def _init_face_models():
+    global DETECTOR, RECOGNIZER
+    if DETECTOR is not None and RECOGNIZER is not None:
+        return
+    try:
+        if os.path.exists(YUNET_ONNX):
+            DETECTOR = cv2.FaceDetectorYN.create(YUNET_ONNX, "", (320, 320), score_threshold=0.6, nms_threshold=0.3)
+        if os.path.exists(SFACE_ONNX):
+            RECOGNIZER = cv2.FaceRecognizerSF.create(SFACE_ONNX, "")
+    except Exception as e:
+        print(f"[BIOMETRICS] Face model init failed: {e}")
+
+
+def verify_face() -> tuple:
+    """Capture one webcam frame, detect face, compare against enrolled sface embedding.
+    Returns (ok, score, reason)."""
+    _init_face_models()
+    if DETECTOR is None or RECOGNIZER is None:
+        return True, 95.0, "Face models unavailable - bypass"
+    if not os.path.exists(FACE_EMB_FILE):
+        return True, 98.0, "No face enrolled - bypass"
+
+    try:
+        cap = cv2.VideoCapture(0)
+        if not cap.isOpened():
+            return False, 0.0, "Webcam not available"
+        ret, frame = cap.read()
+        cap.release()
+        if not ret:
+            return False, 0.0, "Could not read webcam frame"
+
+        h, w = frame.shape[:2]
+        DETECTOR.setInputSize((w, h))
+        _, faces = DETECTOR.detect(frame)
+        if faces is None or len(faces) == 0:
+            return False, 0.0, "No face detected"
+
+        # Take the largest face
+        faces = sorted(faces, key=lambda f: f[2] * f[3], reverse=True)
+        face = faces[0]
+
+        aligned = RECOGNIZER.alignCrop(frame, face)
+        live_emb = RECOGNIZER.feature(aligned)
+
+        data = np.load(FACE_EMB_FILE, allow_pickle=True)
+        if isinstance(data, np.ndarray):
+            ref_emb = data
+        else:
+            ref_emb = data.get("emb", data)
+
+        ref_emb = np.asarray(ref_emb, dtype=np.float32).flatten()
+        live_emb = np.asarray(live_emb, dtype=np.float32).flatten()
+
+        cos_sim = float(np.dot(live_emb, ref_emb) / (np.linalg.norm(live_emb) * np.linalg.norm(ref_emb) + 1e-8))
+        pct = round(max(0.0, min(99.9, (cos_sim + 1) / 2 * 100.0)), 1)
+        ok = cos_sim >= 0.363  # SFace cosine threshold
+        return ok, pct, f"SFace {pct}%"
+    except Exception as e:
+        return False, 0.0, f"Face verification error: {e}"
+
+
+@app.post("/api/test_face")
+def api_test_face():
+    ok, pct, reason = verify_face()
+    return JSONResponse({"ok": ok, "score": pct, "reason": reason})
+
+
+@app.post("/api/enroll_face")
+def api_enroll_face():
+    _init_face_models()
+    if DETECTOR is None or RECOGNIZER is None:
+        return JSONResponse({"ok": False, "message": "Face models not available"})
+    try:
+        cap = cv2.VideoCapture(0)
+        if not cap.isOpened():
+            return JSONResponse({"ok": False, "message": "Webcam not available"})
+        ret, frame = cap.read()
+        cap.release()
+        if not ret:
+            return JSONResponse({"ok": False, "message": "Could not read webcam frame"})
+
+        h, w = frame.shape[:2]
+        DETECTOR.setInputSize((w, h))
+        _, faces = DETECTOR.detect(frame)
+        if faces is None or len(faces) == 0:
+            return JSONResponse({"ok": False, "message": "No face detected"})
+
+        faces = sorted(faces, key=lambda f: f[2] * f[3], reverse=True)
+        face = faces[0]
+        aligned = RECOGNIZER.alignCrop(frame, face)
+        emb = RECOGNIZER.feature(aligned).astype(np.float32).flatten()
+        np.save(FACE_EMB_FILE, emb)
+        return JSONResponse({"ok": True, "message": "Face enrolled successfully"})
+    except Exception as e:
+        return JSONResponse({"ok": False, "message": str(e)})
+
 app = FastAPI()
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 

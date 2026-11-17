@@ -492,6 +492,51 @@
   #islandShell.fit-compact:not(.expanded) #islandBar { padding: 0 5px; gap: 5px; }
   #islandShell.fit-compact:not(.expanded) .island-center { gap: 5px; padding: 0 3px 0 calc(var(--avatar-size) * 0.78 + 5px); }
   #islandShell.fit-compact:not(.expanded) #miniVinyl { transform: scale(0.72); margin: 0 -5px; }
+
+  /* ---------- security locked visual indicator ---------- */
+  #islandShell.security-locked {
+    border-color: rgba(248, 113, 113, 0.8) !important;
+    box-shadow: 0 0 20px rgba(248, 113, 113, 0.35) !important;
+  }
+  #islandShell.security-locked #islandTailLabel {
+    color: #FCA5A5 !important;
+  }
+
+  /* ---------- quick toggle buttons on the island ---------- */
+  .island-toggle-btn {
+    position: relative;
+    width: 26px;
+    height: 26px;
+    border: none;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.08);
+    color: #E2E8F0;
+    font-size: 13px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: 6px;
+    flex-shrink: 0;
+    transition: background 0.18s ease, transform 0.18s ease;
+  }
+  .island-toggle-btn:hover {
+    background: rgba(var(--accent-rgb), 0.25);
+    color: #FFF;
+    transform: scale(1.12);
+  }
+  .island-toggle-btn:active {
+    transform: scale(0.92);
+  }
+  .island-toggle-btn:focus-visible {
+    outline: 2px solid var(--accent-hex);
+    outline-offset: 2px;
+  }
+  .island-toggle-btn.active {
+    background: rgba(var(--accent-rgb), 0.35);
+    color: #00F0FF;
+    box-shadow: 0 0 12px rgba(var(--accent-rgb), 0.4);
+  }
   #islandShell.fit-compact:not(.expanded) .island-line { font-size: calc(var(--lyric-size) * 0.78); }
   #islandShell.fit-compact:not(.expanded) .island-clock, #islandShell.fit-compact:not(.expanded) .island-date { font-size: 9px; }
 
@@ -1146,6 +1191,31 @@
       transition-duration: 0.01ms !important;
     }
   }
+
+  /* ---------- idle dim: HUD recedes when you're not using it ---------- */
+  #islandShell.idle {
+    opacity: 0.45 !important;
+    transition: opacity 0.6s ease;
+  }
+  #islandShell.idle * {
+    animation-play-state: paused !important;
+    transition: none !important;
+  }
+
+  /* ---------- compact mode: smaller island, less screen space ---------- */
+  #islandShell.fit-compact:not(.expanded) {
+    --pill-h: 56px;
+    --avatar-size: 44px;
+    --island-gap: 6px;
+    --island-pad: 6px;
+  }
+  #islandShell.fit-compact:not(.expanded) #islandBar {
+    height: var(--pill-h);
+  }
+  #islandShell.fit-compact:not(.expanded) #avatarOrbBtn {
+    transform: scale(0.85);
+    left: 4px;
+  }
 </style>
 </head>
 <body>
@@ -1299,6 +1369,7 @@
           <div class="island-extra-text" id="islandExtraText"></div>
         </div>
       </div>
+
       <div class="island-tail" id="islandTail" aria-label="Jarvis activity">
         <div class="island-tail-top"><span class="island-tail-dot" aria-hidden="true"></span><span class="island-tail-label" id="islandTailLabel">JARVIS</span><span class="island-tail-time" id="islandTailTime"></span></div>
         <div class="island-tail-title" id="islandTailTitle">Connecting</div>
@@ -1308,6 +1379,19 @@
 
     <!-- Expanded 5-Tab Command Deck -->
     <div id="deckDrawer">
+
+    <!-- Quick toggles: compact mode + hide HUD (keyboard: Ctrl+Alt+C / Ctrl+Alt+H) -->
+    <div id="hudQuickToggles" style="display:flex;gap:6px;justify-content:center;margin:8px 0;">
+      <button id="btnCompact" class="island-toggle-btn" type="button" title="Compact mode (Ctrl+Alt+C)" aria-label="Compact mode" data-action="toggle-compact">
+        <span aria-hidden="true">↙</span>
+      </button>
+      <button id="btnHideHud" class="island-toggle-btn" type="button" title="Hide HUD (Ctrl+Alt+H)" aria-label="Hide HUD" data-action="hide-hud">
+        <span aria-hidden="true">␣</span>
+      </button>
+      <button id="btnConvMode" class="island-toggle-btn" type="button" title="Conversation mode (talk freely)" aria-label="Conversation mode" data-action="toggle-conversation">
+        <span aria-hidden="true">☁</span>
+      </button>
+    </div>
       <div id="deckAvatarPanel" aria-label="Equipped Jarvis avatar"></div>
       <div class="deck-nav">
         <div class="deck-status-row">
@@ -3669,6 +3753,110 @@
       if (isExpanded) setExpanded(false);
     }
   });
+
+  // ---------- activity ping for idle dim / auto-hide ----------
+  ['mousemove', 'mousedown', 'keydown', 'wheel', 'touchstart'].forEach(ev => {
+    window.addEventListener(ev, () => {
+      noteActivity();
+      try { ipc.send('ui-activity'); } catch {}
+    }, { passive: true });
+  });
+
+  // ---------- idle state from main process ----------
+  ipc.on('ui-idle-state', (_ev, { idle, idleSec }) => {
+    const shell = document.getElementById('islandShell');
+    if (!shell) return;
+    if (idle) {
+      shell.classList.add('idle');
+      shell.style.opacity = Math.max(0.35, Number(uiSettings.hudOpacity) * 0.5);
+    } else {
+      shell.classList.remove('idle');
+      shell.style.opacity = '';
+    }
+  });
+
+  // ---------- compact mode toggle from main process ----------
+  ipc.on('ui-compact-toggle', (_ev, { compact }) => {
+    const shell = document.getElementById('islandShell');
+    if (!shell) return;
+    if (compact) {
+      shell.classList.add('fit-compact');
+    } else {
+      shell.classList.remove('fit-compact');
+    }
+  });
+
+  // ---------- HUD state from server WebSocket (voice commands, security, etc.) ----------
+  const _applyHudState = (d) => {
+    const shell = document.getElementById('islandShell');
+    if (!shell) return;
+    if (d.hudVisible === false) {
+      try { window.jarvisIpc?.send?.('save-ui-settings', { hudVisible: false }); } catch {}
+      shell.style.display = 'none';
+    } else if (d.hudVisible === true) {
+      try { window.jarvisIpc?.send?.('save-ui-settings', { hudVisible: true }); } catch {}
+      shell.style.display = '';
+    }
+    if (d.hudCompact === true) shell.classList.add('fit-compact');
+    else if (d.hudCompact === false) shell.classList.remove('fit-compact');
+    if (d.securityLocked === true) shell.classList.add('security-locked');
+    else if (d.securityLocked === false) shell.classList.remove('security-locked');
+  };
+
+  const _origOnMessage = ws.onmessage;
+  ws.onmessage = (ev) => {
+    try {
+      const d = JSON.parse(ev.data);
+      if (d && (d.hudVisible !== undefined || d.hudCompact !== undefined || d.securityLocked !== undefined || d.hudAlwaysOnTop !== undefined)) {
+        _applyHudState(d);
+      }
+    } catch {}
+    if (_origOnMessage) _origOnMessage(ev);
+  };
+
+  // ---------- quick toggle button clicks ----------
+  const btnCompact = document.getElementById('btnCompact');
+  const btnHideHud = document.getElementById('btnHideHud');
+  if (btnCompact) {
+    btnCompact.addEventListener('click', () => {
+      try { ipc.send('save-ui-settings', { hudCompact: !uiSettings.hudCompact }); } catch {}
+      // Optimistic UI update
+      const shell = document.getElementById('islandShell');
+      if (shell) shell.classList.toggle('fit-compact');
+    });
+  }
+  if (btnHideHud) {
+    btnHideHud.addEventListener('click', async () => {
+      try { await ipc.invoke('save-ui-settings', { hudVisible: false }); } catch {}
+    });
+  }
+  if (btnConvMode) {
+    btnConvMode.addEventListener('click', async () => {
+      // Directly hit the conversation_mode API
+      try {
+        const res = await fetch(API + '/api/conversation_mode', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enable: !uiSettings.hudConversationMode })
+        });
+        const data = await res.json();
+        const on = Boolean(data && data.conversationMode);
+        uiSettings.hudConversationMode = on;
+        btnConvMode.classList.toggle('active', on);
+        noteActivity(on ? 'listening' : '');
+      } catch {}
+    });
+    // Sync active state from server on load
+    try {
+      fetch(API + '/api/conversation_mode').then(async r => {
+        const data = await r.json();
+        if (data && data.conversationMode) {
+          uiSettings.hudConversationMode = true;
+          btnConvMode.classList.add('active');
+        }
+      }).catch(() => {});
+    } catch {}
+  }
 })();
 </script>
 </body>

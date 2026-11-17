@@ -3,8 +3,8 @@
 // Electron's display work areas are already in device-independent pixels.
 // Clamp the transparent HUD window to the selected work area so high-DPI,
 // smaller and secondary displays do not put the controls off-screen.
-const MAX_HUD_WIDTH = 1440;
-const MAX_HUD_HEIGHT = 620;
+const MAX_HUD_WIDTH = 900;
+const MAX_HUD_HEIGHT = 340;
 
 function hudBounds(display, position) {
   const fallback = { x: 0, y: 0, width: MAX_HUD_WIDTH, height: MAX_HUD_HEIGHT };

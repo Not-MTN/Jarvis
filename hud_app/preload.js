@@ -8,7 +8,7 @@ const ALLOWED_INVOKE = new Set([
 ]);
 
 const ALLOWED_SEND = new Set([
-  'media-control', 'set-ignore-mouse', 'control-window-act', 'system-action', 'open-control-app'
+  'media-control', 'set-ignore-mouse', 'control-window-act', 'system-action', 'open-control-app', 'ui-activity'
 ]);
 
 function invoke(channel, ...args) {
