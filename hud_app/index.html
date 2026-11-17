@@ -1140,6 +1140,83 @@
   }
   .expr-card .ei { font-size: 15px; }
 
+  /* ==================== FILE SHELF ==================== */
+  .shelf-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    height: 100%;
+    overflow: hidden;
+  }
+  .shelf-dropzone {
+    border: 2px dashed rgba(var(--accent-rgb), 0.45);
+    border-radius: 16px;
+    background: rgba(15, 23, 42, 0.55);
+    padding: 24px 16px;
+    text-align: center;
+    transition: all 0.2s ease;
+    cursor: pointer;
+  }
+  .shelf-dropzone.drag-over {
+    border-color: var(--accent);
+    background: rgba(var(--accent-rgb), 0.18);
+    box-shadow: 0 0 24px rgba(var(--accent-rgb), 0.35);
+  }
+  .shelf-dropzone .drop-icon { font-size: 36px; margin-bottom: 8px; opacity: 0.8; }
+  .shelf-dropzone .drop-title { font-weight: 700; font-size: 14px; margin-bottom: 4px; color: var(--text-main); }
+  .shelf-dropzone .drop-hint { font-size: 11px; color: var(--text-dim); }
+  .shelf-dropzone .drop-hint kbd { background: rgba(255,255,255,0.12); padding: 1px 4px; border-radius: 4px; font-family: inherit; }
+  .shelf-file-list {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-right: 4px;
+  }
+  .shelf-file-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 10px;
+    font-size: 12px;
+    animation: shelfFadeIn 0.25s ease both;
+  }
+  @keyframes shelfFadeIn {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .shelf-file-icon { width: 24px; height: 24px; border-radius: 6px; background: rgba(var(--accent-rgb), 0.15); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .shelf-file-name { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-main); }
+  .shelf-file-size { font-size: 10px; color: var(--text-muted); flex-shrink: 0; }
+  .shelf-file-status { font-size: 10px; flex-shrink: 0; }
+  .shelf-file-status.ingested { color: var(--ok); }
+  .shelf-file-status.pending { color: var(--text-dim); }
+  .shelf-file-actions { display: flex; gap: 5px; flex-shrink: 0; }
+  .shelf-btn-ingest, .shelf-btn-delete {
+    width: 26px; height: 26px; border-radius: 6px;
+    border: 1px solid rgba(255,255,255,0.15);
+    background: rgba(15,23,42,0.7);
+    color: var(--text-main);
+    font-size: 11px; cursor: pointer; display: flex; align-items: center; justify-content: center;
+  }
+  .shelf-btn-ingest:hover { border-color: var(--ok); color: var(--ok); }
+  .shelf-btn-delete:hover { border-color: var(--danger); color: var(--danger); }
+  .shelf-empty {
+    text-align: center; color: var(--text-dim); font-size: 12px; padding: 20px 0;
+  }
+  .shelf-btn-upload {
+    width: 32px; height: 32px; border-radius: 8px;
+    border: 1px solid rgba(var(--accent-rgb), 0.5);
+    background: rgba(var(--accent-rgb), 0.15);
+    color: var(--accent);
+    font-size: 14px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; margin-left: 6px;
+  }
+  .shelf-btn-upload:hover { background: rgba(var(--accent-rgb), 0.35); }
+
   /* ==================== NOTIFICATION POPUP BANNER ==================== */
   #notifBanner {
     pointer-events: auto;
@@ -1407,6 +1484,7 @@
           <button class="deck-tab" data-pane="music">Music &amp; Lyrics</button>
           <button class="deck-tab" data-pane="telegram">Telegram</button>
           <button class="deck-tab" data-pane="focus">Focus &amp; Audio</button>
+          <button class="deck-tab" data-pane="shelf">📁 Shelf</button>
         </div>
         <div class="deck-window-actions">
           <button class="pill-btn" id="stopVoiceBtn" title="Stop Jarvis speech immediately" style="height:27px;font-size:11px;">Quiet</button>
@@ -1567,6 +1645,25 @@
               <span style="font-size:11px;color:var(--text-dim);">Ambient Vol</span>
               <input type="range" id="ambientVolSlider" min="5" max="100" value="35" style="flex:1;accent-color:#A855F7;" />
             </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PANE 5: FILE SHELF -->
+      <div class="deck-pane" id="pane-shelf">
+        <div class="shelf-pane">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span style="font-weight:700;color:var(--accent);">Jarvis Shelf</span>
+            <button class="shelf-btn-upload" title="Browse for files" id="shelfBrowseBtn">+</button>
+            <input type="file" id="shelfFileInput" multiple hidden />
+          </div>
+          <div class="shelf-dropzone" id="shelfDropzone">
+            <div class="drop-icon">📁</div>
+            <div class="drop-title">Drag & drop files here</div>
+            <div class="drop-hint">Drop any file — Jarvis stores it on the shelf. You can ingest documents into memory later.</div>
+          </div>
+          <div class="shelf-file-list" id="shelfFileList">
+            <div class="shelf-empty">Shelf is empty. Drag files in or click + to browse.</div>
           </div>
         </div>
       </div>
@@ -2480,6 +2577,7 @@
     document.querySelectorAll('.deck-tab').forEach(b => b.classList.toggle('active', b.dataset.pane === pane));
     document.querySelectorAll('.deck-pane').forEach(p => p.classList.toggle('active', p.id === 'pane-' + pane));
     if (pane === 'telegram') renderHudTelegram();
+    if (pane === 'shelf') loadShelf();
   }
 
   document.getElementById('islandBar').onclick = () => setExpanded(!isExpanded);
@@ -3857,6 +3955,118 @@
       }).catch(() => {});
     } catch {}
   }
+
+  // ==================== FILE SHELF ====================
+  const shelfDropzone = document.getElementById('shelfDropzone');
+  const shelfFileList = document.getElementById('shelfFileList');
+  const shelfBrowseBtn = document.getElementById('shelfBrowseBtn');
+  const shelfFileInput = document.getElementById('shelfFileInput');
+
+  async function loadShelf() {
+    try {
+      const res = await fetch(API + '/api/shelf/list');
+      const data = await res.json();
+      renderShelfFiles(data.files || []);
+    } catch (e) {
+      console.warn('shelf list failed', e);
+    }
+  }
+
+  function renderShelfFiles(files) {
+    if (!shelfFileList) return;
+    shelfFileList.innerHTML = '';
+    if (!files || files.length === 0) {
+      shelfFileList.innerHTML = '<div class="shelf-empty">Shelf is empty. Drag files in or click + to browse.</div>';
+      return;
+    }
+    for (const f of files) {
+      const div = document.createElement('div');
+      div.className = 'shelf-file-item';
+      const ext = (f.name || '').split('.').pop().toLowerCase();
+      const isDoc = ['pdf','doc','docx','txt','md'].includes(ext);
+      const isImg = ['jpg','jpeg','png','gif','webp','bmp'].includes(ext);
+      let icon = '📄';
+      if (isImg) icon = '🖼️';
+      else if (isDoc) icon = '📝';
+      else if (ext === 'zip' || ext === 'rar' || ext === '7z') icon = '📦';
+      else if (ext === 'mp3' || ext === 'wav') icon = '🎵';
+      else if (ext === 'mp4' || ext === 'mov') icon = '🎬';
+      div.innerHTML =
+        '<div class="shelf-file-icon">' + icon + '</div>' +
+        '<div class="shelf-file-name" title="' + (f.name || '') + '">' + (f.name || '') + '</div>' +
+        '<div class="shelf-file-size">' + ((f.size || 0) / 1024).toFixed(1) + ' KB</div>' +
+        '<div class="shelf-file-status ' + (f.ingested ? 'ingested' : 'pending') + '">' + (f.ingested ? 'In memory' : 'On shelf') + '</div>' +
+        '<div class="shelf-file-actions">' +
+        (isDoc ? '<button class="shelf-btn-ingest" title="Ingest into Jarvis memory" data-ingest="' + (f.name || '') + '">↘</button>' : '') +
+        '<button class="shelf-btn-delete" title="Delete from shelf" data-delete="' + (f.name || '') + '">✕</button>' +
+        '</div>';
+      shelfFileList.appendChild(div);
+    }
+    shelfFileList.querySelectorAll('.shelf-btn-delete').forEach(btn => {
+      btn.onclick = () => deleteShelfFile(btn.dataset.delete);
+    });
+    shelfFileList.querySelectorAll('.shelf-btn-ingest').forEach(btn => {
+      btn.onclick = () => ingestShelfFile(btn.dataset.ingest);
+    });
+  }
+
+  async function deleteShelfFile(name) {
+    if (!confirm('Delete "' + name + '" from the shelf?')) return;
+    try {
+      await fetch(API + '/api/shelf/delete/' + encodeURIComponent(name), { method: 'DELETE' });
+      loadShelf();
+    } catch (e) {
+      console.warn('shelf delete failed', e);
+    }
+  }
+
+  async function ingestShelfFile(name) {
+    try {
+      const res = await fetch(API + '/api/shelf/ingest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name, label: name })
+      });
+      const data = await res.json();
+      if (data.ok) loadShelf();
+    } catch (e) {
+      console.warn('shelf ingest failed', e);
+    }
+  }
+
+  async function uploadShelfFiles(fileList) {
+    if (!fileList || fileList.length === 0) return;
+    const formData = new FormData();
+    for (const f of fileList) formData.append('files', f);
+    try {
+      const res = await fetch(API + '/api/shelf/upload', {
+        method: 'POST',
+        body: formData
+      });
+      const data = await res.json();
+      if (data.ok) loadShelf();
+    } catch (e) {
+      console.warn('shelf upload failed', e);
+    }
+  }
+
+  if (shelfDropzone) {
+    ['dragenter','dragover'].forEach(evt => {
+      shelfDropzone.addEventListener(evt, e => { e.preventDefault(); shelfDropzone.classList.add('drag-over'); });
+    });
+    ['dragleave','drop'].forEach(evt => {
+      shelfDropzone.addEventListener(evt, e => { e.preventDefault(); shelfDropzone.classList.remove('drag-over'); });
+    });
+    shelfDropzone.addEventListener('drop', e => {
+      uploadShelfFiles(e.dataTransfer.files);
+    });
+    shelfDropzone.addEventListener('click', () => shelfFileInput && shelfFileInput.click());
+  }
+  if (shelfBrowseBtn) shelfBrowseBtn.onclick = () => shelfFileInput && shelfFileInput.click();
+  if (shelfFileInput) {
+    shelfFileInput.onchange = () => uploadShelfFiles(shelfFileInput.files);
+  }
+
 })();
 </script>
 </body>

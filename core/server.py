@@ -5893,6 +5893,65 @@ def post_voice_offline_stt(payload: dict = None):
         audio_path=str(p.get("audio_path") or "")))
 
 
+# ---------- File shelf (drag-and-drop) ----------
+from fastapi import UploadFile, File as FastAPIFile
+from typing import List
+
+
+@api.post("/api/shelf/upload")
+async def post_shelf_upload(files: List[UploadFile] = FastAPIFile(...)):
+    """Upload one or more files to the Jarvis shelf."""
+    from core import tools_shelf
+    tools_shelf._ensure_dirs()
+    uploaded = []
+    for f in files:
+        safe_name = f.filename.replace("/", "_").replace("\\", "_")
+        dest = os.path.join(tools_shelf.SHELF_DIR, safe_name)
+        # Handle collisions
+        if os.path.exists(dest):
+            base, ext = os.path.splitext(safe_name)
+            dest = os.path.join(tools_shelf.SHELF_DIR,
+                                "%s_%d%s" % (base, int(time.time() * 1000), ext))
+        content = await f.read()
+        with open(dest, "wb") as out:
+            out.write(content)
+        index = tools_shelf._load_index()
+        index[os.path.basename(dest)] = {
+            "uploaded_at": time.time(),
+            "original_name": f.filename,
+        }
+        tools_shelf._save_index(index)
+        uploaded.append({"name": os.path.basename(dest),
+                         "size": len(content),
+                         "original": f.filename})
+    return JSONResponse({"ok": True, "files": uploaded,
+                         "message": "Uploaded %d file(s) to the shelf, sir." % len(uploaded)})
+
+
+@api.get("/api/shelf/list")
+def get_shelf_list():
+    """List shelf files."""
+    from core import tools_shelf
+    return JSONResponse(tools_shelf.shelf_list())
+
+
+@api.delete("/api/shelf/delete/{name}")
+def delete_shelf_file(name: str):
+    """Delete a shelf file."""
+    from core import tools_shelf
+    return JSONResponse(tools_shelf.shelf_delete(name))
+
+
+@api.post("/api/shelf/ingest")
+def post_shelf_ingest(payload: dict = None):
+    """Ingest a shelf file into Jarvis document memory."""
+    from core import tools_shelf
+    p = payload or {}
+    return JSONResponse(tools_shelf.shelf_ingest(
+        name=str(p.get("name") or ""),
+        label=str(p.get("label") or "")))
+
+
 @api.post("/api/forge/install")
 def post_forge_install(payload: dict = None):
     from core import tool_forge

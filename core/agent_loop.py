@@ -100,6 +100,10 @@ try:  # Offline TTS/STT (optional: needs piper/espeak/faster-whisper)
     import core.tools_voice_offline  # noqa: F401
 except Exception:  # pragma: no cover
     pass
+try:  # File shelf (drag-and-drop storage)
+    import core.tools_shelf  # noqa: F401
+except Exception:  # pragma: no cover
+    pass
 from core.tools_web import has_internet
 
 MAX_OBSERVATION_CHARS = 1800
