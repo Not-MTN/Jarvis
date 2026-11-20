@@ -133,7 +133,7 @@ let uiSettings = {
   borderWidth: 1.5,
   vinylSpeed: 6.5,
   pillRadius: 999,
-  hudPosition: 'top-right',
+  hudPosition: 'top-center',
   hudDisplay: 0,
   voiceSpeedPct: 8,
   micGain: 1.25,
@@ -160,12 +160,11 @@ let uiSettings = {
   fontScale: 1.0,
   floatingNotes: true,
   hudVisible: true,
-  hudAlwaysOnTop: false,
+  hudAlwaysOnTop: true,
   hudAutoHide: false,
   hudIdleDim: true,
   hudIdleSeconds: 10,
   hudCompact: true,
-  hudLayoutVersion: 2,
   hudConversationMode: false,
   islandLyricsEnabled: true,
   islandStableWidth: true,
@@ -271,7 +270,6 @@ function loadUiSettings() {
           fs.writeFileSync(UI_SETTINGS_FILE, JSON.stringify(raw, null, 2), 'utf-8');
         } catch {}
       }
-      if (raw.hudLayoutVersion !== 2) raw.hudCompact = true;
       uiSettings = sanitizeSettings(raw);
     }
   } catch {}
@@ -285,9 +283,22 @@ function hudDisplay() {
   return displays[index];
 }
 
+let hudPassThrough = false;
+let hudPointerOver = false;
+function toggleHudPassThrough() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  hudPassThrough = !hudPassThrough;
+  updateHudPointerMode();
+  mainWindow.setOpacity(hudPassThrough ? 0.30 : 1);
+}
+function updateHudPointerMode() {
+  if (hudPassThrough || !hudPointerOver) mainWindow.setIgnoreMouseEvents(true, { forward: true });
+  else mainWindow.setIgnoreMouseEvents(false);
+}
+
 let hudLayout = { expanded: false, notification: false };
 function currentHudBounds(position) {
-  return hudBounds(hudDisplay(), position, { ...hudLayout, compact: uiSettings.hudCompact });
+  return hudBounds(hudDisplay(), position, { ...hudLayout, compact: uiSettings.hudCompact, expandedWidth: uiSettings.expandedWidth });
 }
 
 function applyHudPosition(posMode) {
@@ -311,12 +322,12 @@ function moveHudToNextDisplay() {
 
 function saveUiSettings(patch) {
   const previousHudVisible = uiSettings.hudVisible;
-  uiSettings = sanitizeSettings({ ...uiSettings, ...patch, hudLayoutVersion: 2 });
+  uiSettings = sanitizeSettings({ ...uiSettings, ...patch });
   try {
     fs.mkdirSync(STORAGE_DIR, { recursive: true });
     fs.writeFileSync(UI_SETTINGS_FILE, JSON.stringify(uiSettings, null, 2), 'utf-8');
   } catch {}
-  if (patch && (patch.hudPosition !== undefined || patch.hudDisplay !== undefined || patch.hudCompact !== undefined)) {
+  if (patch && (patch.hudPosition !== undefined || patch.hudDisplay !== undefined || patch.hudCompact !== undefined || patch.expandedWidth !== undefined)) {
     applyHudPosition(uiSettings.hudPosition);
   }
   const cfgSync = {};
@@ -333,6 +344,7 @@ function saveUiSettings(patch) {
   updateEffectiveThemeAccent();
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('ui-settings-update', uiSettings);
+    if (patch && patch.hudAlwaysOnTop !== undefined) mainWindow.setAlwaysOnTop(Boolean(uiSettings.hudAlwaysOnTop));
     if (patch && patch.hudVisible !== undefined && Boolean(patch.hudVisible) !== Boolean(previousHudVisible)) {
       if (uiSettings.hudVisible) mainWindow.showInactive();
       else mainWindow.hide();
@@ -609,7 +621,7 @@ function createHudWindow() {
   });
 
   hardenWindow(mainWindow);
-  mainWindow.setAlwaysOnTop(Boolean(uiSettings.hudAlwaysOnTop), 'screen-saver');
+  mainWindow.setAlwaysOnTop(Boolean(uiSettings.hudAlwaysOnTop));
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
   mainWindow.setIgnoreMouseEvents(true, { forward: true });
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
@@ -631,6 +643,7 @@ function createHudWindow() {
         { label: 'Push-to-Talk Utterance (F9)', click: () => { if (mainWindow) mainWindow.webContents.send('ptt-pressed'); } },
         { label: 'Stop Speaking Immediately (Esc)', click: () => safePostRequest('/api/stop_speaking', {}) },
         { label: 'Toggle Do Not Disturb', click: () => saveUiSettings({ dndMode: !uiSettings.dndMode }) },
+        { label: 'Toggle Island Click-Through (Ctrl+Alt+P)', click: toggleHudPassThrough },
         { label: 'Show / Hide Dynamic Island (Ctrl+Alt+H)', click: () => saveUiSettings({ hudVisible: !uiSettings.hudVisible }) },
         { label: 'Relink Spotify Daemon', click: () => spawnSpotifyDaemonNow() },
         { type: 'separator' },
@@ -673,11 +686,8 @@ ipcMain.on('hud-layout', (event, layout) => {
 
 ipcMain.on('set-ignore-mouse', (event, ignore) => {
   if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
-  if (ignore) {
-    mainWindow.setIgnoreMouseEvents(true, { forward: true });
-  } else {
-    mainWindow.setIgnoreMouseEvents(false);
-  }
+  hudPointerOver = ignore === false;
+  updateHudPointerMode();
 });
 
 ipcMain.on('open-control-app', (_event, initialTab) => openControlCenterApp(initialTab));
@@ -877,6 +887,7 @@ app.whenReady().then(async () => {
         saveUiSettings({ hudVisible: true });
       }
     });
+    globalShortcut.register('Control+Alt+P', toggleHudPassThrough);
     globalShortcut.register('Control+Alt+C', () => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
       saveUiSettings({ hudCompact: !uiSettings.hudCompact });

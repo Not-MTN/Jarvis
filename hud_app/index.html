@@ -1555,12 +1555,21 @@
   .plugin-item .plugin-status { font-size: 10px; color: var(--ok); }
 
 </style>
+<link rel="stylesheet" href="island-stark.css">
 </head>
 <body>
 <div id="hudRoot">
   <div id="islandShell" role="region" aria-label="Jarvis Dynamic Island">
     <!-- Top Compact Island Bar -->
-    <div id="islandBar" title="Click to toggle Command Deck">
+    <div id="islandBar" tabindex="0" aria-label="Toggle Jarvis HUD" aria-controls="deckDrawer" aria-expanded="false" title="Click to open HUD · Ctrl+Alt+P to pass clicks through">
+      <div class="stark-instrument" aria-hidden="true">
+        <svg class="stark-orbit" width="44" height="44" viewBox="0 0 44 44" fill="none">
+          <path class="stark-orbit-arc" d="M3 24a19 19 0 0 1 11-17M41 22a19 19 0 0 1-10 16" stroke="currentColor" stroke-linecap="round"/>
+          <path d="M5 13l3 1m-6 6 3 .5m31 13 3 1m-8 3 2 2M14 7h5l3-3h7" stroke="currentColor" opacity=".42"/>
+          <rect class="stark-signal" x="30" y="2.5" width="3" height="3" rx=".6" fill="currentColor"/>
+        </svg>
+        <div class="stark-playback" hidden><span></span></div>
+      </div>
       <!-- Persistent shelf drop zone (drag files anywhere on the island) -->
       <div id="islandShelfDrop" aria-label="Drop files to shelf">
         <svg class="icon icon-sm"><use href="#icon-file"></use></svg>
@@ -1724,7 +1733,8 @@
     <div id="deckDrawer">
 
     <!-- Quick toggles: compact mode + hide HUD (keyboard: Ctrl+Alt+C / Ctrl+Alt+H) -->
-    <div id="hudQuickToggles" style="display:flex;gap:6px;justify-content:center;margin:8px 0;">
+    <div id="hudQuickToggles">
+      <button id="btnPinHud" class="island-toggle-btn" type="button" aria-pressed="false">Always on top</button>
       <button id="btnCompact" class="island-toggle-btn" type="button" title="Compact mode (Ctrl+Alt+C)" aria-label="Compact mode" data-action="toggle-compact">
         <span aria-hidden="true">↙</span>
       </button>
@@ -2970,6 +2980,9 @@
 
   function setExpanded(flag, pane) {
     isExpanded = Boolean(flag);
+    islandShell.classList.toggle('stark-compact', !isExpanded && Boolean(uiSettings.hudCompact));
+    renderIslandHeader();
+    document.getElementById('islandBar').setAttribute('aria-expanded', String(isExpanded));
     syncNativeHudLayout();
     islandShell.classList.toggle('expanded', isExpanded);
     if (!isExpanded) scheduleIslandFit();
@@ -2991,6 +3004,11 @@
   }
 
   document.getElementById('islandBar').onclick = () => setExpanded(!isExpanded);
+  document.getElementById('islandBar').addEventListener('keydown', event => {
+    if (event.target !== event.currentTarget || !['Enter', ' '].includes(event.key)) return;
+    event.preventDefault();
+    setExpanded(!isExpanded);
+  });
   document.getElementById('drawerToggleBtn').onclick = (event) => {
     if (event && event.stopPropagation) event.stopPropagation();
     setExpanded(!isExpanded);
@@ -3313,7 +3331,10 @@
 
   // ==================== BUTTONS & DND & NOTIFICATIONS ====================
   document.getElementById('smartTalkBtn').onclick = () => toggleSmartTalk();
-  document.getElementById('openFullAppBtn').onclick = () => ipc.send('open-control-app');
+  document.getElementById('openFullAppBtn').onclick = () => {
+    setExpanded(false);
+    ipc.send('open-control-app');
+  };
   document.getElementById('stopVoiceBtn').onclick = () => fetch(API + '/api/stop_speaking', { method: 'POST' }).catch(() => {});
   document.getElementById('tgBadgePill').onclick = () => setExpanded(true, 'telegram');
   document.getElementById('focusBadgePill').onclick = () => setExpanded(true, 'focus');
@@ -3426,12 +3447,12 @@
   }
   const islandLyricsToggle = document.getElementById('islandLyricsToggle');
   if (islandLyricsToggle) {
-    islandLyricsToggle.onclick = () => {
-      uiSettings.islandLyricsEnabled = uiSettings.islandLyricsEnabled === false;
-      ipc.invoke('save-ui-settings', { islandLyricsEnabled: uiSettings.islandLyricsEnabled }).catch(() => {});
-      syncLyricsToggle();
-      tickPlaybackProgress();
-      scheduleIslandFit();
+    islandLyricsToggle.onclick = async () => {
+      islandLyricsToggle.disabled = true;
+      try {
+        applyUiSettings(await ipc.invoke('save-ui-settings', { islandLyricsEnabled: uiSettings.islandLyricsEnabled === false }));
+      } catch { setStatusToast('Could not save the lyrics setting.'); }
+      finally { islandLyricsToggle.disabled = false; }
     };
   }
   const openIslandStudioBtn = document.getElementById('openIslandStudioBtn');
@@ -3630,7 +3651,7 @@
     return Boolean(spData.title && (spData.active || spData.is_playing) && spData.state !== 'offline');
   }
   function islandShowsTrackHeader() {
-    return islandHasTrack() && uiSettings.islandHeaderContent !== 'clock';
+    return islandHasTrack() && ((!isExpanded && uiSettings.hudCompact) || uiSettings.islandHeaderContent !== 'clock');
   }
   function islandShowsTrackTail() {
     const mode = uiSettings.islandRightContent || 'smart';
@@ -3773,13 +3794,21 @@
       bar.style.setProperty('--flow-level', level.toFixed(3));
     });
   }
+  function updateStarkPlayback(position, duration) {
+    const meter = islandShell.querySelector('.stark-playback');
+    if (!meter) return;
+    meter.hidden = !islandHasTrack() || !Number.isFinite(duration) || duration <= 0;
+    const progress = meter.hidden ? 0 : Math.max(0, Math.min(1, (Number(position) || 0) / duration));
+    meter.style.setProperty('--track-progress', progress.toFixed(4));
+  }
   function tickPlaybackProgress() {
     renderIslandHeader();
     renderIslandTail();
     renderIslandExtra();
-    if (!spData.title) return;
     const pos = playbackPosition();
     const dur = Math.max(0, Number(spData.duration || 0));
+    updateStarkPlayback(pos, dur);
+    if (!spData.title) return;
     const seek = document.getElementById('deckSeekSlider');
     const elapsed = document.getElementById('deckElapsed');
     const duration = document.getElementById('deckDuration');
@@ -3906,7 +3935,7 @@
       da.textContent = dateText;
       da.style.display = dateText ? '' : 'none';
     }
-    if (!spData.is_playing && uiSettings.emptySongFill === 'clock') setIslandLine(emptyFillText(), false);
+    if (!spData.is_playing && uiSettings.emptySongFill === 'clock') setIslandLine(uiSettings.hudCompact ? assistantActivity().label : emptyFillText(), false);
   }
   tickClock();
   setInterval(tickClock, 1000);
@@ -3964,6 +3993,13 @@
     return fixed + (gap * Math.max(1, visible + 1)) + (pad * 2) + 26;
   }
   function fitIslandToLine() {
+    const useCompact = Boolean(uiSettings.hudCompact);
+    islandShell.classList.toggle('stark-compact', useCompact && !isExpanded);
+    if (useCompact && !isExpanded) {
+      islandShell.classList.add('fit-compact');
+      islandShell.classList.remove('has-tail', 'has-extra', ...ISLAND_FIT_PRIORITY.map(item => item.cls));
+      return;
+    }
     if (typeof document === 'undefined' || !document.getElementById) return;
     const inner = document.getElementById('lyricOrTitleText');
     const line = document.getElementById('lyricOrTitle');
@@ -4053,6 +4089,7 @@
   function applyUiSettings(s) {
     if (!s) return;
     uiSettings = { ...uiSettings, ...s };
+    document.getElementById('btnPinHud')?.setAttribute('aria-pressed', String(Boolean(uiSettings.hudAlwaysOnTop)));
     document.getElementById('btnCompact')?.setAttribute('aria-pressed', String(Boolean(uiSettings.hudCompact)));
     stableIslandWidth = 0;
     stableIslandNarrowSince = 0;
@@ -4304,6 +4341,10 @@
   });
 
   // ---------- quick toggle button clicks ----------
+  document.getElementById('btnPinHud').onclick = async () => {
+    try { applyUiSettings(await ipc.invoke('save-ui-settings', { hudAlwaysOnTop: !uiSettings.hudAlwaysOnTop })); }
+    catch { setStatusToast('Could not change the pin setting.'); }
+  };
   const btnCompact = document.getElementById('btnCompact');
   const btnHideHud = document.getElementById('btnHideHud');
   if (btnCompact) {

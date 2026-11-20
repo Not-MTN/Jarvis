@@ -61,8 +61,12 @@ function testPureModules() {
   const compactBounds = hudBounds(displays[1], 'bottom-center', { compact: true });
   check(compactBounds.width === 344 && compactBounds.height === 84 && compactBounds.y === 636,
     'Compact Island uses a small native window anchored to the work area');
-  check(hudBounds(displays[1], 'top-center', { compact: true, expanded: true }).width === 660,
-    'Compact Island grows only for the Command Deck');
+  const deckBounds = hudBounds(displays[1], 'top-center', { compact: true, expanded: true, expandedWidth: 1000 });
+  check(deckBounds.width === 1032 && deckBounds.height === 580,
+    'Opening the Command Deck restores its configured width and room for the controls');
+  const shortDeck = hudBounds(displays[2], 'bottom-center', { compact: true, expanded: true });
+  check(shortDeck.width === 800 && shortDeck.height === 480 && shortDeck.y === 30,
+    'Expanded deck remains inside a smaller work area');
 
   check(Shared.SKINS.length === 24, 'Shared exposes 24 avatar skins');
   check(Shared.EXPRESSIONS.length === 17, 'Shared exposes 17 expressions');
@@ -1101,6 +1105,20 @@ async function testHud() {
   window.dispatchIpc('ui-settings-update', { reducedMotion: false, dizzyPokes: 5 });
   await sleep(20);
   check($('avatarLive').querySelector('svg').getAttribute('data-expression') !== 'neutral', 'Automatic expression engine reacts to app state without manual selection');
+
+  if ($('islandShell').classList.contains('expanded')) $('islandBar').click();
+  window.dispatchIpc('ui-settings-update', { hudCompact: true, islandHeaderContent: 'clock', islandLyricsEnabled: false });
+  await sleep(30);
+  check($('islandShell').classList.contains('stark-compact'), 'Compact mode selects the fixed three-zone Stark pill');
+  check($('islandTrackName').textContent === 'Celebration' && !$('islandTrackName').hidden, 'The Stark pill keeps the track title even with lyrics disabled');
+  const starkMeter = document.querySelector('.stark-playback');
+  const starkProgress = Number(starkMeter.style.getPropertyValue('--track-progress'));
+  check(!starkMeter.hidden && starkProgress > 0 && starkProgress < 1,
+    'The Stark progress trace follows the live track position');
+  $('islandBar').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  check($('islandBar').getAttribute('aria-expanded') === 'true' && !$('islandShell').classList.contains('stark-compact'), 'Keyboard activation opens the full HUD, not the compact pill');
+  $('openFullAppBtn').click();
+  check($('islandBar').getAttribute('aria-expanded') === 'false', 'Opening the app collapses the HUD so the two surfaces do not stack');
 
   await clickAllButtons(window, document, state, 'HUD');
   } finally {
