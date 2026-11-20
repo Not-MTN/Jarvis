@@ -1566,6 +1566,7 @@
         <svg class="stark-orbit" width="44" height="44" viewBox="0 0 44 44" fill="none">
           <path class="stark-orbit-arc" d="M3 24a19 19 0 0 1 11-17M41 22a19 19 0 0 1-10 16" stroke="currentColor" stroke-linecap="round"/>
           <path d="M5 13l3 1m-6 6 3 .5m31 13 3 1m-8 3 2 2M14 7h5l3-3h7" stroke="currentColor" opacity=".42"/>
+          <path class="stark-orbit-tracer" pathLength="100" d="M3 24a19 19 0 0 1 11-17" stroke="currentColor" stroke-linecap="round"/>
           <rect class="stark-signal" x="30" y="2.5" width="3" height="3" rx=".6" fill="currentColor"/>
         </svg>
         <div class="stark-playback" hidden><span></span></div>
@@ -1708,6 +1709,7 @@
           <span class="flow-bar" id="flow5"></span>
           <span class="flow-bar" id="flow6"></span>
         </div>
+        <div class="island-voice-cue" id="islandVoiceCue" role="status" aria-live="polite" hidden><i aria-hidden="true"></i><span></span></div>
         <div class="status-col">
           <div class="status-top-row">
             <div id="islandClock" class="island-clock">--:--</div>
@@ -1752,6 +1754,19 @@
             <span id="eq0"></span><span id="eq1"></span><span id="eq2"></span><span id="eq3"></span><span id="eq4"></span>
           </div>
         </div>
+        <div class="deck-quick-actions" id="deckQuickActions" aria-label="Island controls moved into the open HUD">
+          <div class="deck-voice-tools">
+          <button class="pill-btn" id="smartTalkBtn" title="Talk to Jarvis (F8/F9) — starts or stops listening">
+            <span>◎</span><span id="smartTalkLabel">Talk</span>
+          </button>
+            <button class="pill-btn" id="stopVoiceBtn" title="Stop Jarvis speech immediately">Stop speaking</button>
+        <div id="hudVoiceTranscript" hidden><span>LAST TRANSCRIPT</span><strong></strong></div>
+          </div>
+          <div class="badge-pill" id="tgBadgePill" title="Unmuted unread Telegram messages">Unread <span id="tgBadgeCount">0</span></div>
+          <div class="badge-pill" id="focusBadgePill" title="Active Focus Shield timer">Focus <span id="focusBadgeTime">25:00</span></div>
+          <button class="pill-btn icon-only" id="dndBtn" title="Toggle Do Not Disturb (Silence all notifications)">!</button>
+          <button class="pill-btn icon-only" id="drawerToggleBtn" title="Collapse Command Deck">▴</button>
+        </div>
         <div class="deck-tabs" role="tablist">
           <button class="deck-tab active" data-pane="comms">Comms &amp; Voice</button>
           <button class="deck-tab" data-pane="music">Music &amp; Lyrics</button>
@@ -1761,18 +1776,9 @@
           <button class="deck-tab" data-pane="settings">⚙️ Settings</button>
         </div>
         <div class="deck-window-actions">
-          <button class="pill-btn" id="stopVoiceBtn" title="Stop Jarvis speech immediately" style="height:27px;font-size:11px;">Quiet</button>
           <button class="pill-btn" id="openFullAppBtn" style="height:27px;font-size:11px;">Full Control Center</button>
         </div>
-        <div class="deck-quick-actions" id="deckQuickActions" aria-label="Island controls moved into the open HUD">
-          <div class="badge-pill" id="tgBadgePill" title="Unmuted unread Telegram messages">Unread <span id="tgBadgeCount">0</span></div>
-          <div class="badge-pill" id="focusBadgePill" title="Active Focus Shield timer">Focus <span id="focusBadgeTime">25:00</span></div>
-          <button class="pill-btn" id="smartTalkBtn" title="Talk to Jarvis (F8/F9) — starts or stops listening">
-            <span>◎</span><span id="smartTalkLabel">Talk</span>
-          </button>
-          <button class="pill-btn icon-only" id="dndBtn" title="Toggle Do Not Disturb (Silence all notifications)">!</button>
-          <button class="pill-btn icon-only" id="drawerToggleBtn" title="Collapse Command Deck">▴</button>
-        </div>
+
       </div>
 
       <!-- PANE 1: COMMS & VOICE -->
@@ -2457,7 +2463,8 @@
     const active = assistantActivity().state === 'listening';
     eq.classList.toggle('on', active);
     if (!active) return;
-    const norm = Math.min(1, rms * 14);
+    const norm = Math.max(0, Math.min(1, (Number(rms) || 0) * 14));
+    if (islandShell.dataset.voicePhase === 'recording') islandShell.style.setProperty('--mic-reactor-level', norm.toFixed(2));
     for (let i = 0; i < 5; i++) {
       const bar = document.getElementById('eq' + i);
       if (bar) {
@@ -2467,7 +2474,33 @@
     }
   }
 
+  let voiceUploadPending = false;
+  let voiceCueTimer;
+  function setIslandVoiceCue(phase, label) {
+    const cue = document.getElementById('islandVoiceCue');
+    clearTimeout(voiceCueTimer);
+    cue.hidden = !phase;
+    cue.dataset.phase = phase || '';
+    islandShell.dataset.voicePhase = phase || '';
+    if (phase !== 'recording') islandShell.style.removeProperty('--mic-reactor-level');
+    cue.querySelector('span').textContent = label || '';
+    islandShell.classList.toggle('voice-cue-active', Boolean(phase));
+    if (phase === 'heard' || phase === 'error') voiceCueTimer = setTimeout(() => setIslandVoiceCue(), 4500);
+  }
+  function showLastTranscript(text) {
+    if (!text) return;
+    const node = document.getElementById('hudVoiceTranscript');
+    node.querySelector('strong').textContent = String(text).slice(0, 400);
+    node.hidden = false;
+  }
+  function showPttProblem() {
+    markVoiceAttention();
+    setIslandVoiceCue('error', 'Mic needs attention');
+    if (!isExpanded && uiSettings.hudVisible !== false) setExpanded(true, 'comms', false);
+  }
+
   async function shipAudioPhrase(float32Pcm, forceExecute) {
+    if (forceExecute) { voiceUploadPending = true; setIslandVoiceCue('processing', 'Transcribing…'); }
     try {
       setStatusToast('Transcribing voice...');
       const b64 = float32ToBase64(float32Pcm);
@@ -2477,23 +2510,27 @@
         body: JSON.stringify({ pcm_b64: b64, force_execute: Boolean(forceExecute), wait: true })
       });
       const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
       if (data && (data.ok === false || data.engine === 'no_engine')) {
         setStatusToast(data.engine === 'no_engine' ? 'No speech-to-text engine is available. Run Mic Check for setup steps.' : 'Voice transcription failed: ' + (data.error || 'unknown error'));
-        markVoiceAttention();
+        if (forceExecute) showPttProblem(); else markVoiceAttention();
       } else if (data && data.heard && data.reply) {
         clearVoiceAttention();
+        showLastTranscript(data.text);
+        if (forceExecute) setIslandVoiceCue('heard', 'Heard you');
         setStatusToast(data.reply);
         loadMainSessionHistory();
       } else if (data && data.heard && data.ignoredWake) {
         setStatusToast('Heard "' + data.text + '" (say "Jarvis" or press Talk / F8).');
       } else if (forceExecute) {
         // Fallback: try Web Speech API or server listen_once if no STT engine transcribed
-        setStatusToast('No speech detected — try speaking closer to the mic.');
+        setStatusToast(data?.engine === 'no_match' ? 'Audio arrived, but no words were recognized.' : 'No speech detected. Check your selected microphone in Windows.');
+        showPttProblem();
       }
     } catch (err) {
-      setStatusToast('Voice link retrying...');
-      markVoiceAttention();
-    }
+      setStatusToast('Could not send voice to the core: ' + err.message);
+      if (forceExecute) showPttProblem(); else markVoiceAttention();
+    } finally { if (forceExecute) voiceUploadPending = false; }
   }
 
   async function togglePushToTalk() {
@@ -2503,6 +2540,7 @@
       await finishPushToTalk();
       return;
     }
+    if (voiceUploadPending || pttFallbackListening) return;
     // Interrupt ongoing speech immediately so user can talk
     fetch(API + '/api/stop_speaking', { method: 'POST' }).catch(() => {});
 
@@ -2510,6 +2548,7 @@
     if (okMic) {
       pttChunks = [];
       pttRecording = true;
+      setIslandVoiceCue('recording', 'Listening · F9 to send');
       smartTalkBtn.classList.add('ptt-active');
       smartTalkLabel.textContent = 'Done';
       refreshAssistantState();
@@ -2527,6 +2566,7 @@
         smartTalkBtn.classList.add('ptt-active');
         smartTalkLabel.textContent = 'Listening';
         setStatusToast('Listening via browser speech engine...');
+        setIslandVoiceCue('recording', 'Listening…');
         webSpeechRec.onresult = async (e) => {
           const transcript = e.results[0][0].transcript;
           pttFallbackListening = false;
@@ -2539,7 +2579,7 @@
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ text: transcript, speak: true })
             }).then(x => x.json());
-            if (r && r.reply) setStatusToast(r.reply);
+            if (r && r.reply) { showLastTranscript(transcript); setIslandVoiceCue('heard', 'Heard you'); setStatusToast(r.reply); }
             loadMainSessionHistory();
           }
         };
@@ -2547,7 +2587,7 @@
           pttFallbackListening = false;
           if (event && event.error && event.error !== 'no-speech' && event.error !== 'aborted') {
             setStatusToast('Browser speech error: ' + event.error);
-            markVoiceAttention();
+            showPttProblem();
           }
           refreshAssistantState();
           smartTalkBtn.classList.remove('ptt-active');
@@ -2555,6 +2595,7 @@
         };
         webSpeechRec.onend = () => {
           pttFallbackListening = false;
+          if (document.getElementById('islandVoiceCue').dataset.phase === 'recording') setIslandVoiceCue();
           refreshAssistantState();
           smartTalkBtn.classList.remove('ptt-active');
           smartTalkLabel.textContent = 'Speak';
@@ -2572,6 +2613,7 @@
     pttFallbackListening = true;
     refreshAssistantState();
     setStatusToast('Listening on host microphone (4.5s)...');
+    setIslandVoiceCue('recording', 'Listening…');
     try {
       const r = await fetch(API + '/api/voice/listen_once', {
         method: 'POST',
@@ -2579,15 +2621,17 @@
         body: JSON.stringify({ duration: 4.5 })
       }).then(x => x.json());
       if (r && r.reply) {
+        showLastTranscript(r.text);
+        setIslandVoiceCue('heard', 'Heard you');
         setStatusToast(r.reply);
         loadMainSessionHistory();
       } else {
         setStatusToast(r && r.error ? ('Mic note: ' + r.error) : 'No speech heard.');
-        if (r && r.error) markVoiceAttention();
+        showPttProblem();
       }
     } catch {
       setStatusToast('Could not reach Jarvis voice core.');
-      markVoiceAttention();
+      showPttProblem();
     } finally {
       pttFallbackListening = false;
       refreshAssistantState();
@@ -2604,11 +2648,16 @@
     smartTalkLabel.textContent = 'Speak';
     refreshAssistantState();
     updateMicEqualizer(0);
-    if (!pttChunks.length) return;
+    if (!pttChunks.length) {
+      setStatusToast('No microphone audio arrived. Check your Windows input device and microphone permissions.');
+      showPttProblem();
+      return;
+    }
     const phrase = mergeFloat32(pttChunks);
     pttChunks = [];
     if (phrase.length < 1600) {
-      setStatusToast('Utterance too short — hold or click Speak, talk, then click Done.');
+      setStatusToast('Recording was too short. Press F9, speak, then press F9 again.');
+      showPttProblem();
       return;
     }
     await shipAudioPhrase(phrase, true);
@@ -2978,7 +3027,7 @@
     new MutationObserver(syncNativeHudLayout).observe(notifBanner, { attributes: true, attributeFilter: ['class'] });
   }
 
-  function setExpanded(flag, pane) {
+  function setExpanded(flag, pane, focusComposer = true) {
     isExpanded = Boolean(flag);
     islandShell.classList.toggle('stark-compact', !isExpanded && Boolean(uiSettings.hudCompact));
     renderIslandHeader();
@@ -2991,7 +3040,7 @@
     if (pane) switchDeckPane(pane);
     if (isExpanded && activePane === 'comms') {
       loadMainSessionHistory();
-      setTimeout(() => document.getElementById('hudChatInput').focus(), 60);
+      if (focusComposer) setTimeout(() => { if (isExpanded) document.getElementById('hudChatInput').focus(); }, 60);
     }
   }
 
@@ -3588,7 +3637,9 @@
     clearTimeout(lyricPopTimer);
     // Force a reflow so consecutive lyric lines replay the entrance animation.
     void lineEl.offsetWidth;
-    if (animate && clean) {
+    if (animate && clean && islandShell.classList.contains('stark-compact')) {
+      fadeStarkContent(inner);
+    } else if (animate && clean) {
       lineEl.classList.add('lyric-pop');
       lyricPopTimer = setTimeout(() => lineEl.classList.remove('lyric-pop'), 430);
     }
@@ -3632,6 +3683,42 @@
     el.innerHTML = `${escapeHtml(label.text)}${detail ? ` <small>${escapeHtml(detail)}</small>` : ''}`;
   }
 
+  let starkCoverSource = null;
+  const starkFades = new WeakMap();
+  function fadeStarkContent(node) {
+    if (!node.animate || prefersReducedAvatarMotion()) return;
+    starkFades.get(node)?.cancel();
+    starkFades.set(node, node.animate([{ opacity: .28 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' }));
+  }
+  function updateStarkCoverAccent(url) {
+    if (url === starkCoverSource) return;
+    starkCoverSource = url;
+    islandShell.style.removeProperty('--album-rgb');
+    if (!/^https:\/\//i.test(url || '')) return;
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.onload = () => {
+      if (starkCoverSource !== url) return;
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 12;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(image, 0, 0, 12, 12);
+        const pixels = ctx.getImageData(0, 0, 12, 12).data;
+        const total = [0, 0, 0];
+        let count = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          const rgb = [pixels[i], pixels[i + 1], pixels[i + 2]];
+          if (pixels[i + 3] < 128 || Math.max(...rgb) - Math.min(...rgb) < 20) continue;
+          rgb.forEach((value, channel) => { total[channel] += value; });
+          count++;
+        }
+        if (count) islandShell.style.setProperty('--album-rgb', total.map(value => Math.round(value / count * .6 + 95 * .4)).join(', '));
+      } catch { /* Artwork can still be shown when the provider disallows sampling. */ }
+    };
+    image.src = url;
+  }
+
   function coverCss(url) {
     if (!url) return '';
     return `url("${String(url).replace(/"/g, '%22')}")`;
@@ -3665,7 +3752,10 @@
     islandShell.classList.toggle('track-header', show);
     name.hidden = !show;
     const text = show ? spData.title : '';
-    if (name.textContent !== text) name.textContent = text;
+    if (name.textContent !== text) {
+      name.textContent = text;
+      if (text && uiSettings.hudCompact && !isExpanded) fadeStarkContent(name);
+    }
     name.title = text;
   }
   function renderIslandExtra() {
@@ -3875,7 +3965,11 @@
 
     // Always clear stale artwork: the old renderer kept the previous album forever.
     const cover = coverCss(spData.cover_url);
-    vinyl.style.backgroundImage = cover;
+    if (vinyl.style.backgroundImage !== cover) {
+      vinyl.style.backgroundImage = cover;
+      if (cover && uiSettings.hudCompact && !isExpanded) fadeStarkContent(vinyl);
+    }
+    updateStarkCoverAccent(hasTrack ? spData.cover_url : null);
     deckArt.style.backgroundImage = cover;
     vinyl.classList.toggle('active', hasTrack);
     vinyl.classList.toggle('playing', playing);
@@ -4216,6 +4310,7 @@
           islandShell.classList.toggle('security-locked', d.securityLocked);
         }
         wsState = { ...wsState, ...d };
+        if (d.lastHeard) showLastTranscript(d.lastHeard);
         if (d.telegramThreads) wsState.telegramThreads = d.telegramThreads;
 
         // The core sends state roughly eight times a second. React only to

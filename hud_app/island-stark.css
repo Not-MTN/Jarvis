@@ -118,3 +118,71 @@ body.reduce-motion #deckDrawer .deck-pane { animation: none; }
 /* An open instrument bezel, never a circular portrait frame. */
 #islandShell.stark-compact:not(.expanded) #avatarOrbBtn::before { content: none; }
 #islandShell.stark-compact:not(.expanded) #avatarOrbBtn { background: transparent; border-radius: 0; }
+
+/* Voice feedback swaps into the media slot without moving the clock or bezel. */
+.island-voice-cue { display: none; }
+#islandShell.stark-compact.voice-cue-active:not(.expanded) .island-voice-cue:not([hidden]) {
+  display: flex; align-items: center; gap: 7px; min-width: 0;
+  color: #eaf9ff; font-size: 11px; font-weight: 650; letter-spacing: .025em;
+}
+.island-voice-cue span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.island-voice-cue i { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: #6af6ff; box-shadow: 0 0 8px #6af6ff91; }
+.island-voice-cue[data-phase="processing"] i { background: #c3a1ff; box-shadow: 0 0 8px #c3a1ff91; }
+.island-voice-cue[data-phase="heard"] i { background: #83f6c5; }
+.island-voice-cue[data-phase="error"] i { background: #ffc180; }
+#islandShell.stark-compact.voice-cue-active:not(.expanded) #miniVinyl,
+#islandShell.stark-compact.voice-cue-active:not(.expanded) :is(#islandTrackName, #lyricOrTitle, .stark-playback) { display: none; }
+#islandShell.stark-compact.voice-cue-active:not(.expanded) .status-col { flex: 0; }
+#hudVoiceTranscript:not([hidden]) {
+  display: grid; gap: 3px; flex: 0 0 auto; padding: 7px 10px;
+  border-left: 2px solid rgba(var(--accent-rgb), .48); border-radius: 3px 8px 8px 3px;
+  background: rgba(var(--accent-rgb), .06);
+}
+#hudVoiceTranscript span { color: #a7c2d8; font-size: 9px; letter-spacing: .11em; }
+#hudVoiceTranscript strong { color: #edf7ff; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Machined chamfer: the upper specular edge stays still, even under the cursor. */
+#islandShell.stark-compact:not(.expanded) {
+  border-color: #aad0ed54 #64829c4d #243342 #64829c4d;
+  box-shadow: 0 5px 18px #0009, inset 0 1px 0 #eff8ff59,
+    inset 0 2px 0 #8daabb21, inset 0 -2px 0 #030509a8;
+}
+#islandShell.stark-compact:not(.expanded) .stark-instrument::before {
+  content: ''; position: absolute; top: 0; left: 16%; right: 16%; height: 1px;
+  background: linear-gradient(90deg, transparent, #e0f3ff9c 38%, #8daabb1f 76%, transparent);
+}
+.stark-orbit-tracer { opacity: 0; stroke-width: 1.6; stroke-dasharray: 19 81; }
+#islandShell[data-voice-phase="recording"] .stark-orbit-arc {
+  opacity: calc(.48 + var(--mic-reactor-level, 0) * .52);
+  stroke-width: calc(1px + var(--mic-reactor-level, 0) * .7px);
+  transition: opacity .12s linear, stroke-width .12s linear;
+}
+#islandShell[data-voice-phase="processing"] .stark-orbit-tracer {
+  opacity: .95; animation: stark-scan 1.15s linear infinite;
+}
+@keyframes stark-scan { from { stroke-dashoffset: 19; } to { stroke-dashoffset: -81; } }
+#islandShell.stark-compact:not(.expanded) #miniVinyl {
+  border-color: rgba(var(--album-rgb, var(--accent-rgb)), .52);
+  box-shadow: 0 2px 6px #000b, 0 0 7px rgba(var(--album-rgb, var(--accent-rgb)), .15);
+}
+.stark-playback span {
+  background: linear-gradient(90deg, rgba(var(--album-rgb, var(--accent-rgb)), .46), rgb(var(--album-rgb, var(--accent-rgb))));
+}
+/* The open deck starts with voice actions, leaves the rest visually quieter. */
+#deckDrawer .deck-quick-actions { flex: 1 0 100%; padding: 0; gap: 7px; }
+.deck-voice-tools {
+  flex: 1 0 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: center;
+  gap: 7px; padding: 6px; border: 1px solid #9ac4e329; border-radius: 12px;
+  background: linear-gradient(154deg, #222f3e, #111a26);
+}
+.deck-voice-tools #smartTalkBtn {
+  border-color: rgba(var(--accent-rgb), .52); color: #eefbff;
+  background: rgba(var(--accent-rgb), .12);
+}
+.deck-voice-tools #hudVoiceTranscript { flex: 1 1 130px; min-width: 0; padding-block: 3px; }
+#deckDrawer .deck-quick-actions > :is(.badge-pill, .icon-only) { opacity: .82; }
+#deckDrawer .deck-quick-actions > :is(.badge-pill, .icon-only):is(:hover, :focus-visible) { opacity: 1; }
+#openFullAppBtn { border-color: #9ac4e350; }
+@media (prefers-reduced-motion: reduce) {
+  #islandShell[data-voice-phase="processing"] .stark-orbit-tracer { animation: none; }
+}

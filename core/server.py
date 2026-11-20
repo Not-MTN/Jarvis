@@ -902,6 +902,11 @@ WHISPER_HALLUCINATION_PHRASES = {
 
 def load_whisper_background():
     """Preload Faster-Whisper so HUD microphone utterances feel instant."""
+    with WHISPER_LOCK:
+        _load_whisper_model()
+
+
+def _load_whisper_model():
     global WHISPER_MODEL, WHISPER_MODEL_LOADED_SIZE
     cfg = load_ai_config()
     wanted_size = str(cfg.get("whisper_model_size") or "small").strip().lower()
@@ -911,10 +916,9 @@ def load_whisper_background():
         return
     try:
         from faster_whisper import WhisperModel
-        try:
-            WHISPER_MODEL = WhisperModel(wanted_size, device="cuda", compute_type="float16")
-        except Exception:
-            WHISPER_MODEL = WhisperModel(wanted_size, device="cpu", compute_type="int8")
+        # CUDA can initialize successfully and still fail on first inference
+        # when the Windows runtime lacks matching cuDNN libraries.
+        WHISPER_MODEL = WhisperModel(wanted_size, device="cpu", compute_type="int8")
         WHISPER_MODEL_LOADED_SIZE = wanted_size
         log_msg(f"Whisper STT ({wanted_size}) armed.")
     except Exception as e:
@@ -936,7 +940,7 @@ def _pcm_to_wav_bytes(audio_16k) -> bytes:
     return buf.getvalue()
 
 
-def transcribe_pcm_16k(audio_16k) -> tuple:
+def transcribe_pcm_16k(audio_16k, *, retry_unfiltered=False) -> tuple:
     """4-tier speech-to-text cascade:
     1) Local Faster-Whisper (with automatic vad_filter=False fallback if onnxruntime fails)
     2) Cloud Groq Whisper (whisper-large-v3-turbo)
@@ -966,13 +970,13 @@ def transcribe_pcm_16k(audio_16k) -> tuple:
         return "", "silence"
 
     last_err = ""
+    local_completed = False
 
     # Tier 1: Local Faster-Whisper
     try:
-        with WHISPER_LOCK:
-            if WHISPER_MODEL is None:
-                load_whisper_background()
-            model = WHISPER_MODEL
+        if WHISPER_MODEL is None:
+            load_whisper_background()
+        model = WHISPER_MODEL
         if model is not None:
             try:
                 segments, _info = model.transcribe(
@@ -983,6 +987,11 @@ def transcribe_pcm_16k(audio_16k) -> tuple:
             except Exception:
                 segments, _info = model.transcribe(arr, beam_size=1, vad_filter=False)
                 txt = " ".join(s.text for s in segments).strip()
+            else:
+                if not txt and retry_unfiltered:
+                    segments, _info = model.transcribe(arr, beam_size=1, vad_filter=False)
+                    txt = " ".join(s.text for s in segments).strip()
+            local_completed = True
             if txt and txt.lower().strip(".!? ") not in WHISPER_HALLUCINATION_PHRASES:
                 STATE["voiceStatus"] = {
                     "lastEngine": "faster_whisper", "lastHeard": txt[:200],
@@ -1073,7 +1082,7 @@ def transcribe_pcm_16k(audio_16k) -> tuple:
     if last_err:
         STATE["voiceStatus"]["lastError"] = last_err[:180]
         log_msg(f"STT cascade note: {last_err}")
-    return "", "no_engine"
+    return "", "no_match" if local_completed else "no_engine"
 
 
 # Timed expression updates may arrive from API, voice and worker threads.
@@ -1121,7 +1130,8 @@ def expire_jarvis_expression(now_ms=None):
 
 def handle_pcm_utterance(audio_16k, force_execute: bool = False) -> dict:
     """Transcribe a 16 kHz float32 HUD microphone phrase, then route & speak it."""
-    text, engine = transcribe_pcm_16k(audio_16k)
+    text, engine = (transcribe_pcm_16k(audio_16k, retry_unfiltered=True)
+                    if force_execute else transcribe_pcm_16k(audio_16k))
     if not text:
         return {"ok": True, "heard": False, "text": "", "reply": "", "engine": engine}
 
