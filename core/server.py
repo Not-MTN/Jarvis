@@ -3990,6 +3990,12 @@ def route_jarvis_command(user_input: str, media_fn=None) -> str:
     reply_out = ""
     explicit_expr = ""
     try:
+        from core.desktop_intents import desktop_intent, run_desktop_intent
+        desktop = desktop_intent(raw)
+        if desktop is not None:
+            reply_out = run_desktop_intent(desktop, _sys_volume_get, _sys_volume_set)
+            return reply_out
+
         # 0a) Direct expression command ("wink at me", "put on your sunglasses", "look happy")
         try:
             from core.expressions import parse_expression_command
@@ -5115,7 +5121,9 @@ def _on_wake(transcript, command):
                 pass
             STATE["mode"] = "listening"
             log_msg("Barge-in: interrupted TTS, listening to command")
-        if low_trans == "stop" or low_cmd == "stop" or "stop" in low_trans.split() or low_cmd.startswith("stop"):
+        if low_trans.rstrip(".!?") == "stop" or low_cmd.rstrip(".!?") in {
+            "stop", "stop speaking", "stop talking", "stop listening",
+        }:
             try:
                 stop_speaking_immediately()
             except Exception:
@@ -7810,8 +7818,10 @@ def _sys_volume_get():
         from comtypes import CLSCTX_ALL
         from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
         devices = AudioUtilities.GetSpeakers()
-        iface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-        vol = cast(iface, POINTER(IAudioEndpointVolume))
+        vol = getattr(devices, "EndpointVolume", None)
+        if vol is None:
+            iface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+            vol = cast(iface, POINTER(IAudioEndpointVolume))
         return round(vol.GetMasterVolumeLevelScalar() * 100)
     except Exception:
         pass
@@ -7833,8 +7843,10 @@ def _sys_volume_set(pct, mute=None):
         from comtypes import CLSCTX_ALL
         from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
         devices = AudioUtilities.GetSpeakers()
-        iface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
-        vol = cast(iface, POINTER(IAudioEndpointVolume))
+        vol = getattr(devices, "EndpointVolume", None)
+        if vol is None:
+            iface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+            vol = cast(iface, POINTER(IAudioEndpointVolume))
         vol.SetMasterVolumeLevelScalar(pct / 100.0, None)
         if mute is not None:
             vol.SetMute(1 if mute else 0, None)
@@ -7844,9 +7856,9 @@ def _sys_volume_set(pct, mute=None):
     try:
         if mute is not None:
             subprocess.run(["pactl", "set-sink-mute", "@DEFAULT_SINK@", "1" if mute else "0"],
-                           capture_output=True, timeout=4)
+                           capture_output=True, timeout=4, check=True)
         subprocess.run(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{pct}%"],
-                       capture_output=True, timeout=4)
+                       capture_output=True, timeout=4, check=True)
         return pct
     except Exception:
         pass

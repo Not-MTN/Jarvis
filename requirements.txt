@@ -28,3 +28,5 @@ faster-whisper>=1.0,<2
 cryptography>=42,<51
 # Browser tools (optional): pip install playwright && python -m playwright install chromium
 playwright>=1.44,<2
+# Windows master volume endpoint (COM)
+pycaw>=20240210; sys_platform == "win32"

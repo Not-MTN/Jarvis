@@ -594,3 +594,22 @@ Windows/Electron startup, GPU drivers, a real microphone/wake word/STT/TTS,
 Spotify/SMTC and an actual Telegram login or account remain to be tested on
 that device. The automated button sweeps verify handlers under mocks; they do
 not prove that every external provider or destructive system action works.
+
+## First launch and quiet speech
+
+- On a Windows source checkout, run `Start_Jarvis.bat --setup` from Command Prompt
+  after installing Python 3.11+ and Node.js. Setup installs the Python and Electron
+  dependencies. Normal launches do not run package installers.
+- `Start_Jarvis.bat` and `Launch_Jarvis.vbs` use the same launcher. After trying to
+  start the services, it saves diagnostics to `storage\doctor_last.json`. An optional
+  service listed as “not running” is not a failure of the core. Spotify still needs
+  a usable Spotify session, and Ollama needs an installed model.
+- Press F9, speak at your normal volume, then press F9 again to send the recording.
+  Compare that with saying “Jarvis, could you turn the volume down a bit?” in wake mode.
+  If only wake mode misses you, check its input device and sensitivity. If either mode
+  transcribes your words correctly but takes the wrong action, the command router is
+  the issue, not microphone volume.
+- The Biometric Lab is optional and is not automatically started or enrolled by
+  setup. It does not currently enforce owner-only commands or sleep the PC when
+  you leave. Opening a Windows Settings page is supported; arbitrary app settings
+  aren't guaranteed to have a voice action.

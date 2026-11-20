@@ -164,7 +164,7 @@ let uiSettings = {
   hudAutoHide: false,
   hudIdleDim: true,
   hudIdleSeconds: 10,
-  hudCompact: false,
+  hudCompact: true,
   hudConversationMode: false,
   islandLyricsEnabled: true,
   islandStableWidth: true,
@@ -273,7 +273,6 @@ function loadUiSettings() {
       uiSettings = sanitizeSettings(raw);
     }
   } catch {}
-  uiSettings.hudVisible = true;
   return uiSettings;
 }
 
@@ -587,7 +586,7 @@ function createHudWindow() {
 
   mainWindow = new BrowserWindow({
     ...bounds,
-    show: true,
+    show: false,
     frame: false,
     transparent: true,
     alwaysOnTop: Boolean(uiSettings.hudAlwaysOnTop),
@@ -613,7 +612,7 @@ function createHudWindow() {
 
   mainWindow.webContents.once('did-finish-load', () => {
     applyHudPosition(uiSettings.hudPosition);
-    mainWindow.showInactive();
+    if (uiSettings.hudVisible) mainWindow.showInactive();
     mainWindow.webContents.send('ui-settings-update', uiSettings);
   });
 
@@ -628,7 +627,7 @@ function createHudWindow() {
         { label: 'Push-to-Talk Utterance (F9)', click: () => { if (mainWindow) mainWindow.webContents.send('ptt-pressed'); } },
         { label: 'Stop Speaking Immediately (Esc)', click: () => safePostRequest('/api/stop_speaking', {}) },
         { label: 'Toggle Do Not Disturb', click: () => saveUiSettings({ dndMode: !uiSettings.dndMode }) },
-        { label: 'Show Dynamic Island HUD', click: () => saveUiSettings({ hudVisible: true }) },
+        { label: 'Show / Hide Dynamic Island (Ctrl+Alt+H)', click: () => saveUiSettings({ hudVisible: !uiSettings.hudVisible }) },
         { label: 'Relink Spotify Daemon', click: () => spawnSpotifyDaemonNow() },
         { type: 'separator' },
         { label: 'Quit J.A.R.V.I.S. Completely', click: () => fullShutdownAndQuit() }
@@ -639,9 +638,9 @@ function createHudWindow() {
   let lastCx = 0, lastCy = 0;
   setInterval(() => {
     if (isQuittingApp || !mainWindow || mainWindow.isDestroyed()) return;
-    if (uiSettings.eyeTracking === false) return;
+    if (!mainWindow.isVisible()) return;
     const cursor = screen.getCursorScreenPoint();
-    if (Math.abs(cursor.x - lastCx) < 2 && Math.abs(cursor.y - lastCy) < 2) return;
+    const moved = cursor.x !== lastCx || cursor.y !== lastCy;
     lastCx = cursor.x; lastCy = cursor.y;
     const bounds = mainWindow.getBounds();
     const centerX = bounds.x + bounds.width / 2;
@@ -650,7 +649,7 @@ function createHudWindow() {
     const lookY = Math.max(-1, Math.min(1, (cursor.y - centerY) / 350));
     const tickPayload = { lookX, lookY, cursorX: cursor.x, cursorY: cursor.y, winX: bounds.x, winY: bounds.y, accent: cachedAccent };
     mainWindow.webContents.send('fast-tick', tickPayload);
-    if (controlWindow && !controlWindow.isDestroyed()) {
+    if (moved && uiSettings.eyeTracking !== false && controlWindow && !controlWindow.isDestroyed()) {
       controlWindow.webContents.send('fast-tick', tickPayload);
     }
   }, 33);
@@ -662,8 +661,8 @@ function createHudWindow() {
   }, 240);
 }
 
-ipcMain.on('set-ignore-mouse', (_event, ignore) => {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+ipcMain.on('set-ignore-mouse', (event, ignore) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
   if (ignore) {
     mainWindow.setIgnoreMouseEvents(true, { forward: true });
   } else {
