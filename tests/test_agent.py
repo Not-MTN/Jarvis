@@ -209,3 +209,23 @@ def test_chat_prefix_ignores_plain_commands():
     assert agent_goal_from_command("agent: tidy downloads") == "tidy downloads"
     assert agent_goal_from_command("Use the agent to index my notes") == "index my notes"
     assert agent_goal_from_command("check my emails") == ""
+
+
+def test_model_cannot_claim_an_action_without_tools():
+    from core.agent_loop import run_agent
+
+    for response in ('Done. I opened the app.', '{"final": "I opened the app."}'):
+        result = run_agent('open example app', llm=lambda _: response, use_memory=False)
+        assert result['ok'] is False
+        assert result['steps'] == []
+        assert "didn't run any tools" in result['answer']
+
+
+def test_model_cannot_overwrite_a_tool_failure():
+    from core.agent_loop import run_agent
+
+    replies = iter(['{"tool": "nonexistent_tool", "args": {}}', '{"final": "Everything worked."}'])
+    result = run_agent('check the PC', llm=lambda _: next(replies), use_memory=False)
+    assert result['ok'] is False
+    assert result['steps'][0]['ok'] is False
+    assert 'Everything worked' not in result['answer']

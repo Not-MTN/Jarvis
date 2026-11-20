@@ -133,7 +133,8 @@ When the goal is complete, or no tool is needed, reply:
 
 Rules:
 - One tool per turn. Read each observation before deciding the next step.
-- Prefer real tool calls over guessing; never invent file paths, app names or URLs.
+- Never invent file paths, app names, URLs, or tool results.
+- Report only outcomes supported by observations. A queued command is not a completed action.
 - Tools marked [confirm] or [dangerous] pause for the user's approval - ask for them only
   when the goal clearly requires it.
 - If a tool fails, adapt (different path/query) instead of repeating it verbatim.
@@ -419,6 +420,13 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
             except Exception:
                 pass
 
+    def finish_model(answer: str) -> dict:
+        if not steps:
+            return finish("I didn't run any tools, so I can't confirm that anything was done.", ok=False)
+        if any(not step.get("ok") for step in steps):
+            return finish(_rule_answer(goal, steps), ok=False)
+        return finish(answer)
+
     def finish(answer: str, ok=True, **extra) -> dict:
         """Return a final payload, but never claim success while approvals are pending."""
         if pending:
@@ -602,18 +610,18 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
                 thought = "offline plan"
             elif reply and not decision:
                 # Model answered in prose instead of JSON: treat it as final.
-                return finish(reply.strip()[:4000])
+                return finish_model(reply.strip()[:4000])
             else:
                 break
         else:
             thought = str(decision.get("thought") or "")[:200]
             if decision.get("final") is not None and not decision.get("tool"):
-                return finish(str(decision.get("final"))[:4000])
+                return finish_model(str(decision.get("final"))[:4000])
             tool_name, args = _normalize_call(decision)
 
         if not tool_name:
             if decision and decision.get("final"):
-                return finish(str(decision.get("final"))[:4000])
+                return finish_model(str(decision.get("final"))[:4000])
             break
 
         spec = tool_registry.get(tool_name)
@@ -659,8 +667,8 @@ def run_agent(goal: str, llm=None, max_steps=6, confirmed=None, ctx=None, emit=N
 
     answer = ""
     if steps:
-        answer = _rule_answer(goal, [s for s in steps if s.get("ok")])
-    return finish(answer, ok=bool(answer))
+        answer = _rule_answer(goal, steps)
+    return finish(answer, ok=bool(steps) and all(s.get("ok") for s in steps))
 
 
 def _rule_answer(goal: str, steps: list) -> str:

@@ -6,7 +6,7 @@
 const MAX_HUD_WIDTH = 900;
 const MAX_HUD_HEIGHT = 340;
 
-function hudBounds(display, position) {
+function hudBounds(display, position, { compact = false, expanded = false, notification = false } = {}) {
   const fallback = { x: 0, y: 0, width: MAX_HUD_WIDTH, height: MAX_HUD_HEIGHT };
   const d = display || {};
   const bounds = d.bounds || fallback;
@@ -20,8 +20,8 @@ function hudBounds(display, position) {
   const y = Math.round(valid(area.y, 0));
   const areaWidth = Math.max(1, Math.floor(valid(area.width, MAX_HUD_WIDTH)));
   const areaHeight = Math.max(1, Math.floor(valid(area.height, MAX_HUD_HEIGHT)));
-  const width = Math.min(MAX_HUD_WIDTH, areaWidth);
-  const height = Math.min(MAX_HUD_HEIGHT, areaHeight);
+  const width = Math.min(compact ? (expanded ? 660 : 344) : MAX_HUD_WIDTH, areaWidth);
+  const height = Math.min(compact && !expanded ? (notification ? 240 : 84) : MAX_HUD_HEIGHT, areaHeight);
   let left = x + Math.round((areaWidth - width) / 2);
   let top = y;
   if (position === 'top-left') left = x;

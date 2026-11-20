@@ -17,7 +17,7 @@ jobs:
       - name: Install test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install fastapi "uvicorn[standard]" requests psutil numpy telethon pytest httpx ruff
+          python -m pip install fastapi python-multipart "uvicorn[standard]" requests psutil numpy telethon pytest httpx ruff
       - name: Byte-compile every module
         run: python -m compileall -q core agents services ui tools doctor.py
       - name: Lint (ruff)

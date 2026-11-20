@@ -579,9 +579,21 @@
     return { text: 'Spotify connected', detail: `${s.title || 'Track'} — ${s.artist || 'Unknown artist'}`, tone: 'ok' };
   }
 
+  // Link only standalone HTTP(S) source lines; all text and attributes stay escaped.
+  function chatSourceLinks(text, escape) {
+    return String(text || '').split('\n').map(line => {
+      if (!/^https?:\/\/[^\s<>"']+$/i.test(line)) return escape(line);
+      try {
+        const url = new URL(line);
+        if (url.username || url.password) return escape(line);
+        return `<a href="${escape(url.href)}" target="_blank" rel="noopener noreferrer">${escape(line)}</a>`;
+      } catch { return escape(line); }
+    }).join('\n');
+  }
+
   const SHARED = {
     SKINS, SKIN_COLORS, SKIN_BY_ID, EXPRESSIONS, EMPTY_FILLS, FACE_PARAMS,
-    skinColor, normalizeHex, hexToRgb, skinSvg, faceParams, faceMouthPath, faceRigSvg, avatarSvg, drawAvatar, normalizeSpotify, spotifyLabel
+    skinColor, normalizeHex, hexToRgb, skinSvg, faceParams, faceMouthPath, faceRigSvg, avatarSvg, drawAvatar, normalizeSpotify, spotifyLabel, chatSourceLinks
   };
   root.JarvisShared = SHARED;
   if (typeof module !== 'undefined' && module.exports) module.exports = SHARED;

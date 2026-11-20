@@ -613,3 +613,40 @@ not prove that every external provider or destructive system action works.
   setup. It does not currently enforce owner-only commands or sleep the PC when
   you leave. Opening a Windows Settings page is supported; arbitrary app settings
   aren't guaranteed to have a voice action.
+
+## Use Agent Reach for live browsing
+
+Jarvis can use an existing [Agent Reach](https://github.com/Panniantong/Agent-Reach)
+installation. On each launch, `Start_Jarvis.bat` reuses an existing
+`agent-reach.exe` or installs a pinned copy into `storage\agent-reach-venv` if
+none is found. It checks Agent Reach with `doctor` before starting the core;
+searches and reads then run the CLI on demand. Check `storage\agent_reach_doctor.log`
+or `storage\agent_reach_install.log` if browsing is unavailable. A failed check
+or install does not prevent Jarvis from starting. Jarvis does not connect accounts
+or post content for you.
+
+- **“Search the web for UK train strikes”** returns live source links when available;
+  if Agent Reach cannot search, Jarvis tries its built-in search.
+- **“Read https://example.com”** shows an excerpt and links to the source via Agent Reach.
+- **“Open https://example.com”** hands the address to your default browser.
+
+For sites that need JavaScript, `Start_Jarvis.bat --setup` also installs Chromium
+for the existing Playwright browser integration. Say **“Browse https://example.com”**
+to load the rendered page in Jarvis's own browser, or **“Open https://example.com”**
+to open it in your normal browser. Jarvis does not import your normal browser's
+cookies, bypass sign-ins, or grant itself permission to submit forms. Browser tool
+clicks and typing remain subject to approval.
+
+## Start Jarvis when you sign in to Windows
+
+`Start_Jarvis.bat --setup` installs the runtime dependencies and registers a
+shortcut in your Windows user Startup folder. Already set up? Run
+`Start_Jarvis.bat --enable-startup` once. Use `--disable-startup` to remove the
+shortcut. This starts after you sign in, not before the Windows login screen.
+
+The normal launcher starts the core, HUD and Spotify bridge, checks Agent Reach,
+and starts Ollama if installed and its port is free. It checks PATH and Ollama's
+usual per-user install location. Local inference still needs an installed Ollama
+model. See `storage\doctor_last.json` for service status and
+`storage\ollama_startup.log` for Ollama launch output. Chromium starts on demand;
+Python libraries are loaded by the services, not launched as separate processes.
