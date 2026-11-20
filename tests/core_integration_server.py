@@ -24,7 +24,7 @@ def synthetic_wait():
 
 
 sys.modules["sounddevice"] = SimpleNamespace(rec=synthetic_record, wait=synthetic_wait, query_devices=lambda: [])
-server.transcribe_pcm_16k = lambda _audio: ("", "synthetic_silence")
+server.transcribe_pcm_16k = lambda _audio, **_options: ("", "synthetic_silence")
 server.speak_async = lambda *_args, **_kwargs: None
 server.play_cached_phrase = lambda *_args, **_kwargs: None
 server._kokoro_engine = lambda: None

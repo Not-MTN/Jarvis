@@ -161,6 +161,7 @@ let uiSettings = {
   floatingNotes: true,
   hudVisible: true,
   hudAlwaysOnTop: true,
+  hudPinPreferenceSet: false,
   hudAutoHide: false,
   hudIdleDim: true,
   hudIdleSeconds: 10,
@@ -270,6 +271,7 @@ function loadUiSettings() {
           fs.writeFileSync(UI_SETTINGS_FILE, JSON.stringify(raw, null, 2), 'utf-8');
         } catch {}
       }
+      if (!raw.hudPinPreferenceSet) raw.hudAlwaysOnTop = true;
       uiSettings = sanitizeSettings(raw);
     }
   } catch {}
@@ -323,6 +325,7 @@ function moveHudToNextDisplay() {
 function saveUiSettings(patch) {
   const previousHudVisible = uiSettings.hudVisible;
   uiSettings = sanitizeSettings({ ...uiSettings, ...patch });
+  if (typeof patch?.hudAlwaysOnTop === 'boolean') uiSettings.hudPinPreferenceSet = true;
   try {
     fs.mkdirSync(STORAGE_DIR, { recursive: true });
     fs.writeFileSync(UI_SETTINGS_FILE, JSON.stringify(uiSettings, null, 2), 'utf-8');
@@ -344,7 +347,7 @@ function saveUiSettings(patch) {
   updateEffectiveThemeAccent();
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('ui-settings-update', uiSettings);
-    if (patch && patch.hudAlwaysOnTop !== undefined) mainWindow.setAlwaysOnTop(Boolean(uiSettings.hudAlwaysOnTop));
+    if (patch && patch.hudAlwaysOnTop !== undefined) mainWindow.setAlwaysOnTop(Boolean(uiSettings.hudAlwaysOnTop), 'floating');
     if (patch && patch.hudVisible !== undefined && Boolean(patch.hudVisible) !== Boolean(previousHudVisible)) {
       if (uiSettings.hudVisible) mainWindow.showInactive();
       else mainWindow.hide();
@@ -621,7 +624,7 @@ function createHudWindow() {
   });
 
   hardenWindow(mainWindow);
-  mainWindow.setAlwaysOnTop(Boolean(uiSettings.hudAlwaysOnTop));
+  mainWindow.setAlwaysOnTop(Boolean(uiSettings.hudAlwaysOnTop), 'floating');
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
   mainWindow.setIgnoreMouseEvents(true, { forward: true });
   mainWindow.loadFile(path.join(__dirname, 'index.html'));
