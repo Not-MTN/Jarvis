@@ -600,7 +600,7 @@
         </button>
       </nav>
       <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px;display:flex;flex-direction:column;gap:6px;">
-        <button class="btn w-full" onclick="toggleHudVisibility()">Show / Hide Top HUD</button>
+        <button class="btn w-full" id="hudVisibilityBtn" aria-pressed="false" onclick="toggleHudVisibility()">Show Dynamic Island</button>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
           <button class="btn" onclick="toggleDoctorPanel()" title="Diagnostics, logs, audit, backups, daemons">Ops</button>
           <button class="btn" onclick="ipcRenderer.invoke('relink-spotify')" title="Relink Spotify">♫ Spotify</button>
@@ -1656,7 +1656,7 @@ async function opsLoadDaemons() {
                  : 'clear @ ' + new Date(last.at).toLocaleTimeString());
     return `<tr>
       <td style="padding:4px 8px;"><label style="display:flex;gap:6px;align-items:center;">
-        <input type="checkbox" ${j.enabled ? 'checked' : ''} onchange="opsToggleDaemon('${esc(j.id)}', this.checked)" />
+        <input type="checkbox" ${j.enabled ? 'checked' : ''} onchange="opsToggleDaemon('${esc(j.id)}', this)" />
         <span style="color:#E2E8F0;">${esc(j.title)}</span></label></td>
       <td style="padding:4px 8px;color:#94A3B8;">every ${Number(j.everyMin || 0)} min</td>
       <td style="padding:4px 8px;color:${finding ? '#FCD34D' : '#64748B'};">${esc(stateTxt)}</td>
@@ -1681,14 +1681,21 @@ async function opsLoadDaemons() {
   opsStatus('daemons loaded');
 }
 
-async function opsToggleDaemon(id, enabled) {
+async function opsToggleDaemon(id, input) {
+  const enabled = input.checked;
+  input.disabled = true;
   try {
-    await fetch('http://127.0.0.1:17780/api/daemons', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jobs: { [id]: !!enabled } })
-    });
-    opsStatus(id + (enabled ? ' enabled' : ' disabled'));
-  } catch {}
+    const result = await ccApi('/api/daemons', { jobs: { [id]: enabled } });
+    const saved = result.status?.jobs?.find(job => job.id === id);
+    if (!result.ok || typeof saved?.enabled !== 'boolean') throw new Error('Setting not confirmed');
+    input.checked = saved.enabled;
+    opsStatus(id + (saved.enabled ? ' enabled' : ' disabled'));
+  } catch (error) {
+    input.checked = !enabled;
+    opsStatus('Could not update ' + id + ': ' + error.message);
+  } finally {
+    input.disabled = false;
+  }
 }
 
 async function opsRunDaemon(id) {
@@ -3169,8 +3176,16 @@ function saveGranularUI() {
 }
 
 async function toggleHudVisibility() {
-  const s = await ipcRenderer.invoke('get-ui-settings');
-  await ipcRenderer.invoke('save-ui-settings', { hudVisible: !s.hudVisible });
+  const button = $id('hudVisibilityBtn');
+  button.disabled = true;
+  try {
+    const s = await ipcRenderer.invoke('get-ui-settings');
+    ccApplyUiSettings(await ipcRenderer.invoke('save-ui-settings', { hudVisible: !s.hudVisible }));
+  } catch (error) {
+    toast('Could not change Island visibility: ' + error.message, 'err');
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function generateImageTeam() {
@@ -3729,6 +3744,11 @@ function ccApplyScale(v) {
 function ccApplyUiSettings(s) {
   if (!s) return;
   CC.ui = { ...CC.ui, ...s };
+  const hudButton = $id('hudVisibilityBtn');
+  if (hudButton && typeof CC.ui.hudVisible === 'boolean') {
+    hudButton.textContent = CC.ui.hudVisible ? 'Hide Dynamic Island' : 'Show Dynamic Island';
+    hudButton.setAttribute('aria-pressed', String(CC.ui.hudVisible));
+  }
   ccApplyTheme(CC.ui.themePreset || 'stark_cyan', CC.ui.customAccentHex);
   ccApplyScale(CC.ui.fontScale || 1);
   document.body.classList.toggle('reduce-motion', Boolean(CC.ui.reducedMotion));
@@ -4148,7 +4168,7 @@ function ccRenderChat(typing) {
       feed.innerHTML = items.map((m, i) => {
         const isUser = m.role === 'user';
         return `<div class="msg ${isUser ? 'user' : 'jarvis'}"><div class="av">${isUser ? 'YOU' : 'J'}</div><div style="min-width:0;">
-          <div class="bub" dir="auto">${ccEsc(m.text)}</div>
+          <div class="bub" dir="auto">${isUser ? ccEsc(m.text) : window.JarvisShared.chatSourceLinks(m.text, ccEsc)}</div>
           <div class="meta">${m.ts ? new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}${m.via ? ' · ' + ccEsc(m.via) : ''}${!isUser ? ` <button class="speak-btn" onclick="ccSpeakIdx(${CC.chat.length - items.length + i})" title="Speak this reply">VOL replay</button>` : ''}</div>
         </div></div>`;
       }).join('') + (typing ? `<div class="msg jarvis"><div class="av">J</div><div class="bub"><span class="typing"><i></i><i></i><i></i></span></div></div>` : '');

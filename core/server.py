@@ -297,15 +297,17 @@ def run_powershell(script: str, timeout: int = 25):
 
 
 def send_vk(vk_code: int):
-    """Fire a virtual key press (media keys / volume keys)."""
+    """Send a media key; this does not confirm the player responded."""
     if not HAS_WIN32:
-        return
+        return False
     try:
         user32.keybd_event(vk_code, 0, 0, 0)
         time.sleep(0.02)
         user32.keybd_event(vk_code, 0, KEYEVENTF_KEYUP, 0)
+        return True
     except Exception:
-        pass
+        return False
+
 
 
 # ============================================================================
@@ -875,33 +877,20 @@ def play_cached_phrase(key: str):
 
 
 def trigger_media(action: str, extra: dict = None):
-    """Drive the Spotify daemon (via action file) and fall back to global media keys."""
-    extra = extra or {}
-    act_type = str(action or "toggle").lower()
-    payload = {"type": act_type, "ts": time.time()}
-    for k, v in extra.items():
-        payload[k] = v
-
-    daemon_alive = False
-    try:
-        daemon_alive = (time.time() - os.path.getmtime(SPOTIFY_STATUS)) < 6.0
-    except Exception:
-        daemon_alive = False
-
-    write_json(SPOTIFY_ACTION, payload)
-
-    if act_type in ("toggle", "play", "pause", "resume"):
-        send_vk(VK_MEDIA_PLAY_PAUSE)
-    elif act_type in ("next", "skip"):
-        send_vk(VK_MEDIA_NEXT_TRACK)
-    elif act_type in ("prev", "previous", "back"):
-        send_vk(VK_MEDIA_PREV_TRACK)
-    elif act_type == "mute":
-        send_vk(VK_VOLUME_MUTE)
-    elif not daemon_alive and act_type in ("volume_up", "louder"):
-        send_vk(VK_VOLUME_UP)
-    elif not daemon_alive and act_type in ("volume_down", "quieter"):
-        send_vk(VK_VOLUME_DOWN)
+    """Send through one transport only, so a toggle cannot fire twice."""
+    action = str(action or "toggle").lower()
+    spotify_actions = {"toggle", "play", "pause", "resume", "next", "skip", "prev", "previous",
+                       "back", "seek", "volume", "shuffle", "repeat", "like"}
+    if action in spotify_actions:
+        status = read_spotify_status(force=True)
+        if status.get("daemonFresh") and status.get("connected") and status.get("active"):
+            return write_json(SPOTIFY_ACTION, {**(extra or {}), "type": action, "ts": time.time()})
+    # A toggle key is not a safe substitute for an explicit play/pause request.
+    key = {"toggle": VK_MEDIA_PLAY_PAUSE, "next": VK_MEDIA_NEXT_TRACK, "skip": VK_MEDIA_NEXT_TRACK,
+           "prev": VK_MEDIA_PREV_TRACK, "previous": VK_MEDIA_PREV_TRACK, "back": VK_MEDIA_PREV_TRACK,
+           "mute": VK_VOLUME_MUTE, "volume_up": VK_VOLUME_UP, "louder": VK_VOLUME_UP,
+           "volume_down": VK_VOLUME_DOWN, "quieter": VK_VOLUME_DOWN}.get(action)
+    return send_vk(key) if key is not None else False
 
 
 WHISPER_MODEL_LOADED_SIZE = ""
@@ -3248,22 +3237,13 @@ def universal_agent_reach(query_or_url: str) -> str:
             pass
         # DuckDuckGo via tool
         try:
-            from core.tools_web import _tool_web_search
-            res = _tool_web_search({"query": clean_q, "count": 5})
-            if res.get("ok") and res.get("results"):
+            from core.tools_web import web_search
+            res = web_search(clean_q, limit=5)
+            if res.get("results"):
                 for r in res["results"][:3]:
                     findings.append(f"[Web Search]: {r.get('title','')} - {r.get('url','')} - {str(r.get('snippet',''))[:120]}")
         except Exception:
             pass
-        # GitHub search if code-related
-        if any(k in q_lower for k in ["github", "repo", "code", "library", "framework"]):
-            try:
-                from core.tools_web import _tool_github_api
-                gh = _tool_github_api({"q": clean_q})
-                if gh.get("ok"):
-                    findings.append(f"[GitHub]: {str(gh.get('results',''))[:400]}")
-            except Exception:
-                pass
 
     if not findings:
         findings.append(f"[Reach: No live data found for '{clean_q}' - try a direct URL with https:// or use web_search tool]")
@@ -3885,7 +3865,10 @@ def _fast_llm_reply(prompt: str, session_id: str = "main") -> str:
     }.get(verb, "Answer directly, precisely and briefly (2-5 sentences).")
 
     sys_p = (f"You are J.A.R.V.I.S., Matin's calm, witty, fiercely capable AI butler and operating system mind. "
-             f"{len_hint} Address the user as '{addr}'.")
+             f"{len_hint} Address the user as '{addr}'. You are replying in chat only. "
+             "You have no action results or live lookup results in this turn. Never claim you executed "
+             "an action, checked a device or account, or verified current information. Do not invent "
+             "results or write stage directions that pretend to perform actions.")
 
     # Include recent conversational turns so Jarvis remembers multi-turn spoken/typed context!
     conv_msgs = []
@@ -3976,6 +3959,17 @@ def _telegram_voice_send(raw: str, low: str):
     return status if ok else f"Telegram send failed, sir: {status}"
 
 
+def _telegram_unread_status():
+    if not TG_AUTH_STATE.get("authorized") or not LAST_DIALOG_SYNC:
+        return "Telegram isn't linked and synced yet. Open the Telegram tab to check the connection."
+    threads = [(str(t.get("name") or "Chat"), int(t.get("unread") or 0)) for t in TELEGRAM_THREADS]
+    unread = [(name, count) for name, count in threads if count > 0]
+    if not unread:
+        return "Your last Telegram sync shows no unread messages."
+    preview = ", ".join(f"{name}: {count}" for name, count in unread[:5])
+    return f"Your last Telegram sync shows {sum(count for _, count in unread)} unread messages. {preview}. I haven't read the individual messages."
+
+
 def route_jarvis_command(user_input: str, media_fn=None) -> str:
     cfg = load_ai_config()
     addr = str(cfg.get("persona_address") or "sir").strip() or "sir"
@@ -3990,6 +3984,23 @@ def route_jarvis_command(user_input: str, media_fn=None) -> str:
     reply_out = ""
     explicit_expr = ""
     try:
+        from core.verified_actions import verified_reply
+        reply_out = verified_reply(
+            raw, get_volume=_sys_volume_get,
+            spotify_status=lambda: read_spotify_status(force=True),
+            queue_media=lambda action: write_json(SPOTIFY_ACTION, {"type": action, "ts": time.time()}),
+            telegram_unread=_telegram_unread_status,
+        ) or ""
+        if reply_out:
+            return reply_out
+
+        from core.web_navigation import web_reply
+        from core.tools_web import web_search
+        from core.tools_browser import browser_open
+        reply_out = web_reply(raw, search=web_search, browser=browser_open) or ""
+        if reply_out:
+            return reply_out
+
         from core.desktop_intents import desktop_intent, run_desktop_intent
         desktop = desktop_intent(raw)
         if desktop is not None:
@@ -6328,7 +6339,7 @@ def run_agent_for_chat(goal: str, session_id: str = "main") -> dict:
     from core import agent_loop
     result = agent_loop.run_agent(goal, llm=_agent_llm_callable(), max_steps=6,
                                   ctx={"audit": audit}, session_id=session_id)
-    answer = result.get("answer") or result.get("message") or "Agent finished, sir."
+    answer = result.get("answer") or result.get("message") or "The agent did not return a result."
     STATE["reply"] = answer
     audit("agent.run", goal[:200], "ok" if result.get("ok") else "attention",
           {"steps": len(result.get("steps") or []), "backend": result.get("backend"),
@@ -8078,7 +8089,7 @@ def post_chat_sync(payload: dict):
         try:
             result = run_agent_for_chat(agent_goal, session_for_agent)
             remember_turn(session_for_agent, raw_cmd, result["reply"])
-            return JSONResponse({"ok": True, "reply": result["reply"], "agent": True,
+            return JSONResponse({"ok": bool(result.get("ok")), "reply": result["reply"], "agent": True,
                                  "steps": result.get("steps") or [],
                                  "needsConfirmation": result.get("needsConfirmation") or [],
                                  "backend": result.get("backend"),
@@ -8086,6 +8097,7 @@ def post_chat_sync(payload: dict):
                                  "activePersona": "jarvis", "botProgress": BOT_PROGRESS})
         except Exception as e:
             log_msg("Agent chat route error: %s" % e)
+            return JSONResponse({"ok": False, "reply": "The agent failed before it returned a result."})
     cmd = ((payload or {}).get("command") or "").strip()
     if not cmd:
         return JSONResponse({"ok": False, "reply": ""})
@@ -8132,6 +8144,8 @@ def post_chat_stream(payload: dict = None):
                     reply = agent_result["reply"]
                     result["reply"] = (reply + ("\n\nAgent steps: " + summary if summary else ""))
                     result["agent"] = True
+                    result["ok"] = bool(agent_result.get("ok"))
+                    result["needsConfirmation"] = agent_result.get("needsConfirmation") or []
                     result["steps"] = steps
                 else:
                     result["reply"] = route_jarvis_command(cmd, media_fn=trigger_media)
@@ -8153,7 +8167,7 @@ def post_chat_stream(payload: dict = None):
                        "elapsedMs": int((time.time() - started) * 1000)})
             return
 
-        reply = result.get("reply") or STATE.get("reply") or "Done, sir."
+        reply = result.get("reply") or "Jarvis did not return a result for this request."
         session_id = str((payload or {}).get("sessionId") or "main")
         sess = remember_turn(session_id, cmd, reply)
         if session_id == "main":
@@ -8165,7 +8179,8 @@ def post_chat_stream(payload: dict = None):
         for index in range(0, len(reply), 90):
             yield sse({"type": "delta", "text": reply[index:index + 90]})
             time.sleep(0.012)
-        yield sse({"type": "done", "ok": True, "reply": reply, "agent": bool(result.get("agent")),
+        yield sse({"type": "done", "ok": result.get("ok", bool(result.get("reply"))), "reply": reply,
+                   "agent": bool(result.get("agent")), "needsConfirmation": result.get("needsConfirmation") or [],
                    "steps": result.get("steps") or [],
                    "elapsedMs": int((time.time() - started) * 1000),
                    "sessionId": str((payload or {}).get("sessionId") or "main"),
@@ -8189,8 +8204,9 @@ def post_command(payload: dict):
 @api.post("/api/media")
 def post_media(payload: dict):
     payload = payload or {}
-    trigger_media(payload.get("action", "toggle"), payload.get("extra") or {})
-    return JSONResponse({"ok": True})
+    sent = trigger_media(payload.get("action", "toggle"), payload.get("extra") or {})
+    return JSONResponse({"ok": bool(sent), "confirmed": False,
+                         "error": None if sent else "No available media transport for that action."})
 
 
 @api.get("/api/media/status")

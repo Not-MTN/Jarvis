@@ -1222,7 +1222,7 @@
   #notifBanner {
     pointer-events: auto;
     margin-top: 8px;
-    width: 440px;
+    width: min(440px, calc(100vw - 32px));
     background: rgba(8, 14, 30, 0.96);
     border: 1px solid rgba(var(--accent-rgb), 0.5);
     border-radius: 16px;
@@ -1731,9 +1731,6 @@
       <button id="btnHideHud" class="island-toggle-btn" type="button" title="Hide HUD (Ctrl+Alt+H)" aria-label="Hide HUD" data-action="hide-hud">
         <span aria-hidden="true">␣</span>
       </button>
-      <button id="btnConvMode" class="island-toggle-btn" type="button" title="Conversation mode (talk freely)" aria-label="Conversation mode" data-action="toggle-conversation">
-        <span aria-hidden="true">☁</span>
-      </button>
     </div>
       <div id="deckAvatarPanel" aria-label="Equipped Jarvis avatar"></div>
       <div class="deck-nav">
@@ -1764,7 +1761,6 @@
             <span>◎</span><span id="smartTalkLabel">Talk</span>
           </button>
           <button class="pill-btn icon-only" id="dndBtn" title="Toggle Do Not Disturb (Silence all notifications)">!</button>
-          <button class="pill-btn icon-only" id="openStudioBtn" title="Open Master Control Center (Alt+J)">⊞</button>
           <button class="pill-btn icon-only" id="drawerToggleBtn" title="Collapse Command Deck">▴</button>
         </div>
       </div>
@@ -2965,8 +2961,16 @@
   };
 
   // ==================== EXPAND / TABS / CHAT ====================
+  function syncNativeHudLayout() {
+    ipc.send('hud-layout', { expanded: isExpanded, notification: notifBanner.classList.contains('show') });
+  }
+  if (typeof MutationObserver !== 'undefined') {
+    new MutationObserver(syncNativeHudLayout).observe(notifBanner, { attributes: true, attributeFilter: ['class'] });
+  }
+
   function setExpanded(flag, pane) {
     isExpanded = Boolean(flag);
+    syncNativeHudLayout();
     islandShell.classList.toggle('expanded', isExpanded);
     if (!isExpanded) scheduleIslandFit();
     scheduleMarqueeResize();
@@ -3028,7 +3032,7 @@
             <button class="mini-act-btn" data-copy="${idx}" title="Copy">COPY</button>
           </span>` : ''}
         </div>
-        <div>${escapeHtml(m.text || '')}</div>
+        <div>${isUser ? escapeHtml(m.text || '') : window.JarvisShared.chatSourceLinks(m.text, escapeHtml)}</div>
       </div>`;
     }).join('');
     feed.scrollTop = feed.scrollHeight;
@@ -3309,7 +3313,6 @@
 
   // ==================== BUTTONS & DND & NOTIFICATIONS ====================
   document.getElementById('smartTalkBtn').onclick = () => toggleSmartTalk();
-  document.getElementById('openStudioBtn').onclick = () => ipc.send('open-control-app');
   document.getElementById('openFullAppBtn').onclick = () => ipc.send('open-control-app');
   document.getElementById('stopVoiceBtn').onclick = () => fetch(API + '/api/stop_speaking', { method: 'POST' }).catch(() => {});
   document.getElementById('tgBadgePill').onclick = () => setExpanded(true, 'telegram');
@@ -4050,6 +4053,7 @@
   function applyUiSettings(s) {
     if (!s) return;
     uiSettings = { ...uiSettings, ...s };
+    document.getElementById('btnCompact')?.setAttribute('aria-pressed', String(Boolean(uiSettings.hudCompact)));
     stableIslandWidth = 0;
     stableIslandNarrowSince = 0;
     lastIslandFitSig = '';
@@ -4163,6 +4167,16 @@
         if (Number(d.expressionUntil) > Date.now() &&
             (d.expressionUntil !== wsState.expressionUntil || d.expression !== wsState.expression)) {
           autoExpressionUntil = 0;
+        }
+        const hudPatch = {};
+        for (const key of ['hudVisible', 'hudCompact']) {
+          if (typeof d[key] === 'boolean' && d[key] !== wsState[key]) hudPatch[key] = d[key];
+        }
+        if (Object.keys(hudPatch).length) {
+          ipc.invoke('save-ui-settings', hudPatch).then(applyUiSettings).catch(() => {});
+        }
+        if (typeof d.securityLocked === 'boolean') {
+          islandShell.classList.toggle('security-locked', d.securityLocked);
         }
         wsState = { ...wsState, ...d };
         if (d.telegramThreads) wsState.telegramThreads = d.telegramThreads;
@@ -4289,80 +4303,21 @@
     scheduleIslandFit();
   });
 
-  // ---------- HUD state from server WebSocket (voice commands, security, etc.) ----------
-  const _applyHudState = (d) => {
-    const shell = document.getElementById('islandShell');
-    if (!shell) return;
-    if (d.hudVisible === false) {
-      try { window.jarvisIpc?.send?.('save-ui-settings', { hudVisible: false }); } catch {}
-      shell.style.display = 'none';
-    } else if (d.hudVisible === true) {
-      try { window.jarvisIpc?.send?.('save-ui-settings', { hudVisible: true }); } catch {}
-      shell.style.display = '';
-    }
-    if (typeof d.hudCompact === 'boolean') {
-      uiSettings.hudCompact = d.hudCompact;
-      scheduleIslandFit();
-    }
-    if (d.securityLocked === true) shell.classList.add('security-locked');
-    else if (d.securityLocked === false) shell.classList.remove('security-locked');
-  };
-
-  const _origOnMessage = ws.onmessage;
-  ws.onmessage = (ev) => {
-    try {
-      const d = JSON.parse(ev.data);
-      if (d && (d.hudVisible !== undefined || d.hudCompact !== undefined || d.securityLocked !== undefined || d.hudAlwaysOnTop !== undefined)) {
-        _applyHudState(d);
-      }
-    } catch {}
-    if (_origOnMessage) _origOnMessage(ev);
-  };
-
   // ---------- quick toggle button clicks ----------
   const btnCompact = document.getElementById('btnCompact');
   const btnHideHud = document.getElementById('btnHideHud');
   if (btnCompact) {
     btnCompact.addEventListener('click', () => {
-      try { ipc.send('save-ui-settings', { hudCompact: !uiSettings.hudCompact }); } catch {}
-      // Optimistic UI update
-      const shell = document.getElementById('islandShell');
-      if (shell) shell.classList.toggle('fit-compact');
+      ipc.invoke('save-ui-settings', { hudCompact: !uiSettings.hudCompact })
+        .then(applyUiSettings).catch(() => setStatusToast('Could not save compact mode.'));
     });
   }
   if (btnHideHud) {
     btnHideHud.addEventListener('click', async () => {
-      try { await ipc.invoke('save-ui-settings', { hudVisible: false }); } catch {}
+      try { await ipc.invoke('save-ui-settings', { hudVisible: false }); }
+      catch { setStatusToast('Could not hide the Island.'); }
     });
   }
-  if (btnConvMode) {
-    btnConvMode.addEventListener('click', async () => {
-      // Directly hit the conversation_mode API
-      try {
-        const res = await fetch(API + '/api/conversation_mode', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ enable: !uiSettings.hudConversationMode })
-        });
-        const data = await res.json();
-        const on = Boolean(data && data.conversationMode);
-        uiSettings.hudConversationMode = on;
-        btnConvMode.classList.toggle('active', on);
-        noteActivity(on ? 'listening' : '');
-      } catch {}
-    });
-    // Sync active state from server on load
-    try {
-      fetch(API + '/api/conversation_mode').then(async r => {
-        const data = await r.json();
-        if (data && data.conversationMode) {
-          uiSettings.hudConversationMode = true;
-          btnConvMode.classList.add('active');
-        }
-      }).catch(() => {});
-    } catch {}
-  }
-
   // ==================== FILE SHELF ====================
   const shelfDropzone = document.getElementById('shelfDropzone');
   const shelfFileList = document.getElementById('shelfFileList');

@@ -165,6 +165,7 @@ let uiSettings = {
   hudIdleDim: true,
   hudIdleSeconds: 10,
   hudCompact: true,
+  hudLayoutVersion: 2,
   hudConversationMode: false,
   islandLyricsEnabled: true,
   islandStableWidth: true,
@@ -270,6 +271,7 @@ function loadUiSettings() {
           fs.writeFileSync(UI_SETTINGS_FILE, JSON.stringify(raw, null, 2), 'utf-8');
         } catch {}
       }
+      if (raw.hudLayoutVersion !== 2) raw.hudCompact = true;
       uiSettings = sanitizeSettings(raw);
     }
   } catch {}
@@ -283,9 +285,14 @@ function hudDisplay() {
   return displays[index];
 }
 
+let hudLayout = { expanded: false, notification: false };
+function currentHudBounds(position) {
+  return hudBounds(hudDisplay(), position, { ...hudLayout, compact: uiSettings.hudCompact });
+}
+
 function applyHudPosition(posMode) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.setBounds(hudBounds(hudDisplay(), posMode), false);
+  mainWindow.setBounds(currentHudBounds(posMode), false);
 }
 
 function moveHudToNextDisplay() {
@@ -304,12 +311,12 @@ function moveHudToNextDisplay() {
 
 function saveUiSettings(patch) {
   const previousHudVisible = uiSettings.hudVisible;
-  uiSettings = sanitizeSettings({ ...uiSettings, ...patch });
+  uiSettings = sanitizeSettings({ ...uiSettings, ...patch, hudLayoutVersion: 2 });
   try {
     fs.mkdirSync(STORAGE_DIR, { recursive: true });
     fs.writeFileSync(UI_SETTINGS_FILE, JSON.stringify(uiSettings, null, 2), 'utf-8');
   } catch {}
-  if (patch && (patch.hudPosition !== undefined || patch.hudDisplay !== undefined)) {
+  if (patch && (patch.hudPosition !== undefined || patch.hudDisplay !== undefined || patch.hudCompact !== undefined)) {
     applyHudPosition(uiSettings.hudPosition);
   }
   const cfgSync = {};
@@ -426,19 +433,16 @@ async function pollSpotifyFileAsync() {
 
 function ensureBackendDaemons() {
   if (isQuittingApp) return;
-  // Ensure Ollama is running so Jarvis has a local mind.
-  try {
-    const ollReq = http.get('http://127.0.0.1:11434/api/tags', { timeout: 1500 }, (res) => { res.resume(); });
-    ollReq.on('error', () => {
-      if (isQuittingApp) return;
-      try { spawn('ollama', ['serve'], { detached: true, stdio: 'ignore', windowsHide: true }); } catch {}
-    });
-    ollReq.on('timeout', () => {
-      ollReq.destroy();
-      if (isQuittingApp) return;
-      try { spawn('ollama', ['serve'], { detached: true, stdio: 'ignore', windowsHide: true }); } catch {}
-    });
-  } catch {}
+  // Batch launches already run the Ollama startup helper. Keep the direct
+  // Electron entry point usable too, without crashing if Ollama is not installed.
+  const ollReq = http.get('http://127.0.0.1:11434/api/tags', { timeout: 1500 }, res => res.resume());
+  ollReq.on('error', () => {
+    if (isQuittingApp || process.env.JARVIS_OLLAMA_BOOT_CHECKED === '1') return;
+    const child = spawn('ollama', ['serve'], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.on('error', () => {});
+    child.unref();
+  });
+  ollReq.on('timeout', () => ollReq.destroy());
   try {
     let needsSpotifyRestart = !fs.existsSync(SPOTIFY_STATUS_FILE);
     if (!needsSpotifyRestart) {
@@ -581,7 +585,7 @@ function openControlCenterApp(initialTab) {
 }
 
 function createHudWindow() {
-  const bounds = hudBounds(hudDisplay(), uiSettings.hudPosition);
+  const bounds = currentHudBounds(uiSettings.hudPosition);
   const icoPath = path.join(JARVIS_HOME, 'jarvis.ico');
 
   mainWindow = new BrowserWindow({
@@ -661,6 +665,12 @@ function createHudWindow() {
   }, 240);
 }
 
+ipcMain.on('hud-layout', (event, layout) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
+  hudLayout = { expanded: layout?.expanded === true, notification: layout?.notification === true };
+  applyHudPosition(uiSettings.hudPosition);
+});
+
 ipcMain.on('set-ignore-mouse', (event, ignore) => {
   if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) return;
   if (ignore) {
@@ -738,8 +748,8 @@ ipcMain.handle('jarvis-chat', async (_event, userPrompt) => {
   return new Promise((resolve) => {
     safePostRequest('/api/chat_sync', { command: clean, sessionId: 'main' }, (res) => {
       resolve({
-        ok: Boolean(res && res.ok !== false),
-        reply: (res && res.reply) ? res.reply : 'Command processed, sir.',
+        ok: Boolean(res && res.ok === true && res.reply),
+        reply: (res && res.reply) ? res.reply : 'Jarvis did not return a result. Check that the core is running.',
         expression: res && res.expression ? res.expression : 'neutral'
       });
     });

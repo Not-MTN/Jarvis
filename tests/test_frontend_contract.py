@@ -173,10 +173,10 @@ def test_compact_island_is_minimal_and_controls_move_to_deck():
     assert "document.getElementById('islandBar').onclick" in index
     assert "document.getElementById('islandExpandArea').onclick" not in index
     assert 'id="smartTalkBtn"' in index
-    for removed in ("pttBtn", "talkModeBtn", "wakeBtn", "deckMicBtn", "voiceFixBtn", "hudAutoSpeakChk", "pane-expressions", "deckAvatarBtn", "deckAvatarArt", "deckAvatarLive", "deckAvatarImg"):
+    for removed in ("openStudioBtn", "btnConvMode", "pttBtn", "talkModeBtn", "wakeBtn", "deckMicBtn", "voiceFixBtn", "hudAutoSpeakChk", "pane-expressions", "deckAvatarBtn", "deckAvatarArt", "deckAvatarLive", "deckAvatarImg"):
         assert f'id="{removed}"' not in index
     assert 'data-pane="expressions"' not in index
-    for kept in ("dndBtn", "openStudioBtn", "drawerToggleBtn", "tgBadgePill", "focusBadgePill"):
+    for kept in ("dndBtn", "openFullAppBtn", "drawerToggleBtn", "tgBadgePill", "focusBadgePill"):
         assert f'id="{kept}"' in index
 
 
@@ -321,7 +321,7 @@ def test_windows_launchers_are_portable():
     assert "%~dp0" in batch and "JARVIS_HOME" in batch
     assert "taskkill /F /T /IM python" not in batch
     assert "taskkill /F /T /IM electron" not in batch
-    assert "ScriptFullName" in vbs and "JARVIS_HOME" in vbs
+    assert "ScriptFullName" in vbs and "Start_Jarvis.bat" in vbs
     assert "get_storage_dir()" in read_root("core/diagnostics.py")
 
 

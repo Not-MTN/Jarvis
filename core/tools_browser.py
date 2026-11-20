@@ -433,7 +433,11 @@ class _BrowserThread:
         # Domain allowlist check (v19.5)
         if not _is_domain_allowed(target):
             raise BrowserCommandError(f"navigation blocked by allowlist: {target} not in allowed domains {_get_allowlist()}")
-        self._page.goto(target, wait_until="domcontentloaded", timeout=DEFAULT_TIMEOUT_MS)
+        response = self._page.goto(target, wait_until="domcontentloaded", timeout=DEFAULT_TIMEOUT_MS)
+        if not _is_domain_allowed(self._page.url):
+            raise BrowserCommandError("redirected outside the browser allowlist")
+        if response is not None and response.status >= 400:
+            raise BrowserCommandError(f"site returned HTTP {response.status}")
         if wait_ms:
             self._page.wait_for_timeout(int(wait_ms))
         payload = {"url": self._page.url, "title": self._page.title()[:300],

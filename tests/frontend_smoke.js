@@ -55,8 +55,14 @@ function testPureModules() {
       if (position === 'bottom-center') check(b.y + b.height === a.y + a.height, 'Bottom HUD window anchors to the work-area bottom');
     }
   }
-  check(hudBounds(displays[1], 'top-center').width === 1280 && hudBounds(displays[2], 'top-center').height === 480,
+  check(hudBounds(displays[1], 'top-center').width === 900 && hudBounds(displays[2], 'top-center').height === 340,
     'High-DPI and short displays resize the window instead of overflowing');
+
+  const compactBounds = hudBounds(displays[1], 'bottom-center', { compact: true });
+  check(compactBounds.width === 344 && compactBounds.height === 84 && compactBounds.y === 636,
+    'Compact Island uses a small native window anchored to the work area');
+  check(hudBounds(displays[1], 'top-center', { compact: true, expanded: true }).width === 660,
+    'Compact Island grows only for the Command Deck');
 
   check(Shared.SKINS.length === 24, 'Shared exposes 24 avatar skins');
   check(Shared.EXPRESSIONS.length === 17, 'Shared exposes 17 expressions');
@@ -718,9 +724,10 @@ async function testHud() {
   check(!$('pttBtn') && !$('talkModeBtn') && !$('wakeBtn') && !$('deckMicBtn') && !$('voiceFixBtn'), 'Duplicate talk/mic buttons are removed');
   check(!document.querySelector('[data-pane="expressions"]') && !$('pane-expressions'), 'HUD has no manual Expressions & Deck tab or pane');
   check(!$('hudAutoSpeakChk'), 'Redundant Speak checkbox is removed from the chat row');
-  for (const id of ['tgBadgePill', 'focusBadgePill', 'smartTalkBtn', 'dndBtn', 'openStudioBtn', 'drawerToggleBtn']) {
+  for (const id of ['tgBadgePill', 'focusBadgePill', 'smartTalkBtn', 'dndBtn', 'drawerToggleBtn']) {
     check(Boolean($('deckQuickActions').querySelector(`#${id}`)), `${id} moved into the open HUD`);
   }
+  check(Boolean($('openFullAppBtn')) && !$('openStudioBtn') && !$('btnConvMode'), 'Deck has one Control Center link and one talk control');
   $('avatarOrbBtn').click();
   await sleep(10);
   check(!$('islandShell').classList.contains('expanded'), 'Poking the avatar does not toggle the HUD');
