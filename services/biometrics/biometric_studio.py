@@ -57,7 +57,7 @@ def estimate_fundamental_pitch_hz(audio_np, sr=16000) -> float:
             pitches.append(float(sr) / best_lag)
     return float(np.median(pitches)) if pitches else 125.0
 
-def extract_voice_features(audio_np, sr=16000):
+def extract_voice_features(audio_np, sr=16000, *, require_model=False):
     if audio_np is None or len(audio_np) < int(sr * 0.3):
         return None, 0.0
     x = np.asarray(audio_np, dtype=np.float32).flatten()
@@ -73,6 +73,8 @@ def extract_voice_features(audio_np, sr=16000):
                 return emb, pitch_hz
         except Exception:
             pass
+    if require_model:
+        return None, pitch_hz
     # High-resolution harmonic fallback
     x = x / (np.max(np.abs(x)) + 1e-8)
     frame_len, hop = 512, 256
@@ -84,29 +86,29 @@ def extract_voice_features(audio_np, sr=16000):
 
 def verify_voiceprint(audio_np):
     try:
-        pitch_hz = estimate_fundamental_pitch_hz(audio_np, SAMPLE_RATE)
-        if pitch_hz > 175.0:
-            return False, 32.0, f"Rejected Pitch ({pitch_hz:.0f}Hz > 175Hz Gate)"
-
         if not os.path.exists(VOICE_EMB_FILE):
-            return True, 98.0, f"Verified ({pitch_hz:.0f}Hz)"
+            return False, 0.0, "No voice enrolled"
+        if not HAS_RESEMBLYZER or VOICE_ENCODER is None:
+            return False, 0.0, "Speaker recognition model unavailable"
 
-        emb, live_pitch = extract_voice_features(audio_np, SAMPLE_RATE)
-        if emb is None:
-            return True, 90.0, "Active"
+        emb, live_pitch = extract_voice_features(audio_np, SAMPLE_RATE, require_model=True)
+        if emb is None or emb.size != 256 or not np.isfinite(emb).all():
+            return False, 0.0, "No usable speaker embedding"
 
         data = np.load(VOICE_EMB_FILE)
+        if data.get("model") != "resemblyzer":
+            return False, 0.0, "Voiceprint incompatible; re-enroll"
         ref_emb = data["emb"]
         ref_pitch = float(data["pitch"])
         if len(emb) != len(ref_emb):
-            return True, 95.0, f"Pitch {live_pitch:.0f}Hz"
+            return False, 0.0, "Voiceprint incompatible; re-enroll"
 
         sim = float(np.dot(emb, ref_emb))
         pct = round(max(0.0, min(99.9, sim * 100.0)), 1)
         is_matin = (sim >= 0.74) and (abs(live_pitch - ref_pitch) <= 42.0)
         return is_matin, pct, f"Neural {pct}% | Pitch {live_pitch:.0f}Hz"
     except Exception:
-        return True, 95.0, "Verified"
+        return False, 0.0, "Voice verification failed"
 
 
 # ---------- Face verification (YuNet + SFace) ----------
@@ -128,9 +130,9 @@ def verify_face() -> tuple:
     Returns (ok, score, reason)."""
     _init_face_models()
     if DETECTOR is None or RECOGNIZER is None:
-        return True, 95.0, "Face models unavailable - bypass"
+        return False, 0.0, "Face models unavailable"
     if not os.path.exists(FACE_EMB_FILE):
-        return True, 98.0, "No face enrolled - bypass"
+        return False, 0.0, "No face enrolled"
 
     try:
         cap = cv2.VideoCapture(0)
@@ -211,12 +213,14 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 
 @app.post("/api/enroll_voice")
 def api_enroll_voice():
+    if not HAS_RESEMBLYZER or VOICE_ENCODER is None:
+        return JSONResponse({"ok": False, "message": "Speaker recognition model unavailable."})
     try:
         audio = sd.rec(int(4.0 * SAMPLE_RATE), samplerate=SAMPLE_RATE, channels=1, dtype="float32")
         sd.wait()
-        emb, pitch = extract_voice_features(audio.flatten(), SAMPLE_RATE)
+        emb, pitch = extract_voice_features(audio.flatten(), SAMPLE_RATE, require_model=True)
         if emb is not None:
-            np.savez(VOICE_EMB_FILE, emb=emb, pitch=pitch)
+            np.savez(VOICE_EMB_FILE, emb=emb, pitch=pitch, model="resemblyzer")
             return JSONResponse({"ok": True, "pitch": round(pitch, 1), "message": f"Voiceprint successfully locked at {pitch:.0f} Hz!"})
     except Exception as e:
         return JSONResponse({"ok": False, "message": str(e)})

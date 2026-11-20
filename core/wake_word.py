@@ -20,6 +20,7 @@ Design rules
 """
 
 import re
+from collections import deque
 import threading
 import time
 
@@ -27,6 +28,7 @@ SAMPLE_RATE = 16000
 BLOCK_MS = 50
 SPEECH_START_MS = 150
 SPEECH_END_MS = 650
+PRE_ROLL_MS = 250
 MIN_UTTERANCE_MS = 400
 MAX_UTTERANCE_MS = 9000
 WAKE_COOLDOWN_MS = 1500
@@ -74,14 +76,16 @@ def split_phrase(phrase: str) -> list:
 def match_transcript(transcript: str, phrase: str = DEFAULT_PHRASE,
                      tolerance: int = 1) -> dict:
     """(matched, index, command) for a spoken sentence."""
-    words = normalise(transcript).split(" ")
+    transcript = str(transcript or "")
+    tokens = list(re.finditer(r"[a-z0-9']+", transcript, re.I))
+    words = [token[0].lower() for token in tokens]
     wanted = split_phrase(phrase) or [DEFAULT_PHRASE]
     if not words or not wanted:
         return {"matched": False, "index": -1, "command": "", "phrase": phrase}
     for start in range(0, len(words) - len(wanted) + 1):
         window = words[start:start + len(wanted)]
         if all(word_matches(w, t, tolerance) for w, t in zip(window, wanted)):
-            command = " ".join(words[start + len(wanted):]).strip()
+            command = transcript[tokens[start + len(wanted) - 1].end():].lstrip(" ,.!?:;-\t\r\n")
             return {"matched": True, "index": start, "command": command, "phrase": phrase}
     return {"matched": False, "index": -1, "command": "", "phrase": phrase}
 
@@ -124,6 +128,8 @@ class Listener:
         self._thread = None
         self._stop = False
         self._buffer = []
+        self._pre_roll = deque(maxlen=64)
+        self._noise_rms = None
         self._speech_ms = 0
         self._silence_ms = 0
         self._recording = False
@@ -215,20 +221,33 @@ class Listener:
     def feed_audio(self, chunk, sample_rate=SAMPLE_RATE) -> dict:
         """Push one float32 audio chunk through the energy gate (no mic needed)."""
         block_ms = 1000.0 * len(chunk) / float(sample_rate or SAMPLE_RATE)
-        loud = _rms(chunk) > energy_threshold(self.sensitivity)
+        rms = _rms(chunk)
+        ceiling = energy_threshold(self.sensitivity)
+        if rms < ceiling * 0.5 and not self._recording and not self._speech_ms:
+            self._noise_rms = rms if self._noise_rms is None else 0.9 * self._noise_rms + 0.1 * rms
+        threshold = ceiling if self._noise_rms is None else min(ceiling, max(0.002, self._noise_rms * 3))
+        loud = rms > threshold
         events = {"speech": loud, "utterance": None}
+        was_recording = self._recording
+        if not was_recording:
+            self._pre_roll.append((chunk, block_ms))
+            pre_roll_ms = sum(ms for _, ms in self._pre_roll)
+            while len(self._pre_roll) > 1 and pre_roll_ms - self._pre_roll[0][1] >= PRE_ROLL_MS:
+                pre_roll_ms -= self._pre_roll.popleft()[1]
         if loud:
             self._speech_ms += block_ms
             self._silence_ms = 0
             if not self._recording and self._speech_ms >= SPEECH_START_MS:
                 self._recording = True
-                self._buffer = []
+                self._buffer = [samples for samples, _ in self._pre_roll]
+                self._pre_roll.clear()
         else:
             self._silence_ms += block_ms
             if not self._recording:
                 self._speech_ms = 0
         if self._recording:
-            self._buffer.append(chunk)
+            if was_recording:
+                self._buffer.append(chunk)
             buffered_ms = 1000.0 * sum(len(c) for c in self._buffer) / float(sample_rate or SAMPLE_RATE)
             finished = (not loud and self._silence_ms >= SPEECH_END_MS) or buffered_ms >= MAX_UTTERANCE_MS
             if finished:

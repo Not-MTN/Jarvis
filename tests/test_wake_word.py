@@ -133,3 +133,24 @@ def test_wake_endpoints(client, auth, restore_wake_config):
     assert disabled["ok"] is True and disabled["status"]["enabled"] is False
     assert disabled["status"]["phrase"] == "computer"
     client.post("/api/wake", json={"enabled": False, "phrase": "jarvis"}, headers=auth)
+
+
+def test_quiet_speech_keeps_audio_before_gate(wake):
+    heard = []
+    listener = wake.Listener(transcribe=lambda chunks: heard.append(chunks) or "")
+    for _ in range(5):
+        listener.feed_audio(_silence(50))
+    first = _tone(50, amplitude=0.006)
+    assert listener.feed_audio(first)["speech"]
+    for _ in range(7):
+        listener.feed_audio(_tone(50, amplitude=0.006))
+    for _ in range(14):
+        listener.feed_audio(_silence(50))
+    assert len(heard) == 1
+    assert heard[0][0] == _silence(50)
+    assert any(chunk is first for chunk in heard[0])
+
+
+def test_wake_preserves_command_punctuation_and_case(wake):
+    result = wake.match_transcript("Hey Jarvis, look up C++ & Rust!")
+    assert result["command"] == "look up C++ & Rust!"

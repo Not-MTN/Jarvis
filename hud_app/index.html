@@ -1282,6 +1282,8 @@
 
   /* ---------- compact mode: smaller island, less screen space ---------- */
   #islandShell.fit-compact:not(.expanded) {
+    min-width: min(300px, calc(100vw - 32px));
+    max-width: min(420px, calc(100vw - 32px));
     --pill-h: 56px;
     --avatar-size: 44px;
     --island-gap: 6px;
@@ -2308,22 +2310,14 @@
   // ==================== MOUSE HIT-TEST PASS-THROUGH ====================
   let mouseOverInteractive = false;
   function updateHitRegion(ev) {
-    const r1 = islandShell.getBoundingClientRect();
-    const inIsland = ev.clientX >= r1.left - 8 && ev.clientX <= r1.right + 8 &&
-                     ev.clientY >= r1.top - 8 && ev.clientY <= r1.bottom + 8;
-    let inNotif = false;
-    if (notifBanner.classList.contains('show')) {
-      const r2 = notifBanner.getBoundingClientRect();
-      inNotif = ev.clientX >= r2.left - 6 && ev.clientX <= r2.right + 6 &&
-                ev.clientY >= r2.top - 6 && ev.clientY <= r2.bottom + 6;
-    }
-    const inside = inIsland || inNotif;
+    const hit = document.elementFromPoint?.(ev.clientX, ev.clientY);
+    const inside = Boolean(hit && (islandShell.contains(hit) ||
+      (notifBanner.classList.contains('show') && notifBanner.contains(hit))));
     if (inside !== mouseOverInteractive) {
       mouseOverInteractive = inside;
       ipc.send('set-ignore-mouse', !inside);
     }
   }
-  window.addEventListener('mousemove', updateHitRegion, { passive: true });
 
   // ==================== PURE-BROWSER FLOAT32 -> BASE64 (NO NODE BUFFER!) ====================
   function float32ToBase64(float32Arr) {
@@ -2393,8 +2387,10 @@
         const raw = ev.inputBuffer.getChannelData(0);
         const gain = Number(uiSettings.micGain || 1.25);
         let sum = 0;
+        const scaled = new Float32Array(raw.length);
         for (let i = 0; i < raw.length; i++) {
           const v = Math.max(-1, Math.min(1, raw[i] * gain));
+          scaled[i] = v;
           sum += v * v;
         }
         liveMicRms = Math.sqrt(sum / raw.length);
@@ -2403,7 +2399,7 @@
         // Do not self-record while Jarvis is speaking via TTS
         if (wsState.mode === 'speaking' && !pttRecording) return;
 
-        const pcm16 = downsampleTo16k(raw, audioCtx.sampleRate);
+        const pcm16 = downsampleTo16k(scaled, audioCtx.sampleRate);
 
         // 1) Push-to-Talk active buffer
         if (pttRecording) {
@@ -3635,7 +3631,7 @@
   }
   function islandShowsTrackTail() {
     const mode = uiSettings.islandRightContent || 'smart';
-    const max = Math.min(numSetting('islandMaxWidth', 560, 1400, 1190), Math.max(280, window.innerWidth - 32));
+    const max = Math.min(numSetting('islandMaxWidth', 560, 1400, 1190), Math.max(1, window.innerWidth - 32), uiSettings.hudCompact ? 420 : Infinity);
     return islandHasTrack() && (mode === 'smart' || mode === 'track') && max >= 700 && window.innerWidth >= 700;
   }
   function renderIslandHeader() {
@@ -3971,8 +3967,8 @@
     if (!inner || !line || islandShell.classList.contains('expanded')) return;
     const text = inner.textContent || '';
     const textW = measureIslandText(text, getComputedStyle(inner));
-    const max = Math.min(numSetting('islandMaxWidth', 560, 1400, 1190), Math.max(280, window.innerWidth - 32));
-    const min = Math.min(numSetting('islandMinWidth', 320, 900, 520), max);
+    const max = Math.min(numSetting('islandMaxWidth', 560, 1400, 1190), Math.max(1, window.innerWidth - 32), uiSettings.hudCompact ? 420 : Infinity);
+    const min = Math.min(uiSettings.hudCompact ? 300 : numSetting('islandMinWidth', 320, 900, 520), max);
     const classes = ISLAND_FIT_PRIORITY.map(x => x.cls);
     classes.forEach(c => islandShell.classList.remove(c));
     const lyricReserve = uiSettings.islandLyricsEnabled === false ? 24 : 70;
@@ -3990,7 +3986,7 @@
     }
     // Then shrink, rather than hide, the character and cover for narrow displays.
     let compact = false;
-    if (needed > max || max < 520) {
+    if (uiSettings.hudCompact || needed > max || max < 520) {
       compact = true;
       islandShell.classList.add('fit-compact');
       needed = Math.ceil(islandFixedWidth() * 0.72 + textW * 0.78 + 24);
@@ -4126,12 +4122,14 @@
   ipc.on('ui-settings-update', (_e, s) => applyUiSettings(s));
   ipc.on('spotify-tick', (_e, sp) => updateSpotifyUi(sp));
   ipc.on('fast-tick', (_e, d) => {
-    if (!d || !uiSettings.eyeTracking || prefersReducedAvatarMotion()) return;
+    if (!d) return;
+    updateHitRegion({ clientX: d.cursorX - d.winX, clientY: d.cursorY - d.winY });
+    if (!uiSettings.eyeTracking || prefersReducedAvatarMotion()) return;
     lookTarget.x = Number(d.lookX || 0);
     lookTarget.y = Number(d.lookY || 0);
   });
   ipc.on('f8-pressed', () => toggleSmartTalk());
-  ipc.on('ptt-pressed', () => toggleSmartTalk());
+  ipc.on('ptt-pressed', () => togglePushToTalk());
   setTimeout(() => syncVoiceMode(true), 1600);
 
 
@@ -4287,11 +4285,8 @@
   ipc.on('ui-compact-toggle', (_ev, { compact }) => {
     const shell = document.getElementById('islandShell');
     if (!shell) return;
-    if (compact) {
-      shell.classList.add('fit-compact');
-    } else {
-      shell.classList.remove('fit-compact');
-    }
+    uiSettings.hudCompact = compact;
+    scheduleIslandFit();
   });
 
   // ---------- HUD state from server WebSocket (voice commands, security, etc.) ----------
@@ -4305,8 +4300,10 @@
       try { window.jarvisIpc?.send?.('save-ui-settings', { hudVisible: true }); } catch {}
       shell.style.display = '';
     }
-    if (d.hudCompact === true) shell.classList.add('fit-compact');
-    else if (d.hudCompact === false) shell.classList.remove('fit-compact');
+    if (typeof d.hudCompact === 'boolean') {
+      uiSettings.hudCompact = d.hudCompact;
+      scheduleIslandFit();
+    }
     if (d.securityLocked === true) shell.classList.add('security-locked');
     else if (d.securityLocked === false) shell.classList.remove('security-locked');
   };

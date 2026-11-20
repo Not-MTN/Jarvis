@@ -54,7 +54,7 @@
       this.captureConfirmed = false;
       this.sessionGeneration = 0;
       this.wakePhrase = 'jarvis';
-      this.vadThreshold = 0.011;
+      this.vadThreshold = 0.005;
       this.micGain = 1.25;
       this.lastShipAt = 0;
       this.mic = { ctx: null, stream: null, proc: null, sink: null };
@@ -268,6 +268,7 @@
 
     _startWebAudio(mode) {
       const ctx = this.mic.ctx;
+      const preRoll = [];
       this.capturePath = 'WebAudio → core STT';
       this.captureConfirmed = true;
       this.mic.proc.onaudioprocess = (ev) => {
@@ -282,18 +283,26 @@
         const rms = Math.sqrt(sum / Math.max(1, raw.length));
         this._call('onLevel', rms);
         const speakingNow = typeof this.opts.isSpeaking === 'function' && this.opts.isSpeaking();
-        if (speakingNow) return; // do not transcribe Jarvis's own TTS
+        if (speakingNow) {
+          preRoll.length = 0;
+          this.vad = { speaking: false, silence: 0, chunks: [] };
+          return; // do not transcribe Jarvis's own TTS
+        }
         const pcm = downsample(scaled, ctx.sampleRate);
-        const loud = rms > Math.max(0.006, this.vadThreshold * 1.4);
+        const loud = rms > this.vadThreshold;
         if (loud) {
+          if (!this.vad.speaking) this.vad.chunks.push(...preRoll.splice(0));
           this.vad.speaking = true;
           this.vad.silence = 0;
           this.vad.chunks.push(pcm);
           if (this.vad.chunks.length > 95) this._flushVad(mode);
         } else if (this.vad.speaking) {
           this.vad.chunks.push(pcm);
-          this.vad.silence++;
-          if (this.vad.silence >= 6) this._flushVad(mode);
+          this.vad.silence += pcm.length;
+          if (this.vad.silence >= 16000 * 0.65) this._flushVad(mode);
+        } else {
+          preRoll.push(pcm);
+          while (preRoll.length > 1 && (preRoll.length - 1) * pcm.length >= 4000) preRoll.shift();
         }
       };
       this._call('onStatus', mode === 'handsfree'
