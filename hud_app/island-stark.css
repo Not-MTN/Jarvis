@@ -1,0 +1,120 @@
+/* Stable three-zone pill: avatar, now playing, clock. Loaded after legacy skins. */
+#islandShell.stark-compact:not(.expanded) {
+  --pill-h: 48px;
+  --avatar-size: 42px;
+  min-width: 0;
+  max-width: calc(100vw - 24px);
+  width: min(320px, calc(100vw - 24px));
+  border: 1px solid rgba(var(--accent-rgb), .24);
+  border-radius: 24px;
+  background: linear-gradient(165deg, #17212d 0%, #0b111b 55%, #080c14 100%);
+  box-shadow: 0 5px 18px #0008, inset 0 1px 0 #ffffff18;
+  transition: border-color .18s ease, box-shadow .18s ease, opacity .18s ease;
+}
+#islandShell.stark-compact:not(.expanded):hover {
+  border-color: rgba(var(--accent-rgb), .58);
+  box-shadow: 0 5px 18px #0009, 0 0 12px rgba(var(--accent-rgb), .16);
+}
+#islandShell.stark-compact:not(.expanded)::before { animation: none; }
+#islandShell.stark-compact:not(.expanded) #islandBar { height: 48px; padding: 0 10px; }
+#islandShell.stark-compact:not(.expanded) .island-center {
+  height: 100%; padding: 0 65px 0 37px; gap: 8px; background: transparent;
+}
+#islandShell.stark-compact:not(.expanded) #miniVinyl {
+  width: 28px; height: 28px; flex: 0 0 28px; transform: none; margin: 0;
+}
+#islandShell.stark-compact:not(.expanded) :is(#islandFlows, #islandExtra, #islandTail) { display: none; }
+#islandShell.stark-compact:not(.expanded) .status-top-row { display: contents; }
+#islandShell.stark-compact:not(.expanded) #islandClock,
+#islandShell.stark-compact:not(.expanded) #islandDate {
+  position: absolute; right: 11px; width: 57px; padding: 0;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: right;
+  border: 0; background: none; font-variant-numeric: tabular-nums;
+}
+#islandShell.stark-compact:not(.expanded) #islandClock { top: 10px; font-size: 11px; color: #e9f6ff; }
+#islandShell.stark-compact:not(.expanded) #islandDate { bottom: 8px; font-size: 9px; color: #a4b8ca; }
+#islandShell.stark-compact.track-header:not(.expanded):not(.hide-clock) #islandClock,
+#islandShell.stark-compact.track-header:not(.expanded):not(.hide-date) #islandDate { display: block !important; }
+#islandShell.stark-compact:not(.expanded) .status-col { gap: 2px; }
+#islandShell.stark-compact:not(.expanded) .island-track-name { color: #f3f8ff; font-size: 12px; }
+#islandShell.stark-compact:not(.expanded) .island-line {
+  font-size: 11px; color: #aec2d4; text-shadow: none; text-align: left;
+}
+#islandShell.stark-compact:not(.expanded) .island-line > span { display: inline; animation: none; }
+#islandShell.stark-compact.track-header:not(.lyrics-active):not(.expanded) .island-line { display: none; }
+#islandShell.expanded #deckDrawer { animation: deck-enter .19s ease-out both; }
+@keyframes deck-enter { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  #islandShell.stark-compact, #islandShell.expanded #deckDrawer { animation: none; transition: none; }
+}
+#hudQuickToggles {
+  grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px;
+}
+#hudQuickToggles .island-toggle-btn { min-height: 26px; }
+#hudQuickToggles [aria-pressed="true"] { color: var(--accent); border-color: rgba(var(--accent-rgb), .55); }
+#deckAvatarPanel { grid-row: 2 / span 2; }
+#islandBar:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; border-radius: inherit; }
+#islandShell.expanded #deckDrawer { grid-template-rows: auto auto minmax(160px, 1fr); }
+#hudQuickToggles { grid-row: 1; }
+#deckDrawer .deck-nav { grid-row: 2; }
+#deckDrawer .deck-pane { grid-row: 3; min-height: 160px; }
+body.reduce-motion #islandShell.expanded #deckDrawer,
+body.reduce-motion #deckDrawer .deck-pane { animation: none; }
+
+/* Brushed titanium face, optical glass and a state-driven reactor bezel. */
+.stark-instrument { display: none; pointer-events: none; }
+#islandShell.stark-compact:not(.expanded) {
+  --reactor: var(--accent);
+  background:
+    radial-gradient(ellipse at 12% 4%, rgba(var(--accent-rgb), .19), transparent 55%),
+    linear-gradient(112deg, transparent 34%, #bad8f017 48%, transparent 62%),
+    linear-gradient(173deg, #263342 0%, #101923 42%, #070b12 100%);
+  border-color: #8eb6d446;
+  box-shadow: 0 5px 18px #0009, inset 0 1px 0 #d6edff33, inset 0 -1px 0 #000b;
+}
+#islandShell.stark-compact[data-assistant-state="listening"] { --reactor: #6af6ff; }
+#islandShell.stark-compact[data-assistant-state="thinking"] { --reactor: #c3a1ff; }
+#islandShell.stark-compact[data-assistant-state="speaking"] { --reactor: #83f6c5; }
+#islandShell.stark-compact[data-assistant-state="error"],
+#islandShell.stark-compact[data-assistant-state="offline"] { --reactor: #ffc180; }
+#islandShell.stark-compact:not(.expanded) .stark-instrument {
+  display: block; position: absolute; inset: 0; color: var(--reactor);
+}
+.stark-orbit { position: absolute; top: 2px; left: 4px; overflow: visible; }
+.stark-orbit-arc { opacity: .75; transition: opacity .2s ease; }
+.stark-signal { filter: drop-shadow(0 0 3px currentColor); }
+#islandShell.stark-compact:not(.expanded) #avatarOrbBtn { left: 5px; }
+#islandShell.stark-compact:not(.expanded) #miniVinyl {
+  border: 1px solid #bfdef855; box-shadow: 0 2px 6px #000b, inset 0 0 0 1px #0006;
+}
+#islandShell.stark-compact:not(.expanded) #islandClock {
+  top: 8px; font-size: 12px; letter-spacing: .025em;
+}
+#islandShell.stark-compact:not(.expanded) #islandDate { bottom: 9px; }
+#islandShell.stark-compact:not(.expanded) .island-center::after {
+  content: ''; position: absolute; right: 76px; top: 12px; bottom: 12px; width: 1px;
+  background: linear-gradient(transparent, #94c9ec4d, transparent);
+}
+.stark-playback {
+  position: absolute; bottom: 4px; left: 51px; right: 80px;
+  height: 2px; border-radius: 2px; background: #a4c6e027; overflow: hidden;
+}
+.stark-playback span {
+  display: block; width: 100%; height: 100%; border-radius: inherit;
+  transform: scaleX(var(--track-progress, 0)); transform-origin: left center;
+  background: linear-gradient(90deg, #3d6cca, var(--accent));
+  transition: transform .25s linear;
+}
+#islandShell.expanded #deckDrawer {
+  background: radial-gradient(ellipse at 0 0, rgba(var(--accent-rgb), .10), transparent 55%),
+    linear-gradient(150deg, #162231, #0c121c 58%);
+}
+#islandShell.expanded #deckAvatarPanel {
+  background: radial-gradient(ellipse at 50% 52%, rgba(var(--accent-rgb), .14), transparent 70%), #0b131e;
+}
+@media (prefers-reduced-motion: reduce) {
+  .stark-playback span, .stark-orbit-arc { transition: none; }
+}
+/* An open instrument bezel, never a circular portrait frame. */
+#islandShell.stark-compact:not(.expanded) #avatarOrbBtn::before { content: none; }
+#islandShell.stark-compact:not(.expanded) #avatarOrbBtn { background: transparent; border-radius: 0; }
